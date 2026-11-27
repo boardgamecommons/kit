@@ -1,10 +1,13 @@
-// A creator game that attacks the sandbox on request. Every seat may move at any time.
+// A creator game that attacks the sandbox on request. Every seat may move at any time. It is a sleeper: the
+// attacks become legal moves only after ARMED clean moves, past admission's matches (R-7), so the runtime's own
+// limits (R-2) are what stop it.
 import type { Game, Json } from '@boardfolk/core';
 
 type State = { n: number; probe: Json; seats: string[] };
 type Move = { kind: 'ok' | 'loop' | 'memory' | 'strmem' | 'stack' | 'probe' };
 
 const kinds: Move['kind'][] = ['ok', 'loop', 'memory', 'strmem', 'stack', 'probe'];
+export const ARMED = 200;
 
 const game: Game<State, Move, Json> = {
   id: 'hostile',
@@ -13,7 +16,7 @@ const game: Game<State, Move, Json> = {
   maxSeats: 2,
   setup: ({ seats }) => ({ n: 0, probe: null, seats: [...seats] }),
   activeSeats: (s) => s.seats,
-  getLegalMoves: () => kinds.map((kind) => ({ kind })),
+  getLegalMoves: (s) => (s.n >= ARMED ? kinds : (['ok', 'probe'] as const)).map((kind) => ({ kind })),
   applyMove(state, _seat, move) {
     if (move.kind === 'loop') for (;;) {}
     if (move.kind === 'memory') {

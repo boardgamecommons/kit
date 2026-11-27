@@ -9,6 +9,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { connect, type AddressInfo, type Socket } from 'node:net';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { Miniflare, Response as MfResponse } from 'miniflare';
+import { admit, type GameHost } from '@boardfolk/core';
 import { createSandboxPool, SandboxError, type SandboxPool } from '@boardfolk/sandbox';
 import { handleApi, type Budget } from './api.ts';
 import { openCatalog, type Catalog } from './catalog.ts';
@@ -114,6 +115,23 @@ export async function startStack(opts: StackOptions) {
     const mfUrl = await mf.ready;
     bucket = await mf.getR2Bucket('BUNDLES');
 
+    // Admission (R-7) runs the version's rules in the same sandbox as a room. It judges leaks and determinism, not
+    // speed, so every call gets the 1 s setup budget: thousands of calls at 25 ms would fail a push on a busy host.
+    // A room still holds each player's move to 25 ms (R-2).
+    const admitRules = (rules: string, seats: string[]) => {
+      const call = async (op: string, args: object) => JSON.parse(await pool.run(rules, op, JSON.stringify(args), { cpuMs: 1000 }));
+      const host: GameHost = {
+        setup: (seats, rngSeed, options) => call('setup', { seats, rngSeed, options }),
+        apply: (state, seat, move, rngSeed) => call('apply', { state, seat, move, rngSeed }),
+        view: (state, seat) => call('view', { state, seat }),
+        status: (state) => call('status', { state }),
+        bot: (state, seat, rngSeed) => call('bot', { state, seat, rngSeed }),
+        abandon: (state, seat) => call('abandon', { state, seat }),
+        secrets: (state, seat) => call('secrets', { state, seat }),
+      };
+      return admit(host, seats);
+    };
+
     const room = async (tableId: string, op: string, body?: unknown) => {
       const res = await mf.dispatchFetch(`http://room/room/${tableId}/${op}`, {
         method: body === undefined ? 'GET' : 'POST',
@@ -125,7 +143,7 @@ export async function startStack(opts: StackOptions) {
 
     const sockets = new Set<Socket>();
     const shell = createServer((req, res) => {
-      if (req.url!.startsWith('/api/v1/')) return void handleApi(req, res, { catalog, bucket, room, budget, ...urls });
+      if (req.url!.startsWith('/api/v1/')) return void handleApi(req, res, { catalog, bucket, room, admit: admitRules, budget, ...urls });
       serveShell(req, res, catalog);
     });
     shell.on('upgrade', (req: IncomingMessage, socket: Socket, head: Buffer) => {

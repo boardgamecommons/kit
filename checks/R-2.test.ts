@@ -3,6 +3,7 @@
 // checks/fixtures/hostile is a pushed creator game whose moves attack the sandbox.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { ARMED } from './fixtures/hostile/src/index.ts';
 import { Seat, createTable, join, push, root, withStack } from './lib.ts';
 
 async function seated(stack: any, linkToken: string) {
@@ -12,6 +13,11 @@ async function seated(stack: any, linkToken: string) {
   const fa = await a.connect();
   await b.connect();
   return { a, b, frame: fa };
+}
+
+/** Plays the hostile fixture's clean moves until its attacks are legal (it sleeps through admission, R-7). */
+async function arm(seat: Seat) {
+  for (let i = 0; i < ARMED; i++) assert.equal((await move(seat, 'ok', `arm-${i}`)).m.t, 'frame');
 }
 
 async function move(seat: Seat, kind: string, id: string) {
@@ -31,6 +37,7 @@ for (const attack of Object.keys(EXPECT)) {
       const { linkToken } = await push(stack, `${root}/checks/fixtures/hostile`);
       const victim = await seated(stack, linkToken);
       const neighbour = await seated(stack, linkToken);
+      await arm(victim.a);
       const attackRun = move(victim.a, attack, `atk-${attack}`);
       const neighbourMs: number[] = [];
       for (let i = 0; i < 6; i++) {
