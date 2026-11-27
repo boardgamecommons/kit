@@ -1,0 +1,25 @@
+// The slice of the workerd API the room uses, for tsc only (no @cloudflare/workers-types dependency).
+declare module 'cloudflare:workers' {
+  interface SqlCursor {
+    toArray(): Record<string, unknown>[];
+  }
+  export interface DurableObjectState {
+    storage: {
+      sql: { exec(query: string, ...bindings: unknown[]): SqlCursor };
+      setAlarm(at: number): Promise<void>;
+      deleteAlarm(): Promise<void>;
+    };
+    acceptWebSocket(ws: WebSocket): void;
+    getWebSockets(): WebSocket[];
+  }
+  export class DurableObject<Env = unknown> {
+    ctx: DurableObjectState;
+    env: Env;
+    constructor(ctx: DurableObjectState, env: Env);
+  }
+}
+
+declare class WebSocketPair {
+  0: WebSocket;
+  1: WebSocket;
+}

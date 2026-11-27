@@ -1,0 +1,182 @@
+// The control plane's HTTP API (docs/mvp-interfaces.md, "HTTP API"). Rooms are reached through `room()`,
+// bundle bytes through `bucket`; everything else is the catalog.
+import { createHash, randomBytes } from 'node:crypto';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import QRCode from 'qrcode';
+import type { Catalog } from './catalog.ts';
+
+export type Budget = { maxRooms: number; maxBundleBytes: number };
+export type ApiCtx = {
+  catalog: Catalog;
+  bucket: { put(key: string, value: Uint8Array): Promise<unknown> };
+  room(tableId: string, op: string, body?: unknown): Promise<{ status: number; body: any }>;
+  shellUrl: string;
+  sandboxUrl: string;
+  budget: Budget;
+};
+
+class HttpError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+const token = () => randomBytes(16).toString('hex');
+const ID = /^[a-z0-9][a-z0-9-]{0,62}$/;
+const SEMVER = /^\d+\.\d+\.\d+$/;
+// Only these paths make up a version; anything else in a push is refused rather than served.
+const PATH = /^(rules\.js|boardfolk\.json|(ui|assets)\/[A-Za-z0-9._\-/ ]+)$/;
+
+async function readJson(req: IncomingMessage, limit: number): Promise<any> {
+  const chunks: Buffer[] = [];
+  let size = 0;
+  for await (const c of req) {
+    size += c.length;
+    if (size > limit) throw new HttpError(413, `The request is over the ${limit} byte limit.`);
+    chunks.push(c);
+  }
+  try {
+    return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+  } catch {
+    throw new HttpError(400, 'The request body is not valid JSON.');
+  }
+}
+
+/** sha256 over the sorted paths and their contents, each length-prefixed so no two file sets collide. */
+export function digestOf(files: Record<string, Uint8Array>): string {
+  const h = createHash('sha256');
+  for (const p of Object.keys(files).sort()) h.update(`${p}\n${files[p].length}\n`).update(files[p]);
+  return h.digest('hex');
+}
+
+export async function handleApi(req: IncomingMessage, res: ServerResponse, ctx: ApiCtx): Promise<void> {
+  const send = (status: number, body: unknown) => {
+    res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+    res.end(JSON.stringify(body));
+  };
+  try {
+    const url = new URL(req.url!, ctx.shellUrl);
+    const parts = url.pathname.replace(/^\/api\/v1\//, '').split('/').map(decodeURIComponent);
+    const route = `${req.method} ${parts[0]}${parts.length > 1 ? '/:id' : ''}${parts.slice(2).map((p) => `/${p}`).join('')}`;
+    const { catalog } = ctx;
+    const linkOf = (t: string) => `${ctx.shellUrl}/g/${t}`;
+    const frameUrl = (versionId: string) => `${ctx.sandboxUrl}/bundle/${encodeURIComponent(versionId)}/${catalog.version(versionId)?.ui ?? 'ui/index.html'}`;
+    const liveVersion = (versionId: string) => {
+      const v = catalog.version(versionId);
+      if (!v) throw new HttpError(404, 'No such game version.');
+      if (v.revoked) throw new HttpError(410, `This game version was withdrawn: ${v.revoked}`);
+      return v;
+    };
+    const table = (id: string) => catalog.table(id) ?? (() => { throw new HttpError(404, 'No such table.'); })();
+
+    switch (route) {
+      case 'POST publish': {
+        const body = await readJson(req, Math.ceil(ctx.budget.maxBundleBytes * 1.4) + 1_000_000);
+        const { manifest, files: encoded } = body ?? {};
+        if (!encoded || typeof encoded !== 'object') throw new HttpError(400, 'Send {manifest, files: {path: base64}}.');
+        const files: Record<string, Uint8Array> = {};
+        let bytes = 0;
+        for (const [p, b64] of Object.entries(encoded)) {
+          if (typeof b64 !== 'string') throw new HttpError(400, `File ${p} must be base64 text.`);
+          files[p] = Buffer.from(b64, 'base64');
+          bytes += files[p].length;
+        }
+        if (bytes > ctx.budget.maxBundleBytes) throw new HttpError(413, `This game is ${bytes} bytes, over the local budget guard's ${ctx.budget.maxBundleBytes} byte limit.`);
+        if (!manifest || !ID.test(manifest.id) || !SEMVER.test(manifest.version) || typeof manifest.name !== 'string' || !manifest.name.trim())
+          throw new HttpError(400, 'The manifest needs an id (lower-case letters, digits, dashes), a name and a version like 1.0.0.');
+        for (const p of Object.keys(files)) if (!PATH.test(p) || p.split('/').includes('..')) throw new HttpError(400, `${p} is not a path a game version may hold.`);
+        if (!files['rules.js']) throw new HttpError(400, 'A game version needs rules.js.');
+        const digest = digestOf(files);
+        const versionId = `${manifest.id}@${manifest.version}+${digest}`;
+        // A semver is published once, even with identical bytes: esbuild drops comments, so a source edit can
+        // bundle to the same digest, and the creator still meant a new version (checks/R-3).
+        if (catalog.versionBySemver(manifest.id, manifest.version))
+          throw new HttpError(409, `${manifest.id}@${manifest.version} already exists, and versions are immutable. Raise "version" in boardfolk.json and push again.`);
+        // Bytes first: a catalog row never points at a bundle that is not in R2.
+        for (const [p, b] of Object.entries(files)) await ctx.bucket.put(`bundle/${versionId}/${p}`, b);
+        const ui = typeof manifest.ui === 'string' ? `ui/${manifest.ui.split('/').at(-1)}` : null;
+        catalog.addVersion({ version_id: versionId, game_id: manifest.id, semver: manifest.version, name: manifest.name, digest, ui: ui && files[ui] ? ui : null }, token());
+        const linkToken = catalog.game(manifest.id)!.link_token;
+        return send(200, { versionId, link: linkOf(linkToken), linkToken });
+      }
+      case 'GET versions/:id': {
+        const v = catalog.version(parts[1]) ?? (() => { throw new HttpError(404, 'No such game version.'); })();
+        return send(200, { versionId: v.version_id, gameId: v.game_id, version: v.semver, name: v.name, ui: v.ui, frameUrl: frameUrl(v.version_id), revoked: v.revoked, created: v.created });
+      }
+      case 'POST versions/:id/revoke': {
+        const v = catalog.version(parts[1]) ?? (() => { throw new HttpError(404, 'No such game version.'); })();
+        const { reason } = await readJson(req, 10_000);
+        const why = typeof reason === 'string' && reason.trim() ? reason.trim().slice(0, 500) : 'The creator withdrew this version.';
+        catalog.revoke(v.version_id, why);
+        const tables = catalog.tablesOn(v.version_id);
+        await Promise.all(tables.map((t) => ctx.room(t.table_id, 'revoke', { reason: catalog.version(v.version_id)!.revoked })));
+        return send(200, { versionId: v.version_id, revoked: true, tables: tables.length });
+      }
+      case 'POST tables': {
+        const { linkToken, seats, bots = [], turnSeconds } = await readJson(req, 10_000);
+        const game = typeof linkToken === 'string' ? catalog.gameByLink(linkToken) : undefined;
+        if (!game) throw new HttpError(404, 'That private link does not exist.');
+        const v = liveVersion(game.latest);
+        if (!Number.isInteger(seats) || seats < 1 || seats > 16) throw new HttpError(400, 'seats must be a whole number from 1 to 16.');
+        if (!Array.isArray(bots) || bots.some((b) => !Number.isInteger(b) || b < 0 || b >= seats) || new Set(bots).size !== bots.length)
+          throw new HttpError(400, 'bots must list distinct seat indices below seats.');
+        if (turnSeconds !== undefined && (typeof turnSeconds !== 'number' || !(turnSeconds > 0) || turnSeconds > 30 * 86_400))
+          throw new HttpError(400, 'turnSeconds must be a positive number of seconds, at most 30 days.');
+        if (catalog.tableCount() >= ctx.budget.maxRooms)
+          throw new HttpError(429, `The local budget guard caps this runtime at ${ctx.budget.maxRooms} rooms, so no new table can start.`);
+        const tableId = token();
+        const seatIds = Array.from({ length: seats }, (_, i) => `s${i}`);
+        catalog.addTable({ table_id: tableId, version_id: v.version_id, link_token: linkToken, seats, bots: JSON.stringify(bots), turn_seconds: turnSeconds ?? null });
+        const r = await ctx.room(tableId, 'init', { version: v.version_id, seats: seatIds, bots: bots.map((b: number) => seatIds[b]), seed: randomBytes(32).toString('hex'), turnSeconds });
+        if (r.status !== 200) {
+          catalog.dropTable(tableId);
+          throw new HttpError(r.status === 409 ? 409 : 422, r.body?.error ?? 'The table could not start.');
+        }
+        return send(200, { tableId, joinUrl: `${ctx.shellUrl}/t/${tableId}` });
+      }
+      case 'GET tables/:id': {
+        const t = table(parts[1]);
+        const bots = new Set<number>(JSON.parse(t.bots));
+        const taken = new Map(catalog.seatsAt(t.table_id).map((s) => [s.seat, s.nickname]));
+        const seats = Array.from({ length: t.seats }, (_, i) => ({ seat: `s${i}`, bot: bots.has(i), nickname: taken.get(`s${i}`) ?? null }));
+        // linkToken lets the shell start a rematch through POST tables; whoever has the table id was invited already.
+        return send(200, { tableId: t.table_id, versionId: t.version_id, ranked: false, seats, linkToken: t.link_token, turnSeconds: t.turn_seconds, frameUrl: frameUrl(t.version_id), revoked: catalog.version(t.version_id)?.revoked ?? null });
+      }
+      case 'POST tables/:id/join': {
+        const t = table(parts[1]);
+        liveVersion(t.version_id);
+        const { nickname } = await readJson(req, 10_000);
+        const name = typeof nickname === 'string' ? nickname.trim().slice(0, 40) : '';
+        if (!name) throw new HttpError(400, 'Choose a nickname to join.');
+        if (catalog.testers(t.link_token) >= 50) throw new HttpError(403, 'This private link already has its 50 testers, the most a Phase 1 game may invite.');
+        const bots = new Set<number>(JSON.parse(t.bots));
+        const taken = new Set(catalog.seatsAt(t.table_id).map((s) => s.seat));
+        const free = Array.from({ length: t.seats }, (_, i) => i).find((i) => !bots.has(i) && !taken.has(`s${i}`));
+        if (free === undefined) throw new HttpError(409, 'Every seat at this table is taken.');
+        const seatToken = token();
+        catalog.addSeat({ token: seatToken, table_id: t.table_id, seat: `s${free}`, nickname: name, link_token: t.link_token });
+        return send(200, { seat: `s${free}`, token: seatToken });
+      }
+      case 'GET tables/:id/log':
+      case 'GET tables/:id/replay': {
+        const r = await ctx.room(table(parts[1]).table_id, parts[2]);
+        return send(r.status, r.body);
+      }
+      case 'GET qr': {
+        const data = url.searchParams.get('data') ?? '';
+        if (!data || data.length > 2000) throw new HttpError(400, 'Give ?data=<text>, at most 2000 characters.');
+        res.writeHead(200, { 'content-type': 'image/svg+xml', 'cache-control': 'no-store' });
+        return void res.end(await QRCode.toString(data, { type: 'svg', margin: 1 }));
+      }
+      default:
+        // Includes GET games: Phase 1 has no public index, so unlisted links stay unlisted.
+        throw new HttpError(404, 'No such API route.');
+    }
+  } catch (e) {
+    if (e instanceof HttpError) return send(e.status, { error: e.message });
+    console.error(e);
+    send(500, { error: 'The runtime hit an internal error.' });
+  }
+}

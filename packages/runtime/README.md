@@ -1,0 +1,36 @@
+# @boardfolk/runtime
+
+The local-only match runtime (ADR 0001 (a), (b), (e), (f)). `startStack({dataDir, budget?})` starts it all in
+one Node process and returns `{apiUrl, shellUrl, sandboxUrl, dataDir, restart(), stop()}`. The HTTP API and
+WebSocket protocol are in `docs/mvp-interfaces.md`.
+
+| Part | File | What it does |
+| ---- | ---- | ------------ |
+| Control plane | `src/stack.ts`, `src/api.ts` | `http://localhost:<port>`: `/api/v1/*`, the shell from `apps/web/dist` (SPA routes `/`, `/t/*`, `/g/<link>`, `/queue`), and the room WebSocket, proxied to Miniflare once the seat token checks out |
+| Catalog | `src/catalog.ts` | `node:sqlite` at `<dataDir>/catalog.sqlite`: versions, one private link per game, tables, seats, revocations |
+| Rooms | `src/worker/index.ts` | Runs in workerd, bundled by esbuild. One SQLite-backed `MatchRoom` Durable Object per table, persisted under `<dataDir>/do` |
+| Rules sandbox | `env.SANDBOX` in `src/stack.ts` | A Node function that loads a version's `rules.js` from R2 (`<dataDir>/r2`) and runs it in `@boardfolk/sandbox` |
+| Game frame origin | `serveFrame` in `src/stack.ts` | `http://127.0.0.1:<port>/bundle/<versionId>/{ui,assets}/*` from R2, under a CSP with `connect-src 'none'` and `frame-ancestors <shell>` |
+
+## A move
+
+1. The shell checks the seat token at the WebSocket upgrade, then forwards the socket to the room with the
+   seat in a header. The room keeps the seat in the socket's hibernation attachment.
+2. The room queues the message behind any other work (one job at a time) and calls the kernel's `act`. Its
+   `GameHost` sends each rules call to `env.SANDBOX`. A move gets 25 ms of CPU, and setup and bot moves get 1 s.
+   A sandbox error comes back as `{t: 'error'}`, and the room carries on.
+3. Bots move (`playBots`). The room writes the `MatchRecord` and appends audit rows in one synchronous
+   block, then resets the turn-clock alarm and sends each socket its own `frameFor` frame.
+
+## Rules the code keeps
+
+- No timers in `src/worker/`: the turn clock is a storage alarm (`checks/R-1` greps for timers).
+- An idle room writes nothing. Restarting evicts every room, and each one wakes from its own SQLite.
+- A semver is published once. Re-pushing it gets a 409, even with the same bytes.
+- Revoking a version sends `{t: 'revoked'}` to every live table on it and closes their sockets. After that,
+  joins, connects and new tables on that version get 410.
+- The budget guard (`maxRooms`, `maxBundleBytes`) answers 429 or 413 and fails closed.
+- The worker trusts only requests that carry the per-boot `INTERNAL_KEY`, so the Miniflare port cannot be
+  used to skip the token check.
+
+`node --test packages/runtime/test/` runs the package test.

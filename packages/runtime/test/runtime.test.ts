@@ -1,0 +1,117 @@
+// The runtime end to end on the hostile fixture (it imports only core, so it bundles without the games).
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import { bundleGame } from '../../cli/src/bundle.ts';
+import { startStack } from '../src/stack.ts';
+
+const root = resolve(import.meta.dirname, '../../..');
+
+test('publish, tables, seats, the room, the frame origin and a restart', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'bf-runtime-'));
+  const stack = await startStack({ dataDir });
+  const call = async (method: string, path: string, body?: unknown) => {
+    const res = await fetch(`${stack.apiUrl}${path}`, { method, headers: { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
+    return { status: res.status, body: await res.json() as any };
+  };
+  try {
+    const { manifest, files } = await bundleGame(join(root, 'checks/fixtures/hostile'));
+    const b64 = (m: object, extra: Record<string, string> = {}) => ({
+      manifest: m,
+      files: { ...Object.fromEntries(Object.entries(files).map(([p, b]) => [p, Buffer.from(b).toString('base64')])), ...extra },
+    });
+    const pub = await call('POST', '/api/v1/publish', b64({ ...manifest, ui: 'ui/index.html' }, { 'ui/index.html': Buffer.from('<p>hi</p>').toString('base64') }));
+    assert.equal(pub.status, 200);
+    assert.match(pub.body.versionId, /^hostile@1\.0\.0\+[0-9a-f]{64}$/);
+    assert.equal(pub.body.link, `${stack.shellUrl}/g/${pub.body.linkToken}`);
+    assert.equal((await call('POST', '/api/v1/publish', b64(manifest))).status, 409, 'a semver is published once');
+    assert.equal((await call('POST', '/api/v1/publish', b64({ ...manifest, version: '1.0.1' }, { '../x': 'eA==' }))).status, 400, 'no path escapes');
+    assert.equal((await call('GET', '/api/v1/games')).status, 404);
+    assert.equal((await fetch(`${stack.shellUrl}/g/${pub.body.linkToken}`)).status, 200);
+    assert.equal((await fetch(`${stack.shellUrl}/g/nope`)).status, 404);
+
+    // The game frame comes from the other origin, under a CSP that blocks the network and pins the parent.
+    const meta = await call('GET', `/api/v1/versions/${encodeURIComponent(pub.body.versionId)}`);
+    const frame = await fetch(meta.body.frameUrl);
+    assert.equal(frame.status, 200);
+    assert.ok(meta.body.frameUrl.startsWith(stack.sandboxUrl));
+    const csp = frame.headers.get('content-security-policy')!;
+    assert.match(csp, /connect-src 'none'/);
+    assert.ok(csp.includes(`frame-ancestors ${stack.shellUrl}`));
+    assert.equal((await fetch(`${stack.sandboxUrl}/bundle/${encodeURIComponent(pub.body.versionId)}/rules.js`)).status, 404, 'rules are not served to browsers');
+
+    const qr = await fetch(`${stack.apiUrl}/api/v1/qr?data=${encodeURIComponent(`${stack.shellUrl}/t/x`)}`);
+    assert.match(await qr.text(), /^<svg/);
+
+    // The hostile game never ends and every seat is always active, so a bot here would move forever: humans only.
+    const { body: table } = await call('POST', '/api/v1/tables', { linkToken: pub.body.linkToken, seats: 2 });
+    const seat = await call('POST', `/api/v1/tables/${table.tableId}/join`, { nickname: 'a' });
+    assert.deepEqual(seat.body.seat, 's0');
+    assert.equal((await call('POST', `/api/v1/tables/${table.tableId}/join`, { nickname: 'b' })).body.seat, 's1');
+    assert.equal((await call('POST', `/api/v1/tables/${table.tableId}/join`, { nickname: 'c' })).status, 409, 'the table is full');
+    assert.equal((await call('GET', `/api/v1/tables/${table.tableId}`)).body.seats[1].nickname, 'b');
+
+    const open = (token: string) => {
+      const ws = new WebSocket(`${stack.apiUrl.replace('http', 'ws')}/api/v1/tables/${table.tableId}/ws?token=${token}`);
+      const inbox: any[] = [];
+      const waiting: ((m: any) => void)[] = [];
+      ws.addEventListener('message', (e) => (waiting.length ? waiting.shift()!(JSON.parse(String(e.data))) : inbox.push(JSON.parse(String(e.data)))));
+      const next = () => new Promise<any>((done) => (inbox.length ? done(inbox.shift()) : waiting.push(done)));
+      return { ws, next };
+    };
+    const a = open(seat.body.token);
+    assert.equal((await a.next()).frame.seq, 0);
+    a.ws.send(JSON.stringify({ t: 'move', move: { kind: 'ok' }, clientMoveId: 'm1' }));
+    const moved = (await a.next()).frame;
+    assert.equal(moved.seq, 1);
+    assert.ok(!JSON.stringify(moved).includes('seed'));
+    a.ws.send(JSON.stringify({ t: 'move', move: { kind: 'loop' }, clientMoveId: 'm2' }));
+    const refused = await a.next();
+    assert.equal(refused.t, 'error');
+    assert.equal(refused.clientMoveId, 'm2');
+    assert.match(refused.error, /time limit/);
+    a.ws.send(JSON.stringify({ t: 'move', move: { kind: 'ok' }, clientMoveId: 'm1' }));
+    assert.equal((await a.next()).frame.seq, 1, 'a resent move id is applied once');
+    a.ws.close();
+
+    const replay = await call('GET', `/api/v1/tables/${table.tableId}/replay`);
+    assert.equal(replay.status, 409);
+    assert.ok(!JSON.stringify(replay.body).includes('seed'));
+    assert.deepEqual((await call('GET', `/api/v1/tables/${table.tableId}/log`)).body.log.map((e: any) => e.clientMoveId), ['m1']);
+    const stranger = open('wrong');
+    await new Promise((done) => stranger.ws.addEventListener('close', done));
+    assert.equal(stranger.ws.readyState, WebSocket.CLOSED, 'a bad seat token never gets a socket');
+
+    // Restart: same ports and storage, the room wakes from SQLite and rules reload from R2.
+    const url = stack.apiUrl;
+    await stack.restart();
+    assert.equal(stack.apiUrl, url);
+    const again = open(seat.body.token);
+    assert.deepEqual((await again.next()).frame, moved);
+    again.ws.close();
+
+    // 50 testers per link; the 51st is refused, naming the cap.
+    let joined = 2; // a and b above
+    let refusedJoin: any;
+    while (!refusedJoin) {
+      const { body: t } = await call('POST', '/api/v1/tables', { linkToken: pub.body.linkToken, seats: 2 });
+      for (let i = 0; i < 2 && !refusedJoin; i++) {
+        const r = await call('POST', `/api/v1/tables/${t.tableId}/join`, { nickname: `t${joined}` });
+        if (r.status === 200) joined++;
+        else refusedJoin = r;
+      }
+    }
+    assert.equal(joined, 50);
+    assert.equal(refusedJoin.status, 403);
+    assert.match(refusedJoin.body.error, /50/);
+
+    assert.equal((await call('POST', `/api/v1/versions/${encodeURIComponent(pub.body.versionId)}/revoke`, { reason: 'test' })).status, 200);
+    assert.equal((await call('POST', '/api/v1/tables', { linkToken: pub.body.linkToken, seats: 2 })).status, 410);
+    assert.equal((await fetch(meta.body.frameUrl)).status, 410);
+  } finally {
+    await stack.stop();
+    rmSync(dataDir, { recursive: true, force: true, maxRetries: 5 });
+  }
+});

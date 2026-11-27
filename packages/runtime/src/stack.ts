@@ -1,0 +1,230 @@
+// The local runtime (ADR 0001 (a), (b), (e), (f)): Miniflare rooms, the Node control plane that serves the
+// API and the shell, the rules sandbox pool behind env.SANDBOX, and a second origin for game-frame UIs.
+// See packages/runtime/README.md.
+import { build } from 'esbuild';
+import { randomBytes } from 'node:crypto';
+import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
+import { connect, type AddressInfo, type Socket } from 'node:net';
+import { extname, join, normalize, resolve, sep } from 'node:path';
+import { Miniflare, Response as MfResponse } from 'miniflare';
+import { createSandboxPool, SandboxError, type SandboxPool } from '@boardfolk/sandbox';
+import { handleApi, type Budget } from './api.ts';
+import { openCatalog, type Catalog } from './catalog.ts';
+
+const here = import.meta.dirname;
+const webDist = resolve(here, '../../../apps/web/dist');
+const HOST = '127.0.0.1';
+const POOL_SIZE = 4;
+
+const TYPES: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif',
+  '.webp': 'image/webp', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8', '.csv': 'text/csv; charset=utf-8', '.wasm': 'application/wasm',
+};
+const typeOf = (p: string) => TYPES[extname(p).toLowerCase()] ?? 'application/octet-stream';
+
+let workerScript: Promise<string> | undefined;
+const bundleWorker = () =>
+  (workerScript ??= build({
+    entryPoints: [join(here, 'worker/index.ts')],
+    bundle: true,
+    write: false,
+    format: 'esm',
+    platform: 'browser',
+    target: 'es2022',
+    external: ['cloudflare:workers'],
+    logLevel: 'silent',
+  }).then((r) => r.outputFiles[0].text));
+
+/** A file under `root`, or null; never a path that escapes it. */
+function fileIn(root: string, rel: string): string | null {
+  const f = normalize(join(root, rel));
+  if (!f.startsWith(root + sep)) return null;
+  return existsSync(f) && statSync(f).isFile() ? f : null;
+}
+
+const listen = (server: Server, port: number) =>
+  new Promise<number>((done, fail) => {
+    server.once('error', fail);
+    server.listen(port, HOST, () => done((server.address() as AddressInfo).port));
+  });
+
+export interface StackOptions {
+  dataDir: string;
+  budget?: Partial<Budget>;
+}
+
+export async function startStack(opts: StackOptions) {
+  const dataDir = resolve(opts.dataDir);
+  mkdirSync(dataDir, { recursive: true });
+  const budget: Budget = { maxRooms: 10_000, maxBundleBytes: 20 * 1024 * 1024, ...opts.budget };
+  const ports = { api: 0, sandbox: 0 };
+  let urls = { shellUrl: '', sandboxUrl: '' };
+  let running: { stop(): Promise<void> } | null = null;
+
+  async function boot() {
+    const key = randomBytes(16).toString('hex');
+    const catalog: Catalog = openCatalog(join(dataDir, 'catalog.sqlite'));
+    const pool: SandboxPool = createSandboxPool({ size: POOL_SIZE });
+    // A slot's first call runs on cold WASM (about 30 ms measured against the 25 ms move cap), so warm them all.
+    const warm = 'var s=0;for(var i=0;i<20000;i++)s+=JSON.stringify([i]).length;globalThis.__boardfolk=function(){return String(s)}';
+    await Promise.all(Array.from({ length: POOL_SIZE * 2 }, () => pool.run(warm, 'warm', '{}', { cpuMs: 2000 })));
+    const rulesCache = new Map<string, Promise<string>>();
+    let bucket: any;
+    const mf = new Miniflare({
+      modules: true,
+      script: await bundleWorker(),
+      compatibilityDate: '2026-07-01',
+      host: HOST,
+      port: 0,
+      durableObjects: { ROOMS: { className: 'MatchRoom', useSQLite: true } },
+      durableObjectsPersist: join(dataDir, 'do'),
+      r2Buckets: ['BUNDLES'],
+      r2Persist: join(dataDir, 'r2'),
+      bindings: { INTERNAL_KEY: key },
+      serviceBindings: {
+        // The room's GameHost lands here: run one kernel operation on the version's rules in the sandbox.
+        async SANDBOX(req: any) {
+          const { version, op, args, cpuMs } = await req.json();
+          try {
+            let rules = rulesCache.get(version);
+            if (!rules) {
+              rules = bucket.get(`bundle/${version}/rules.js`).then((o: any) => {
+                if (!o) throw new SandboxError('error', `The rules for ${version} are missing.`);
+                return o.text();
+              });
+              rulesCache.set(version, rules!);
+              rules!.catch(() => rulesCache.delete(version));
+            }
+            return new MfResponse(JSON.stringify({ value: await pool.run(await rules!, op, args, { cpuMs }) }));
+          } catch (e) {
+            const message = e instanceof SandboxError ? e.message : `The rules sandbox failed: ${(e as Error).message}`;
+            return new MfResponse(JSON.stringify({ error: message }), { status: 422 });
+          }
+        },
+      },
+    });
+    const mfUrl = await mf.ready;
+    bucket = await mf.getR2Bucket('BUNDLES');
+
+    const room = async (tableId: string, op: string, body?: unknown) => {
+      const res = await mf.dispatchFetch(`http://room/room/${tableId}/${op}`, {
+        method: body === undefined ? 'GET' : 'POST',
+        headers: { 'x-bf-key': key },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      });
+      return { status: res.status, body: await res.json() };
+    };
+
+    const sockets = new Set<Socket>();
+    const shell = createServer((req, res) => {
+      if (req.url!.startsWith('/api/v1/')) return void handleApi(req, res, { catalog, bucket, room, budget, ...urls });
+      serveShell(req, res, catalog);
+    });
+    shell.on('upgrade', (req: IncomingMessage, socket: Socket, head: Buffer) => {
+      sockets.add(socket);
+      socket.on('close', () => sockets.delete(socket));
+      socket.on('error', () => socket.destroy());
+      const refuse = (status: number, text: string) => socket.end(`HTTP/1.1 ${status} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+      const url = new URL(req.url!, urls.shellUrl);
+      const m = url.pathname.match(/^\/api\/v1\/tables\/([0-9a-f]{32})\/ws$/);
+      if (!m) return refuse(404, 'Not Found');
+      const seat = catalog.seatFor(m[1], url.searchParams.get('token') ?? '');
+      if (!seat) return refuse(403, 'Forbidden');
+      if (catalog.version(catalog.table(m[1])!.version_id)?.revoked) return refuse(410, 'Gone');
+      // Forward the upgrade to the room's worker as raw bytes, adding the seat the token proved.
+      const target = new URL(mfUrl);
+      const up = connect(Number(target.port), target.hostname, () => {
+        let head1 = `GET /room/${m[1]}/ws HTTP/1.1\r\nHost: ${target.host}\r\nx-bf-key: ${key}\r\nx-bf-seat: ${seat}\r\n`;
+        for (let i = 0; i < req.rawHeaders.length; i += 2) {
+          const name = req.rawHeaders[i].toLowerCase();
+          if (name !== 'host' && !name.startsWith('x-bf-')) head1 += `${req.rawHeaders[i]}: ${req.rawHeaders[i + 1]}\r\n`;
+        }
+        up.write(`${head1}\r\n`);
+        if (head.length) up.write(head);
+        socket.pipe(up).pipe(socket);
+      });
+      sockets.add(up);
+      up.on('close', () => (sockets.delete(up), socket.destroy()));
+      up.on('error', () => socket.destroy());
+      socket.on('close', () => up.destroy());
+    });
+
+    const frames = createServer((req, res) => void serveFrame(req, res, catalog, bucket, urls).catch(() => res.writeHead(500).end()));
+    ports.api = await listen(shell, ports.api);
+    ports.sandbox = await listen(frames, ports.sandbox);
+    urls = { shellUrl: `http://localhost:${ports.api}`, sandboxUrl: `http://${HOST}:${ports.sandbox}` };
+
+    running = {
+      async stop() {
+        for (const s of sockets) s.destroy();
+        for (const server of [shell, frames]) {
+          server.closeAllConnections();
+          await new Promise((done) => server.close(done));
+        }
+        await mf.dispose();
+        await pool.close();
+        catalog.close();
+      },
+    };
+  }
+
+  await boot();
+  return {
+    get apiUrl() { return urls.shellUrl; },
+    get shellUrl() { return urls.shellUrl; },
+    get sandboxUrl() { return urls.sandboxUrl; },
+    dataDir,
+    /** Stops everything and starts it again on the same ports and storage: every room wakes from SQLite. */
+    async restart() {
+      await running?.stop();
+      await boot();
+    },
+    async stop() {
+      await running?.stop();
+      running = null;
+    },
+  };
+}
+
+/** The web shell from apps/web/dist, with SPA routes; a private link that does not exist is a 404. */
+function serveShell(req: IncomingMessage, res: ServerResponse, catalog: Catalog) {
+  const path = decodeURIComponent(new URL(req.url!, 'http://x').pathname);
+  const index = fileIn(webDist, 'index.html');
+  const link = path.match(/^\/g\/([^/]+)\/?$/);
+  const spa = path === '/' || path === '/queue' || /^\/t\/[^/]+\/?$/.test(path) || (link && catalog.gameByLink(link[1]));
+  if (link && !spa) return void res.writeHead(404, { 'content-type': 'text/plain' }).end('That private link does not exist.');
+  const file = spa ? index : fileIn(webDist, path.slice(1));
+  if (!file) {
+    if (spa) return void res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end('<!doctype html><title>Boardfolk</title><p>The Boardfolk shell is not built yet: run the apps/web build.</p>');
+    return void res.writeHead(404, { 'content-type': 'text/plain' }).end('Not found');
+  }
+  res.writeHead(200, { 'content-type': typeOf(file), 'cache-control': 'no-cache' }).end(readFileSync(file));
+}
+
+/** The game-frame origin: a version's ui/ and assets/ from R2, under a CSP that only lets it talk to its parent. */
+async function serveFrame(req: IncomingMessage, res: ServerResponse, catalog: Catalog, bucket: any, urls: { shellUrl: string; sandboxUrl: string }) {
+  const csp = `default-src 'none'; script-src ${urls.sandboxUrl}; style-src ${urls.sandboxUrl} 'unsafe-inline'; img-src ${urls.sandboxUrl} data:; connect-src 'none'; frame-ancestors ${urls.shellUrl}`;
+  const headers = { 'content-security-policy': csp, 'x-content-type-options': 'nosniff' };
+  const notFound = () => res.writeHead(404, { ...headers, 'content-type': 'text/plain' }).end('Not found');
+  const m = new URL(req.url!, 'http://x').pathname.match(/^\/bundle\/([^/]+)\/((?:ui|assets)\/.+)$/);
+  if (!m || req.method !== 'GET') return notFound();
+  const versionId = decodeURIComponent(m[1]);
+  const rel = decodeURIComponent(m[2]);
+  const v = catalog.version(versionId);
+  if (!v || rel.split('/').includes('..')) return notFound();
+  if (v.revoked) return res.writeHead(410, { ...headers, 'content-type': 'text/plain' }).end('This game version was withdrawn.');
+  let body: Uint8Array | null = null;
+  const generic = !v.ui && rel.startsWith('ui/');
+  if (generic) {
+    // No UI of its own: the shell's generic game UI, which changes with the shell, so it is not cached for good.
+    const f = fileIn(join(webDist, 'generic-game'), rel.slice(3));
+    if (f) body = readFileSync(f);
+  } else {
+    const o = await bucket.get(`bundle/${versionId}/${rel}`);
+    if (o) body = new Uint8Array(await o.arrayBuffer());
+  }
+  if (!body) return notFound();
+  res.writeHead(200, { ...headers, 'content-type': typeOf(rel), 'cache-control': generic ? 'no-cache' : 'public, max-age=31536000, immutable' }).end(body);
+}

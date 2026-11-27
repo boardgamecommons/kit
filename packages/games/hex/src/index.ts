@@ -3,8 +3,8 @@ import { mcts, type Game, type Json, type MoveResult, type Rng, type SeatId } fr
 import { hexGrid, type HexGrid } from '@boardfolk/tabletop';
 
 const N = 11;
-/** Playouts per bot move; about 10 ms in Node, kept low because rooms run it in a slower sandbox. */
-const ITERATIONS = 400;
+/** Playouts per bot move: about 3 ms in Node and 90 ms in the QuickJS sandbox, where an all-bot table must finish in seconds. */
+const ITERATIONS = 100;
 
 export type State = { board: HexGrid; seats: SeatId[]; toMove: SeatId; ply: number; swapped: boolean; winner: SeatId | null };
 export type Move = { kind: 'place'; q: number; r: number } | { kind: 'swap' };
