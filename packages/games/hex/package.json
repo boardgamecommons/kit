@@ -1,0 +1,13 @@
+{
+  "name": "@boardfolk/game-hex",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@boardfolk/core": "*",
+    "@boardfolk/tabletop": "*"
+  }
+}
