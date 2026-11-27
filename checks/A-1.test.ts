@@ -84,9 +84,10 @@ test('initial JS+CSS for a seated table is under 150 KB gzipped, and interaction
     try {
       const page = await b.newPage({ viewport: { width: 375, height: 812 } });
       let bytes = 0;
-      page.on('response', async (res) => {
+      const reads: Promise<unknown>[] = [];
+      page.on('response', (res) => {
         const type = res.headers()['content-type'] ?? '';
-        if (/javascript|css/.test(type)) bytes += gzipSync(await res.body().catch(() => Buffer.alloc(0))).length;
+        if (/javascript|css/.test(type)) reads.push(res.body().then((b) => (bytes += gzipSync(b).length), () => {}));
       });
       await page.goto(joinUrl);
       // Join the way a person does: after the page has loaded and painted. Playwright otherwise clicks Join about
@@ -100,7 +101,10 @@ test('initial JS+CSS for a seated table is under 150 KB gzipped, and interaction
       await page.evaluate(() => ((window as any).__step = 'join'));
       await page.locator('[data-testid=join]').click();
       await page.locator('[data-testid=seat-view][data-your-turn=true]').waitFor();
-      await page.waitForLoadState('networkidle');
+      // The frame's legal moves are drawn, so its script and styles have loaded; then count every body read.
+      // (A networkidle wait here hung intermittently in Playwright with no request in flight.)
+      await page.frameLocator('iframe[data-testid=game-frame]').locator('[data-move-index]').first().waitFor();
+      await Promise.all(reads);
       console.log(`initial JS+CSS: ${(bytes / 1024).toFixed(1)} KB gzipped`);
       assert.ok(bytes > 0 && bytes < 150 * 1024);
 
