@@ -306,7 +306,7 @@ function render(): void {
 
       const foot = el('span', 'card-foot');
       foot.setAttribute('aria-hidden', 'true');
-      const tagText = isPending ? '✓ Pick' : isPicked ? 'Passed' : idx >= 0 ? '● Play' : '';
+      const tagText = isPending ? '✓ Pick' : isPicked ? 'Passed' : idx >= 0 ? (moveKind === 'pass' ? '● Pass' : '● Play') : '';
       const tag = el('span', 'card-tag', tagText);
       const pts = card === 'QS' ? '13' : suitOf(card) === 'H' ? '1' : '';
       const ptSpan = el('span', colour, pts);

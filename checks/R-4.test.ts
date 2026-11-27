@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { api, cli, createTable, jsonOut, withStack } from './lib.ts';
+import { api, browser, cli, createTable, jsonOut, push, root, withStack } from './lib.ts';
 
 test('init plus push from an empty folder gives a private, unranked link in under 120 s, capped at 50 testers', async () => {
   await withStack(async (stack) => {
@@ -48,5 +48,23 @@ test('init plus push from an empty folder gives a private, unranked link in unde
     assert.equal(joined, 50, '50 testers may join');
     assert.equal(refused?.status, 403, 'the 51st is refused');
     assert.match(JSON.stringify(refused.body), /50/);
+  });
+});
+
+test('opening a private link offers the game at its own player count and seats the creator', async () => {
+  await withStack(async (stack) => {
+    const { link } = await push(stack, `${root}/packages/games/hearts`);
+    const b = await browser();
+    try {
+      const page = await b.newPage();
+      await page.goto(link);
+      await page.getByRole('heading', { name: /Hearts/ }).waitFor();
+      assert.equal(await page.locator('select#players').inputValue(), '4', 'Hearts starts at its own 4 seats');
+      await page.locator('input[name=nickname]').fill('creator');
+      await page.getByRole('button', { name: 'Start table' }).click();
+      await page.locator('[data-testid=seated]').waitFor();
+    } finally {
+      await b.close();
+    }
   });
 });

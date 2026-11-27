@@ -51,10 +51,11 @@ All commands take `--json` and then print one JSON line last.
 
 | Route | Result |
 | ----- | ------ |
-| `POST /api/v1/publish` `{manifest, files: {path: base64}}` | `{versionId, link, linkToken}`; 409 if that `id@semver` already exists (versions are immutable; esbuild strips comments, so content alone cannot tell a re-push apart); 413 over `maxBundleBytes` |
+| `POST /api/v1/publish` `{manifest, files: {path: base64}}` (the manifest carries the game's `minSeats` and `maxSeats`, which `push` reads from the rules) | `{versionId, link, linkToken}`; 409 if that `id@semver` already exists (versions are immutable; esbuild strips comments, so content alone cannot tell a re-push apart); 413 over `maxBundleBytes` |
 | `GET /api/v1/versions/:versionId` | `{versionId, ...}` |
 | `POST /api/v1/versions/:versionId/revoke` | stops live tables on it (`{t: 'revoked'}` then close) within 10 s; later joins and tables get 410 |
-| `POST /api/v1/tables` `{linkToken, seats, bots: [seatIndex], turnSeconds?}` | `{tableId, joinUrl}`; uses the link's latest version; 429 past `maxRooms` |
+| `POST /api/v1/tables` `{linkToken, seats, bots: [seatIndex], turnSeconds?}` | `{tableId, joinUrl}`; uses the link's latest version; 400 outside the game's seat range; 429 past `maxRooms` |
+| `GET /api/v1/links/:linkToken` | `{name, versionId, minSeats, maxSeats}` for the game landing page; 404 for an unknown link |
 | `GET /api/v1/tables/:id` | `{tableId, versionId, ranked: false, seats}` |
 | `POST /api/v1/tables/:id/join` `{nickname}` | `{seat, token}`; 403 once the link has 50 testers; 410 if revoked |
 | `GET /api/v1/tables/:id/ws?token=` | WebSocket: `ClientMessage` in, `ServerMessage` out; a `frame` on connect |

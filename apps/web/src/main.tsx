@@ -80,14 +80,20 @@ function Join({ tableId, onSeated }: { tableId: string; onSeated(s: { token: str
 
 function Landing({ linkToken }: { linkToken: string }) {
   const [nickname, setNickname] = useState(lastNickname);
-  const [players, setPlayers] = useState(2);
+  const [game, setGame] = useState<{ name: string; minSeats: number; maxSeats: number } | null>(null);
+  const [players, setPlayers] = useState(0);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    api('GET', `/links/${linkToken}`).then((r: any) => {
+      if (r && typeof r.minSeats === 'number') (setGame(r), setPlayers(r.minSeats));
+      else setError(r?.error ?? 'That private link does not exist.');
+    });
+  }, [linkToken]);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
     setError('');
-    // shortcut: the API does not say how many seats a game takes, so the player picks; wire minSeats/maxSeats when it does.
     const r = await startTable(linkToken, players, Array.from({ length: players - 1 }, (_, i) => i + 1), nickname.trim());
     if ('tableId' in r) return location.assign(`/t/${r.tableId}`);
     setBusy(false);
@@ -95,15 +101,15 @@ function Landing({ linkToken }: { linkToken: string }) {
   };
   return (
     <section className="card">
-      <h1>Start a table</h1>
+      <h1>{game ? `Start a table of ${game.name}` : 'Start a table'}</h1>
       <p>Bots fill the other seats, and you can invite people from the table.</p>
       <form onSubmit={submit} className="form">
         <NicknameField value={nickname} onChange={setNickname} />
         <label htmlFor="players">Players</label>
         <select id="players" value={players} onChange={(e) => setPlayers(Number(e.target.value))}>
-          {[1, 2, 3, 4, 5, 6].map((n) => <option key={n} value={n}>{n}</option>)}
+          {game && Array.from({ length: game.maxSeats - game.minSeats + 1 }, (_, i) => game.minSeats + i).map((n) => <option key={n} value={n}>{n}</option>)}
         </select>
-        <button className="primary" disabled={busy}>Start table</button>
+        <button className="primary" disabled={busy || !game}>Start table</button>
       </form>
       {error && <p className="msg" data-testid="message" role="alert">{error}</p>}
     </section>
