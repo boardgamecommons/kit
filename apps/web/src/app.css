@@ -2,6 +2,8 @@
 :root[data-motion="2x"] { --bf-motion: 75ms; }
 :root[data-motion="off"] { --bf-motion: 0ms; }
 *, *::before, *::after { box-sizing: border-box; }
+/* Keep scrolled-to and focused content clear of the sticky action bar (its target height plus padding). */
+html { scroll-padding-bottom: calc(var(--bf-target) + 2 * var(--bf-space-2) + var(--bf-space-2)); }
 body { margin: 0; font-family: var(--bf-font); font-size: var(--bf-text); line-height: 1.45; background: var(--bf-bg); color: var(--bf-ink); }
 h1 { font-size: var(--bf-text-xl); margin: 0 0 var(--bf-space-3); }
 h2 { font-size: var(--bf-text-lg); margin: 0 0 var(--bf-space-2); }

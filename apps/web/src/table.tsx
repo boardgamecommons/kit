@@ -90,7 +90,8 @@ export function Table({ tableId, token, nickname }: { tableId: string; token: st
   const { frame, message, setMessage, revoked, online, busy, send } = useSeat(tableId, token);
   const [info, setInfo] = useState<Info | null>(null);
   const [picked, setPicked] = useState<{ seq: number; move: Json } | null>(null);
-  const [ready, setReady] = useState(false);
+  const [shownSeq, setShownSeq] = useState<number | null>(null); // the seq the game frame last drew
+  const [frameHeight, setFrameHeight] = useState(0);
   const port = useRef<MessagePort | null>(null);
   (window as any).__boardfolkToken = token;
 
@@ -107,16 +108,16 @@ export function Table({ tableId, token, nickname }: { tableId: string; token: st
 
   const onFrameLoad = (e: SyntheticEvent<HTMLIFrameElement>) => {
     port.current?.close();
-    setReady(false);
+    setShownSeq(null);
     const ch = new MessageChannel();
     port.current = ch.port1;
     ch.port1.onmessage = (m: MessageEvent<ToShell>) => {
       const msg = m.data;
       const f = latest.current.frame;
-      if (msg?.t === 'ready') {
-        setReady(true);
-        return post();
-      }
+      // Grow only: a frame that shrinks and regrows between turns moves the cards under a player's finger.
+      if (msg?.t === 'size') return setFrameHeight((h) => Math.max(h, Math.min(msg.height, 10_000)));
+      if (msg?.t === 'ready') return post();
+      if (msg?.t === 'shown') return setShownSeq(msg.seq);
       if (msg?.t !== 'propose' || !f) return;
       setMessage('');
       // A legal move waits for the player's confirm; anything else goes to the server, whose refusal explains it.
@@ -132,7 +133,7 @@ export function Table({ tableId, token, nickname }: { tableId: string; token: st
     if (seat === frame?.seat) return 'You';
     return info?.seats.find((x) => x.seat === seat)?.nickname ?? 'Open seat';
   };
-  const shown = ready ? frame : null; // seq and turn show once the game frame has the same frame (T-5)
+  const shown = frame && shownSeq === frame.seq ? frame : null; // seq and turn show once the game frame has drawn this frame (T-5)
   const yourTurn = !!shown && !shown.outcome && shown.seat !== null && shown.activeSeats.includes(shown.seat);
   const banner = revoked ? `This game was withdrawn: ${revoked}`
     : !frame ? 'Connecting to the table…'
@@ -166,6 +167,7 @@ export function Table({ tableId, token, nickname }: { tableId: string; token: st
             title="Game board"
             sandbox="allow-scripts"
             src={info.frameUrl}
+            style={frameHeight ? { height: frameHeight + 2 } : undefined} // + the 1 px top and bottom border (.game)
             onLoad={onFrameLoad}
           />
         )}

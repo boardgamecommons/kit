@@ -6,6 +6,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { Seat, api, createTable, join as joinTable, push, root, withStack } from './lib.ts';
 
 const walk = (dir: string): string[] =>
@@ -18,6 +19,44 @@ test('room code, which runs in workerd, uses alarms and never interval or timeou
   const text = src.map((f) => readFileSync(f, 'utf8')).join('\n');
   assert.doesNotMatch(text, /\bset(Interval|Timeout)\s*\(/);
   assert.match(text, /setAlarm\s*\(/);
+});
+
+test('a move writes its own log row, not the whole record again: the snapshot stays the same size as the log grows', async () => {
+  await withStack(async (stack) => {
+    const { linkToken } = await push(stack, `${root}/packages/games/hearts`);
+    const { tableId } = await createTable(stack, linkToken, 4, [1, 2, 3]);
+    const me = await joinTable(stack, tableId, 'writes');
+    const seat = new Seat(stack, tableId, me.token);
+    let frame = await seat.connect();
+    // The room's own SQLite file: the largest kv row is the snapshot.
+    const snapshotBytes = () => {
+      const files = walk(join(stack.dataDir, 'do')).filter((f) => f.endsWith('.sqlite'));
+      let most = 0;
+      for (const f of files) {
+        const db = new DatabaseSync(f, { readOnly: true });
+        try {
+          for (const r of db.prepare('SELECT length(v) AS n FROM kv').all() as { n: number }[]) most = Math.max(most, r.n);
+        } catch {} // not a room file
+        db.close();
+      }
+      return most;
+    };
+    const sizes: { seq: number; bytes: number }[] = [];
+    for (let i = 0; i < 40 && !frame.outcome; i++) {
+      seat.send({ t: 'move', move: frame.legalMoves[0], clientMoveId: `w${i}` });
+      frame = ((await seat.next((m) => m.t === 'frame' && m.frame.seq > frame.seq, 30_000)) as any).frame;
+      if (i === 5 || i === 39) sizes.push({ seq: frame.seq, bytes: snapshotBytes() });
+    }
+    seat.close();
+    const [early, late] = sizes;
+    assert.ok(late.seq - early.seq >= 100, `the log grew by ${late.seq - early.seq} entries`);
+    // Before the fix the snapshot carried the whole log, about 150 bytes an entry.
+    assert.ok(late.bytes - early.bytes < 2000, `the snapshot grew from ${early.bytes} to ${late.bytes} bytes over ${late.seq - early.seq} moves`);
+    await stack.restart();
+    const again = new Seat(stack, tableId, me.token);
+    assert.deepEqual(await again.connect(), frame, 'the room rebuilt the same frame, log included, from storage');
+    again.close();
+  });
 });
 
 test('50 idle async rooms write nothing for 5 s, a 1 s turn clock fires from an alarm, and rooms wake intact after a restart', async () => {

@@ -23,6 +23,8 @@ async function audit(frame: any, mobile: boolean, where: string) {
     const w = document.documentElement.clientWidth;
     const problems: string[] = [];
     if (document.documentElement.scrollWidth > w + 1) problems.push(`page scrolls sideways (${document.documentElement.scrollWidth} > ${w})`);
+    // A game frame must be as tall as its content: a frame that scrolls inside a fixed height hides part of the board.
+    if (window.top !== window && document.documentElement.scrollHeight > innerHeight + 1) problems.push(`frame scrolls inside its height (${document.documentElement.scrollHeight} > ${innerHeight})`);
     for (const el of document.querySelectorAll<HTMLElement>('body *')) {
       const r = el.getBoundingClientRect();
       const style = getComputedStyle(el);
@@ -62,7 +64,14 @@ test('join page, a seated table of every reference game, and the queue pass Tier
           await page.locator('[data-testid=seat-view][data-your-turn=true]').waitFor();
           await audit(page.mainFrame(), vp.mobile, `${t.game} table ${vp.width}`);
           const game = page.frames().find((f) => f !== page.mainFrame())!;
+          // The shell sizes the frame from the frame's own report, a message or two after the first paint.
+          await game.waitForFunction(() => document.documentElement.scrollHeight <= innerHeight + 1, null, { timeout: 3000 }).catch(() => {});
           await audit(game, vp.mobile, `${t.game} frame ${vp.width}`);
+          // Seated Hearts starts in the passing phase, so a hand card is labelled Pass, not Play (decisions.tsv row 42).
+          if (t.game === 'hearts') {
+            await game.locator('.card-tag', { hasText: 'Pass' }).first().waitFor({ timeout: 5000 });
+            assert.equal(await game.locator('.card-tag', { hasText: 'Play' }).count(), 0, 'a hand card says Play while passing');
+          }
           if (t.game === 'hearts') {
             await page.goto(`${stack.shellUrl}/queue`);
             await audit(page.mainFrame(), vp.mobile, `queue ${vp.width}`);
@@ -149,8 +158,11 @@ test('initial JS+CSS for a seated table is under 150 KB gzipped, and interaction
         await step(`pick ${i}`);
         await page.frameLocator('iframe[data-testid=game-frame]').locator('[data-move-index]').first().click();
         await step(`confirm ${i}`);
+        const seq = await page.locator('[data-testid=seat-view]').getAttribute('data-seq');
         await page.locator('[data-testid=confirm-move]').click();
-        await page.waitForTimeout(300);
+        // Wait for the confirmed move's frame. A fixed 300 ms wait let a slow room leave the old frame up, so the
+        // next pick landed on the stale seq, the new frame dropped it, and Confirm stayed disabled (A-1 flake, run 3).
+        await page.waitForFunction((s) => document.querySelector('[data-testid=seat-view]')?.getAttribute('data-seq') !== s, seq);
       }
       const entries = [...(await page.evaluate(() => (window as any).__entries)), ...(await game.evaluate(() => (window as any).__entries))];
       const worst = entries.reduce((a: any, b: any) => (b.duration > (a?.duration ?? -1) ? b : a), null);

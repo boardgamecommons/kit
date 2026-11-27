@@ -46,7 +46,16 @@ export class MatchRoom extends DurableObject<Env> {
   }
 
   load(): MatchRecord | null {
-    if (this.rec === undefined) this.rec = this.get('rec');
+    if (this.rec === undefined) {
+      this.rec = this.get('rec');
+      // The snapshot holds no log; the log is the action rows, with each undo row dropping the last move.
+      if (this.rec) {
+        const log: MatchRecord['log'] = [];
+        for (const r of this.ctx.storage.sql.exec('SELECT kind, body FROM actions ORDER BY n').toArray())
+          r.kind === 'move' ? log.push(JSON.parse(r.body as string)) : log.pop();
+        this.rec.log = log;
+      }
+    }
     this.meta ??= this.get('meta') ?? {};
     return this.rec!;
   }
@@ -79,7 +88,7 @@ export class MatchRoom extends DurableObject<Env> {
     }
   }
 
-  /** Persists `next` (snapshot plus audit rows) in one synchronous block, so it commits atomically. */
+  /** Persists `next` (new action rows plus a log-free snapshot) in one synchronous block, so it commits atomically. */
   async commit(host: GameHost, prev: MatchRecord | null, next: MatchRecord) {
     const over = !!(await host.status(next.state)).outcome;
     const sql = this.ctx.storage.sql;
@@ -88,7 +97,7 @@ export class MatchRoom extends DurableObject<Env> {
     while (k < old.length && k < next.log.length && old[k] === next.log[k]) k++;
     for (const e of old.slice(k).reverse()) sql.exec('INSERT INTO actions (seq, kind, body) VALUES (?, ?, ?)', e.seq, 'undo', JSON.stringify({ seat: e.seat }));
     for (const e of next.log.slice(k)) sql.exec('INSERT INTO actions (seq, kind, body) VALUES (?, ?, ?)', e.seq, 'move', JSON.stringify(e));
-    this.put('rec', next);
+    this.put('rec', { ...next, log: [] }); // the log is already in the action rows above
     this.rec = next;
     if (this.meta!.turnSeconds) {
       if (over) await this.ctx.storage.deleteAlarm();
