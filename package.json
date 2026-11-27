@@ -1,0 +1,11 @@
+{
+  "name": "boardfolk",
+  "private": true,
+  "type": "module",
+  "workspaces": ["packages/*", "packages/games/*", "apps/*"],
+  "engines": { "node": ">=26" },
+  "scripts": {
+    "check": "node scripts/mvp-check",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  }
+}

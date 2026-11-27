@@ -1,0 +1,41 @@
+// A creator game that attacks the sandbox on request. Every seat may move at any time.
+import type { Game, Json } from '@boardfolk/core';
+
+type State = { n: number; probe: Json; seats: string[] };
+type Move = { kind: 'ok' | 'loop' | 'memory' | 'stack' | 'probe' };
+
+const kinds: Move['kind'][] = ['ok', 'loop', 'memory', 'stack', 'probe'];
+
+const game: Game<State, Move, Json> = {
+  id: 'hostile',
+  name: 'Hostile fixture',
+  minSeats: 2,
+  maxSeats: 2,
+  setup: ({ seats }) => ({ n: 0, probe: null, seats: [...seats] }),
+  activeSeats: (s) => s.seats,
+  getLegalMoves: () => kinds.map((kind) => ({ kind })),
+  applyMove(state, _seat, move) {
+    if (move.kind === 'loop') for (;;) {}
+    if (move.kind === 'memory') {
+      const hoard: unknown[] = [];
+      for (;;) hoard.push(new Array(1_000_000).fill(hoard.length));
+    }
+    if (move.kind === 'stack') {
+      const dive = (d: number): number => dive(d + 1) + 1;
+      dive(0);
+    }
+    if (move.kind === 'probe') {
+      const g = globalThis as any;
+      const probe = Object.fromEntries(['fetch', 'WebSocket', 'XMLHttpRequest', 'process', 'require', 'Date'].map((k) => [k, typeof g[k]]));
+      return { ok: true, state: { ...state, n: state.n + 1, probe }, events: [{ type: 'probed' }] };
+    }
+    if (move.kind !== 'ok') return { ok: false, error: 'That move is not part of this game.' };
+    return { ok: true, state: { ...state, n: state.n + 1 }, events: [{ type: 'ok' }] };
+  },
+  projectView: (s) => ({ n: s.n, probe: s.probe }),
+  computeBotMove: () => ({ kind: 'ok' }),
+  handleAbandon: (s) => s,
+  outcome: () => null,
+};
+
+export default game;

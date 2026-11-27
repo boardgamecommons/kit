@@ -1,0 +1,52 @@
+// C-5: CLI with local simulator, headless random/MCTS bot runs, determinism and leak fuzz, boardfolk push.
+// 1,000 bot matches without deadlock for a reference game; under 5 min is a hypothesis target, reported not gated.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { cli, jsonOut, push, root, withStack } from './lib.ts';
+
+test('1,000 random-bot Hearts matches finish with zero deadlocks', async () => {
+  const run = await cli(['bots', 'hearts', '--matches', '1000', '--json']);
+  assert.equal(run.code, 0, run.stderr);
+  const out = jsonOut(run);
+  assert.equal(out.matches, 1000);
+  assert.equal(out.completed, 1000);
+  assert.equal(out.deadlocks, 0);
+  console.log(`1,000 Hearts matches in ${(run.ms / 1000).toFixed(1)} s (target under 300 s, hypothesis)`);
+});
+
+test('MCTS bots play Hex to the end', async () => {
+  const out = jsonOut(await cli(['bots', 'hex', '--bot', 'mcts', '--matches', '10', '--json']));
+  assert.equal(out.completed, 10);
+  assert.equal(out.deadlocks, 0);
+});
+
+test('the simulator is deterministic for a seed', async () => {
+  const a = jsonOut(await cli(['sim', 'terraces', '--seed', 'abc', '--json']));
+  const b = jsonOut(await cli(['sim', 'terraces', '--seed', 'abc', '--json']));
+  assert.ok(a.hash && a.outcome);
+  assert.deepEqual(a, b);
+});
+
+test('determinism and leak fuzz pass on every reference game', async () => {
+  for (const g of ['hearts', 'hex', 'terraces']) {
+    const run = await cli(['fuzz', g, '--seeds', '20', '--json']);
+    assert.equal(run.code, 0, run.stderr);
+    const out = jsonOut(run);
+    assert.equal(out.leaks, 0);
+    assert.equal(out.nondeterministic, 0);
+  }
+});
+
+test('the fuzzer catches a deliberately leaky projectView', async () => {
+  const run = await cli(['fuzz', `${root}/checks/fixtures/leaky`, '--seeds', '5', '--json']);
+  assert.notEqual(run.code, 0, 'fuzz should fail on a leaky game');
+  assert.ok(jsonOut(run).leaks > 0);
+});
+
+test('boardfolk push publishes a game to the local runtime', async () => {
+  await withStack(async (stack) => {
+    const out = await push(stack, `${root}/packages/games/hex`);
+    assert.match(out.versionId, /^hex@\d+\.\d+\.\d+\+[0-9a-f]{64}$/);
+    assert.equal((await fetch(out.link)).status, 200);
+  });
+});

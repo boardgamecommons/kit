@@ -1,0 +1,172 @@
+// Shared helpers for the acceptance checks run by scripts/mvp-check.
+// The checks use only these public surfaces, so a worker cannot pass a row by changing a check's helper:
+//   packages/core/src/index.ts      kernel (hostOf, startMatch, act, frameFor, playBots, replay, stateHash, createRng)
+//   packages/tabletop/src/index.ts  primitives and importComponents
+//   packages/games/<name>/src/index.ts  default export: a Game
+//   packages/runtime/src/stack.ts   startStack(): the local runtime (Miniflare rooms, control plane, shell, sandbox origin)
+//   packages/cli/src/main.ts        the boardfolk CLI
+//   HTTP API under stack.apiUrl, documented in packages/runtime/README.md
+import { spawn } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join as pathJoin, resolve } from 'node:path';
+import type { ClientMessage, Frame, Game, ServerMessage } from '../packages/core/src/types.ts';
+
+export const root = resolve(import.meta.dirname, '..');
+export const GAMES = ['hearts', 'hex', 'terraces'] as const;
+export type GameName = (typeof GAMES)[number];
+
+export const core = () => import('../packages/core/src/index.ts');
+export const tabletop = () => import('../packages/tabletop/src/index.ts');
+export async function loadGame(name: GameName): Promise<Game> {
+  return (await import(`../packages/games/${name}/src/index.ts`)).default as Game;
+}
+
+/** Runs the boardfolk CLI and resolves with its exit code and output. */
+export function cli(args: string[], opts: { timeoutMs?: number; cwd?: string } = {}) {
+  return new Promise<{ code: number | null; stdout: string; stderr: string; ms: number }>((done) => {
+    const started = Date.now();
+    const child = spawn(process.execPath, [pathJoin(root, 'packages/cli/src/main.ts'), ...args], { cwd: opts.cwd ?? root });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (d) => (stdout += d));
+    child.stderr.on('data', (d) => (stderr += d));
+    const timer = setTimeout(() => child.kill(), opts.timeoutMs ?? 600_000);
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      done({ code, stdout, stderr, ms: Date.now() - started });
+    });
+  });
+}
+
+/** Last JSON line printed by a CLI run with --json. */
+export function jsonOut(run: { stdout: string; stderr: string }) {
+  const line = run.stdout.trim().split(/\r?\n/).filter(Boolean).at(-1);
+  if (!line) throw new Error(`no CLI output; stderr: ${run.stderr.slice(0, 500)}`);
+  return JSON.parse(line);
+}
+
+export interface Stack {
+  apiUrl: string;
+  shellUrl: string;
+  sandboxUrl: string;
+  dataDir: string;
+  restart(): Promise<void>;
+  stop(): Promise<void>;
+}
+
+export async function withStack<T>(
+  fn: (stack: Stack) => Promise<T>,
+  opts: { budget?: { maxRooms?: number; maxBundleBytes?: number } } = {},
+): Promise<T> {
+  const { startStack } = await import('../packages/runtime/src/stack.ts');
+  const dataDir = mkdtempSync(pathJoin(tmpdir(), 'bf-check-'));
+  const stack: Stack = await startStack({ dataDir, ...opts });
+  try {
+    return await fn(stack);
+  } finally {
+    await stack.stop();
+    rmSync(dataDir, { recursive: true, force: true, maxRetries: 5 });
+  }
+}
+
+export async function api<T = any>(stack: Stack, method: string, path: string, body?: unknown): Promise<{ status: number; body: T }> {
+  const res = await fetch(`${stack.apiUrl}${path}`, {
+    method,
+    headers: body === undefined ? {} : { 'content-type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await res.text();
+  let parsed: any = text;
+  try {
+    parsed = JSON.parse(text);
+  } catch {}
+  return { status: res.status, body: parsed };
+}
+
+/** Pushes a game directory with the CLI; returns { versionId, link, linkToken }. */
+export async function push(stack: Stack, dir: string, extra: string[] = []) {
+  const run = await cli(['push', dir, '--registry', stack.apiUrl, '--json', ...extra]);
+  if (run.code !== 0) throw new Error(`push failed (${run.code}): ${run.stderr || run.stdout}`);
+  return jsonOut(run) as { versionId: string; link: string; linkToken: string };
+}
+
+export async function createTable(stack: Stack, linkToken: string, seats: number, bots: number[] = [], extra: object = {}) {
+  const res = await api(stack, 'POST', '/api/v1/tables', { linkToken, seats, bots, ...extra });
+  if (res.status !== 200) throw new Error(`create table: ${res.status} ${JSON.stringify(res.body)}`);
+  return res.body as { tableId: string; joinUrl: string };
+}
+
+export async function join(stack: Stack, tableId: string, nickname: string) {
+  const res = await api(stack, 'POST', `/api/v1/tables/${tableId}/join`, { nickname });
+  if (res.status !== 200) throw new Error(`join: ${res.status} ${JSON.stringify(res.body)}`);
+  return res.body as { seat: string; token: string };
+}
+
+/** A seat's WebSocket, with every raw frame kept for leak scans. */
+export class Seat {
+  ws!: WebSocket;
+  raw: string[] = [];
+  messages: ServerMessage[] = [];
+  private waiters: { pred: (m: ServerMessage) => boolean; done: (m: ServerMessage) => void }[] = [];
+  readonly stack: Stack;
+  readonly tableId: string;
+  readonly token: string;
+  constructor(stack: Stack, tableId: string, token: string) {
+    this.stack = stack;
+    this.tableId = tableId;
+    this.token = token;
+  }
+
+  connect(): Promise<Frame> {
+    const url = `${this.stack.apiUrl.replace(/^http/, 'ws')}/api/v1/tables/${this.tableId}/ws?token=${this.token}`;
+    this.ws = new WebSocket(url);
+    this.ws.addEventListener('message', (e) => {
+      const text = String(e.data);
+      this.raw.push(text);
+      const msg = JSON.parse(text) as ServerMessage;
+      this.messages.push(msg);
+      for (const w of [...this.waiters]) if (w.pred(msg)) {
+        this.waiters.splice(this.waiters.indexOf(w), 1);
+        w.done(msg);
+      }
+    });
+    return this.next((m) => m.t === 'frame').then((m) => (m as { frame: Frame }).frame);
+  }
+
+  next(pred: (m: ServerMessage) => boolean, timeoutMs = 10_000): Promise<ServerMessage> {
+    return new Promise((done, fail) => {
+      const timer = setTimeout(() => fail(new Error(`timed out waiting on table ${this.tableId}`)), timeoutMs);
+      this.waiters.push({ pred, done: (m) => (clearTimeout(timer), done(m)) });
+    });
+  }
+
+  send(msg: ClientMessage) {
+    this.ws.send(JSON.stringify(msg));
+  }
+
+  /** Resolves with a frame at or past `seq`, including one that already arrived. */
+  async frameAtLeast(seq: number, timeoutMs = 10_000): Promise<Frame> {
+    const have = this.latestFrame();
+    if (have && have.seq >= seq) return have;
+    return ((await this.next((m) => m.t === 'frame' && m.frame.seq >= seq, timeoutMs)) as { frame: Frame }).frame;
+  }
+
+  latestFrame(): Frame | undefined {
+    for (let i = this.messages.length - 1; i >= 0; i--) {
+      const m = this.messages[i];
+      if (m.t === 'frame') return m.frame;
+    }
+  }
+
+  close() {
+    this.ws?.close();
+  }
+}
+
+export async function browser() {
+  const { chromium } = await import('playwright-core');
+  return chromium.launch({ channel: 'msedge', headless: true });
+}
+
+export const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)];

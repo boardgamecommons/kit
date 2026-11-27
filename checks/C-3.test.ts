@@ -1,0 +1,39 @@
+// C-3: tabletop primitives (deck, hand, zones, counters, square grid, hex grid, graph map);
+// three reference games built only from them.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readdirSync, readFileSync, statSync } from 'node:fs';
+import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { GAMES, core, loadGame, root, tabletop } from './lib.ts';
+
+const PRIMITIVES = ['deck', 'hand', 'zones', 'counters', 'squareGrid', 'hexGrid', 'graphMap'];
+const USES: Record<string, string[]> = { hearts: ['deck', 'hand', 'zones'], hex: ['hexGrid'], terraces: ['squareGrid', 'counters'] };
+
+const files = (dir: string): string[] =>
+  readdirSync(dir).flatMap((f) => (statSync(join(dir, f)).isDirectory() ? files(join(dir, f)) : /\.tsx?$/.test(f) ? [join(dir, f)] : []));
+
+test('@boardfolk/tabletop exports every primitive and its own tests pass', async () => {
+  const lib = await tabletop();
+  for (const p of PRIMITIVES) assert.ok((lib as any)[p], `missing primitive ${p}`);
+  const run = spawnSync(process.execPath, ['--test', 'packages/tabletop/test/'], { cwd: root, encoding: 'utf8' });
+  assert.equal(run.status, 0, run.stdout + run.stderr);
+});
+
+for (const name of GAMES) {
+  test(`${name} rules import only @boardfolk/core, @boardfolk/tabletop and their own files, use ${USES[name]}, and finish a match`, async () => {
+    const src = files(join(root, 'packages/games', name, 'src'));
+    assert.ok(src.length > 0);
+    const text = src.map((f) => readFileSync(f, 'utf8')).join('\n');
+    for (const [, spec] of text.matchAll(/(?:from|import)\s*\(?\s*['"]([^'"]+)['"]/g)) {
+      assert.ok(spec === '@boardfolk/core' || spec === '@boardfolk/tabletop' || spec.startsWith('.'), `${name} imports ${spec}`);
+    }
+    for (const p of USES[name]) assert.match(text, new RegExp(`\\b${p}\\b`), `${name} does not use ${p}`);
+    const game = await loadGame(name);
+    const { hostOf, startMatch, playBots } = await core();
+    const seats = Array.from({ length: game.maxSeats }, (_, i) => `s${i}`);
+    const host = hostOf(game);
+    const rec = await playBots(host, await startMatch(host, { version: `${name}@0.0.0+t`, seats, bots: seats, seed: 'c3'.repeat(32) }));
+    assert.ok(game.outcome(rec.state as any));
+  });
+}
