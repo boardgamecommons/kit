@@ -91,6 +91,7 @@ export function Table({ tableId, token, nickname }: { tableId: string; token: st
   const [info, setInfo] = useState<Info | null>(null);
   const [picked, setPicked] = useState<{ seq: number; move: Json } | null>(null);
   const [ready, setReady] = useState(false);
+  const [frameHeight, setFrameHeight] = useState(0);
   const port = useRef<MessagePort | null>(null);
   (window as any).__boardfolkToken = token;
 
@@ -113,6 +114,7 @@ export function Table({ tableId, token, nickname }: { tableId: string; token: st
     ch.port1.onmessage = (m: MessageEvent<ToShell>) => {
       const msg = m.data;
       const f = latest.current.frame;
+      if (msg?.t === 'size') return setFrameHeight(Math.max(0, Math.min(msg.height, 10_000)));
       if (msg?.t === 'ready') {
         setReady(true);
         return post();
@@ -166,6 +168,7 @@ export function Table({ tableId, token, nickname }: { tableId: string; token: st
             title="Game board"
             sandbox="allow-scripts"
             src={info.frameUrl}
+            style={frameHeight ? { height: frameHeight + 2 } : undefined} // + the 1 px top and bottom border (.game)
             onLoad={onFrameLoad}
           />
         )}

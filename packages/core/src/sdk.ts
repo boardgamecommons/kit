@@ -6,7 +6,7 @@ import type { Frame, Json } from './types.ts';
 export type ToGame = { t: 'frame'; frame: Frame; pending: Json | null };
 /** Game frame to shell. The shell checks `move` against the frame's legal moves; anything else goes to the
  * server, whose refusal carries the rules' own plain-text reason (T-4). */
-export type ToShell = { t: 'propose'; move: Json } | { t: 'ready' };
+export type ToShell = { t: 'propose'; move: Json } | { t: 'ready' } | { t: 'size'; height: number };
 
 export const INIT = 'boardfolk-init';
 
@@ -20,6 +20,10 @@ export function connectToShell(onFrame: (msg: ToGame) => void): Promise<{ propos
       port.onmessage = (m) => onFrame(m.data as ToGame);
       const send = (msg: ToShell) => port.postMessage(msg);
       send({ t: 'ready' });
+      // The shell sizes the iframe to the content, so the board never scrolls inside a fixed-height frame.
+      const body = document.body;
+      const report = () => send({ t: 'size', height: Math.ceil(body.getBoundingClientRect().bottom + parseFloat(getComputedStyle(body).marginBottom)) });
+      new ResizeObserver(report).observe(body);
       resolve({ propose: (move) => send({ t: 'propose', move }) });
     });
   });
