@@ -10,9 +10,22 @@ const K = new Uint32Array([
   0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
 ]);
 
+// QuickJS has no TextEncoder, and this runs inside the sandbox.
+function utf8(text: string): Uint8Array {
+  const out: number[] = [];
+  for (const ch of text) {
+    const c = ch.codePointAt(0)!;
+    if (c < 0x80) out.push(c);
+    else if (c < 0x800) out.push(0xc0 | (c >> 6), 0x80 | (c & 63));
+    else if (c < 0x10000) out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
+    else out.push(0xf0 | (c >> 18), 0x80 | ((c >> 12) & 63), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
+  }
+  return Uint8Array.from(out);
+}
+
 /** SHA-256 of a UTF-8 string, as 8 words. */
 function sha256Words(text: string): Uint32Array {
-  const bytes = new TextEncoder().encode(text);
+  const bytes = utf8(text);
   const len = bytes.length;
   const blocks = Math.ceil((len + 9) / 64);
   const msg = new Uint8Array(blocks * 64);
