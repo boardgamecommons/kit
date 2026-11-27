@@ -43,7 +43,7 @@ All commands take `--json` and then print one JSON line last.
 | ------- | ------ |
 | `sim <game\|dir> --seed <s>` | `{outcome, hash, moves}`; same seed, same output |
 | `bots <game\|dir> --matches <n> [--bot random\|mcts]` | `{matches, completed, deadlocks, ms}` |
-| `fuzz <game\|dir> --seeds <n>` | `{leaks, nondeterministic}`; exits non-zero if either is above 0 |
+| `fuzz <game\|dir> --seeds <n>` | `{leaks, nondeterministic}`; the runtime's admission rules (ADR 0004) over `n` whole games; exits non-zero if either is above 0 |
 | `push <dir> --registry <apiUrl>` | `{versionId, link, linkToken}`; refuses to overwrite an existing version; when `<dir>/rules.json` exists, runs `rules check` first and exits 1 on any problem (C-6) |
 | `init <name> --template cards [--csv <file>]` | creates a pushable game from a template and a CSV (images from `images/` beside it); copies the agent skills to `.agents/skills/` and writes a `rules.json` locked for `<name>` (C-6) |
 | `rules lock <dir>` | validates `rules.json` against `packages/cli/schemas/rules.schema.json`, refuses unresolved `[NEEDS DECISION]` cards, writes `status: "locked"` and `lockedSha256`; prints `{ok, locked, unresolvedDecisions, lockedSha256, problems}` |
@@ -53,7 +53,7 @@ All commands take `--json` and then print one JSON line last.
 
 | Route | Result |
 | ----- | ------ |
-| `POST /api/v1/publish` `{manifest, files: {path: base64}}` (the manifest carries the game's `minSeats` and `maxSeats`, which `push` reads from the rules) | `{versionId, link, linkToken}`; 409 if that `id@semver` already exists (versions are immutable; esbuild strips comments, so content alone cannot tell a re-push apart); 413 over `maxBundleBytes` |
+| `POST /api/v1/publish` `{manifest, files: {path: base64}}` (the manifest carries the game's `minSeats` and `maxSeats`, which `push` reads from the rules) | `{versionId, link, linkToken, admission: {matches, moves}}`; 409 if that `id@semver` already exists (versions are immutable; esbuild strips comments, so content alone cannot tell a re-push apart); 413 over `maxBundleBytes`; 422 `This version did not pass admission (n problems): …` when the rules leak, are nondeterministic or get stuck in admission (R-7, ADR 0004), and nothing is stored |
 | `GET /api/v1/versions/:versionId` | `{versionId, ...}` |
 | `POST /api/v1/versions/:versionId/revoke` | stops live tables on it (`{t: 'revoked'}` then close) within 10 s; later joins and tables get 410 |
 | `POST /api/v1/tables` `{linkToken, seats, bots: [seatIndex], turnSeconds?}` | `{tableId, joinUrl}`; uses the link's latest version; 400 outside the game's seat range; 429 past `maxRooms` |

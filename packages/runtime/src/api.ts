@@ -10,6 +10,8 @@ export type ApiCtx = {
   catalog: Catalog;
   bucket: { put(key: string, value: Uint8Array): Promise<unknown> };
   room(tableId: string, op: string, body?: unknown): Promise<{ status: number; body: any }>;
+  /** Plays the rules through admission (R-7) in the sandbox; any problem refuses the version. */
+  admit(rules: string, seats: string[]): Promise<{ problems: { kind: string; message: string }[]; moves: number; matches: number }>;
   shellUrl: string;
   sandboxUrl: string;
   budget: Budget;
@@ -97,12 +99,17 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, ctx: 
         // bundle to the same digest, and the creator still meant a new version (checks/R-3).
         if (catalog.versionBySemver(manifest.id, manifest.version))
           throw new HttpError(409, `${manifest.id}@${manifest.version} already exists, and versions are immutable. Raise "version" in boardfolk.json and push again.`);
+        // Admission before storage, so a refused version holds no bytes and no semver.
+        const seats = Array.from({ length: manifest.maxSeats }, (_, i) => `s${i}`);
+        const admission = await ctx.admit(Buffer.from(files['rules.js']).toString('utf8'), seats).catch((e: Error) => ({ problems: [{ kind: 'stuck', message: e.message }], moves: 0, matches: 0 }));
+        if (admission.problems.length)
+          throw new HttpError(422, `This version did not pass admission (${admission.problems.length} problem${admission.problems.length === 1 ? '' : 's'}): ${admission.problems.slice(0, 3).map((p) => p.message).join('; ')}.`);
         // Bytes first: a catalog row never points at a bundle that is not in R2.
         for (const [p, b] of Object.entries(files)) await ctx.bucket.put(`bundle/${versionId}/${p}`, b);
         const ui = typeof manifest.ui === 'string' ? `ui/${manifest.ui.split('/').at(-1)}` : null;
         catalog.addVersion({ version_id: versionId, game_id: manifest.id, semver: manifest.version, name: manifest.name, digest, ui: ui && files[ui] ? ui : null, min_seats: manifest.minSeats, max_seats: manifest.maxSeats }, token());
         const linkToken = catalog.game(manifest.id)!.link_token;
-        return send(200, { versionId, link: linkOf(linkToken), linkToken });
+        return send(200, { versionId, link: linkOf(linkToken), linkToken, admission: { matches: admission.matches, moves: admission.moves } });
       }
       case 'GET versions/:id': {
         const v = catalog.version(parts[1]) ?? (() => { throw new HttpError(404, 'No such game version.'); })();

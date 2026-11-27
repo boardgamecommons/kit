@@ -1,0 +1,123 @@
+// Admission (PRD R-7): what a version must pass before the runtime accepts it. A few seeded matches of random
+// legal moves run through the same kernel and host the rooms use; every frame is searched for leaks, and each
+// match must rerun and replay to the same states. Runs through any GameHost, so the runtime runs it in the sandbox.
+import { act, frameFor, replay, startMatch, type GameHost } from './index.ts';
+import { createRng, sha256Hex, stateHash } from './rng.ts';
+import type { GameEvent, Json, MatchRecord, SeatId } from './types.ts';
+
+export type Problem = { kind: 'leak' | 'nondeterministic' | 'stuck'; message: string };
+
+/** Every string leaf of a JSON value, keyed by its path. */
+function leaves(v: unknown, path = '', out = new Map<string, string>()) {
+  if (typeof v === 'string') out.set(path, v);
+  else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) leaves(x, `${path}/${k}`, out);
+  return out;
+}
+const strings = (v: unknown) => new Set(leaves(v).values());
+const visible = (events: GameEvent[], seat: SeatId | null) => events.filter((e) => !e.visibleTo || (seat !== null && e.visibleTo.includes(seat)));
+
+/**
+ * Leak rules, checked for every seat and a spectator after every move:
+ * 1. The seed never reaches a frame, and no token the game's secretsFor lists for a viewer reaches its view,
+ *    legal moves or new log entries (a log entry against tokens hidden both before and after its move).
+ * 2. A raw-state token that another seat's view shows, and that neither this viewer's view nor the spectator view
+ *    shows, is private to that seat and must be in secretsFor(viewer), so a game cannot pass by under-declaring.
+ * 3. Each move is applied again under another move seed; a visible event value that changes with the seed is
+ *    hidden randomness and must be in the viewer's own view (its new hand), so a reveal-and-rehide move is checked.
+ * A token every seat and spectator sees is public by the game's own projection; no rule can read intent there.
+ */
+async function leaksAfterMove(host: GameHost, rec: MatchRecord, alt: GameEvent[] | null, before: Map<SeatId | null, Set<string>>, logSeen: number): Promise<string[]> {
+  const found: string[] = [];
+  const viewers: (SeatId | null)[] = [...rec.seats, null];
+  const frames = new Map(await Promise.all(viewers.map(async (v) => [v, await frameFor(host, rec, v)] as const)));
+  const declared = new Map(await Promise.all(viewers.map(async (v) => [v, new Set(host.secrets ? await host.secrets(rec.state, v) : [])] as const)));
+  const stateTokens = strings(rec.state);
+  const spectator = strings(frames.get(null)!.view);
+  const last = rec.log.at(-1);
+  for (const viewer of viewers) {
+    const who = viewer ?? 'a spectator';
+    const frame = frames.get(viewer)!;
+    if (JSON.stringify(frame).includes(rec.seed)) found.push(`the seed reached ${who} at move ${rec.seq}`);
+    const secrets = declared.get(viewer)!;
+    const current = JSON.stringify({ view: frame.view, legalMoves: frame.legalMoves, activeSeats: frame.activeSeats, outcome: frame.outcome });
+    const fresh = frame.log.slice(logSeen).map((e) => {
+      const entry = rec.log.find((x) => x.seq === e.seq)!;
+      return { events: JSON.stringify(e.events), exempt: entry.reveal ? JSON.stringify(entry.move) : '' };
+    });
+    const prior = before.get(viewer) ?? secrets;
+    for (const secret of secrets) {
+      const token = JSON.stringify(secret);
+      if (current.includes(token)) found.push(`${token} reached ${who}'s view at move ${rec.seq}`);
+      else if (prior.has(secret) && fresh.some((e) => e.events.includes(token) && !e.exempt.includes(token))) found.push(`${token} reached ${who}'s log at move ${rec.seq}`);
+    }
+    before.set(viewer, secrets);
+    const mine = strings(frame.view);
+    for (const w of rec.seats) {
+      if (w === viewer) continue;
+      const t = [...strings(frames.get(w)!.view)].find((t) => stateTokens.has(t) && !mine.has(t) && !spectator.has(t) && !secrets.has(t));
+      if (t !== undefined) found.push(`${JSON.stringify(t)} is private to ${w}'s view, yet secretsFor(${viewer}) does not declare it hidden from ${who}, at move ${rec.seq}`);
+    }
+    if (alt && last) {
+      const other = leaves(visible(alt, viewer));
+      for (const [p, v] of leaves(visible(last.events, viewer)))
+        if (other.get(p) !== v && !mine.has(v)) found.push(`${JSON.stringify(v)} in move ${rec.seq}'s events depends on hidden randomness and reached ${who}, whose view does not show it`);
+    }
+  }
+  return found;
+}
+
+/** Plays one seeded match of random legal moves, up to `moves` long. With `check`, also searches it for leaks. */
+async function play(host: GameHost, seats: SeatId[], i: number, moves: number, check: boolean) {
+  const seed = sha256Hex(`admission:${i}`);
+  const pick = createRng(`admission-picks:${i}`);
+  const problems: Problem[] = [];
+  const hashes: string[] = [];
+  let rec = await startMatch(host, { version: 'admission@0.0.0+check', seats, bots: [], seed });
+  const before = new Map<SeatId | null, Set<string>>();
+  let alt: GameEvent[] | null = null;
+  let logSeen = 0;
+  for (let n = 0; ; n++) {
+    hashes.push(stateHash(rec.state));
+    if (check) for (const message of await leaksAfterMove(host, rec, alt, before, logSeen)) problems.push({ kind: 'leak', message });
+    logSeen = rec.log.length;
+    const { activeSeats, outcome } = await host.status(rec.state);
+    if (outcome || n >= moves) break;
+    const ready: { seat: SeatId; legal: Json[] }[] = [];
+    for (const seat of activeSeats) {
+      const legal = (await host.view(rec.state, seat)).legalMoves;
+      if (legal.length) ready.push({ seat, legal });
+    }
+    if (!ready.length) {
+      problems.push({ kind: 'stuck', message: `no active seat has a legal move at move ${rec.seq}, and the game is not over` });
+      break;
+    }
+    const { seat, legal } = ready[pick.int(ready.length)];
+    const move = legal[pick.int(legal.length)];
+    const other = check ? await host.apply(rec.state, seat, move, `${seed}:counterfactual:${rec.seq + 1}`) : null;
+    alt = other?.ok ? other.events : null;
+    const res = await act(host, rec, seat, { kind: 'move', move });
+    if (!res.ok) {
+      problems.push({ kind: 'stuck', message: `a legal move by ${seat} was refused at move ${rec.seq + 1}: ${res.error}` });
+      break;
+    }
+    rec = res.rec;
+  }
+  return { rec, hashes, problems };
+}
+
+/** Runs `matches` seeded matches of up to `moves` moves each and returns every problem found, deduplicated. */
+export async function admit(host: GameHost, seats: SeatId[], { matches = 2, moves = 100 } = {}) {
+  const problems: Problem[] = [];
+  let played = 0;
+  for (let i = 0; i < matches; i++) {
+    const first = await play(host, seats, i, moves, true);
+    problems.push(...first.problems);
+    played += first.rec.log.length;
+    const second = await play(host, seats, i, moves, false);
+    const at = first.hashes.findIndex((h, k) => second.hashes[k] !== h);
+    if (at >= 0 || second.hashes.length !== first.hashes.length) problems.push({ kind: 'nondeterministic', message: `match ${i}: a second run of the same seed and moves reached a different state at move ${at >= 0 ? at : Math.min(first.hashes.length, second.hashes.length)}` });
+    const again = await replay(host, { version: first.rec.version, seats, bots: [], seed: first.rec.seed }, first.rec.log).catch((e: Error) => ({ hash: `error: ${e.message}` }));
+    if (again.hash !== stateHash(first.rec.state)) problems.push({ kind: 'nondeterministic', message: `match ${i}: replaying the log did not reach the same final state` });
+  }
+  return { problems, moves: played, matches };
+}

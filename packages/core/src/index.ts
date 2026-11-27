@@ -9,6 +9,7 @@ export { canonicalJson, createRng, sha256Hex, stateHash } from './rng.ts';
 export { mcts, type MctsOptions } from './mcts.ts';
 export * from './sdk.ts';
 export * from './frame-kit.ts';
+export { admit, type Problem } from './admission.ts';
 
 export interface Status {
   activeSeats: SeatId[];
@@ -23,6 +24,8 @@ export interface GameHost {
   status(state: Json): Promise<Status>;
   bot(state: Json, seat: SeatId, rngSeed: string): Promise<Json>;
   abandon(state: Json, seat: SeatId): Promise<Json>;
+  /** The game's secretsFor, for admission's leak fuzz. Rooms never call it. */
+  secrets?(state: Json, seat: SeatId | null): Promise<string[]>;
 }
 
 const NOT_LEGAL = 'That move is not one of your legal moves right now.';
@@ -59,6 +62,8 @@ export function callGame(game: Game, op: string, a: any): Json {
       return game.computeBotMove(a.state, a.seat, createRng(a.rngSeed));
     case 'abandon':
       return game.handleAbandon(a.state, a.seat);
+    case 'secrets':
+      return game.secretsFor?.(a.state, a.seat) ?? [];
   }
   throw new Error(`unknown op ${op}`);
 }
@@ -73,6 +78,7 @@ export function hostOf(game: Game): GameHost {
     status: (state) => call('status', { state }),
     bot: (state, seat, rngSeed) => call('bot', { state, seat, rngSeed }),
     abandon: (state, seat) => call('abandon', { state, seat }),
+    secrets: (state, seat) => call('secrets', { state, seat }),
   };
 }
 
