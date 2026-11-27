@@ -15,14 +15,34 @@ for (const name of GAMES) {
       const seed = (s.toString(16).padStart(2, '0') + 'ab').repeat(16);
       const fuzz = createRng(`fuzz-${name}-${s}`);
       let rec = await startMatch(host, { version: `${name}@0.0.0+test`, seats, bots: [], seed });
+      // The current view and legal moves are scanned against every current secret. A new log entry is
+      // scanned once, against tokens hidden from the viewer both before and after its move: a card played in
+      // hand 1 is public history even once it is dealt into a hand 2. Blind spot: a token revealed and
+      // re-hidden by one move (the last card of a hand) is not checked in that move's events.
+      let logSeen = 0;
+      const before = new Map<string | null, Set<string>>();
       for (let step = 0; step < 400 && !game.outcome(rec.state as any); step++) {
         for (const viewer of [...seats, null]) {
-          const raw = JSON.stringify(await frameFor(host, rec, viewer));
+          const frame = await frameFor(host, rec, viewer);
+          const raw = JSON.stringify(frame);
           assert.ok(!raw.includes(seed), 'seed leaked into a frame');
           const secrets = game.secretsFor?.(rec.state as any, viewer) ?? [];
           if (secrets.length) sawSecret = true;
-          for (const secret of secrets) assert.ok(!raw.includes(JSON.stringify(secret)), `${name} leaked ${secret} to ${viewer} at seq ${rec.seq}`);
+          const current = JSON.stringify({ view: frame.view, legalMoves: frame.legalMoves, activeSeats: frame.activeSeats, outcome: frame.outcome });
+          const fresh = frame.log.slice(logSeen).map((e) => {
+            const entry = rec.log.find((x) => x.seq === e.seq)!;
+            return { events: JSON.stringify(e.events), exempt: entry.reveal ? JSON.stringify(entry.move) : '' };
+          });
+          const prior = before.get(viewer) ?? new Set(secrets);
+          for (const secret of secrets) {
+            const token = JSON.stringify(secret);
+            assert.ok(!current.includes(token), `${name} leaked ${secret} to ${viewer} in its view at seq ${rec.seq}`);
+            if (prior.has(secret))
+              for (const e of fresh) assert.ok(!e.events.includes(token) || e.exempt.includes(token), `${name} leaked ${secret} to ${viewer} in the log at seq ${rec.seq}`);
+          }
+          before.set(viewer, new Set(secrets));
         }
+        logSeen = rec.log.length;
         const seat = fuzz.shuffle(game.activeSeats(rec.state as any))[0];
         const moves = game.getLegalMoves(rec.state as any, seat);
         const res = await act(host, rec, seat, { kind: 'move', move: moves[fuzz.int(moves.length)] });
