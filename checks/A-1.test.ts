@@ -37,26 +37,38 @@ async function audit(frame: any, mobile: boolean, where: string) {
   assert.deepEqual(layout, [], `${where}: layout`);
 }
 
-test('join page, seated Hearts table and queue pass Tier A at three viewports', async () => {
+// bypassCSP lets axe be injected into the frame; R-2 checks the frame's CSP itself.
+const TABLES = [
+  { game: 'hearts', seats: 4, bots: [1, 2, 3] },
+  { game: 'hex', seats: 2, bots: [1] },
+  { game: 'terraces', seats: 2, bots: [1] },
+];
+
+test('join page, a seated table of every reference game, and the queue pass Tier A at three viewports', async () => {
   await withStack(async (stack) => {
-    const { linkToken } = await push(stack, `${root}/packages/games/hearts`);
+    const links: Record<string, string> = {};
+    for (const t of TABLES) links[t.game] = (await push(stack, `${root}/packages/games/${t.game}`)).linkToken;
     const b = await browser();
     try {
       for (const vp of VIEWPORTS) {
-        const ctx = await b.newContext({ viewport: { width: vp.width, height: vp.height }, isMobile: vp.mobile, hasTouch: vp.mobile, bypassCSP: true });
-        const page = await ctx.newPage();
-        const { joinUrl } = await createTable(stack, linkToken, 4, [1, 2, 3]);
-        await page.goto(joinUrl);
-        await audit(page.mainFrame(), vp.mobile, `join ${vp.width}`);
-        await page.locator('input[name=nickname]').fill('a11y');
-        await page.locator('[data-testid=join]').click();
-        await page.locator('[data-testid=seat-view][data-your-turn=true]').waitFor();
-        await audit(page.mainFrame(), vp.mobile, `table ${vp.width}`);
-        const game = page.frames().find((f) => f !== page.mainFrame())!;
-        await audit(game, vp.mobile, `game frame ${vp.width}`);
-        await page.goto(`${stack.shellUrl}/queue`);
-        await audit(page.mainFrame(), vp.mobile, `queue ${vp.width}`);
-        await ctx.close();
+        for (const t of TABLES) {
+          const ctx = await b.newContext({ viewport: { width: vp.width, height: vp.height }, isMobile: vp.mobile, hasTouch: vp.mobile, bypassCSP: true });
+          const page = await ctx.newPage();
+          const { joinUrl } = await createTable(stack, links[t.game], t.seats, t.bots);
+          await page.goto(joinUrl);
+          if (t.game === 'hearts') await audit(page.mainFrame(), vp.mobile, `join ${vp.width}`);
+          await page.locator('input[name=nickname]').fill('a11y');
+          await page.locator('[data-testid=join]').click();
+          await page.locator('[data-testid=seat-view][data-your-turn=true]').waitFor();
+          await audit(page.mainFrame(), vp.mobile, `${t.game} table ${vp.width}`);
+          const game = page.frames().find((f) => f !== page.mainFrame())!;
+          await audit(game, vp.mobile, `${t.game} frame ${vp.width}`);
+          if (t.game === 'hearts') {
+            await page.goto(`${stack.shellUrl}/queue`);
+            await audit(page.mainFrame(), vp.mobile, `queue ${vp.width}`);
+          }
+          await ctx.close();
+        }
       }
     } finally {
       await b.close();
