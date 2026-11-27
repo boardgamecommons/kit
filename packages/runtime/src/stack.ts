@@ -55,6 +55,8 @@ const listen = (server: Server, port: number) =>
 export interface StackOptions {
   dataDir: string;
   budget?: Partial<Budget>;
+  /** Quiet time after which an unfinished table counts as abandoned in the analytics (R-6); default 7 days. */
+  analyticsStaleMs?: number;
 }
 
 export async function startStack(opts: StackOptions) {
@@ -66,6 +68,7 @@ export async function startStack(opts: StackOptions) {
     if (web.status !== 0) throw new Error(`Building the web shell failed: ${web.stderr || web.stdout}`);
   }
   const budget: Budget = { maxRooms: 10_000, maxBundleBytes: 20 * 1024 * 1024, ...opts.budget };
+  const analyticsStaleMs = opts.analyticsStaleMs ?? 7 * 86_400_000;
   const ports = { api: 0, sandbox: 0 };
   let urls = { shellUrl: '', sandboxUrl: '' };
   let running: { stop(): Promise<void> } | null = null;
@@ -110,6 +113,12 @@ export async function startStack(opts: StackOptions) {
             return new MfResponse(JSON.stringify({ error: message }), { status: 422 });
           }
         },
+        // The room reports each commit here (R-6): log length, and the winners once the match has an outcome.
+        async TELEMETRY(req: any) {
+          const { tableId, moves, winners } = await req.json();
+          catalog.recordMoves(tableId, moves, winners, Date.now());
+          return new MfResponse('{}');
+        },
       },
     });
     const mfUrl = await mf.ready;
@@ -143,7 +152,7 @@ export async function startStack(opts: StackOptions) {
 
     const sockets = new Set<Socket>();
     const shell = createServer((req, res) => {
-      if (req.url!.startsWith('/api/v1/')) return void handleApi(req, res, { catalog, bucket, room, admit: admitRules, budget, ...urls });
+      if (req.url!.startsWith('/api/v1/')) return void handleApi(req, res, { catalog, bucket, room, admit: admitRules, budget, analyticsStaleMs, ...urls });
       serveShell(req, res, catalog);
     });
     shell.on('upgrade', (req: IncomingMessage, socket: Socket, head: Buffer) => {
@@ -216,7 +225,7 @@ export async function startStack(opts: StackOptions) {
 function serveShell(req: IncomingMessage, res: ServerResponse, catalog: Catalog) {
   const path = decodeURIComponent(new URL(req.url!, 'http://x').pathname);
   const index = fileIn(webDist, 'index.html');
-  const link = path.match(/^\/g\/([^/]+)\/?$/);
+  const link = path.match(/^\/g\/([^/]+)(?:\/dashboard)?\/?$/);
   const spa = path === '/' || path === '/queue' || /^\/t\/[^/]+\/?$/.test(path) || (link && catalog.gameByLink(link[1]));
   if (link && !spa) return void res.writeHead(404, { 'content-type': 'text/plain' }).end('That private link does not exist.');
   const file = spa ? index : fileIn(webDist, path.slice(1));
