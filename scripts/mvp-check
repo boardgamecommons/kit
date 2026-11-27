@@ -30,6 +30,7 @@ const rows = [
   { id: 'R-4', mode: 'proxy', acceptance: 'A non-engineer publishes in under 2 minutes', proxy: 'one scripted push from a template under 120 s, no non-engineer' },
   { id: 'R-5', mode: 'proxy', acceptance: 'Revocation stops live tables in under 10 s', proxy: 'kill switch is checked literally; spend caps are a local budget guard, no hosting account' },
   { id: 'C-6', p: 1, mode: 'proxy', acceptance: "A designer's agent builds a reference game from rules + CSV", proxy: 'the skills and the locked rules schema are checked, and their documented steps are scripted from rules + CSV to a pushed game; no designer and no live coding agent (H-4)' },
+  { id: 'C-7', p: 1, mode: 'literal', acceptance: 'Push rejects a manifest without SPDX licences and AI disclosure' },
   { id: 'T-8', p: 1, mode: 'proxy', acceptance: 'Settings persist per player', proxy: 'a player is a browser profile: Phase 1 has no accounts' },
   { id: 'R-7', p: 1, mode: 'literal', acceptance: 'A deliberately leaky projectView is rejected on push (admission: 50-turn determinism and leak fuzz)' },
   { id: 'A-1', mode: 'literal', acceptance: '§9 Tier A: no critical axe violations, no clipping at 3 viewports, 44 px targets, 4.5:1 contrast, <150 KB gz, INP <=200 ms' },
