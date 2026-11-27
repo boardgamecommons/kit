@@ -84,35 +84,85 @@ test('initial JS+CSS for a seated table is under 150 KB gzipped, and interaction
     try {
       const page = await b.newPage({ viewport: { width: 375, height: 812 } });
       let bytes = 0;
-      page.on('response', async (res) => {
+      const reads: Promise<unknown>[] = [];
+      page.on('response', (res) => {
         const type = res.headers()['content-type'] ?? '';
-        if (/javascript|css/.test(type)) bytes += gzipSync(await res.body().catch(() => Buffer.alloc(0))).length;
+        if (/javascript|css/.test(type)) reads.push(res.body().then((b) => (bytes += gzipSync(b).length), () => {}));
       });
       await page.goto(joinUrl);
+      // Join the way a person does: after the page has loaded and painted. Playwright otherwise clicks Join about
+      // 200 ms into the load; that click's next paint then waited 128-344 ms on load-time rendering with 1-4 ms of
+      // its own script and no script in the long animation frame. Settled first, the same click measures under 16 ms
+      // and is still counted below (docs/decisions.tsv, A-1 flake).
+      await page.waitForLoadState('load');
+      await page.waitForFunction(() => (document.querySelector('[data-testid=invite-qr]') as HTMLImageElement | null)?.complete === true);
+      await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
       await page.locator('input[name=nickname]').fill('perf');
+      await page.evaluate(() => ((window as any).__step = 'join'));
       await page.locator('[data-testid=join]').click();
       await page.locator('[data-testid=seat-view][data-your-turn=true]').waitFor();
-      await page.waitForLoadState('networkidle');
+      // The frame's legal moves are drawn, so its script and styles have loaded; then count every body read.
+      // (A networkidle wait here hung intermittently in Playwright with no request in flight.)
+      await page.frameLocator('iframe[data-testid=game-frame]').locator('[data-move-index]').first().waitFor();
+      await Promise.all(reads);
       console.log(`initial JS+CSS: ${(bytes / 1024).toFixed(1)} KB gzipped`);
       assert.ok(bytes > 0 && bytes < 150 * 1024);
 
-      const observe = () => {
-        (window as any).__inp = 0;
+      // Every event-timing entry that belongs to an interaction, with its phases, so a slow run names its culprit.
+      const observe = (where: string) => {
+        (window as any).__entries = [];
         new PerformanceObserver((list) => {
-          for (const e of list.getEntries() as any[]) if (e.interactionId) (window as any).__inp = Math.max((window as any).__inp, e.duration);
+          for (const e of list.getEntries() as any[])
+            if (e.interactionId)
+              (window as any).__entries.push({
+                where,
+                step: (window as any).__step ?? '?',
+                name: e.name,
+                target: e.target ? `${e.target.tagName}${e.target.dataset?.testid ? `[${e.target.dataset.testid}]` : ''}` : '',
+                start: Math.round(e.startTime),
+                inputDelay: Math.round(e.processingStart - e.startTime),
+                processing: Math.round(e.processingEnd - e.processingStart),
+                presentation: Math.round(e.startTime + e.duration - e.processingEnd),
+                duration: e.duration,
+              });
         }).observe({ type: 'event', buffered: true, durationThreshold: 16 } as any);
+        (window as any).__loafs = [];
+        new PerformanceObserver((list) => {
+          for (const e of list.getEntries() as any[])
+            (window as any).__loafs.push({
+              where,
+              start: Math.round(e.startTime),
+              duration: Math.round(e.duration),
+              blocking: Math.round(e.blockingDuration),
+              renderStart: Math.round(e.renderStart),
+              styleLayoutStart: Math.round(e.styleAndLayoutStart),
+              scripts: (e.scripts ?? []).map((s: any) => ({ invoker: s.invoker, type: s.invokerType, src: String(s.sourceURL).split('/').at(-1), fn: s.sourceFunctionName, ms: Math.round(s.duration) })),
+            });
+        }).observe({ type: 'long-animation-frame', buffered: true } as any);
       };
       const game = page.frames().find((f) => f !== page.mainFrame())!;
-      await page.evaluate(observe);
-      await game.evaluate(observe);
+      await page.evaluate(observe, 'shell');
+      await game.evaluate(observe, 'frame');
+      const step = (label: string) => Promise.all([page, game].map((f) => f.evaluate((l) => ((window as any).__step = l), label)));
       for (let i = 0; i < 3; i++) {
         await page.locator('[data-testid=seat-view][data-your-turn=true]').waitFor();
+        await step(`pick ${i}`);
         await page.frameLocator('iframe[data-testid=game-frame]').locator('[data-move-index]').first().click();
+        await step(`confirm ${i}`);
         await page.locator('[data-testid=confirm-move]').click();
         await page.waitForTimeout(300);
       }
-      const inp = Math.max(await page.evaluate(() => (window as any).__inp), await game.evaluate(() => (window as any).__inp));
-      console.log(`worst interaction: ${inp} ms`);
+      const entries = [...(await page.evaluate(() => (window as any).__entries)), ...(await game.evaluate(() => (window as any).__entries))];
+      const worst = entries.reduce((a: any, b: any) => (b.duration > (a?.duration ?? -1) ? b : a), null);
+      const inp = worst?.duration ?? 0;
+      console.log(`worst interaction: ${inp} ms ${JSON.stringify(worst)}`);
+      const joins = entries.filter((e: any) => e.step === 'join');
+      console.log(`join interaction: ${joins.length ? Math.max(...joins.map((e: any) => e.duration)) : 'under 16'} ms`);
+      if (inp > 200) {
+        const loafs = [...(await page.evaluate(() => (window as any).__loafs)), ...(await game.evaluate(() => (window as any).__loafs))];
+        console.log(`all interaction entries: ${JSON.stringify(entries)}`);
+        console.log(`long animation frames: ${JSON.stringify(loafs)}`);
+      }
       assert.ok(inp <= 200);
     } finally {
       await b.close();
