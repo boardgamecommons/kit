@@ -23,6 +23,8 @@ export const TOKENS_CSS = `:root {
   --bf-red-suit: #f2918a; --bf-black-suit: #f1eee8;
 } }
 @media (prefers-reduced-motion: reduce) { :root { --bf-motion: 0ms; } }
+:root[data-motion="2x"] { --bf-motion: 75ms; }
+:root[data-motion="off"] { --bf-motion: 0ms; }
 `;
 
 /** Shapes that pair with --bf-seat-N, so a seat never depends on colour alone. */

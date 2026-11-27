@@ -1,4 +1,6 @@
-// The shell's only persistent state: this browser's seat tokens, one per table, in localStorage.
+// The shell's only persistent state, in localStorage: this browser's seat tokens, one per table, and its settings.
+import type { Settings } from '@boardfolk/core';
+
 type Seats = Record<string, { token: string; nickname: string }>;
 
 export function seats(): Seats {
@@ -25,6 +27,25 @@ export const lastNickname = () => {
     return '';
   }
 };
+
+// One browser profile is one player in Phase 1 (no accounts), so settings are kept per profile (T-8).
+let current: Settings = (() => {
+  try {
+    return { text: 100, motion: '1x', ...JSON.parse(localStorage.getItem('bf:settings') ?? '{}') };
+  } catch {
+    return { text: 100, motion: '1x' };
+  }
+})();
+export const settings = () => current;
+
+/** Keeps the settings and tells an open table, which forwards them to its game frame. */
+export function saveSettings(s: Settings) {
+  current = s;
+  try {
+    localStorage.setItem('bf:settings', JSON.stringify(s));
+  } catch {} // private mode: the settings last for this page only
+  dispatchEvent(new Event('bf:settings'));
+}
 
 /** JSON from the runtime API, or `{error}` with a sentence a player can read. */
 export async function api(method: string, path: string, body?: unknown): Promise<any> {

@@ -84,3 +84,5 @@ Seats are `s0`, `s1`, … in join order (bots take their listed indices). A turn
 | `[data-testid=rematch]` | one-click rematch on a finished table |
 | `[data-scroll-x]` | a container meant to scroll sideways (a hand tray); its children are not "clipped" |
 | `window.__boardfolkToken` | the page's seat token, for checks that also connect over the wire |
+
+Settings (T-8): the shell keeps `{text: 100|150|200, motion: '1x'|'2x'|'off'}` in this browser's localStorage (`bf:settings`; a player is a browser profile, Phase 1 has no accounts) and applies it to its own root. Over the frame port it sends `{t: 'settings', settings}` when the frame says `ready` and on every change; `connectToShell` applies it in the frame (`applySettings` in `@boardfolk/core`) and never passes it to the game's `onFrame`. The frame answers each frame it draws with `{t: 'shown', seq}`, and reports its content height with `{t: 'size', height}`.

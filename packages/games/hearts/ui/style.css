@@ -137,19 +137,19 @@ html, body {
 .seat-head {
   display: flex;
   align-items: center;
+  flex-wrap: wrap;
   justify-content: space-between;
   gap: var(--bf-space-1);
   font-weight: 700;
   font-size: var(--bf-text-sm);
 }
 
+/* Wraps rather than truncates, so a name stays readable at 200% text (T-8). */
 .seat-name {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .seat-shape-0 { color: var(--bf-seat-0); }
