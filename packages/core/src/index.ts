@@ -7,6 +7,8 @@ import type { Action, Frame, Game, GameEvent, Json, LogEntry, MatchRecord, MoveR
 export * from './types.ts';
 export { canonicalJson, createRng, sha256Hex, stateHash } from './rng.ts';
 export { mcts, type MctsOptions } from './mcts.ts';
+export * from './sdk.ts';
+export * from './frame-kit.ts';
 
 export interface Status {
   activeSeats: SeatId[];
