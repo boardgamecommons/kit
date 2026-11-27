@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Runs one acceptance check per P0 row in docs/product/prd.md §7, plus the §9 Tier A gate (A-1).
+// Runs one acceptance check per P0 and P1 row in docs/product/prd.md §7, plus the §9 Tier A gate (A-1).
 // Usage: node scripts/mvp-check [--only C-1,T-5] [--verbose]
 // Exits non-zero while any row fails. Proxy rows print "PASS (proxy)": they are not literally verified.
 import { spawnSync } from 'node:child_process';
@@ -29,6 +29,7 @@ const rows = [
   { id: 'R-3', mode: 'literal', acceptance: 'A match on v1.0.0 finishes after v1.1.0 ships' },
   { id: 'R-4', mode: 'proxy', acceptance: 'A non-engineer publishes in under 2 minutes', proxy: 'one scripted push from a template under 120 s, no non-engineer' },
   { id: 'R-5', mode: 'proxy', acceptance: 'Revocation stops live tables in under 10 s', proxy: 'kill switch is checked literally; spend caps are a local budget guard, no hosting account' },
+  { id: 'C-6', p: 1, mode: 'proxy', acceptance: "A designer's agent builds a reference game from rules + CSV", proxy: 'the skills and the locked rules schema are checked, and their documented steps are scripted from rules + CSV to a pushed game; no designer and no live coding agent (H-4)' },
   { id: 'A-1', mode: 'literal', acceptance: '§9 Tier A: no critical axe violations, no clipping at 3 viewports, 44 px targets, 4.5:1 contrast, <150 KB gz, INP <=200 ms' },
 ];
 
@@ -69,15 +70,19 @@ for (const row of rows) {
 }
 
 const pad = (s, n) => String(s).padEnd(n);
-console.log(`\n${pad('Row', 5)}${pad('Result', 14)}${pad('Secs', 7)}Acceptance`);
+const tier = (r) => (r.id === 'A-1' ? 'A' : `P${r.p ?? 0}`);
+console.log(`\n${pad('Row', 5)}${pad('Pri', 4)}${pad('Result', 14)}${pad('Secs', 7)}Acceptance`);
 for (const r of results) {
-  console.log(`${pad(r.id, 5)}${pad(r.status, 14)}${pad(r.secs, 7)}${r.acceptance}`);
-  if (r.mode === 'proxy' && r.status !== 'FAIL') console.log(`${' '.repeat(26)}proxy: ${r.proxy}`);
-  if (r.status === 'FAIL' && r.detail) console.log(`${' '.repeat(26)}${r.detail.slice(0, 300)}`);
+  console.log(`${pad(r.id, 5)}${pad(tier(r), 4)}${pad(r.status, 14)}${pad(r.secs, 7)}${r.acceptance}`);
+  if (r.mode === 'proxy' && r.status !== 'FAIL') console.log(`${' '.repeat(30)}proxy: ${r.proxy}`);
+  if (r.status === 'FAIL' && r.detail) console.log(`${' '.repeat(30)}${r.detail.slice(0, 300)}`);
 }
 const failed = results.filter((r) => r.status === 'FAIL');
-const p0 = results.filter((r) => r.id !== 'A-1');
-console.log(`\n${results.length - failed.length}/${results.length} rows pass (${p0.filter((r) => r.status !== 'FAIL').length}/${p0.length} P0).`);
+const count = (t) => {
+  const rs = results.filter((r) => tier(r) === t);
+  return rs.length ? [`${rs.filter((r) => r.status !== 'FAIL').length}/${rs.length} ${t}`] : [];
+};
+console.log(`\n${results.length - failed.length}/${results.length} rows pass (${[...count('P0'), ...count('P1')].join(', ')}).`);
 process.exit(failed.length ? 1 : 0);
 
 function lastFailure(out) {
