@@ -67,6 +67,11 @@ test('join page, a seated table of every reference game, and the queue pass Tier
           // The shell sizes the frame from the frame's own report, a message or two after the first paint.
           await game.waitForFunction(() => document.documentElement.scrollHeight <= innerHeight + 1, null, { timeout: 3000 }).catch(() => {});
           await audit(game, vp.mobile, `${t.game} frame ${vp.width}`);
+          // Seated Hearts starts in the passing phase, so a hand card is labelled Pass, not Play (decisions.tsv row 42).
+          if (t.game === 'hearts') {
+            await game.locator('.card-tag', { hasText: 'Pass' }).first().waitFor({ timeout: 5000 });
+            assert.equal(await game.locator('.card-tag', { hasText: 'Play' }).count(), 0, 'a hand card says Play while passing');
+          }
           if (t.game === 'hearts') {
             await page.goto(`${stack.shellUrl}/queue`);
             await audit(page.mainFrame(), vp.mobile, `queue ${vp.width}`);
