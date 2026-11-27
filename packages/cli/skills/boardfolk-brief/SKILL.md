@@ -1,0 +1,30 @@
+---
+name: boardfolk-brief
+description: Start here for a new Boardfolk game. Turn the designer's rules prose and component notes into a one-page brief and a component list before any rules.json or code.
+---
+
+# Boardfolk game brief
+
+Use when a designer hands you rules (prose, a PDF, notes) and a component list or CSV and wants a playable,
+rules-enforced Boardfolk game. Do this before `boardfolk-rules-schema`.
+
+`boardfolk` below means `node <boardfolk checkout>/packages/cli/src/main.ts` when the command is not on your PATH.
+
+## Steps
+
+1. Make the game folder from the designer's CSV (it needs `id` and `image` columns, with the images in an
+   `images/` folder beside it):
+   `boardfolk init <game-id> --template cards --csv <path/to/cards.csv>`
+   This writes `src/cards.ts`, `assets/`, a worked `rules.json` (the template game, Suit Streak) and these skills.
+2. Write `BRIEF.md` in the game folder, one page:
+   - Players (min and max), how long a game takes, how it is won.
+   - Setup, the turn or round structure, every action a player can take, how the game ends.
+   - What each player can see and what is hidden (hands, deck order, face-down cards).
+   - The component list: each CSV column and what the rules use it for.
+3. List every gap or contradiction in the prose under `## Open questions`. Do not guess the answers: each one
+   becomes a `[NEEDS DECISION]` card in the next skill.
+
+## Done when
+
+`BRIEF.md` exists, covers every rule in the designer's text, and the designer has read the open questions.
+Next: `boardfolk-rules-schema`.

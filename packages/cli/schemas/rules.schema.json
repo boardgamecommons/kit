@@ -1,0 +1,98 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://boardfolk.dev/schemas/rules.schema.json",
+  "title": "Boardfolk rules.json",
+  "description": "A game's rules, formalised before any code. ADR 0002. rules.ts validates against this file, using only: type, required, properties, additionalProperties, items, enum, pattern, minItems, minimum, maximum, const.",
+  "type": "object",
+  "required": ["schemaVersion", "gameId", "seats", "status", "lockedSha256", "state", "phases", "actions", "invariants", "decisions"],
+  "additionalProperties": false,
+  "properties": {
+    "schemaVersion": { "const": "1" },
+    "gameId": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$", "description": "The id in boardfolk.json." },
+    "seats": {
+      "type": "object",
+      "required": ["min", "max"],
+      "additionalProperties": false,
+      "properties": {
+        "min": { "type": "integer", "minimum": 1, "maximum": 16 },
+        "max": { "type": "integer", "minimum": 1, "maximum": 16 }
+      }
+    },
+    "status": { "enum": ["draft", "locked"] },
+    "lockedSha256": { "type": ["null", "string"], "pattern": "^[0-9a-f]{64}$", "description": "null in a draft; written by boardfolk rules lock." },
+    "state": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["name", "type", "visibility", "initial"],
+        "additionalProperties": false,
+        "properties": {
+          "name": { "type": "string", "pattern": "^\\S+$" },
+          "type": { "type": "string", "pattern": "\\S" },
+          "visibility": { "enum": ["public", "owner", "secret"], "description": "owner: only the seat it belongs to sees it; secret: no seat sees it." },
+          "initial": { "type": "string", "pattern": "\\S", "description": "The value at setup, in words or as a JSON literal." }
+        }
+      }
+    },
+    "phases": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "active", "transitions"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "pattern": "^\\S+$" },
+          "active": { "enum": ["turn", "simultaneous", "all"] },
+          "transitions": { "type": "array", "items": { "type": "string" }, "description": "Phase ids this phase can move to; empty when the game ends here." }
+        }
+      }
+    },
+    "actions": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["kind", "phases", "params", "revealsHidden", "illegalReason"],
+        "additionalProperties": false,
+        "properties": {
+          "kind": { "type": "string", "pattern": "^\\S+$" },
+          "phases": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+          "params": { "type": "object", "additionalProperties": { "type": "string" }, "description": "Move field name to what it holds." },
+          "revealsHidden": { "type": "boolean", "description": "true when the action shows a player something hidden, such as a draw; undo stops there." },
+          "illegalReason": { "type": "string", "pattern": "\\S", "description": "The message a player gets for an illegal attempt." }
+        }
+      }
+    },
+    "invariants": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "object",
+        "required": ["id", "kind", "rule"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "pattern": "^\\S+$" },
+          "kind": { "enum": ["determinism", "hidden-info", "conservation", "termination", "custom"] },
+          "rule": { "type": "string", "pattern": "\\S" }
+        }
+      }
+    },
+    "decisions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["id", "tag", "question", "options", "resolution"],
+        "additionalProperties": false,
+        "properties": {
+          "id": { "type": "string", "pattern": "^\\S+$" },
+          "tag": { "const": "[NEEDS DECISION]" },
+          "question": { "type": "string", "pattern": "\\S" },
+          "options": { "type": "array", "minItems": 2, "items": { "type": "string" } },
+          "resolution": { "type": ["null", "string"], "description": "null or blank until the designer decides; lock refuses until then." }
+        }
+      }
+    }
+  }
+}

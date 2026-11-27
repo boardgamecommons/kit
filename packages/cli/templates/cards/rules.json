@@ -1,0 +1,129 @@
+{
+  "schemaVersion": "1",
+  "gameId": "suit-streak",
+  "seats": {
+    "min": 2,
+    "max": 4
+  },
+  "status": "locked",
+  "lockedSha256": "58481d8b5618d701fd588788a945f7832da7a2b1a7ed20f59948314ca318aade",
+  "state": [
+    {
+      "name": "seats",
+      "type": "SeatId[]",
+      "visibility": "public",
+      "initial": "The seats in join order."
+    },
+    {
+      "name": "turn",
+      "type": "integer index into seats",
+      "visibility": "public",
+      "initial": "0, the first seat."
+    },
+    {
+      "name": "deck",
+      "type": "Deck of card ids",
+      "visibility": "secret",
+      "initial": "Every card in cards.csv, shuffled by the match seed, less the cards dealt."
+    },
+    {
+      "name": "hands",
+      "type": "Record<SeatId, card id[]>",
+      "visibility": "owner",
+      "initial": "3 cards each, dealt from the top of the deck in seat order."
+    },
+    {
+      "name": "last",
+      "type": "card id or null",
+      "visibility": "public",
+      "initial": "null"
+    },
+    {
+      "name": "scores",
+      "type": "Record<SeatId, integer>",
+      "visibility": "public",
+      "initial": "0 for every seat."
+    }
+  ],
+  "phases": [
+    {
+      "id": "play",
+      "active": "turn",
+      "transitions": []
+    }
+  ],
+  "actions": [
+    {
+      "kind": "play",
+      "phases": [
+        "play"
+      ],
+      "params": {
+        "card": "The id of a card in the acting seat's hand."
+      },
+      "revealsHidden": true,
+      "illegalReason": "That card is not in your hand."
+    }
+  ],
+  "invariants": [
+    {
+      "id": "same-seed-same-game",
+      "kind": "determinism",
+      "rule": "The same seed, seats and moves give the same state hash; all randomness comes from the match rng."
+    },
+    {
+      "id": "hands-stay-private",
+      "kind": "hidden-info",
+      "rule": "No frame shows a seat another seat's hand or the order of the deck."
+    },
+    {
+      "id": "cards-conserved",
+      "kind": "conservation",
+      "rule": "Deck size plus every hand plus cards played always equals the number of rows in cards.csv."
+    },
+    {
+      "id": "game-ends",
+      "kind": "termination",
+      "rule": "Every play removes a card from a hand and draws add none once the deck is empty, so the game ends after one play per card."
+    },
+    {
+      "id": "score-rule",
+      "kind": "custom",
+      "rule": "A play scores the card's value, doubled when its suit matches the card played just before it."
+    }
+  ],
+  "decisions": [
+    {
+      "id": "match-bonus",
+      "tag": "[NEEDS DECISION]",
+      "question": "What does matching the suit of the previous card give?",
+      "options": [
+        "Double the card's value",
+        "Value plus 1",
+        "Nothing"
+      ],
+      "resolution": "Double the card's value."
+    },
+    {
+      "id": "empty-deck",
+      "tag": "[NEEDS DECISION]",
+      "question": "What happens when a player must draw and the deck is empty?",
+      "options": [
+        "No draw; play on from hand",
+        "Shuffle played cards back in",
+        "The game ends"
+      ],
+      "resolution": "No draw; players play on from hand, and a seat with no cards is skipped."
+    },
+    {
+      "id": "end-and-ties",
+      "tag": "[NEEDS DECISION]",
+      "question": "When does the game end, and who wins a tie?",
+      "options": [
+        "When every hand is empty; all tied seats win",
+        "When the deck is empty; first seat wins ties"
+      ],
+      "resolution": "When every hand is empty; the highest score wins and all tied seats share the win."
+    }
+  ]
+}

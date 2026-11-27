@@ -44,8 +44,10 @@ All commands take `--json` and then print one JSON line last.
 | `sim <game\|dir> --seed <s>` | `{outcome, hash, moves}`; same seed, same output |
 | `bots <game\|dir> --matches <n> [--bot random\|mcts]` | `{matches, completed, deadlocks, ms}` |
 | `fuzz <game\|dir> --seeds <n>` | `{leaks, nondeterministic}`; exits non-zero if either is above 0 |
-| `push <dir> --registry <apiUrl>` | `{versionId, link, linkToken}`; refuses to overwrite an existing version |
-| `init <name> --template cards` | creates a pushable game from a template and a sample CSV |
+| `push <dir> --registry <apiUrl>` | `{versionId, link, linkToken}`; refuses to overwrite an existing version; when `<dir>/rules.json` exists, runs `rules check` first and exits 1 on any problem (C-6) |
+| `init <name> --template cards [--csv <file>]` | creates a pushable game from a template and a CSV (images from `images/` beside it); copies the agent skills to `.agents/skills/` and writes a `rules.json` locked for `<name>` (C-6) |
+| `rules lock <dir>` | validates `rules.json` against `packages/cli/schemas/rules.schema.json`, refuses unresolved `[NEEDS DECISION]` cards, writes `status: "locked"` and `lockedSha256`; prints `{ok, locked, unresolvedDecisions, lockedSha256, problems}` |
+| `rules check <dir>` | the same output; exits 0 only when valid, locked, unchanged since the lock, with no unresolved card and a `gameId` that matches `boardfolk.json` |
 
 ## HTTP API (under `apiUrl`)
 
