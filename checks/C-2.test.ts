@@ -76,18 +76,37 @@ test('raw WebSocket frames for one Hearts seat never carry another hand or the s
     const seat = new Seat(stack, tableId, me.token);
     let frame = await seat.connect();
     const ALL = ['C', 'D', 'H', 'S'].flatMap((s) => ['2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K', 'A'].map((r) => r + s));
-    // Cards this seat has ever held or seen played: they may appear; nothing else may.
-    const seen = new Set<string>();
-    for (let i = 0; i < 60 && !frame.outcome; i++) {
-      const raw = seat.raw.at(-1)!;
-      const visible = JSON.stringify(frame.view) + JSON.stringify(frame.log);
-      for (const card of ALL) if (JSON.stringify((frame.view as any).hand ?? []).includes(`"${card}"`)) seen.add(card);
-      for (const card of ALL) if (JSON.stringify(frame.log).includes(`"${card}"`)) seen.add(card);
-      for (const card of ALL)
-        if (raw.includes(`"${card}"`) && !seen.has(card)) assert.fail(`${card} reached seat ${me.seat} without being in its hand or played: ${visible.slice(0, 300)}`);
+    const has = (text: string, card: string) => text.includes(`"${card}"`);
+    // The current view may show only cards this seat held this hand or saw played this hand. A new log entry
+    // may name only cards this seat has ever held or seen played: hand 1 checks the log in full, and later
+    // hands still check every view. Events are taken from the raw text, not the parsed frame.
+    let held = new Set<string>();
+    let played = new Set<string>();
+    const everKnown = new Set<string>();
+    let logSeen = 0;
+    for (let i = 0; i < 800 && !frame.outcome; i++) {
+      const raw = JSON.parse(seat.raw.at(-1)!).frame as typeof frame;
+      for (const entry of raw.log.slice(logSeen))
+        for (const ev of entry.events) {
+          if (ev.type === 'hearts.deal') (held = new Set()), (played = new Set());
+          if (ev.type === 'hearts.play' && typeof ev.card === 'string') played.add(ev.card), everKnown.add(ev.card);
+        }
+      for (const card of ALL) if (has(JSON.stringify((raw.view as any).hand ?? []), card)) held.add(card), everKnown.add(card);
+      const current = JSON.stringify(raw.view) + JSON.stringify(raw.legalMoves);
+      const fresh = JSON.stringify(raw.log.slice(logSeen));
+      for (const card of ALL) {
+        if (has(current, card) && !held.has(card) && !played.has(card)) assert.fail(`${card} reached seat ${me.seat}'s view at seq ${raw.seq}`);
+        if (has(fresh, card) && !everKnown.has(card)) assert.fail(`${card} reached seat ${me.seat}'s log at seq ${raw.seq}: ${fresh.slice(0, 300)}`);
+      }
+      logSeen = raw.log.length;
       if (frame.activeSeats.includes(me.seat) && frame.legalMoves.length) seat.send({ t: 'move', move: frame.legalMoves[0], clientMoveId: `leak-${i}` });
-      frame = ((await seat.next((m) => m.t === 'frame' && m.frame.seq > frame.seq)) as any).frame;
+      frame = ((await seat.next((m) => m.t === 'frame' && m.frame.seq > frame.seq, 30_000)) as any).frame;
     }
+    assert.ok(frame.outcome, 'played the whole game');
     seat.close();
+    // The seed is public only once the game is over; no frame sent before then may contain it.
+    const replay = await fetch(`${stack.apiUrl}/api/v1/tables/${tableId}/replay`).then((r) => r.json());
+    assert.match(replay.seed, /^[0-9a-f]{32,}$/);
+    for (const text of seat.raw) assert.ok(!text.includes(replay.seed), 'the seed reached a client before the game ended');
   });
 });
