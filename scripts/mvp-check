@@ -18,7 +18,7 @@ const rows = [
   { id: 'C-4', mode: 'literal', acceptance: 'A 60-card deck loads from CSV with images' },
   { id: 'C-5', mode: 'literal', acceptance: '1,000 bot matches without deadlock for a reference game; simulator, MCTS, fuzz and push run' },
   { id: 'T-1', mode: 'proxy', acceptance: 'Median under 30 s from tap to seated on a phone', proxy: 'headless Edge at 375x812 with touch and a throttled network, no real phone or person' },
-  { id: 'T-2', mode: 'proxy', acceptance: 'A tester plays 3 async tables over 3 days', proxy: '3 tables across 3 stack restarts with the room clock advanced a day each time, no real days' },
+  { id: 'T-2', mode: 'proxy', acceptance: 'A tester plays 3 async tables over 3 days', proxy: '3 tables across 3 full stack restarts, each room evicted and woken from storage; no real days pass' },
   { id: 'T-3', mode: 'literal', acceptance: 'Undo is rejected after a card draw, accepted before' },
   { id: 'T-4', mode: 'literal', acceptance: '100% of illegal actions return a message' },
   { id: 'T-5', mode: 'literal', acceptance: 'Zero lost moves across 100 forced disconnects' },
