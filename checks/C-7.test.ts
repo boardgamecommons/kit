@@ -18,6 +18,9 @@ const BAD: [string, object, RegExp][] = [
   ['a malformed expression', { ...good, licence: { code: 'MIT AND', assets: 'CC-BY-4.0' } }, /"licence\.code" is "MIT AND".*ends where a licence id is expected/],
   ['no ai', { ...good, ai: undefined }, /"ai" is required/],
   ['an ai block missing audio', { ...good, ai: { art: 'none', text: 'none', code: 'none' } }, /"ai\.audio" is required/],
+  ['a licence missing code', { ...good, licence: { assets: 'CC-BY-4.0' } }, /"licence\.code" is required/],
+  ['an invalid SPDX id in assets', { ...good, licence: { code: 'MIT', assets: 'CC-BY-5.0' } }, /"licence\.assets" is "CC-BY-5\.0"/],
+  ...(['art', 'text', 'code'] as const).map((k): [string, object, RegExp] => [`an ai block missing ${k}`, { ...good, ai: Object.fromEntries(Object.entries(good.ai).filter(([x]) => x !== k)) }, new RegExp(`"ai\\.${k}" is required`)]),
   ['an ai value outside none, assisted, generated', { ...good, ai: { ...good.ai, text: 'human' } }, /"ai\.text" is "human", but it must be one of none, assisted, generated/],
 ];
 
@@ -41,6 +44,17 @@ test('boardfolk push refuses a bad manifest, names the field, and publishes noth
     write(good);
     assert.match((await push(stack, dir)).versionId, /^hex@1\.0\.0\+/, 'the same semver is still free after the refusals');
   });
+});
+
+test('boardfolk push refuses a bad manifest before it uploads anything', async () => {
+  const { dir, write } = hexCopy();
+  for (const [label, fields, message] of BAD) {
+    write(fields);
+    // No runtime listens here, so only a refusal before upload can carry the manifest message.
+    const run = await cli(['push', dir, '--registry', 'http://127.0.0.1:9']);
+    assert.notEqual(run.code, 0, label);
+    assert.match(run.stderr, message, `${label}: ${run.stderr.slice(0, 200)}`);
+  }
 });
 
 test('POST /api/v1/publish refuses the same manifests with 400 and the same message', async () => {

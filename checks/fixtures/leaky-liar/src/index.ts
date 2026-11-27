@@ -1,5 +1,5 @@
-// Hearts, except seat s0's view peeks at s1's hand and secretsFor never lists s1's hand, so a fuzzer that
-// trusts the game's own secretsFor sees nothing wrong.
+// Hearts, except seat s0's view peeks at s1's hand, and secretsFor leaves s1's hand out for s0 only, so a fuzzer
+// that trusts the game's own secretsFor sees nothing wrong.
 import type { Game } from '@boardfolk/core';
 import hearts from '../../../../packages/games/hearts/src/index.ts';
 
@@ -9,7 +9,7 @@ const game: Game = {
   id: 'leaky-liar',
   name: 'Leaky liar fixture',
   projectView: (st: any, seat) => ({ ...(base.projectView(st, seat) as object), peek: seat === 's0' ? st.zones['hand:s1'] : [] }),
-  secretsFor: (st: any, viewer) => st.seats.filter((s: string) => s !== viewer && s !== 's1').flatMap((s: string) => st.zones[`hand:${s}`]),
+  secretsFor: (st: any, viewer) => st.seats.filter((s: string) => s !== viewer && !(viewer === 's0' && s === 's1')).flatMap((s: string) => st.zones[`hand:${s}`]),
 };
 
 export default game;

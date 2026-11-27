@@ -35,6 +35,10 @@ test('6 skills with valid frontmatter ship, and init copies them with a valid lo
     const fields = Object.fromEntries(front.split(/\r?\n/).map((l) => [l.slice(0, l.indexOf(':')), l.slice(l.indexOf(':') + 1).trim()]));
     assert.equal(fields.name, name);
     assert.ok(fields.description && fields.description.length <= 200, `${name} description is empty or over 200 characters`);
+    // A body an agent can act on: real instructions that name the boardfolk commands to run.
+    const body = text.slice(text.indexOf('---', 3) + 3).split(/\r?\n/).filter((l) => l.trim());
+    assert.ok(body.length >= 10, `${name} has a ${body.length}-line body`);
+    assert.match(body.join(' '), /`[^`]*boardfolk [a-z]/, `${name} names no boardfolk command`);
   }
   const template = JSON.parse(readFileSync(join(root, 'packages/cli/templates/cards/rules.json'), 'utf8'));
   assert.equal(template.status, 'locked');
@@ -82,6 +86,11 @@ test('an unresolved [NEEDS DECISION] card, or an edit after locking, is refused 
     assert.equal(jsonOut(await cli(['rules', 'check', open, '--json'])).unresolvedDecisions, 1);
     assert.equal(readRules(open).lockedSha256, rules.lockedSha256, 'a refused lock writes nothing');
 
+    const draft = await made('drafted');
+    writeRules(draft, { ...readRules(draft), status: 'draft', lockedSha256: null });
+    const pushDraft = await cli(['push', draft, '--registry', stack.apiUrl, '--json']);
+    assert.notEqual(pushDraft.code, 0, 'push accepted a draft rules.json');
+
     for (const [what, edit] of [
       ['an action', (r: any) => ({ ...r, actions: [{ ...r.actions[0], illegalReason: 'No.' }] })],
       ['an invariant', (r: any) => ({ ...r, invariants: r.invariants.slice(1) })],
@@ -107,7 +116,12 @@ test('the skills workflow, scripted: init from a 60-card CSV, lock, check, fuzz,
       assert.equal(run.code, 0, `${args.join(' ')}: ${run.stderr}`);
       return jsonOut(run);
     };
+    // The designer's agent writes the rules as a draft (here: one more decision, resolved), then locks them.
+    const authored = readRules(dir);
+    writeRules(dir, { ...authored, status: 'draft', lockedSha256: null, decisions: [...authored.decisions, { id: 'deck-size', tag: '[NEEDS DECISION]', question: 'How many cards does the deck hold?', options: ['52', '60'], resolution: '60, one per CSV row' }] });
+    assert.notEqual((await cli(['rules', 'check', dir, '--json'])).code, 0, 'an unlocked draft does not pass check');
     await step(['rules', 'lock', dir]);
+    assert.notEqual(readRules(dir).lockedSha256, authored.lockedSha256, 'the lock covers the authored rules');
     assert.equal((await step(['rules', 'check', dir])).ok, true);
     assert.deepEqual(await step(['fuzz', dir, '--seeds', '20']), { leaks: 0, nondeterministic: 0 });
     const bots = await step(['bots', dir, '--matches', '20']);

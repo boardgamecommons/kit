@@ -106,6 +106,8 @@ test('per-version win rate by seat, match length, abandonment and feedback, on t
     assert.equal((await analytics('0'.repeat(32))).status, 404, 'wrong token');
     assert.equal((await analytics(link, 'nope')).status, 404, 'unknown game');
     assert.equal((await fetch(`${stack.shellUrl}/g/${'0'.repeat(32)}/dashboard`)).status, 404, 'dashboard of an unknown link');
+    const other = await push(stack, `${root}/packages/games/terraces`);
+    assert.equal((await analytics(other.linkToken)).status, 404, "another game's private link");
 
     await new Promise((r) => setTimeout(r, Math.max(0, STALE_MS + 200 - (Date.now() - staleSince))));
     const res = await analytics(link);
@@ -135,8 +137,10 @@ test('per-version win rate by seat, match length, abandonment and feedback, on t
       assert.equal(r.matchLength.avgMoves, round(moves.reduce((x, y) => x + y) / moves.length, 2));
       assert.equal(r.matchLength.medianMoves, mid(moves));
       // Seconds run from table creation to the final move, inside what the check measured around each match.
+      // The lower bound is half the quickest measured match: the room's clock skips only the join and connect.
       const most = Math.max(...played.map((m) => m.ms)) / 1000;
-      for (const k of ['avgDurationSeconds', 'medianDurationSeconds']) assert.ok(r.matchLength[k] > 0 && r.matchLength[k] <= most, `${k} ${r.matchLength[k]} within 0..${most}`);
+      const least = Math.min(...played.map((m) => m.ms)) / 2000;
+      for (const k of ['avgDurationSeconds', 'medianDurationSeconds']) assert.ok(r.matchLength[k] >= least && r.matchLength[k] <= most, `${k} ${r.matchLength[k]} within ${least}..${most}`);
     }
 
     const entries = (r: any) => r.feedback.entries.map((e: any) => ({ seat: e.seat, rating: e.rating, comment: e.comment })).sort((x: any, y: any) => y.rating - x.rating);
@@ -175,6 +179,22 @@ test('per-version win rate by seat, match length, abandonment and feedback, on t
           seats: r.winRateBySeat.map((w: any) => ({ testid: 'seat-win-rate', seat: w.seat, matches: s(w.matches), wins: s(w.wins), ties: s(w.ties), winRate: s(w.winRate) })),
         })), `dashboard ${vp.width} shows the API's numbers`);
         assert.deepEqual(shown.map((v) => v.entries.length), expected.versions.map((r: any) => r.feedback.count));
+        // What a person reads, not only the data attributes: each number appears in the visible text.
+        const pct = (x: number) => `${Math.round(x * 1000) / 10}%`;
+        const text = await page.evaluate(() =>
+          [...document.querySelectorAll<HTMLElement>('[data-testid=version-analytics]')].map((v) => {
+            const t = (sel: string) => v.querySelector<HTMLElement>(`[data-testid=${sel}]`)!.innerText;
+            return { matches: t('metric-matches'), abandonment: t('metric-abandonment'), length: t('metric-length'), feedback: t('feedback-summary'), seats: [...v.querySelectorAll<HTMLElement>('[data-testid=seat-win-rate]')].map((s) => s.innerText) };
+          }),
+        );
+        expected.versions.forEach((r: any, i: number) => {
+          const shownText = text[i];
+          assert.ok(shownText.matches.includes(`${r.matches.total}: ${r.matches.completed} finished, ${r.matches.abandoned} abandoned, ${r.matches.inProgress} in play`), shownText.matches);
+          assert.ok(shownText.abandonment.includes(pct(r.abandonmentRate)), shownText.abandonment);
+          assert.ok(shownText.length.includes(`${r.matchLength.avgMoves}, ${r.matchLength.medianMoves} moves`), shownText.length);
+          assert.ok(r.feedback.count === 0 || shownText.feedback.includes(`average ${r.feedback.avgRating} of 5`), shownText.feedback);
+          r.winRateBySeat.forEach((w: any, k: number) => assert.ok(shownText.seats[k].includes(pct(w.winRate)) && shownText.seats[k].includes(String(w.wins)), shownText.seats[k]));
+        });
         return { ctx, shown };
       };
       const first = await dashboard({ width: 375, height: 812, mobile: true }, a);
@@ -204,6 +224,10 @@ test('per-version win rate by seat, match length, abandonment and feedback, on t
       const last = await dashboard({ width: 375, height: 812, mobile: true }, after);
       assert.ok(last.shown[0].entries.some((t) => t!.includes('Played on my phone.')));
       await last.ctx.close();
+      // A table started just now is in play, not abandoned (read at once: the check's stale window is 2 s).
+      await createTable(stack, link, 2, [1]);
+      const live = (await analytics(link)).body.versions[0].matches;
+      assert.deepEqual(live, { ...after.versions[0].matches, total: after.versions[0].matches.total + 1, inProgress: 1 });
     } finally {
       await b.close();
     }
