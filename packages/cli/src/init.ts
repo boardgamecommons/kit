@@ -35,6 +35,6 @@ export async function init(name: string | undefined, template: string | undefine
   const rules = lockedFor(JSON.parse(readFileSync(join(src, 'rules.json'), 'utf8')), name);
   writeFileSync(join(dest, 'rules.json'), `${JSON.stringify(rules, null, 2)}
 `);
-  writeFileSync(join(dest, 'boardfolk.json'), `${JSON.stringify({ id: name, name: title, version: '1.0.0', rules: 'src/index.ts' }, null, 2)}\n`);
+  writeFileSync(join(dest, 'boardfolk.json'), `${JSON.stringify({ id: name, name: title, version: '1.0.0', rules: 'src/index.ts', licence: { code: 'MIT', assets: 'CC0-1.0' }, ai: { art: 'none', audio: 'none', text: 'none', code: 'none' } }, null, 2)}\n`);
   return { dir: dest, cards: cards.length };
 }

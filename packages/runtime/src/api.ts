@@ -2,6 +2,7 @@
 // bundle bytes through `bucket`; everything else is the catalog.
 import { createHash, randomBytes } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
+import { manifestProblem } from '@boardfolk/core';
 import QRCode from 'qrcode';
 import type { Catalog } from './catalog.ts';
 
@@ -91,6 +92,8 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, ctx: 
         const seatCount = (n: unknown) => Number.isInteger(n) && (n as number) >= 1 && (n as number) <= 16;
         if (!seatCount(manifest.minSeats) || !seatCount(manifest.maxSeats) || manifest.minSeats > manifest.maxSeats)
           throw new HttpError(400, 'The manifest needs minSeats and maxSeats, whole numbers from 1 to 16 (boardfolk push adds them from the game).');
+        const licenceProblem = manifestProblem(manifest);
+        if (licenceProblem) throw new HttpError(400, licenceProblem);
         for (const p of Object.keys(files)) if (!PATH.test(p) || p.split('/').includes('..')) throw new HttpError(400, `${p} is not a path a game version may hold.`);
         if (!files['rules.js']) throw new HttpError(400, 'A game version needs rules.js.');
         const digest = digestOf(files);
@@ -107,13 +110,13 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, ctx: 
         // Bytes first: a catalog row never points at a bundle that is not in R2.
         for (const [p, b] of Object.entries(files)) await ctx.bucket.put(`bundle/${versionId}/${p}`, b);
         const ui = typeof manifest.ui === 'string' ? `ui/${manifest.ui.split('/').at(-1)}` : null;
-        catalog.addVersion({ version_id: versionId, game_id: manifest.id, semver: manifest.version, name: manifest.name, digest, ui: ui && files[ui] ? ui : null, min_seats: manifest.minSeats, max_seats: manifest.maxSeats }, token());
+        catalog.addVersion({ version_id: versionId, game_id: manifest.id, semver: manifest.version, name: manifest.name, digest, ui: ui && files[ui] ? ui : null, min_seats: manifest.minSeats, max_seats: manifest.maxSeats, licence: JSON.stringify(manifest.licence), ai: JSON.stringify(manifest.ai) }, token());
         const linkToken = catalog.game(manifest.id)!.link_token;
         return send(200, { versionId, link: linkOf(linkToken), linkToken, admission: { matches: admission.matches, moves: admission.moves } });
       }
       case 'GET versions/:id': {
         const v = catalog.version(parts[1]) ?? (() => { throw new HttpError(404, 'No such game version.'); })();
-        return send(200, { versionId: v.version_id, gameId: v.game_id, version: v.semver, name: v.name, ui: v.ui, frameUrl: frameUrl(v.version_id), revoked: v.revoked, created: v.created });
+        return send(200, { versionId: v.version_id, gameId: v.game_id, version: v.semver, name: v.name, ui: v.ui, licence: v.licence && JSON.parse(v.licence), ai: v.ai && JSON.parse(v.ai), frameUrl: frameUrl(v.version_id), revoked: v.revoked, created: v.created });
       }
       case 'POST versions/:id/revoke': {
         const v = catalog.version(parts[1]) ?? (() => { throw new HttpError(404, 'No such game version.'); })();

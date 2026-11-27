@@ -10,6 +10,7 @@ export { mcts, type MctsOptions } from './mcts.ts';
 export * from './sdk.ts';
 export * from './frame-kit.ts';
 export { admit, type Problem } from './admission.ts';
+export { manifestProblem, AI_KINDS, AI_LEVELS } from './manifest.ts';
 
 export interface Status {
   activeSeats: SeatId[];

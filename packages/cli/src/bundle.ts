@@ -3,6 +3,7 @@
 //   ui/**        the game-frame UI: ui/main.ts bundled to ui/main.js, other files copied
 //   assets/**    copied as-is (card images and the like)
 //   boardfolk.json
+import { manifestProblem } from '@boardfolk/core';
 import { build } from 'esbuild';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
@@ -20,6 +21,8 @@ export interface Manifest {
   version: string;
   rules: string;
   ui?: string;
+  licence: { code: string; assets: string };
+  ai: { art: string; audio: string; text: string; code: string };
 }
 
 export function readManifest(dir: string): Manifest {
@@ -30,6 +33,8 @@ export function readManifest(dir: string): Manifest {
   if (typeof m.version !== 'string' || !/^\d+\.\d+\.\d+$/.test(m.version)) throw new Error('boardfolk.json: "version" must look like 1.0.0.');
   if (typeof m.rules !== 'string' || !existsSync(join(dir, m.rules))) throw new Error('boardfolk.json: "rules" must name the rules entry file.');
   if (typeof m.name !== 'string' || !m.name.trim()) throw new Error('boardfolk.json: "name" is required.');
+  const problem = manifestProblem(m);
+  if (problem) throw new Error(problem);
   return m;
 }
 
