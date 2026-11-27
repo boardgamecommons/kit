@@ -2,8 +2,8 @@
 // the only client state worth keeping across them is the seat tokens in store.ts.
 import { useEffect, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
-import type { Frame, ServerMessage } from '@boardfolk/core';
-import { api, lastNickname, saveSeat, seats, startTable, wsUrl } from './store.ts';
+import { applySettings, type Frame, type ServerMessage, type Settings } from '@boardfolk/core';
+import { api, lastNickname, saveSeat, saveSettings, seats, settings, startTable, wsUrl } from './store.ts';
 import { Invite, Table } from './table.tsx';
 
 function App() {
@@ -174,31 +174,22 @@ function Queue() {
 
 // AccessibilitySettingsHub, minimal (PRD §9, T-8): text size and animation speed, kept per device.
 function Settings() {
-  const [s, setS] = useState(() => {
-    try {
-      return { text: '100', motion: '1x', ...JSON.parse(localStorage.getItem('bf:settings') ?? '{}') };
-    } catch {
-      return { text: '100', motion: '1x' };
-    }
-  });
+  const [s, setS] = useState(settings);
   useEffect(() => {
-    document.documentElement.style.fontSize = `${s.text}%`;
-    document.documentElement.dataset.motion = s.motion;
-    try {
-      localStorage.setItem('bf:settings', JSON.stringify(s));
-    } catch {}
+    applySettings(s);
+    saveSettings(s);
   }, [s]);
   return (
     <details className="settings">
       <summary>Settings</summary>
       <div className="settings-body">
         <label>Text size
-          <select value={s.text} onChange={(e) => setS({ ...s, text: e.target.value })}>
+          <select value={s.text} onChange={(e) => setS({ ...s, text: Number(e.target.value) })}>
             <option value="100">100%</option><option value="150">150%</option><option value="200">200%</option>
           </select>
         </label>
         <label>Animation
-          <select value={s.motion} onChange={(e) => setS({ ...s, motion: e.target.value })}>
+          <select value={s.motion} onChange={(e) => setS({ ...s, motion: e.target.value as Settings['motion'] })}>
             <option value="1x">Normal</option><option value="2x">Fast</option><option value="off">Instant</option>
           </select>
         </label>

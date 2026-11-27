@@ -1,8 +1,8 @@
 // A seated table: one WebSocket per seat, the game frame in a sandboxed iframe, and the platform's
 // TurnPhaseBanner, seats, ActionBar (confirm, UndoConfirmGuard, rematch), ActionLog and invite (PRD §9).
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type SyntheticEvent } from 'react';
-import { INIT, SEAT_SHAPES, legalIndex, type ClientMessage, type Frame, type GameEvent, type Json, type ServerMessage, type ToShell } from '@boardfolk/core';
-import { api, startTable, wsUrl } from './store.ts';
+import { INIT, SEAT_SHAPES, legalIndex, type ClientMessage, type Frame, type GameEvent, type Json, type ServerMessage, type ToFrame, type ToShell } from '@boardfolk/core';
+import { api, settings, startTable, wsUrl } from './store.ts';
 
 const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
@@ -105,6 +105,12 @@ export function Table({ tableId, token, nickname }: { tableId: string; token: st
   latest.current = { frame, pending };
   const post = () => latest.current.frame && port.current?.postMessage({ t: 'frame', frame: latest.current.frame, pending: latest.current.pending });
   useEffect(() => void post(), [frame, pending]);
+  // The frame applies the player's settings itself (sdk.ts connectToShell); a change reaches an open table live.
+  const postSettings = () => port.current?.postMessage({ t: 'settings', settings: settings() } satisfies ToFrame);
+  useEffect(() => {
+    addEventListener('bf:settings', postSettings);
+    return () => removeEventListener('bf:settings', postSettings);
+  }, []);
 
   const onFrameLoad = (e: SyntheticEvent<HTMLIFrameElement>) => {
     port.current?.close();
@@ -116,7 +122,7 @@ export function Table({ tableId, token, nickname }: { tableId: string; token: st
       const f = latest.current.frame;
       // Grow only: a frame that shrinks and regrows between turns moves the cards under a player's finger.
       if (msg?.t === 'size') return setFrameHeight((h) => Math.max(h, Math.min(msg.height, 10_000)));
-      if (msg?.t === 'ready') return post();
+      if (msg?.t === 'ready') return (postSettings(), post());
       if (msg?.t === 'shown') return setShownSeq(msg.seq);
       if (msg?.t !== 'propose' || !f) return;
       setMessage('');

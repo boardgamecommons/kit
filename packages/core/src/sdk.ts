@@ -4,6 +4,10 @@ import type { Frame, Json } from './types.ts';
 
 /** Shell to game frame. `pending` is a chosen legal move awaiting the player's confirm. */
 export type ToGame = { t: 'frame'; frame: Frame; pending: Json | null };
+/** The player's display settings (PRD T-8): root text size in percent, and animation speed. */
+export type Settings = { text: number; motion: '1x' | '2x' | 'off' };
+/** Everything the shell sends on the port. connectToShell applies `settings` itself; the game UI sees only ToGame. */
+export type ToFrame = ToGame | { t: 'settings'; settings: Settings };
 /** Game frame to shell. The shell checks `move` against the frame's legal moves; anything else goes to the
  * server, whose refusal carries the rules' own plain-text reason (T-4). */
 /** `shown` acknowledges that the UI has drawn frame `seq`, so the shell offers the turn only on a board the player sees. */
@@ -20,7 +24,8 @@ export function connectToShell(onFrame: (msg: ToGame) => void): Promise<{ propos
       const port = e.ports[0];
       const send = (msg: ToShell) => port.postMessage(msg);
       port.onmessage = (m) => {
-        const msg = m.data as ToGame;
+        const msg = m.data as ToFrame;
+        if (msg?.t === 'settings') return applySettings(msg.settings);
         onFrame(msg); // a game UI draws synchronously here
         if (msg?.t === 'frame') send({ t: 'shown', seq: msg.frame.seq });
       };
@@ -32,6 +37,12 @@ export function connectToShell(onFrame: (msg: ToGame) => void): Promise<{ propos
       resolve({ propose: (move) => send({ t: 'propose', move }) });
     });
   });
+}
+
+/** Applies settings to a document: root font size, and data-motion, which TOKENS_CSS maps to --bf-motion. */
+export function applySettings({ text, motion }: Settings, doc: Document = document): void {
+  doc.documentElement.style.fontSize = `${Number(text)}%`;
+  doc.documentElement.dataset.motion = motion;
 }
 
 /** Index of `move` in the frame's legal moves, or -1. */

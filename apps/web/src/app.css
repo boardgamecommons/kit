@@ -1,6 +1,4 @@
 /* Shell styles. Only --bf-* tokens from packages/core/src/frame-kit.ts, so the shell and game frames match. */
-:root[data-motion="2x"] { --bf-motion: 75ms; }
-:root[data-motion="off"] { --bf-motion: 0ms; }
 *, *::before, *::after { box-sizing: border-box; }
 /* Keep scrolled-to and focused content clear of the sticky action bar (its target height plus padding). */
 html { scroll-padding-bottom: calc(var(--bf-target) + 2 * var(--bf-space-2) + var(--bf-space-2)); }
