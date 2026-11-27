@@ -4,12 +4,14 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import { applySettings, type Frame, type ServerMessage, type Settings } from '@boardfolk/core';
 import { api, lastNickname, saveSeat, saveSettings, seats, settings, startTable, wsUrl } from './store.ts';
+import { Dashboard } from './dashboard.tsx';
 import { Invite, Table } from './table.tsx';
 
 function App() {
   const path = location.pathname;
   let m: RegExpMatchArray | null;
   const page = (m = path.match(/^\/t\/([^/]+)/)) ? <TablePage tableId={m[1]} />
+    : (m = path.match(/^\/g\/([^/]+)\/dashboard/)) ? <Dashboard linkToken={m[1]} />
     : (m = path.match(/^\/g\/([^/]+)/)) ? <Landing linkToken={m[1]} />
     : path === '/queue' ? <Queue />
     : <Home />;

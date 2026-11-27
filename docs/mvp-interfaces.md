@@ -70,6 +70,21 @@ All commands take `--json` and then print one JSON line last.
 Seats are `s0`, `s1`, … in join order (bots take their listed indices). A turn clock that runs out logs
 `{type: 'turn-timeout'}` and the bot moves for that seat.
 
+Playtest analytics (R-6, ADR 0003):
+
+- `startStack({analyticsStaleMs?})`: an unfinished table on a live version with no move for this long counts as abandoned (default 7 days).
+- `POST /api/v1/tables/:id/feedback {token, rating 1-5, comment? (at most 1,000 chars)}` returns `201 {seat, rating}`. Errors: 403 for a bad seat token, 400 for a bad rating or comment, 409 while the match is unfinished, and 409 for a second rating from the same seat.
+- `GET /api/v1/games/:gameId/analytics` with `Authorization: Bearer <linkToken>` (404 otherwise) returns, newest version first:
+  `{gameId, name, versions: [{versionId, semver, created, revoked, matches: {total, completed, abandoned, inProgress, revoked}, abandonmentRate, matchLength: {avgMoves, medianMoves, avgDurationSeconds, medianDurationSeconds}, winRateBySeat: [{seat, matches, wins, ties, winRate}], feedback: {count, avgRating, entries: [{seat, rating, comment, submitted}]}}]}`
+- `GET /api/v1/links/:token` also returns `gameId`.
+- Dashboard page `/g/:linkToken/dashboard`. Selectors:
+  - `analytics-dashboard`, and `version-analytics` (with `data-version-id`, `data-semver`)
+  - `metric-matches` (with `data-total`, `data-completed`, `data-abandoned`, `data-in-progress`)
+  - `metric-abandonment` (with `data-rate`)
+  - `metric-length` (with `data-avg-moves`, `data-median-moves`, `data-avg-seconds`, `data-median-seconds`)
+  - `seat-win-rate`, `feedback-summary`, `feedback-entry`
+- When the match is over, the table page shows `feedback-form`, `feedback-rating`, `feedback-comment` and `feedback-submit`, then `feedback-sent`.
+
 ## Shell (under `shellUrl`) and game frame (under `sandboxUrl`)
 
 | Selector | Meaning |

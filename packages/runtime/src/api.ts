@@ -4,6 +4,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { manifestProblem } from '@boardfolk/core';
 import QRCode from 'qrcode';
+import { versionAnalytics } from './analytics.ts';
 import type { Catalog } from './catalog.ts';
 
 export type Budget = { maxRooms: number; maxBundleBytes: number };
@@ -16,6 +17,8 @@ export type ApiCtx = {
   shellUrl: string;
   sandboxUrl: string;
   budget: Budget;
+  /** An unfinished table with no move for this long counts as abandoned in the analytics (R-6). */
+  analyticsStaleMs: number;
 };
 
 class HttpError extends Error {
@@ -155,7 +158,7 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, ctx: 
         const game = catalog.gameByLink(parts[1]);
         if (!game) throw new HttpError(404, 'That private link does not exist.');
         const v = liveVersion(game.latest);
-        return send(200, { name: v.name, versionId: v.version_id, minSeats: v.min_seats, maxSeats: v.max_seats });
+        return send(200, { gameId: game.game_id, name: v.name, versionId: v.version_id, minSeats: v.min_seats, maxSeats: v.max_seats });
       }
       case 'GET tables/:id': {
         const t = table(parts[1]);
@@ -184,6 +187,28 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, ctx: 
       case 'GET tables/:id/replay': {
         const r = await ctx.room(table(parts[1]).table_id, parts[2]);
         return send(r.status, r.body);
+      }
+      case 'POST tables/:id/feedback': {
+        const t = table(parts[1]);
+        const { token: seatToken, rating, comment } = await readJson(req, 10_000);
+        const seat = typeof seatToken === 'string' ? catalog.seatFor(t.table_id, seatToken) : undefined;
+        if (!seat) throw new HttpError(403, 'Only a player seated at this table can rate it.');
+        if (!Number.isInteger(rating) || rating < 1 || rating > 5) throw new HttpError(400, 'Give a rating from 1 to 5.');
+        if (comment !== undefined && comment !== null && typeof comment !== 'string') throw new HttpError(400, 'A comment must be text.');
+        const text = typeof comment === 'string' ? comment.trim() : '';
+        if (text.length > 1000) throw new HttpError(400, 'Keep the comment to 1,000 characters.');
+        if (t.ended === null) throw new HttpError(409, 'This match has not finished, so it cannot be rated yet.');
+        if (!catalog.addFeedback({ table_id: t.table_id, seat, rating, comment: text || null })) throw new HttpError(409, 'You have already rated this match.');
+        return send(201, { seat, rating });
+      }
+      case 'GET games/:id/analytics': {
+        // The private link is the creator's credential in Phase 1 (ADR 0003 (c)); anything else looks like no game.
+        const bearer = /^Bearer (\S+)$/.exec(req.headers.authorization ?? '')?.[1];
+        const game = bearer ? catalog.gameByLink(bearer) : undefined;
+        if (!game || game.game_id !== parts[1]) throw new HttpError(404, 'No such game.');
+        const now = Date.now();
+        const versions = catalog.versionsOf(game.game_id);
+        return send(200, { gameId: game.game_id, name: catalog.version(game.latest)!.name, versions: versions.map((v) => versionAnalytics(catalog, v, now, ctx.analyticsStaleMs)) });
       }
       case 'GET qr': {
         const data = url.searchParams.get('data') ?? '';

@@ -8,9 +8,10 @@ import type { Action, ClientMessage, GameEvent, GameHost, Json, MatchRecord, Sea
 interface Env {
   ROOMS: any;
   SANDBOX: { fetch(url: string, init: object): Promise<Response> };
+  TELEMETRY: { fetch(url: string, init: object): Promise<Response> };
   INTERNAL_KEY: string;
 }
-type Meta = { turnSeconds?: number; revoked?: string };
+type Meta = { tableId?: string; turnSeconds?: number; revoked?: string };
 
 const BOT_CPU_MS = 1000;
 // One room action may chain this many bot moves; a game whose bots never yield stalls instead of hogging the room.
@@ -88,9 +89,11 @@ export class MatchRoom extends DurableObject<Env> {
     }
   }
 
-  /** Persists `next` (new action rows plus a log-free snapshot) in one synchronous block, so it commits atomically. */
+  /** Persists `next` (new action rows plus a log-free snapshot) in one synchronous block, so it commits atomically,
+   * then reports it to the playtest analytics (R-6). Only a commit reports, so an idle room still writes nothing. */
   async commit(host: GameHost, prev: MatchRecord | null, next: MatchRecord) {
-    const over = !!(await host.status(next.state)).outcome;
+    const { outcome } = await host.status(next.state);
+    const over = !!outcome;
     const sql = this.ctx.storage.sql;
     const old = prev?.log ?? [];
     let k = 0;
@@ -102,6 +105,12 @@ export class MatchRoom extends DurableObject<Env> {
     if (this.meta!.turnSeconds) {
       if (over) await this.ctx.storage.deleteAlarm();
       else await this.ctx.storage.setAlarm(Date.now() + this.meta!.turnSeconds * 1000);
+    }
+    try {
+      const body = JSON.stringify({ tableId: this.meta!.tableId, moves: next.log.length, winners: outcome?.winners ?? null });
+      await this.env.TELEMETRY.fetch('http://telemetry/commit', { method: 'POST', body });
+    } catch (e) {
+      console.error(`analytics report failed: ${(e as Error).message}`); // the move is committed; only its statistic is lost
     }
   }
 
@@ -127,7 +136,8 @@ export class MatchRoom extends DurableObject<Env> {
   }
 
   async fetch(req: Request): Promise<Response> {
-    const op = new URL(req.url).pathname.split('/').at(-1);
+    const path = new URL(req.url).pathname.split('/'); // /room/<tableId>/<op>
+    const op = path.at(-1);
     if (op === 'ws') {
       const seat = req.headers.get('x-bf-seat')!;
       const pair = new WebSocketPair();
@@ -150,7 +160,7 @@ export class MatchRoom extends DurableObject<Env> {
       if (op === 'init') {
         if (rec) return Response.json({ error: 'This table has already started.' }, { status: 409 });
         const init = (await req.json()) as { version: string; seats: SeatId[]; bots: SeatId[]; seed: string; turnSeconds?: number };
-        this.meta = init.turnSeconds ? { turnSeconds: init.turnSeconds } : {};
+        this.meta = { tableId: path[2], ...(init.turnSeconds ? { turnSeconds: init.turnSeconds } : {}) };
         const host = this.host(init.version);
         let next: MatchRecord;
         try {

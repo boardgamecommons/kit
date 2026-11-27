@@ -1,6 +1,6 @@
 // A seated table: one WebSocket per seat, the game frame in a sandboxed iframe, and the platform's
 // TurnPhaseBanner, seats, ActionBar (confirm, UndoConfirmGuard, rematch), ActionLog and invite (PRD §9).
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type SyntheticEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent, type SyntheticEvent } from 'react';
 import { INIT, SEAT_SHAPES, legalIndex, type ClientMessage, type Frame, type GameEvent, type Json, type ServerMessage, type ToFrame, type ToShell } from '@boardfolk/core';
 import { api, settings, startTable, wsUrl } from './store.ts';
 
@@ -186,6 +186,7 @@ export function Table({ tableId, token, nickname }: { tableId: string; token: st
           <button data-testid="undo" disabled={!frame?.canUndo || busy} onClick={() => send({ t: 'undo' })}>Undo</button>
         </div>
         <div className="live" aria-live="assertive">{message && <p className="msg" data-testid="message" role="alert">{message}</p>}</div>
+        {frame?.outcome && !revoked && <Feedback tableId={tableId} token={token} />}
       </div>
       <aside className="side">
         <section className="seats" aria-label="Seats">
@@ -216,6 +217,35 @@ export function Table({ tableId, token, nickname }: { tableId: string; token: st
         <Invite tableId={tableId} />
       </aside>
     </div>
+  );
+}
+
+/** End-of-match feedback (R-6): one rating per seat, shown once the game is over. */
+function Feedback({ tableId, token }: { tableId: string; token: string }) {
+  const [rating, setRating] = useState('5');
+  const [comment, setComment] = useState('');
+  const [state, setState] = useState<'open' | 'busy' | 'sent'>('open');
+  const [error, setError] = useState('');
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setState('busy');
+    const r = await api('POST', `/tables/${tableId}/feedback`, { token, rating: Number(rating), comment });
+    setError(r.error ?? '');
+    setState(r.error ? 'open' : 'sent');
+  };
+  if (state === 'sent') return <p className="card feedback" data-testid="feedback-sent" role="status">Thanks: the creator will see your rating.</p>;
+  return (
+    <form className="card form feedback" data-testid="feedback-form" onSubmit={submit}>
+      <h2>Rate this game</h2>
+      <label htmlFor="feedback-rating">Rating</label>
+      <select id="feedback-rating" data-testid="feedback-rating" value={rating} onChange={(e) => setRating(e.target.value)}>
+        {['5 – loved it', '4', '3', '2', '1 – did not enjoy it'].map((t) => <option key={t} value={t[0]}>{t}</option>)}
+      </select>
+      <label htmlFor="feedback-comment">Comment for the creator (optional)</label>
+      <textarea id="feedback-comment" data-testid="feedback-comment" maxLength={1000} rows={3} value={comment} onChange={(e) => setComment(e.target.value)} />
+      <button className="primary" data-testid="feedback-submit" disabled={state === 'busy'}>Send rating</button>
+      {error && <p className="msg" role="alert">{error}</p>}
+    </form>
   );
 }
 

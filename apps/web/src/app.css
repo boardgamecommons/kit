@@ -20,8 +20,9 @@ button, .btn {
 button:active:not(:disabled) { transform: scale(0.97); }
 .primary { background: var(--bf-accent); border-color: var(--bf-accent); color: var(--bf-on-accent); font-weight: 600; }
 button:disabled { opacity: 0.55; cursor: not-allowed; }
-input, select { border: 1px solid var(--bf-ink-soft); background: var(--bf-surface); color: var(--bf-ink); padding: 0 var(--bf-space-3); }
-input { width: 100%; }
+input, select, textarea { border: 1px solid var(--bf-ink-soft); background: var(--bf-surface); color: var(--bf-ink); padding: 0 var(--bf-space-3); }
+input, textarea { width: 100%; }
+textarea { font: inherit; min-height: var(--bf-target); padding: var(--bf-space-2) var(--bf-space-3); border-radius: var(--bf-radius); }
 label { font-weight: 600; }
 
 .top {
@@ -70,6 +71,7 @@ main { max-width: 1200px; margin: 0 auto; padding: var(--bf-space-4); }
 .actionbar { order: 4; position: sticky; bottom: 0; z-index: 1; display: flex; gap: var(--bf-space-2); padding: var(--bf-space-2) 0; background: var(--bf-bg); }
 .actionbar button { flex: 1; }
 .live { order: 4; }
+.feedback { order: 4; }
 .log { order: 5; }
 .side .invite { order: 6; }
 
@@ -84,6 +86,18 @@ main { max-width: 1200px; margin: 0 auto; padding: var(--bf-space-4); }
 .log ol { margin: 0; padding: var(--bf-space-2) var(--bf-space-3); list-style: none; max-height: 14rem; overflow-y: auto; background: var(--bf-surface); border: 1px solid var(--bf-line); border-radius: var(--bf-radius); }
 .log li { padding: var(--bf-space-1) 0; border-bottom: 1px solid var(--bf-line); overflow-wrap: anywhere; }
 .log li:last-child { border-bottom: 0; }
+
+/* The creator dashboard (R-6): one card per version, newest first. */
+.dash { display: grid; gap: var(--bf-space-4); }
+.stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); gap: var(--bf-space-2); margin: 0 0 var(--bf-space-3); }
+.stats div { padding: var(--bf-space-2) var(--bf-space-3); border: 1px solid var(--bf-line); border-radius: var(--bf-radius); background: var(--bf-bg); }
+.stats dt { font-size: var(--bf-text-sm); color: var(--bf-ink-soft); }
+.stats dd { margin: 0; font-weight: 700; }
+.seat-rates { width: 100%; border-collapse: collapse; margin: 0 0 var(--bf-space-3); }
+.seat-rates caption { text-align: left; font-weight: 600; padding-bottom: var(--bf-space-1); }
+.seat-rates th, .seat-rates td { text-align: left; padding: var(--bf-space-1) var(--bf-space-2); border-bottom: 1px solid var(--bf-line); }
+.comments { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--bf-space-2); }
+.comments li { padding: var(--bf-space-2) var(--bf-space-3); border-left: 4px solid var(--bf-line); overflow-wrap: anywhere; }
 
 @media (min-width: 1024px) {
   .table { display: grid; grid-template-columns: minmax(0, 1fr) 20rem; align-items: start; }

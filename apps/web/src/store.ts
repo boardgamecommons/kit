@@ -48,11 +48,11 @@ export function saveSettings(s: Settings) {
 }
 
 /** JSON from the runtime API, or `{error}` with a sentence a player can read. */
-export async function api(method: string, path: string, body?: unknown): Promise<any> {
+export async function api(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<any> {
   try {
     const res = await fetch(`/api/v1${path}`, {
       method,
-      headers: body === undefined ? {} : { 'content-type': 'application/json' },
+      headers: body === undefined ? headers : { ...headers, 'content-type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const json = await res.json().catch(() => ({}));
