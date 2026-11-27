@@ -1,0 +1,35 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createRng, mcts, type Game } from '../src/index.ts';
+
+// Take-away: a pile of 7; take 1–3; whoever takes the last stone wins. From 7 the winning move is to take 3 (leaving 4).
+type S = { pile: number; turn: string; winner: string | null };
+const nim: Game<S, number, S> = {
+  id: 'nim',
+  name: 'Nim',
+  minSeats: 2,
+  maxSeats: 2,
+  setup: () => ({ pile: 7, turn: 's0', winner: null }),
+  activeSeats: (s) => (s.winner ? [] : [s.turn]),
+  getLegalMoves: (s) => [1, 2, 3].filter((n) => n <= s.pile),
+  applyMove: (s, seat, n) => ({
+    ok: true,
+    state: { pile: s.pile - n, turn: seat === 's0' ? 's1' : 's0', winner: s.pile === n ? seat : null },
+    events: [],
+  }),
+  projectView: (s) => s,
+  computeBotMove: () => 1,
+  handleAbandon: (s) => s,
+  outcome: (s) => (s.winner ? { winners: [s.winner] } : null),
+};
+
+test('mcts finds the winning take-away and is deterministic for an rng', () => {
+  const s = nim.setup({ seats: ['s0', 's1'], rng: createRng('x') });
+  assert.equal(mcts(nim, s, 's0', createRng('a'), { iterations: 2000 }), 3);
+  assert.equal(mcts(nim, s, 's0', createRng('a'), { iterations: 300 }), mcts(nim, s, 's0', createRng('a'), { iterations: 300 }));
+});
+
+test('mcts returns the only legal move and throws when there is none', () => {
+  assert.equal(mcts(nim, { pile: 1, turn: 's0', winner: null }, 's0', createRng('a'), { iterations: 10 }), 1);
+  assert.throws(() => mcts(nim, { pile: 0, turn: 's0', winner: 's1' }, 's0', createRng('a'), { iterations: 10 }));
+});
