@@ -23,19 +23,40 @@ test('a Hex match started on 1.0.0 finishes on 1.0.0 after 1.1.0 ships, and 1.0.
     await b.connect();
     assert.equal(fa.version, v1.versionId);
 
-    // Ship 1.1.0 with a visible rule change in the source (a comment changes the hash; that is enough).
+    // Ship 1.1.0 with a behaviour change: the refusal for a taken cell is reworded.
     writeFileSync(join(dir, 'boardfolk.json'), JSON.stringify({ ...manifest(), version: '1.1.0' }));
     const srcFile = join(dir, 'src/index.ts');
-    writeFileSync(srcFile, `${readFileSync(srcFile, 'utf8')}\n// 1.1.0\n`);
+    const src = readFileSync(srcFile, 'utf8');
+    assert.ok(src.includes('That cell is already taken.'), 'the Hex refusal this check rewords');
+    writeFileSync(srcFile, src.replace('That cell is already taken.', 'That cell is already taken (rules 1.1.0).'));
     const v2 = await push(stack, dir);
     assert.match(v2.versionId, /^hex@1\.1\.0\+[0-9a-f]{64}$/);
     assert.notEqual(v2.versionId.split('+')[1], v1.versionId.split('+')[1]);
 
-    // The old link now starts 1.1.0 tables, but table 1 stays on 1.0.0 to the end.
+    // s0 places a stone, then s1 tries the same cell: the refusal shows which version's rules ran.
+    const refusalAfterCopy = async (s0: Seat, s1: Seat, id: string) => {
+      const f0 = await s0.frameAtLeast(0);
+      s0.send({ t: 'move', move: f0.legalMoves[0], clientMoveId: `${id}-a` });
+      const placed = await s1.frameAtLeast(f0.seq + 1);
+      await s0.frameAtLeast(placed.seq);
+      const { q, r } = (f0.legalMoves[0] as any);
+      s1.send({ t: 'move', move: { kind: 'place', q, r }, clientMoveId: `${id}-b` });
+      return ((await s1.next((m) => m.t === 'error' && m.clientMoveId === `${id}-b`)) as any).error as string;
+    };
+
+    // The old link now starts 1.1.0 tables, and they run 1.1.0's rules.
     const t2 = await createTable(stack, v1.linkToken, 2);
     const c = new Seat(stack, t2.tableId, (await joinTable(stack, t2.tableId, 'c')).token);
+    const d = new Seat(stack, t2.tableId, (await joinTable(stack, t2.tableId, 'd')).token);
     assert.equal((await c.connect()).version, v2.versionId);
+    await d.connect();
+    assert.equal(await refusalAfterCopy(c, d, 't2'), 'That cell is already taken (rules 1.1.0).');
     c.close();
+    d.close();
+
+    // Table 1 still runs 1.0.0's rules after 1.1.0 shipped, and plays on to the end on them.
+    assert.equal(await refusalAfterCopy(a, b, 't1'), 'That cell is already taken.');
+    fa = a.latestFrame()!;
 
     let f = fa;
     for (let i = 0; i < 200 && !f.outcome; i++) {
