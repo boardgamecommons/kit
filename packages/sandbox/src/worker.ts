@@ -7,7 +7,10 @@ export type Call = { id: number; bundle: string; op: string; argsJson: string; c
 export type Reply = { id: number; ok: true; value: string } | { id: number; ok: false; code: 'cpu' | 'memory' | 'stack' | 'error'; message: string };
 
 const { memoryBytes, stackBytes } = workerData as { memoryBytes: number; stackBytes: number };
-const QuickJS = await newQuickJSWASMModuleFromVariant(variant);
+const QuickJS = await newQuickJSWASMModuleFromVariant(
+  // The package's types resolve to its CJS shape under nodenext; at runtime the default export is the variant.
+  variant as unknown as Parameters<typeof newQuickJSWASMModuleFromVariant>[0],
+);
 
 // Runs before the bundle, in the same fresh realm. QuickJS has no fetch, process or require to begin with.
 const PRELUDE = `delete globalThis.Date;

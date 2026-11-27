@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { browser, createTable, median, push, root, withStack } from './lib.ts';
 
 test('five guests join from the QR on a phone-sized, throttled browser; median tap-to-seated under 30 s', async () => {
-  const jsQR = (await import('jsqr')).default;
+  const jsQR = (await import('jsqr')).default as unknown as (data: Uint8ClampedArray, w: number, h: number) => { data: string } | null;
   const { PNG } = await import('pngjs');
   await withStack(async (stack) => {
     const { linkToken } = await push(stack, `${root}/packages/games/hearts`);
