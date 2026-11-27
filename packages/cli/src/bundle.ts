@@ -54,6 +54,8 @@ globalThis.__boardfolk = (op, a) => JSON.stringify(callGame(game, op, JSON.parse
     platform: 'neutral',
     target: 'es2020',
     alias,
+    // The tabletop CSV importer loads node:fs lazily; it never runs in the sandbox, which has no Node built-ins.
+    external: ['node:*'],
     legalComments: 'none',
     logLevel: 'silent',
   });

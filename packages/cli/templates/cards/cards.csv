@@ -1,0 +1,13 @@
+id,name,suit,value,text,image
+card-01,Ember Spark,Ember,1,A small start,card-01.png
+card-02,Ember Torch,Ember,2,Warm and steady,card-02.png
+card-03,Ember Blaze,Ember,3,Bright and bold,card-03.png
+card-04,Ember Phoenix,Ember,5,Rises again,card-04.png
+card-05,Tide Ripple,Tide,1,A small start,card-05.png
+card-06,Tide Wave,Tide,2,Rolls in,card-06.png
+card-07,Tide Surge,Tide,3,Pulls hard,card-07.png
+card-08,Tide Kraken,Tide,5,Deep and strong,card-08.png
+card-09,Gale Breeze,Gale,1,A small start,card-09.png
+card-10,Gale Gust,Gale,2,Sudden and sharp,card-10.png
+card-11,Gale Squall,Gale,3,Wild weather,card-11.png
+card-12,Gale Storm,Gale,5,The big one,card-12.png
