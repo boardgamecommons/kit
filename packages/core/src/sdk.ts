@@ -6,7 +6,8 @@ import type { Frame, Json } from './types.ts';
 export type ToGame = { t: 'frame'; frame: Frame; pending: Json | null };
 /** Game frame to shell. The shell checks `move` against the frame's legal moves; anything else goes to the
  * server, whose refusal carries the rules' own plain-text reason (T-4). */
-export type ToShell = { t: 'propose'; move: Json } | { t: 'ready' } | { t: 'size'; height: number };
+/** `shown` acknowledges that the UI has drawn frame `seq`, so the shell offers the turn only on a board the player sees. */
+export type ToShell = { t: 'propose'; move: Json } | { t: 'ready' } | { t: 'shown'; seq: number } | { t: 'size'; height: number };
 
 export const INIT = 'boardfolk-init';
 
@@ -17,8 +18,12 @@ export function connectToShell(onFrame: (msg: ToGame) => void): Promise<{ propos
       if (e.source !== parent || e.data?.t !== INIT || !e.ports[0]) return;
       removeEventListener('message', init);
       const port = e.ports[0];
-      port.onmessage = (m) => onFrame(m.data as ToGame);
       const send = (msg: ToShell) => port.postMessage(msg);
+      port.onmessage = (m) => {
+        const msg = m.data as ToGame;
+        onFrame(msg); // a game UI draws synchronously here
+        if (msg?.t === 'frame') send({ t: 'shown', seq: msg.frame.seq });
+      };
       send({ t: 'ready' });
       // The shell sizes the iframe to the content, so the board never scrolls inside a fixed-height frame.
       const body = document.body;
