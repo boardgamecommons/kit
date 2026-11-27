@@ -86,6 +86,9 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, ctx: 
         if (bytes > ctx.budget.maxBundleBytes) throw new HttpError(413, `This game is ${bytes} bytes, over the local budget guard's ${ctx.budget.maxBundleBytes} byte limit.`);
         if (!manifest || !ID.test(manifest.id) || !SEMVER.test(manifest.version) || typeof manifest.name !== 'string' || !manifest.name.trim())
           throw new HttpError(400, 'The manifest needs an id (lower-case letters, digits, dashes), a name and a version like 1.0.0.');
+        const seatCount = (n: unknown) => Number.isInteger(n) && (n as number) >= 1 && (n as number) <= 16;
+        if (!seatCount(manifest.minSeats) || !seatCount(manifest.maxSeats) || manifest.minSeats > manifest.maxSeats)
+          throw new HttpError(400, 'The manifest needs minSeats and maxSeats, whole numbers from 1 to 16 (boardfolk push adds them from the game).');
         for (const p of Object.keys(files)) if (!PATH.test(p) || p.split('/').includes('..')) throw new HttpError(400, `${p} is not a path a game version may hold.`);
         if (!files['rules.js']) throw new HttpError(400, 'A game version needs rules.js.');
         const digest = digestOf(files);
@@ -97,7 +100,7 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, ctx: 
         // Bytes first: a catalog row never points at a bundle that is not in R2.
         for (const [p, b] of Object.entries(files)) await ctx.bucket.put(`bundle/${versionId}/${p}`, b);
         const ui = typeof manifest.ui === 'string' ? `ui/${manifest.ui.split('/').at(-1)}` : null;
-        catalog.addVersion({ version_id: versionId, game_id: manifest.id, semver: manifest.version, name: manifest.name, digest, ui: ui && files[ui] ? ui : null }, token());
+        catalog.addVersion({ version_id: versionId, game_id: manifest.id, semver: manifest.version, name: manifest.name, digest, ui: ui && files[ui] ? ui : null, min_seats: manifest.minSeats, max_seats: manifest.maxSeats }, token());
         const linkToken = catalog.game(manifest.id)!.link_token;
         return send(200, { versionId, link: linkOf(linkToken), linkToken });
       }
@@ -119,7 +122,8 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, ctx: 
         const game = typeof linkToken === 'string' ? catalog.gameByLink(linkToken) : undefined;
         if (!game) throw new HttpError(404, 'That private link does not exist.');
         const v = liveVersion(game.latest);
-        if (!Number.isInteger(seats) || seats < 1 || seats > 16) throw new HttpError(400, 'seats must be a whole number from 1 to 16.');
+        if (!Number.isInteger(seats) || seats < v.min_seats || seats > v.max_seats)
+          throw new HttpError(400, v.min_seats === v.max_seats ? `${v.name} is for exactly ${v.min_seats} players.` : `${v.name} is for ${v.min_seats} to ${v.max_seats} players.`);
         if (!Array.isArray(bots) || bots.some((b) => !Number.isInteger(b) || b < 0 || b >= seats) || new Set(bots).size !== bots.length)
           throw new HttpError(400, 'bots must list distinct seat indices below seats.');
         if (turnSeconds !== undefined && (typeof turnSeconds !== 'number' || !(turnSeconds > 0) || turnSeconds > 30 * 86_400))
@@ -135,6 +139,13 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, ctx: 
           throw new HttpError(r.status === 409 ? 409 : 422, r.body?.error ?? 'The table could not start.');
         }
         return send(200, { tableId, joinUrl: `${ctx.shellUrl}/t/${tableId}` });
+      }
+      case 'GET links/:id': {
+        // What the game landing page needs to offer a table: the private link's current game and seat range.
+        const game = catalog.gameByLink(parts[1]);
+        if (!game) throw new HttpError(404, 'That private link does not exist.');
+        const v = liveVersion(game.latest);
+        return send(200, { name: v.name, versionId: v.version_id, minSeats: v.min_seats, maxSeats: v.max_seats });
       }
       case 'GET tables/:id': {
         const t = table(parts[1]);

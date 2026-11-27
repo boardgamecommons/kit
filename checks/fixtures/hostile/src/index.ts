@@ -2,9 +2,9 @@
 import type { Game, Json } from '@boardfolk/core';
 
 type State = { n: number; probe: Json; seats: string[] };
-type Move = { kind: 'ok' | 'loop' | 'memory' | 'stack' | 'probe' };
+type Move = { kind: 'ok' | 'loop' | 'memory' | 'strmem' | 'stack' | 'probe' };
 
-const kinds: Move['kind'][] = ['ok', 'loop', 'memory', 'stack', 'probe'];
+const kinds: Move['kind'][] = ['ok', 'loop', 'memory', 'strmem', 'stack', 'probe'];
 
 const game: Game<State, Move, Json> = {
   id: 'hostile',
@@ -19,6 +19,11 @@ const game: Game<State, Move, Json> = {
     if (move.kind === 'memory') {
       const hoard: unknown[] = [];
       for (;;) hoard.push(new Array(1_000_000).fill(hoard.length));
+    }
+    if (move.kind === 'strmem') {
+      // Grows fast in small steps, so the interrupt never fires first: only the memory cap can stop it.
+      let s = 'x';
+      for (;;) s += s;
     }
     if (move.kind === 'stack') {
       const dive = (d: number): number => dive(d + 1) + 1;

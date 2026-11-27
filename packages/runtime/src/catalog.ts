@@ -2,14 +2,14 @@
 // link per game, tables, the seats testers took, and revocations. Bundle bytes live in R2, not here.
 import { DatabaseSync } from 'node:sqlite';
 
-export type Version = { version_id: string; game_id: string; semver: string; name: string; digest: string; ui: string | null; revoked: string | null; created: number };
+export type Version = { version_id: string; game_id: string; semver: string; name: string; digest: string; ui: string | null; min_seats: number; max_seats: number; revoked: string | null; created: number };
 export type Table = { table_id: string; version_id: string; link_token: string; seats: number; bots: string; turn_seconds: number | null; created: number };
 
 export function openCatalog(file: string) {
   const db = new DatabaseSync(file);
   db.exec(`
     CREATE TABLE IF NOT EXISTS versions (version_id TEXT PRIMARY KEY, game_id TEXT NOT NULL, semver TEXT NOT NULL, name TEXT NOT NULL,
-      digest TEXT NOT NULL, ui TEXT, revoked TEXT, created INTEGER NOT NULL, UNIQUE (game_id, semver));
+      digest TEXT NOT NULL, ui TEXT, min_seats INTEGER NOT NULL, max_seats INTEGER NOT NULL, revoked TEXT, created INTEGER NOT NULL, UNIQUE (game_id, semver));
     CREATE TABLE IF NOT EXISTS games (game_id TEXT PRIMARY KEY, link_token TEXT NOT NULL UNIQUE, latest TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS tables (table_id TEXT PRIMARY KEY, version_id TEXT NOT NULL, link_token TEXT NOT NULL, seats INTEGER NOT NULL,
       bots TEXT NOT NULL, turn_seconds INTEGER, created INTEGER NOT NULL);
@@ -30,7 +30,7 @@ export function openCatalog(file: string) {
     addVersion(v: Omit<Version, 'revoked' | 'created'>, newLinkToken: string) {
       db.exec('BEGIN');
       try {
-        run('INSERT INTO versions (version_id, game_id, semver, name, digest, ui, created) VALUES (?, ?, ?, ?, ?, ?, ?)', v.version_id, v.game_id, v.semver, v.name, v.digest, v.ui, Date.now());
+        run('INSERT INTO versions (version_id, game_id, semver, name, digest, ui, min_seats, max_seats, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', v.version_id, v.game_id, v.semver, v.name, v.digest, v.ui, v.min_seats, v.max_seats, Date.now());
         run('INSERT INTO games (game_id, link_token, latest) VALUES (?, ?, ?) ON CONFLICT (game_id) DO UPDATE SET latest = excluded.latest', v.game_id, newLinkToken, v.version_id);
         db.exec('COMMIT');
       } catch (e) {

@@ -17,7 +17,9 @@ test('publish, tables, seats, the room, the frame origin and a restart', async (
     return { status: res.status, body: await res.json() as any };
   };
   try {
-    const { manifest, files } = await bundleGame(join(root, 'checks/fixtures/hostile'));
+    const bundled = await bundleGame(join(root, 'checks/fixtures/hostile'));
+    const { files } = bundled;
+    const manifest = { ...bundled.manifest, minSeats: 2, maxSeats: 2 };
     const b64 = (m: object, extra: Record<string, string> = {}) => ({
       manifest: m,
       files: { ...Object.fromEntries(Object.entries(files).map(([p, b]) => [p, Buffer.from(b).toString('base64')])), ...extra },

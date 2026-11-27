@@ -84,3 +84,43 @@ test('refreshing the page restores the same seat view', async () => {
     }
   });
 });
+
+test('the browser client loses its connection right after 20 confirmed moves and every move lands exactly once', async () => {
+  await withStack(async (stack) => {
+    const { linkToken } = await push(stack, `${root}/packages/games/hearts`);
+    const { tableId, joinUrl } = await createTable(stack, linkToken, 4, [1, 2, 3]);
+    const b = await browser();
+    try {
+      const ctx = await b.newContext();
+      const page = await ctx.newPage();
+      const cdp = await ctx.newCDPSession(page);
+      await page.goto(joinUrl);
+      await page.locator('input[name=nickname]').fill('flaky');
+      await page.locator('[data-testid=join]').click();
+      await page.locator('[data-testid=seated]').waitFor();
+      const seqNow = async () => Number(await page.locator('[data-testid=seat-view]').getAttribute('data-seq'));
+      const confirmed = 20;
+      for (let i = 0; i < confirmed; i++) {
+        await page.locator('[data-testid=seat-view][data-your-turn=true]').waitFor({ timeout: 30_000 });
+        const before = await seqNow();
+        await page.frameLocator('iframe[data-testid=game-frame]').locator('[data-move-index]').first().click();
+        await page.locator('[data-testid=confirm-move]').click();
+        // Cut the line at once: half the time the browser goes offline, half the time the whole runtime restarts.
+        if (i % 2 === 0) {
+          await cdp.send('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+          await page.waitForTimeout(400);
+          await cdp.send('Network.emulateNetworkConditions', { offline: false, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
+        } else {
+          await stack.restart();
+        }
+        await page.waitForFunction((s) => Number(document.querySelector('[data-testid=seat-view]')?.getAttribute('data-seq')) > s, before, { timeout: 30_000 });
+      }
+      const { log } = await fetch(`${stack.apiUrl}/api/v1/tables/${tableId}/log`).then((r) => r.json());
+      const mine = (log as any[]).filter((e) => e.seat === 's0');
+      assert.equal(mine.length, confirmed, `confirmed ${confirmed} moves, the room logged ${mine.length}`);
+      assert.equal(new Set(mine.map((e) => e.clientMoveId)).size, confirmed, 'no move was applied twice');
+    } finally {
+      await b.close();
+    }
+  });
+});

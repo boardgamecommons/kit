@@ -46,7 +46,8 @@ async function push() {
   const dir = positionals[0] ?? fail('Usage: boardfolk push <game folder> [--registry <url>]');
   const registry = values.registry ?? process.env.BOARDFOLK_REGISTRY_URL ?? fail('Give --registry <url> or set BOARDFOLK_REGISTRY_URL.');
   const { manifest, files } = await bundleGame(dir);
-  const body = { manifest, files: Object.fromEntries(Object.entries(files).map(([p, b]) => [p, Buffer.from(b).toString('base64')])) };
+  const game = await loadGame(dir);
+  const body = { manifest: { ...manifest, minSeats: game.minSeats, maxSeats: game.maxSeats }, files: Object.fromEntries(Object.entries(files).map(([p, b]) => [p, Buffer.from(b).toString('base64')])) };
   const res = await fetch(`${registry}/api/v1/publish`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
   const reply = await res.json().catch(() => ({ error: `The registry answered ${res.status}.` }));
   if (!res.ok) fail(reply.error ?? `Push failed with ${res.status}.`);

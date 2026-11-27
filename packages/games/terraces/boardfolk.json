@@ -1,1 +1,1 @@
-{"id": "terraces", "name": "Terraces", "version": "1.0.0", "rules": "src/index.ts"}
+{"id": "terraces", "name": "Terraces", "version": "1.0.0", "rules": "src/index.ts", "ui": "ui/index.html"}

@@ -1,0 +1,225 @@
+// A seated table: one WebSocket per seat, the game frame in a sandboxed iframe, and the platform's
+// TurnPhaseBanner, seats, ActionBar (confirm, UndoConfirmGuard, rematch), ActionLog and invite (PRD §9).
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type SyntheticEvent } from 'react';
+import { INIT, SEAT_SHAPES, legalIndex, type ClientMessage, type Frame, type GameEvent, type Json, type ServerMessage, type ToShell } from '@boardfolk/core';
+import { api, startTable, wsUrl } from './store.ts';
+
+const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+
+/** The seat's live frame. A move stays unacknowledged until the log shows it or the server refuses it,
+ * and is resent with the same clientMoveId on every reconnect; the room applies an id once (T-5). */
+function useSeat(tableId: string, token: string) {
+  const [frame, setFrame] = useState<Frame | null>(null);
+  const [message, setMessage] = useState('');
+  const [revoked, setRevoked] = useState('');
+  const [online, setOnline] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const s = useRef({ ws: null as WebSocket | null, unacked: null as null | { msg: ClientMessage & { t: 'move' }; seq: number }, frame: null as Frame | null });
+
+  useEffect(() => {
+    const st = s.current;
+    let stopped = false;
+    let delay = 250;
+    let timer: ReturnType<typeof setTimeout>;
+    const ack = () => {
+      st.unacked = null;
+      setBusy(false);
+    };
+    const open = () => {
+      const ws = new WebSocket(wsUrl(tableId, token));
+      st.ws = ws;
+      ws.onopen = () => {
+        delay = 250;
+        setOnline(true);
+        if (st.unacked) ws.send(JSON.stringify(st.unacked.msg));
+      };
+      ws.onmessage = (e) => {
+        const m = JSON.parse(e.data) as ServerMessage;
+        if (m.t === 'frame') {
+          const u = st.unacked;
+          if (u && m.frame.log.some((x) => x.seq > u.seq && x.seat === m.frame.seat)) ack();
+          st.frame = m.frame;
+          setFrame(m.frame);
+        } else if (m.t === 'error') {
+          if (st.unacked && st.unacked.msg.clientMoveId === m.clientMoveId) ack();
+          setMessage(m.error);
+        } else if (m.t === 'revoked') {
+          stopped = true;
+          setRevoked(m.reason);
+        }
+      };
+      ws.onclose = () => {
+        if (stopped) return;
+        setOnline(false);
+        timer = setTimeout(open, delay);
+        delay = Math.min(delay * 2, 4000);
+      };
+    };
+    open();
+    return () => {
+      stopped = true;
+      clearTimeout(timer);
+      st.ws?.close();
+    };
+  }, [tableId, token]);
+
+  const send = useCallback((msg: ClientMessage) => {
+    const st = s.current;
+    setMessage('');
+    if (msg.t === 'move') {
+      st.unacked = { msg, seq: st.frame?.seq ?? 0 };
+      setBusy(true);
+    }
+    if (st.ws?.readyState === WebSocket.OPEN) st.ws.send(JSON.stringify(msg));
+  }, []);
+  return { frame, message, setMessage, revoked, online, busy, send };
+}
+
+type Info = { versionId: string; linkToken: string; frameUrl: string; seats: { seat: string; bot: boolean; nickname: string | null }[] };
+
+/** Plain text for a structured event: "hearts.play-card" {card: "QS"} reads "play card QS". The mover is shown already. */
+const describe = (e: GameEvent, mover: string, name: (seat: string) => string) =>
+  [
+    e.type.split('.').at(-1)!.replace(/[-_]/g, ' '),
+    ...Object.entries(e).flatMap(([k, v]) =>
+      k === 'type' || k === 'visibleTo' || v === null || typeof v === 'object' || (k === 'seat' && v === mover) ? [] : k === 'seat' ? [name(String(v))] : [String(v)],
+    ),
+  ].join(' ');
+
+export function Table({ tableId, token, nickname }: { tableId: string; token: string; nickname: string }) {
+  const { frame, message, setMessage, revoked, online, busy, send } = useSeat(tableId, token);
+  const [info, setInfo] = useState<Info | null>(null);
+  const [picked, setPicked] = useState<{ seq: number; move: Json } | null>(null);
+  const [ready, setReady] = useState(false);
+  const port = useRef<MessagePort | null>(null);
+  (window as any).__boardfolkToken = token;
+
+  useEffect(() => {
+    // Refetched as the game moves on, so nicknames appear as people take seats.
+    api('GET', `/tables/${tableId}`).then((r) => (r.error ? setMessage(r.error) : setInfo(r)));
+  }, [tableId, frame?.seq, setMessage]);
+
+  const pending = picked && frame && picked.seq === frame.seq ? picked.move : null;
+  const latest = useRef({ frame, pending });
+  latest.current = { frame, pending };
+  const post = () => latest.current.frame && port.current?.postMessage({ t: 'frame', frame: latest.current.frame, pending: latest.current.pending });
+  useEffect(() => void post(), [frame, pending]);
+
+  const onFrameLoad = (e: SyntheticEvent<HTMLIFrameElement>) => {
+    port.current?.close();
+    setReady(false);
+    const ch = new MessageChannel();
+    port.current = ch.port1;
+    ch.port1.onmessage = (m: MessageEvent<ToShell>) => {
+      const msg = m.data;
+      const f = latest.current.frame;
+      if (msg?.t === 'ready') {
+        setReady(true);
+        return post();
+      }
+      if (msg?.t !== 'propose' || !f) return;
+      setMessage('');
+      // A legal move waits for the player's confirm; anything else goes to the server, whose refusal explains it.
+      if (legalIndex(f, msg.move) >= 0) setPicked({ seq: f.seq, move: msg.move });
+      else send({ t: 'move', move: msg.move, clientMoveId: newId() });
+    };
+    // The sandboxed frame's origin is opaque, so '*' is the only target that reaches it; the port is private.
+    e.currentTarget.contentWindow?.postMessage({ t: INIT }, '*', [ch.port2]);
+  };
+
+  const name = (seat: string) => {
+    if (frame?.bots.includes(seat)) return `Bot ${seat.slice(1)}`;
+    if (seat === frame?.seat) return 'You';
+    return info?.seats.find((x) => x.seat === seat)?.nickname ?? 'Open seat';
+  };
+  const shown = ready ? frame : null; // seq and turn show once the game frame has the same frame (T-5)
+  const yourTurn = !!shown && !shown.outcome && shown.seat !== null && shown.activeSeats.includes(shown.seat);
+  const banner = revoked ? `This game was withdrawn: ${revoked}`
+    : !frame ? 'Connecting to the table…'
+    : frame.outcome ? `Game over. ${frame.outcome.winners.length ? `Winner: ${frame.outcome.winners.map(name).join(', ')}.` : 'No winner.'}`
+    : yourTurn ? (pending ? 'Your turn: confirm your move' : 'Your turn: choose a move')
+    : `Waiting for ${frame.activeSeats.map(name).join(', ') || 'the table'}`;
+
+  const confirm = () => {
+    if (pending === null) return;
+    setPicked(null);
+    send({ t: 'move', move: pending, clientMoveId: newId() });
+  };
+  const rematch = async () => {
+    if (!frame || !info) return;
+    const r = await startTable(info.linkToken, frame.seats.length, frame.bots.map((b) => frame.seats.indexOf(b)), nickname);
+    if ('tableId' in r) location.assign(`/t/${r.tableId}`);
+    else setMessage(r.error);
+  };
+
+  return (
+    <div className="table" data-testid="seat-view" data-seq={shown?.seq} data-your-turn={String(yourTurn)}>
+      <div className="play">
+        <h1 className={`banner${yourTurn ? ' mine' : ''}`} data-testid="seated" aria-live="polite">
+          {banner}
+          {!online && !revoked && <span className="sub"> Reconnecting…</span>}
+        </h1>
+        {info && (
+          <iframe
+            className="game"
+            data-testid="game-frame"
+            title="Game board"
+            sandbox="allow-scripts"
+            src={info.frameUrl}
+            onLoad={onFrameLoad}
+          />
+        )}
+        <div className="actionbar" role="toolbar" aria-label="Turn actions">
+          {frame?.outcome ? (
+            <button className="primary" data-testid="rematch" onClick={rematch}>Rematch</button>
+          ) : (
+            <button className="primary" data-testid="confirm-move" disabled={pending === null || busy || !yourTurn} onClick={confirm}>Confirm move</button>
+          )}
+          <button data-testid="undo" disabled={!frame?.canUndo || busy} onClick={() => send({ t: 'undo' })}>Undo</button>
+        </div>
+        <div className="live" aria-live="assertive">{message && <p className="msg" data-testid="message" role="alert">{message}</p>}</div>
+      </div>
+      <aside className="side">
+        <section className="seats" aria-label="Seats">
+          <h2>Seats</h2>
+          <ul>
+            {(frame?.seats ?? []).map((seat, i) => {
+              const bot = frame!.bots.includes(seat);
+              return (
+                <li key={seat} data-testid="seat" data-bot={String(bot)} style={{ '--seat': `var(--bf-seat-${i % 4})` } as CSSProperties}>
+                  <span className="shape" aria-hidden="true">{SEAT_SHAPES[i % 4]}</span>
+                  <span className="who">{bot ? 'Bot' : seat === frame!.seat ? `${nickname} (you)` : name(seat)}</span>
+                  {frame!.activeSeats.includes(seat) && !frame!.outcome && <span className="tag">to move</span>}
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+        <section className="log" aria-label="Moves so far">
+          <h2>Moves</h2>
+          <ol tabIndex={0} aria-label="Move log, newest first">
+            {[...(frame?.log ?? [])].reverse().slice(0, 50).map((e) => (
+              <li key={e.seq}>
+                <b>{name(e.seat)}</b> {e.events.map((ev) => describe(ev, e.seat, name)).join('; ') || 'moved'}
+              </li>
+            ))}
+          </ol>
+        </section>
+        <Invite tableId={tableId} />
+      </aside>
+    </div>
+  );
+}
+
+export function Invite({ tableId }: { tableId: string }) {
+  const url = `${location.origin}/t/${tableId}`;
+  const [copied, setCopied] = useState(false);
+  return (
+    <section className="card invite">
+      <h2>Invite players</h2>
+      <img data-testid="invite-qr" src={`/api/v1/qr?data=${encodeURIComponent(url)}`} width={168} height={168} alt="QR code of the invite link" />
+      <p className="url">{url}</p>
+      <button onClick={() => navigator.clipboard?.writeText(url).then(() => setCopied(true))}>{copied ? 'Copied' : 'Copy link'}</button>
+    </section>
+  );
+}

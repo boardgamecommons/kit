@@ -2,6 +2,7 @@
 // API and the shell, the rules sandbox pool behind env.SANDBOX, and a second origin for game-frame UIs.
 // See packages/runtime/README.md.
 import { build } from 'esbuild';
+import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
@@ -58,6 +59,11 @@ export interface StackOptions {
 export async function startStack(opts: StackOptions) {
   const dataDir = resolve(opts.dataDir);
   mkdirSync(dataDir, { recursive: true });
+  // A fresh checkout has no shell build; make one rather than serve the "not built" page.
+  if (!existsSync(join(webDist, 'index.html'))) {
+    const web = spawnSync(process.execPath, [resolve(webDist, '../build.ts')], { encoding: 'utf8' });
+    if (web.status !== 0) throw new Error(`Building the web shell failed: ${web.stderr || web.stdout}`);
+  }
   const budget: Budget = { maxRooms: 10_000, maxBundleBytes: 20 * 1024 * 1024, ...opts.budget };
   const ports = { api: 0, sandbox: 0 };
   let urls = { shellUrl: '', sandboxUrl: '' };

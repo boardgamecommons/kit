@@ -22,7 +22,10 @@ async function move(seat: Seat, kind: string, id: string) {
   return { m, ms: Date.now() - started };
 }
 
-for (const attack of ['loop', 'memory', 'stack']) {
+// 'memory' is one long Array.fill, stopped by the time watchdog; 'strmem' doubles a string and must hit the 32 MiB cap.
+const EXPECT: Record<string, RegExp> = { loop: /time limit/i, memory: /time limit|memory/i, strmem: /memory/i, stack: /stack/i };
+
+for (const attack of Object.keys(EXPECT)) {
   test(`a ${attack} attack is killed and refused while a neighbouring room keeps playing`, async () => {
     await withStack(async (stack) => {
       const { linkToken } = await push(stack, `${root}/checks/fixtures/hostile`);
@@ -39,8 +42,8 @@ for (const attack of ['loop', 'memory', 'stack']) {
       }
       const killed = await attackRun;
       assert.equal(killed.m.t, 'error', 'the attack move is refused');
-      assert.match((killed.m as any).error, /limit|time|memory|stack/i);
-      assert.ok(killed.ms < 2000, `killed in ${killed.ms} ms`);
+      assert.match((killed.m as any).error, EXPECT[attack]);
+      assert.ok(killed.ms < 500, `killed in ${killed.ms} ms`);
       console.log(`${attack}: killed in ${killed.ms} ms; neighbour moves ${neighbourMs.join(', ')} ms`);
       assert.ok(Math.max(...neighbourMs) < 1000, 'neighbour stayed responsive');
       // The attacked room itself survives and accepts a normal move.
@@ -60,5 +63,54 @@ test('creator rules see no network, no host process and no clock', async () => {
     const probe = ((r.m as any).frame.view as any).probe;
     assert.deepEqual(probe, { fetch: 'undefined', WebSocket: 'undefined', XMLHttpRequest: 'undefined', process: 'undefined', require: 'undefined', Date: 'undefined' });
     a.close();
+  });
+});
+
+test('creator UI code in the game frame has no network, no cookies or storage, and no reach into the shell', async () => {
+  const { browser } = await import('./lib.ts');
+  await withStack(async (stack) => {
+    const { linkToken } = await push(stack, `${root}/packages/games/hex`);
+    const { joinUrl } = await createTable(stack, linkToken, 2, [1]);
+    const b = await browser();
+    try {
+      const page = await b.newPage();
+      const hits: string[] = [];
+      page.on('request', (r) => r.url().includes('exfil') && hits.push(r.url()));
+      await page.goto(joinUrl);
+      await page.locator('input[name=nickname]').fill('csp');
+      await page.locator('[data-testid=join]').click();
+      await page.locator('[data-testid=seated]').waitFor();
+      await page.frameLocator('iframe[data-testid=game-frame]').locator('[data-cell]').first().waitFor();
+      const frame = page.frames().find((f) => f !== page.mainFrame())!;
+      const res = await frame.goto(frame.url()).then((r) => r!.headers()['content-security-policy']);
+      assert.match(res, /connect-src 'none'/);
+      const probe = await frame.evaluate(async (api: string) => {
+        const tryIt = async (f: () => unknown) => {
+          try {
+            await f();
+            return 'allowed';
+          } catch (e) {
+            return 'blocked';
+          }
+        };
+        return {
+          origin: window.origin,
+          fetch: await tryIt(() => fetch(`${api}/api/v1/games?exfil=1`)),
+          beacon: navigator.sendBeacon(`${api}/exfil-beacon`, 'x') ? 'queued' : 'blocked',
+          cookie: await tryIt(() => document.cookie),
+          storage: await tryIt(() => localStorage.length),
+          parent: await tryIt(() => window.parent.document.title),
+        };
+      }, stack.apiUrl);
+      await page.waitForTimeout(500);
+      assert.equal(probe.origin, 'null', 'the frame has an opaque origin');
+      assert.equal(probe.fetch, 'blocked');
+      assert.equal(probe.cookie, 'blocked');
+      assert.equal(probe.storage, 'blocked');
+      assert.equal(probe.parent, 'blocked');
+      assert.deepEqual(hits, [], `requests left the frame: ${hits.join(', ')} (beacon: ${probe.beacon})`);
+    } finally {
+      await b.close();
+    }
   });
 });

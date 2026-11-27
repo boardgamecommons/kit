@@ -6,7 +6,7 @@
 //   packages/runtime/src/stack.ts   startStack(): the local runtime (Miniflare rooms, control plane, shell, sandbox origin)
 //   packages/cli/src/main.ts        the boardfolk CLI
 //   HTTP API under stack.apiUrl, documented in packages/runtime/README.md
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join as pathJoin, resolve } from 'node:path';
@@ -55,10 +55,18 @@ export interface Stack {
   stop(): Promise<void>;
 }
 
+let webBuilt = false;
+
 export async function withStack<T>(
   fn: (stack: Stack) => Promise<T>,
   opts: { budget?: { maxRooms?: number; maxBundleBytes?: number } } = {},
 ): Promise<T> {
+  // Build the shell from source once per test process, so a check never runs against a stale apps/web/dist.
+  if (!webBuilt) {
+    const web = spawnSync(process.execPath, [pathJoin(root, 'apps/web/build.ts')], { encoding: 'utf8' });
+    if (web.status !== 0) throw new Error(`apps/web build failed: ${web.stderr || web.stdout}`);
+    webBuilt = true;
+  }
   const { startStack } = await import('../packages/runtime/src/stack.ts');
   const dataDir = mkdtempSync(pathJoin(tmpdir(), 'bf-check-'));
   const stack: Stack = await startStack({ dataDir, ...opts });
