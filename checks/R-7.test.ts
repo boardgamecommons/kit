@@ -13,7 +13,7 @@ test('push admits the reference games after 50-turn matches, and rejects every l
   await withStack(async (stack) => {
     for (const game of ['hearts', 'hex', 'terraces']) {
       const out = (await push(stack, `${root}/packages/games/${game}`)) as any;
-      assert.ok(out.admission?.moves >= 50, `${game}: admission played ${out.admission?.moves} moves`);
+      assert.ok(out.admission?.matches >= 1 && out.admission.moves >= 50 * out.admission.matches, `${game}: admission played ${out.admission?.moves} moves over ${out.admission?.matches} matches`);
     }
     for (const fixture of LEAKY) {
       const run = await cli(['push', `${root}/checks/fixtures/${fixture}`, '--registry', stack.apiUrl, '--json']);
@@ -32,7 +32,12 @@ test('the API itself refuses a leaky bundle posted without the CLI, and stores n
     const res = await api(stack, 'POST', '/api/v1/publish', body);
     assert.equal(res.status, 422, JSON.stringify(res.body));
     assert.match(res.body.error, /did not pass admission/i);
-    assert.equal((await api(stack, 'POST', '/api/v1/publish', body)).status, 422, 'a refused version must not hold its semver');
+    // The refusal stored no catalog row: a clean bundle under the same id and version now publishes.
+    const clean = await bundleGame(`${root}/packages/games/hex`);
+    const fixed = { manifest: { ...manifest, minSeats: 2, maxSeats: 2 }, files: Object.fromEntries(Object.entries(clean.files).map(([p, b]) => [p, Buffer.from(b).toString('base64')])) };
+    const ok = await api(stack, 'POST', '/api/v1/publish', fixed);
+    assert.equal(ok.status, 200, `the refused version held its semver: ${JSON.stringify(ok.body)}`);
+    assert.match(ok.body.versionId, /^leaky@1\.0\.0\+/);
   });
 });
 

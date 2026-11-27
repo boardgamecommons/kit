@@ -21,7 +21,8 @@ const visible = (events: GameEvent[], seat: SeatId | null) => events.filter((e) 
  * 1. The seed never reaches a frame, and no token the game's secretsFor lists for a viewer reaches its view,
  *    legal moves or new log entries (a log entry against tokens hidden both before and after its move).
  * 2. A raw-state token that another seat's view shows, and that neither this viewer's view nor the spectator view
- *    shows, is private to that seat and must be in secretsFor(viewer), so a game cannot pass by under-declaring.
+ *    shows, is private to that seat and must be in secretsFor(viewer), so a game cannot pass by under-declaring;
+ *    and a token private to one seat that the game hides from anyone must not show in a second seat's view.
  * 3. Each move is applied again under another move seed; a visible event value that changes with the seed is
  *    hidden randomness and must be in the viewer's own view (its new hand), so a reveal-and-rehide move is checked.
  * A token every seat and spectator sees is public by the game's own projection; no rule can read intent there.
@@ -33,6 +34,7 @@ async function leaksAfterMove(host: GameHost, rec: MatchRecord, alt: GameEvent[]
   const declared = new Map(await Promise.all(viewers.map(async (v) => [v, new Set(host.secrets ? await host.secrets(rec.state, v) : [])] as const)));
   const stateTokens = strings(rec.state);
   const spectator = strings(frames.get(null)!.view);
+  const hiddenFromSomeone = new Set([...declared.values()].flatMap((s) => [...s]));
   const last = rec.log.at(-1);
   for (const viewer of viewers) {
     const who = viewer ?? 'a spectator';
@@ -54,8 +56,11 @@ async function leaksAfterMove(host: GameHost, rec: MatchRecord, alt: GameEvent[]
     const mine = strings(frame.view);
     for (const w of rec.seats) {
       if (w === viewer) continue;
-      const t = [...strings(frames.get(w)!.view)].find((t) => stateTokens.has(t) && !mine.has(t) && !spectator.has(t) && !secrets.has(t));
+      const theirs = [...strings(frames.get(w)!.view)].filter((t) => stateTokens.has(t) && !spectator.has(t));
+      const t = theirs.find((t) => !mine.has(t) && !secrets.has(t));
       if (t !== undefined) found.push(`${JSON.stringify(t)} is private to ${w}'s view, yet secretsFor(${viewer}) does not declare it hidden from ${who}, at move ${rec.seq}`);
+      const shared = viewer === null ? undefined : theirs.find((t) => mine.has(t) && hiddenFromSomeone.has(t));
+      if (shared !== undefined) found.push(`${JSON.stringify(shared)} is private to ${w}'s view and the game hides it, yet ${who} sees it too, at move ${rec.seq}`);
     }
     if (alt && last) {
       const other = leaves(visible(alt, viewer));

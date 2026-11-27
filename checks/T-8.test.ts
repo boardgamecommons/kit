@@ -28,6 +28,7 @@ const overflow = (f: any): Promise<string[]> =>
     const w = document.documentElement.clientWidth;
     const problems: string[] = [];
     if (document.documentElement.scrollWidth > w + 1) problems.push(`page scrolls sideways (${document.documentElement.scrollWidth} > ${w})`);
+    if (window.top !== window && document.documentElement.scrollHeight > innerHeight + 1) problems.push(`frame scrolls inside its height (${document.documentElement.scrollHeight} > ${innerHeight})`);
     for (const el of document.querySelectorAll<HTMLElement>('body *')) {
       const r = el.getBoundingClientRect();
       if (!r.width || !r.height || getComputedStyle(el).visibility === 'hidden' || el.closest('[data-scroll-x]')) continue;
@@ -36,6 +37,14 @@ const overflow = (f: any): Promise<string[]> =>
     }
     return problems.slice(0, 10);
   });
+
+/** Font size of every visible element that holds its own text, outside SVG (SVG text scales with its drawing). */
+const textSizes = (f: any): Promise<{ what: string; px: number }[]> =>
+  f.evaluate(() =>
+    [...document.querySelectorAll<HTMLElement>('body *')]
+      .filter((el) => !el.closest('svg') && el.getBoundingClientRect().width > 1 && el.getBoundingClientRect().height > 1 && [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent!.trim()))
+      .map((el) => ({ what: `${el.tagName}.${el.className} "${el.textContent!.trim().slice(0, 15)}"`, px: parseFloat(getComputedStyle(el).fontSize) })),
+  );
 
 async function choose(page: any, label: 'Text size' | 'Animation', value: string) {
   await page.locator('.settings summary').click();
@@ -85,10 +94,24 @@ test('text 200% and instant animation persist for one browser profile, reach eve
         assert.deepEqual(await overflow(game), [], `${t.game} frame at 200%`);
 
         await game.evaluate(() => ((window as any).__t8 = true));
+        const motion = (ms: string) => game.waitForFunction((v: string) => getComputedStyle(document.documentElement).getPropertyValue('--bf-motion').trim() === v, ms, { timeout: 5000 });
         await choose(page, 'Animation', '2x');
-        await game.waitForFunction(() => getComputedStyle(document.documentElement).getPropertyValue('--bf-motion').trim() === '75ms', null, { timeout: 5000 });
-        assert.equal(await game.evaluate(() => (window as any).__t8), true, `${t.game} frame changed without a reload`);
+        await motion('75ms');
+        await choose(page, 'Animation', '1x');
+        await motion('150ms');
         await choose(page, 'Animation', 'off');
+        await motion('0ms');
+        // Every piece of game text follows the setting, live: none is pinned in px.
+        const big = await textSizes(game);
+        await choose(page, 'Text size', '100');
+        await game.waitForFunction((px: number) => parseFloat(getComputedStyle(document.documentElement).fontSize) === px, base.font, { timeout: 5000 });
+        const small = await textSizes(game);
+        assert.equal(small.length, big.length, `${t.game}: the frame redrew while the text size changed`);
+        const pinned = big.flatMap((x, i) => (x.px < small[i].px * 1.9 ? [`${x.what} ${small[i].px}->${x.px}px`] : []));
+        assert.ok(big.length > 0);
+        assert.deepEqual(pinned, [], `${t.game} frame text that does not scale`);
+        await choose(page, 'Text size', '200');
+        assert.equal(await game.evaluate(() => (window as any).__t8), true, `${t.game} frame changed without a reload`);
       }
       await ctx.close();
 

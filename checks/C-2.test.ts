@@ -20,7 +20,8 @@ const visible = (events: GameEvent[], seat: string | null) => events.filter((e) 
  *    new log entries (a log entry is checked against tokens hidden both before and after its move, since a card
  *    played in hand 1 is public history once it is dealt into hand 2).
  * 2. Projected, so a game cannot pass by under-declaring: a raw-state token that seat w's view shows and that
- *    neither viewer v's view nor the spectator view shows is private to w, and must be in secretsFor(v).
+ *    neither viewer v's view nor the spectator view shows is private to w, and must be in secretsFor(v). And a
+ *    token private to w that the game hides from anyone must not show in a second seat's view as well.
  * 3. Counterfactual, so a move that reveals and re-hides (the last card of a hand) is still checked: each move is
  *    applied again under another move seed; any string in v's visible events that changes with the seed is hidden
  *    randomness, and must be in v's own view of the result (v's new hand), or it leaked.
@@ -45,6 +46,7 @@ async function leaks(game: Game, seeds: number, maxSteps = 400) {
       for (const viewer of [...seats, null]) frames.set(viewer, await frameFor(host, rec, viewer));
       const stateTokens = strings(rec.state);
       const spectator = strings(frames.get(null)!.view);
+      const hiddenFromSomeone = new Set([...seats, null].flatMap((v) => game.secretsFor?.(rec.state as any, v) ?? []));
       for (const viewer of [...seats, null]) {
         const frame = frames.get(viewer)!;
         if (JSON.stringify(frame).includes(seed)) found.push(`the seed reached ${viewer} at seq ${rec.seq}`);
@@ -69,6 +71,10 @@ async function leaks(game: Game, seeds: number, maxSteps = 400) {
           for (const t of strings(frames.get(w)!.view))
             if (stateTokens.has(t) && !mine.has(t) && !spectator.has(t) && !declared.has(t)) {
               found.push(`rule 2: ${t} is private to ${w}'s view but secretsFor(${viewer}) does not list it, at seq ${rec.seq}`);
+              break;
+            } else if (viewer !== null && stateTokens.has(t) && mine.has(t) && !spectator.has(t) && hiddenFromSomeone.has(t)) {
+              // The game hides t from some viewer, yet two seats see it privately: one of them should not.
+              found.push(`rule 2: ${t} is private to ${w}'s view and the game hides it, yet ${viewer} sees it too, at seq ${rec.seq}`);
               break;
             }
         }

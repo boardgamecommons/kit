@@ -162,7 +162,7 @@ test('initial JS+CSS for a seated table is under 150 KB gzipped, and interaction
         await page.locator('[data-testid=confirm-move]').click();
         // Wait for the confirmed move's frame. A fixed 300 ms wait let a slow room leave the old frame up, so the
         // next pick landed on the stale seq, the new frame dropped it, and Confirm stayed disabled (A-1 flake, run 3).
-        await page.waitForFunction((s) => document.querySelector('[data-testid=seat-view]')?.getAttribute('data-seq') !== s, seq);
+        await page.waitForFunction((s) => { const now = document.querySelector('[data-testid=seat-view]')?.getAttribute('data-seq'); return now != null && now !== s; }, seq);
       }
       const entries = [...(await page.evaluate(() => (window as any).__entries)), ...(await game.evaluate(() => (window as any).__entries))];
       const worst = entries.reduce((a: any, b: any) => (b.duration > (a?.duration ?? -1) ? b : a), null);

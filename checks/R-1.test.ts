@@ -49,6 +49,7 @@ test('a move writes its own log row, not the whole record again: the snapshot st
     }
     seat.close();
     const [early, late] = sizes;
+    assert.ok(early.bytes > 500, `found the room's snapshot row (${early.bytes} bytes)`);
     assert.ok(late.seq - early.seq >= 100, `the log grew by ${late.seq - early.seq} entries`);
     // Before the fix the snapshot carried the whole log, about 150 bytes an entry.
     assert.ok(late.bytes - early.bytes < 2000, `the snapshot grew from ${early.bytes} to ${late.bytes} bytes over ${late.seq - early.seq} moves`);
