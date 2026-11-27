@@ -38,7 +38,10 @@ export function callGame(game: Game, op: string, a: any): Json {
       let res: MoveResult<Json>;
       try {
         res = game.applyMove(a.state, a.seat, a.move, createRng(a.rngSeed));
-      } catch {
+      } catch (e) {
+        // A malformed move may trip the game's code; that is just an illegal move. A legal move that throws
+        // is a game fault or a sandbox limit (stack, CPU, memory), which must reach the caller as such.
+        if (legal) throw e;
         res = { ok: false, error: NOT_LEGAL };
       }
       if (!legal) return { ok: false, legal, error: !res.ok && typeof res.error === 'string' && res.error.trim() ? res.error : NOT_LEGAL };

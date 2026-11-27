@@ -59,4 +59,6 @@ parentPort!.on('message', (call: Call) => {
   parentPort!.postMessage(reply);
   if (!healthy) process.exit(1);
 });
+// Warm the slot (first-call compile and allocation), so a respawned slot meets the 25 ms move limit at once.
+run({ id: 0, bundle: 'globalThis.__boardfolk = () => "warm";', op: 'warm', argsJson: '{}', cpuMs: 1000 });
 parentPort!.postMessage('ready');

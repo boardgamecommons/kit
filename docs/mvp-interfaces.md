@@ -51,7 +51,7 @@ All commands take `--json` and then print one JSON line last.
 
 | Route | Result |
 | ----- | ------ |
-| `POST /api/v1/publish` `{manifest, files: {path: base64}}` | `{versionId, link, linkToken}`; 409 if the version exists with other content; 413 over `maxBundleBytes` |
+| `POST /api/v1/publish` `{manifest, files: {path: base64}}` | `{versionId, link, linkToken}`; 409 if that `id@semver` already exists (versions are immutable; esbuild strips comments, so content alone cannot tell a re-push apart); 413 over `maxBundleBytes` |
 | `GET /api/v1/versions/:versionId` | `{versionId, ...}` |
 | `POST /api/v1/versions/:versionId/revoke` | stops live tables on it (`{t: 'revoked'}` then close) within 10 s; later joins and tables get 410 |
 | `POST /api/v1/tables` `{linkToken, seats, bots: [seatIndex], turnSeconds?}` | `{tableId, joinUrl}`; uses the link's latest version; 429 past `maxRooms` |

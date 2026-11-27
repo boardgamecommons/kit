@@ -1,0 +1,251 @@
+// Runs inside workerd. One MatchRoom Durable Object per table: it owns the MatchRecord, persists it to its
+// own SQLite storage after every accepted action, talks to seats over hibernatable WebSockets, and runs the
+// rules through env.SANDBOX (a Node function in the control plane). No timers: the turn clock is an alarm.
+import { DurableObject } from 'cloudflare:workers';
+import { act, botMove, frameFor, playBots, startMatch, stateHash } from '@boardfolk/core';
+import type { Action, ClientMessage, GameEvent, GameHost, Json, MatchRecord, SeatId, ServerMessage } from '@boardfolk/core';
+
+interface Env {
+  ROOMS: any;
+  SANDBOX: { fetch(url: string, init: object): Promise<Response> };
+  INTERNAL_KEY: string;
+}
+type Meta = { turnSeconds?: number; revoked?: string };
+
+const BOT_CPU_MS = 1000;
+// One room action may chain this many bot moves; a game whose bots never yield stalls instead of hogging the room.
+const MAX_BOT_MOVES = 5000;
+
+class RulesError extends Error {}
+
+export class MatchRoom extends DurableObject<Env> {
+  rec: MatchRecord | null | undefined;
+  meta: Meta | undefined;
+  chain: Promise<unknown> = Promise.resolve();
+
+  constructor(ctx: any, env: Env) {
+    super(ctx, env);
+    this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS actions (n INTEGER PRIMARY KEY AUTOINCREMENT, seq INTEGER NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL);`);
+  }
+
+  /** Room work runs one job at a time: sandbox calls are awaits, and two moves must not interleave. */
+  run<T>(job: () => Promise<T>): Promise<T> {
+    const p = this.chain.then(job);
+    this.chain = p.catch(() => {});
+    return p;
+  }
+
+  get(k: string): any {
+    const row = this.ctx.storage.sql.exec('SELECT v FROM kv WHERE k = ?', k).toArray()[0];
+    return row ? JSON.parse(row.v as string) : null;
+  }
+
+  put(k: string, v: unknown) {
+    this.ctx.storage.sql.exec('INSERT OR REPLACE INTO kv (k, v) VALUES (?, ?)', k, JSON.stringify(v));
+  }
+
+  load(): MatchRecord | null {
+    if (this.rec === undefined) this.rec = this.get('rec');
+    this.meta ??= this.get('meta') ?? {};
+    return this.rec!;
+  }
+
+  host(version: string): GameHost {
+    const call = async (op: string, args: object, cpuMs?: number): Promise<any> => {
+      const res = await this.env.SANDBOX.fetch('http://sandbox/run', { method: 'POST', body: JSON.stringify({ version, op, args: JSON.stringify(args), cpuMs }) });
+      const body = (await res.json()) as { value?: string; error?: string };
+      if (!res.ok) throw new RulesError(body.error ?? `The rules sandbox answered ${res.status}.`);
+      return JSON.parse(body.value!);
+    };
+    return {
+      // Setup and bots are the room's own one-off work, not a player's move, so they get the larger budget.
+      setup: (seats, rngSeed, options) => call('setup', { seats, rngSeed, options }, BOT_CPU_MS),
+      apply: (state, seat, move, rngSeed) => call('apply', { state, seat, move, rngSeed }),
+      view: (state, seat) => call('view', { state, seat }),
+      status: (state) => call('status', { state }),
+      bot: (state, seat, rngSeed) => call('bot', { state, seat, rngSeed }, BOT_CPU_MS),
+      abandon: (state, seat) => call('abandon', { state, seat }),
+    };
+  }
+
+  /** Bots move until a human must act. A bot the sandbox refuses stalls the table rather than losing the human's move. */
+  async bots(host: GameHost, rec: MatchRecord): Promise<MatchRecord> {
+    try {
+      return await playBots(host, rec, MAX_BOT_MOVES);
+    } catch (e) {
+      console.error(`bots stalled at seq ${rec.seq}: ${(e as Error).message}`);
+      return rec;
+    }
+  }
+
+  /** Persists `next` (snapshot plus audit rows) in one synchronous block, so it commits atomically. */
+  async commit(host: GameHost, prev: MatchRecord | null, next: MatchRecord) {
+    const over = !!(await host.status(next.state)).outcome;
+    const sql = this.ctx.storage.sql;
+    const old = prev?.log ?? [];
+    let k = 0;
+    while (k < old.length && k < next.log.length && old[k] === next.log[k]) k++;
+    for (const e of old.slice(k).reverse()) sql.exec('INSERT INTO actions (seq, kind, body) VALUES (?, ?, ?)', e.seq, 'undo', JSON.stringify({ seat: e.seat }));
+    for (const e of next.log.slice(k)) sql.exec('INSERT INTO actions (seq, kind, body) VALUES (?, ?, ?)', e.seq, 'move', JSON.stringify(e));
+    this.put('rec', next);
+    this.rec = next;
+    if (this.meta!.turnSeconds) {
+      if (over) await this.ctx.storage.deleteAlarm();
+      else await this.ctx.storage.setAlarm(Date.now() + this.meta!.turnSeconds * 1000);
+    }
+  }
+
+  send(ws: WebSocket, msg: ServerMessage) {
+    try {
+      ws.send(JSON.stringify(msg));
+    } catch {} // the socket closed while the room was working
+  }
+
+  async broadcast(host: GameHost, rec: MatchRecord) {
+    const frames = new Map<SeatId, string>();
+    for (const ws of this.ctx.getWebSockets() as WebSocket[]) {
+      const { seat } = (ws as any).deserializeAttachment() as { seat: SeatId };
+      if (!frames.has(seat)) frames.set(seat, JSON.stringify({ t: 'frame', frame: await frameFor(host, rec, seat) }));
+      try {
+        ws.send(frames.get(seat)!);
+      } catch {}
+    }
+  }
+
+  revokedMessage(): ServerMessage {
+    return { t: 'revoked', reason: this.meta!.revoked! };
+  }
+
+  async fetch(req: Request): Promise<Response> {
+    const op = new URL(req.url).pathname.split('/').at(-1);
+    if (op === 'ws') {
+      const seat = req.headers.get('x-bf-seat')!;
+      const pair = new WebSocketPair();
+      const [client, server] = Object.values(pair);
+      this.ctx.acceptWebSocket(server);
+      (server as any).serializeAttachment({ seat });
+      void this.run(async () => {
+        const rec = this.load();
+        if (!rec) return server.close(1011, 'no match');
+        if (this.meta!.revoked) {
+          this.send(server, this.revokedMessage());
+          return server.close(4410, 'revoked');
+        }
+        this.send(server, { t: 'frame', frame: await frameFor(this.host(rec.version), rec, seat) });
+      }).catch((e) => this.send(server, { t: 'error', error: (e as Error).message }));
+      return new Response(null, { status: 101, webSocket: client } as ResponseInit);
+    }
+    return this.run(async () => {
+      const rec = this.load();
+      if (op === 'init') {
+        if (rec) return Response.json({ error: 'This table has already started.' }, { status: 409 });
+        const init = (await req.json()) as { version: string; seats: SeatId[]; bots: SeatId[]; seed: string; turnSeconds?: number };
+        this.meta = init.turnSeconds ? { turnSeconds: init.turnSeconds } : {};
+        const host = this.host(init.version);
+        let next: MatchRecord;
+        try {
+          next = await this.bots(host, await startMatch(host, init));
+        } catch (e) {
+          return Response.json({ error: (e as Error).message }, { status: 422 });
+        }
+        this.put('meta', this.meta);
+        await this.commit(host, null, next);
+        return Response.json({ seq: next.seq });
+      }
+      if (!rec) return Response.json({ error: 'No such table.' }, { status: 404 });
+      const host = this.host(rec.version);
+      if (op === 'log') {
+        const visible = (events: GameEvent[]) => events.filter((e) => !e.visibleTo);
+        return Response.json({ log: rec.log.map((e) => ({ seq: e.seq, seat: e.seat, events: visible(e.events), clientMoveId: e.clientMoveId })) });
+      }
+      if (op === 'replay') {
+        if (!(await host.status(rec.state)).outcome) return Response.json({ error: 'This match is still in play, so its replay is not public yet.' }, { status: 409 });
+        return Response.json({ version: rec.version, seats: rec.seats, bots: rec.bots, seed: rec.seed, log: rec.log, finalHash: stateHash(rec.state) });
+      }
+      if (op === 'revoke') {
+        const { reason } = (await req.json()) as { reason: string };
+        this.meta = { ...this.meta, revoked: reason };
+        this.put('meta', this.meta);
+        await this.ctx.storage.deleteAlarm();
+        for (const ws of this.ctx.getWebSockets() as WebSocket[]) {
+          this.send(ws, this.revokedMessage());
+          try {
+            ws.close(4410, 'revoked');
+          } catch {}
+        }
+        return Response.json({ ok: true });
+      }
+      return Response.json({ error: 'Unknown room operation.' }, { status: 404 });
+    });
+  }
+
+  async webSocketMessage(ws: WebSocket, data: string | ArrayBuffer) {
+    const { seat } = (ws as any).deserializeAttachment() as { seat: SeatId };
+    let msg: ClientMessage;
+    try {
+      msg = JSON.parse(typeof data === 'string' ? data : new TextDecoder().decode(data));
+    } catch {
+      return this.send(ws, { t: 'error', error: 'That message was not valid JSON.' });
+    }
+    const clientMoveId = msg && msg.t === 'move' && typeof msg.clientMoveId === 'string' ? msg.clientMoveId : undefined;
+    await this.run(async () => {
+      const rec = this.load();
+      if (!rec) return;
+      if (this.meta!.revoked) return this.send(ws, this.revokedMessage());
+      const host = this.host(rec.version);
+      if (msg?.t === 'sync') return this.send(ws, { t: 'frame', frame: await frameFor(host, rec, seat) });
+      let action: Action;
+      if (msg?.t === 'undo') action = { kind: 'undo' };
+      else if (msg?.t === 'move' && 'move' in msg) action = { kind: 'move', move: msg.move as Json, clientMoveId };
+      else return this.send(ws, { t: 'error', error: 'Send a move, an undo or a sync message.' });
+      let res;
+      try {
+        res = await act(host, rec, seat, action);
+      } catch (e) {
+        return this.send(ws, { t: 'error', error: (e as Error).message, clientMoveId });
+      }
+      if (!res.ok) return this.send(ws, { t: 'error', error: res.error, clientMoveId });
+      if (res.duplicate) return this.send(ws, { t: 'frame', frame: await frameFor(host, rec, seat) });
+      const next = await this.bots(host, res.rec);
+      await this.commit(host, rec, next);
+      await this.broadcast(host, next);
+    }).catch((e) => this.send(ws, { t: 'error', error: (e as Error).message, clientMoveId }));
+  }
+
+  async webSocketClose(ws: WebSocket, code: number, reason: string) {
+    try {
+      ws.close(code, reason);
+    } catch {}
+  }
+
+  /** The turn clock ran out: the game's bot moves for every human seat that was due, logged as a timeout. */
+  async alarm() {
+    await this.run(async () => {
+      const rec = this.load();
+      if (!rec || this.meta!.revoked || !this.meta!.turnSeconds) return;
+      const host = this.host(rec.version);
+      let next = rec;
+      const { activeSeats, outcome } = await host.status(rec.state);
+      if (outcome) return;
+      for (const seat of activeSeats.filter((s) => !rec.bots.includes(s))) {
+        if (!(await host.status(next.state)).activeSeats.includes(seat)) continue;
+        const timeout: GameEvent = { type: 'turn-timeout', seat };
+        const res = await act(host, next, seat, { kind: 'move', move: await botMove(host, next, seat) }, [timeout]);
+        if (res.ok) next = res.rec;
+      }
+      next = await this.bots(host, next);
+      await this.commit(host, rec, next);
+      await this.broadcast(host, next);
+    });
+  }
+}
+
+export default {
+  async fetch(req: Request, env: Env): Promise<Response> {
+    if (req.headers.get('x-bf-key') !== env.INTERNAL_KEY) return new Response('forbidden', { status: 403 });
+    const m = new URL(req.url).pathname.match(/^\/room\/([A-Za-z0-9_-]+)\/[a-z]+$/);
+    if (!m) return new Response('not found', { status: 404 });
+    return env.ROOMS.get(env.ROOMS.idFromName(m[1])).fetch(req);
+  },
+};
