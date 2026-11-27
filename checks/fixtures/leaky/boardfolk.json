@@ -1,0 +1,1 @@
+{ "id": "leaky", "name": "Leaky fixture", "version": "1.0.0", "rules": "src/index.ts" }

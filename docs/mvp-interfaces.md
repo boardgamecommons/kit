@@ -1,0 +1,83 @@
+# MVP interfaces the acceptance checks use
+
+`scripts/mvp-check` runs `checks/<ID>.test.ts`, one per P0 row in [PRD §7](product/prd.md), plus `A-1`
+for the §9 Tier A gate. The checks touch only the surfaces below, so this page is the contract between
+the checks and the code. Stack choices are in [ADR 0001](adr/0001-mvp-stack.md). Change a surface here
+and in the checks in the same commit, with a decision-log row saying why.
+
+## Packages
+
+| Path | Exports |
+| ---- | ------- |
+| `packages/core/src/types.ts` | `Game`, `MatchRecord`, `Frame`, `LogEntry`, `Action`, wire messages |
+| `packages/core/src/index.ts` | the types, plus `createRng(seed)`, `stateHash(json)` (SHA-256 of canonical JSON), `hostOf(game)`, `startMatch(host, {version, seats, bots, seed})`, `act(host, rec, seat, action)` → `{ok: true, rec}` or `{ok: false, error}`, `frameFor(host, rec, seat \| null)`, `playBots(host, rec)` (bot seats move until a human must act or the game ends), `replay(host, {version, seats, bots, seed}, log)` → `{state, hash}` |
+| `packages/tabletop/src/index.ts` | `deck`, `hand`, `zones`, `counters`, `squareGrid`, `hexGrid`, `graphMap`, `importComponents({csv, images})` → `{components: [{id, image, fields}]}`; tests in `packages/tabletop/test/` |
+| `packages/games/<hearts\|hex\|terraces>/src/index.ts` | default export: a `Game` |
+| `packages/runtime/src/stack.ts` | `startStack({dataDir, budget?: {maxRooms, maxBundleBytes}})` → `{apiUrl, shellUrl, sandboxUrl, dataDir, restart(), stop()}`; `restart()` keeps ports and storage |
+| `packages/runtime/src/worker/` | all code that runs inside workerd (rooms); no `setTimeout`/`setInterval` |
+| `packages/cli/src/main.ts` | `sim`, `bots`, `fuzz`, `push`, `init` (below) |
+
+`hostOf` adapts a `Game` to the async host the kernel calls, so the same kernel runs in-process (CLI,
+tests) and against the sandbox (rooms). The kernel validates the actor and seat before calling the game,
+and always calls the game's `applyMove` for an illegal move so the game's own reason reaches the player.
+Undo replays the log without its last entry; it is allowed only for the seat that made that entry, and
+only when the entry's `seq` is above `revealBarrierSeq`.
+
+## Game package
+
+A directory with `boardfolk.json` (`{id, name, version, rules, ui?}`; `rules` is the TypeScript entry,
+`ui` an HTML entry for the game frame) and its sources. Rules import only `@boardfolk/core` and
+`@boardfolk/tabletop`. `boardfolk push` bundles rules with esbuild into one script for the sandbox, and
+the UI into the game-frame bundle; the version id is `id@semver+<sha256 of the bundles>`.
+
+Move shapes the checks rely on: Hearts cards are strings like `"QS"`, `"10H"`; Hearts passes one card per
+move (`{kind: 'pass', card}`), plays are `{kind: 'play', card}`, and played cards appear in log events.
+Terraces turns are `{kind: 'place', ...}` (no reveal) then `{kind: 'draw'}` (reveals the drawn tile to its
+owner only). Hex is two seats, 11×11, with the swap rule.
+
+## CLI
+
+All commands take `--json` and then print one JSON line last.
+
+| Command | Prints |
+| ------- | ------ |
+| `sim <game\|dir> --seed <s>` | `{outcome, hash, moves}`; same seed, same output |
+| `bots <game\|dir> --matches <n> [--bot random\|mcts]` | `{matches, completed, deadlocks, ms}` |
+| `fuzz <game\|dir> --seeds <n>` | `{leaks, nondeterministic}`; exits non-zero if either is above 0 |
+| `push <dir> --registry <apiUrl>` | `{versionId, link, linkToken}`; refuses to overwrite an existing version |
+| `init <name> --template cards` | creates a pushable game from a template and a sample CSV |
+
+## HTTP API (under `apiUrl`)
+
+| Route | Result |
+| ----- | ------ |
+| `POST /api/v1/publish` `{manifest, files: {path: base64}}` | `{versionId, link, linkToken}`; 409 if the version exists with other content; 413 over `maxBundleBytes` |
+| `GET /api/v1/versions/:versionId` | `{versionId, ...}` |
+| `POST /api/v1/versions/:versionId/revoke` | stops live tables on it (`{t: 'revoked'}` then close) within 10 s; later joins and tables get 410 |
+| `POST /api/v1/tables` `{linkToken, seats, bots: [seatIndex], turnSeconds?}` | `{tableId, joinUrl}`; uses the link's latest version; 429 past `maxRooms` |
+| `GET /api/v1/tables/:id` | `{tableId, versionId, ranked: false, seats}` |
+| `POST /api/v1/tables/:id/join` `{nickname}` | `{seat, token}`; 403 once the link has 50 testers; 410 if revoked |
+| `GET /api/v1/tables/:id/ws?token=` | WebSocket: `ClientMessage` in, `ServerMessage` out; a `frame` on connect |
+| `GET /api/v1/tables/:id/log` | `{log: [{seq, seat, events, clientMoveId}]}`, public events only |
+| `GET /api/v1/tables/:id/replay` | finished tables only: `{version, seats, bots, seed, log, finalHash}` |
+| `GET /api/v1/games` | 404: there is no public index in Phase 1 |
+
+Seats are `s0`, `s1`, … in join order (bots take their listed indices). A turn clock that runs out logs
+`{type: 'turn-timeout'}` and the bot moves for that seat.
+
+## Shell (under `shellUrl`) and game frame (under `sandboxUrl`)
+
+| Selector | Meaning |
+| -------- | ------- |
+| `/t/:tableId` | join page, then the table; `input[name=nickname]`, `[data-testid=join]`, `img[data-testid=invite-qr]` (QR of the join URL) |
+| `[data-testid=seated]` | shown once seated |
+| `[data-testid=seat-view]` | `data-seq` (frame seq), `data-your-turn` (`true`/`false`) |
+| `iframe[data-testid=game-frame]` | the game UI, from `sandboxUrl`, `sandbox="allow-scripts"`, `connect-src 'none'` |
+| `[data-move-index]` (in the frame) | a highlighted legal move; `[data-cell]` marks every board cell |
+| `[data-testid=confirm-move]`, `[data-testid=undo]` | turn confirm and undo |
+| `[data-testid=message]` | plain-text explanation of a refused or illegal action |
+| `[data-testid=seat]` | one per seat, `data-bot` `true`/`false`, bot seats show the word "Bot" |
+| `/queue`, `[data-testid=queue-item]` | the Your-turn queue: `data-table-id`, `data-your-turn` |
+| `[data-testid=rematch]` | one-click rematch on a finished table |
+| `[data-scroll-x]` | a container meant to scroll sideways (a hand tray); its children are not "clipped" |
+| `window.__boardfolkToken` | the page's seat token, for checks that also connect over the wire |

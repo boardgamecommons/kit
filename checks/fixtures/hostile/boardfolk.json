@@ -1,0 +1,1 @@
+{ "id": "hostile", "name": "Hostile fixture", "version": "1.0.0", "rules": "src/index.ts" }

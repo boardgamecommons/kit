@@ -1,0 +1,82 @@
+#!/usr/bin/env node
+// Runs one acceptance check per P0 row in docs/product/prd.md §7, plus the §9 Tier A gate (A-1).
+// Usage: node scripts/mvp-check [--only C-1,T-5] [--verbose]
+// Exits non-zero while any row fails. Proxy rows print "PASS (proxy)": they are not literally verified.
+import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { dirname, join } from 'node:path';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..');
+
+// mode: 'literal' checks the Acceptance cell as written; 'proxy' checks the nearest automated stand-in
+// (ADR 0001 (g)) and says why in `proxy`.
+const rows = [
+  { id: 'C-1', mode: 'literal', acceptance: 'Contract types published; reference games implement it' },
+  { id: 'C-2', mode: 'literal', acceptance: 'Leak fuzzer finds zero secrets in raw frames; replay reproduces the final state hash' },
+  { id: 'C-3', mode: 'literal', acceptance: 'Three reference games built only from the primitives' },
+  { id: 'C-4', mode: 'literal', acceptance: 'A 60-card deck loads from CSV with images' },
+  { id: 'C-5', mode: 'literal', acceptance: '1,000 bot matches without deadlock for a reference game; simulator, MCTS, fuzz and push run' },
+  { id: 'T-1', mode: 'proxy', acceptance: 'Median under 30 s from tap to seated on a phone', proxy: 'headless Edge at 375x812 with touch and a throttled network, no real phone or person' },
+  { id: 'T-2', mode: 'proxy', acceptance: 'A tester plays 3 async tables over 3 days', proxy: '3 tables across 3 stack restarts with the room clock advanced a day each time, no real days' },
+  { id: 'T-3', mode: 'literal', acceptance: 'Undo is rejected after a card draw, accepted before' },
+  { id: 'T-4', mode: 'literal', acceptance: '100% of illegal actions return a message' },
+  { id: 'T-5', mode: 'literal', acceptance: 'Zero lost moves across 100 forced disconnects' },
+  { id: 'T-6', mode: 'literal', acceptance: 'Any finished match replays to the same final state' },
+  { id: 'T-7', mode: 'literal', acceptance: 'No hidden bots' },
+  { id: 'R-1', mode: 'proxy', acceptance: 'Idle async rooms cost nothing measurable (S-2)', proxy: 'idle rooms hold no timers and write nothing, the turn clock is an alarm, and a room wakes from storage after a restart; no Cloudflare bill' },
+  { id: 'R-2', mode: 'literal', acceptance: 'An injected infinite loop and a memory bomb are killed without touching other rooms' },
+  { id: 'R-3', mode: 'literal', acceptance: 'A match on v1.0.0 finishes after v1.1.0 ships' },
+  { id: 'R-4', mode: 'proxy', acceptance: 'A non-engineer publishes in under 2 minutes', proxy: 'one scripted push from a template under 120 s, no non-engineer' },
+  { id: 'R-5', mode: 'proxy', acceptance: 'Revocation stops live tables in under 10 s', proxy: 'kill switch is checked literally; spend caps are a local budget guard, no hosting account' },
+  { id: 'A-1', mode: 'literal', acceptance: '§9 Tier A: no critical axe violations, no clipping at 3 viewports, 44 px targets, 4.5:1 contrast, <150 KB gz, INP <=200 ms' },
+];
+
+const args = process.argv.slice(2);
+const onlyArg = args.find((a) => a.startsWith('--only'));
+const only = onlyArg ? (onlyArg.includes('=') ? onlyArg.split('=')[1] : args[args.indexOf(onlyArg) + 1]).split(',') : null;
+const verbose = args.includes('--verbose');
+
+const results = [];
+for (const row of rows) {
+  if (only && !only.includes(row.id)) continue;
+  const file = join(root, 'checks', `${row.id}.test.ts`);
+  const started = Date.now();
+  let ok = false;
+  let detail = '';
+  if (!existsSync(file)) {
+    detail = `missing checks/${row.id}.test.ts`;
+  } else {
+    const run = spawnSync(process.execPath, ['--test', '--test-reporter=spec', '--test-timeout=600000', file], {
+      cwd: root,
+      encoding: 'utf8',
+      timeout: 15 * 60 * 1000,
+      env: { ...process.env, BOARDFOLK_CHECK: row.id },
+    });
+    ok = run.status === 0;
+    const out = `${run.stdout ?? ''}${run.stderr ?? ''}`;
+    if (verbose || !ok) detail = lastFailure(out) || (run.error ? String(run.error) : `exit ${run.status}`);
+    if (verbose) process.stdout.write(`\n--- ${row.id} ---\n${out}\n`);
+  }
+  const status = ok ? (row.mode === 'proxy' ? 'PASS (proxy)' : 'PASS') : 'FAIL';
+  results.push({ ...row, status, secs: ((Date.now() - started) / 1000).toFixed(1), detail });
+  process.stdout.write(`${row.id} ${status}\n`);
+}
+
+const pad = (s, n) => String(s).padEnd(n);
+console.log(`\n${pad('Row', 5)}${pad('Result', 14)}${pad('Secs', 7)}Acceptance`);
+for (const r of results) {
+  console.log(`${pad(r.id, 5)}${pad(r.status, 14)}${pad(r.secs, 7)}${r.acceptance}`);
+  if (r.mode === 'proxy' && r.status !== 'FAIL') console.log(`${' '.repeat(26)}proxy: ${r.proxy}`);
+  if (r.status === 'FAIL' && r.detail) console.log(`${' '.repeat(26)}${r.detail.slice(0, 300)}`);
+}
+const failed = results.filter((r) => r.status === 'FAIL');
+const p0 = results.filter((r) => r.id !== 'A-1');
+console.log(`\n${results.length - failed.length}/${results.length} rows pass (${p0.filter((r) => r.status !== 'FAIL').length}/${p0.length} P0).`);
+process.exit(failed.length ? 1 : 0);
+
+function lastFailure(out) {
+  const lines = out.split(/\r?\n/);
+  const i = lines.findIndex((l) => /(AssertionError|Error \[|Error:|not ok)/.test(l));
+  return i < 0 ? lines.filter(Boolean).slice(-6).join(' | ') : lines.slice(i, i + 3).map((l) => l.trim()).join(' | ');
+}

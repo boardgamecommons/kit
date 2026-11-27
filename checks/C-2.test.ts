@@ -1,0 +1,73 @@
+// C-2: actor bound to session; projectView on every outbound payload; seed server-secret;
+// leak fuzzer finds zero secrets in raw frames; replay reproduces the final state hash.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { GAMES, Seat, core, createTable, join, loadGame, push, root, withStack } from './lib.ts';
+
+for (const name of GAMES) {
+  test(`${name}: fuzzed frames for every seat and spectators hold no secrets, replay hash matches`, async () => {
+    const game = await loadGame(name);
+    const { hostOf, startMatch, act, frameFor, replay, stateHash, createRng } = await core();
+    const host = hostOf(game);
+    let sawSecret = false;
+    for (let s = 0; s < 20; s++) {
+      const seats = Array.from({ length: game.maxSeats }, (_, i) => `s${i}`);
+      const seed = (s.toString(16).padStart(2, '0') + 'ab').repeat(16);
+      const fuzz = createRng(`fuzz-${name}-${s}`);
+      let rec = await startMatch(host, { version: `${name}@0.0.0+test`, seats, bots: [], seed });
+      for (let step = 0; step < 400 && !game.outcome(rec.state as any); step++) {
+        for (const viewer of [...seats, null]) {
+          const raw = JSON.stringify(await frameFor(host, rec, viewer));
+          assert.ok(!raw.includes(seed), 'seed leaked into a frame');
+          const secrets = game.secretsFor?.(rec.state as any, viewer) ?? [];
+          if (secrets.length) sawSecret = true;
+          for (const secret of secrets) assert.ok(!raw.includes(JSON.stringify(secret)), `${name} leaked ${secret} to ${viewer} at seq ${rec.seq}`);
+        }
+        const seat = fuzz.shuffle(game.activeSeats(rec.state as any))[0];
+        const moves = game.getLegalMoves(rec.state as any, seat);
+        const res = await act(host, rec, seat, { kind: 'move', move: moves[fuzz.int(moves.length)] });
+        assert.ok(res.ok, `legal move rejected: ${!res.ok && res.error}`);
+        if (res.ok) rec = res.rec;
+      }
+      const again = await replay(host, { version: rec.version, seats: rec.seats, bots: rec.bots, seed: rec.seed }, rec.log);
+      assert.equal(again.hash, stateHash(rec.state));
+    }
+    if (name !== 'hex') assert.ok(sawSecret, `${name}.secretsFor never reported a secret, so the fuzzer checked nothing`);
+  });
+}
+
+test('the kernel binds the actor: a seat cannot move out of turn or as someone else', async () => {
+  const game = await loadGame('hex');
+  const { hostOf, startMatch, act } = await core();
+  const host = hostOf(game);
+  const rec = await startMatch(host, { version: 'hex@0.0.0+test', seats: ['s0', 's1'], bots: [], seed: 'f'.repeat(64) });
+  const [active] = game.activeSeats(rec.state as any);
+  const idle = active === 's0' ? 's1' : 's0';
+  const move = game.getLegalMoves(rec.state as any, active)[0];
+  assert.equal((await act(host, rec, idle, { kind: 'move', move })).ok, false);
+  assert.equal((await act(host, rec, 'intruder', { kind: 'move', move })).ok, false);
+});
+
+test('raw WebSocket frames for one Hearts seat never carry another hand or the seed', async () => {
+  await withStack(async (stack) => {
+    const { linkToken } = await push(stack, `${root}/packages/games/hearts`);
+    const { tableId } = await createTable(stack, linkToken, 4, [1, 2, 3]);
+    const me = await join(stack, tableId, 'leaktest');
+    const seat = new Seat(stack, tableId, me.token);
+    let frame = await seat.connect();
+    const ALL = ['C', 'D', 'H', 'S'].flatMap((s) => ['2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K', 'A'].map((r) => r + s));
+    // Cards this seat has ever held or seen played: they may appear; nothing else may.
+    const seen = new Set<string>();
+    for (let i = 0; i < 60 && !frame.outcome; i++) {
+      const raw = seat.raw.at(-1)!;
+      const visible = JSON.stringify(frame.view) + JSON.stringify(frame.log);
+      for (const card of ALL) if (JSON.stringify((frame.view as any).hand ?? []).includes(`"${card}"`)) seen.add(card);
+      for (const card of ALL) if (JSON.stringify(frame.log).includes(`"${card}"`)) seen.add(card);
+      for (const card of ALL)
+        if (raw.includes(`"${card}"`) && !seen.has(card)) assert.fail(`${card} reached seat ${me.seat} without being in its hand or played: ${visible.slice(0, 300)}`);
+      if (frame.activeSeats.includes(me.seat) && frame.legalMoves.length) seat.send({ t: 'move', move: frame.legalMoves[0], clientMoveId: `leak-${i}` });
+      frame = ((await seat.next((m) => m.t === 'frame' && m.frame.seq > frame.seq)) as any).frame;
+    }
+    seat.close();
+  });
+});
