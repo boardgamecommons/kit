@@ -1,0 +1,177 @@
+// The Boardfolk kernel (PRD C-1, C-2): seats, seeds, the action log, undo, projection and replay.
+// Game code never sees a seed or another seat's view; the kernel calls it through a GameHost, which is
+// either in-process (hostOf) or the sandbox (the runtime), so both run the same kernel.
+import { canonicalJson, createRng, stateHash } from './rng.ts';
+import type { Action, Frame, Game, GameEvent, Json, LogEntry, MatchRecord, MoveResult, Outcome, SeatId } from './types.ts';
+
+export * from './types.ts';
+export { canonicalJson, createRng, sha256Hex, stateHash } from './rng.ts';
+export { mcts, type MctsOptions } from './mcts.ts';
+
+export interface Status {
+  activeSeats: SeatId[];
+  outcome: Outcome | null;
+}
+
+/** The async face of a Game. Seeds cross the boundary as strings; the host builds the Rng. */
+export interface GameHost {
+  setup(seats: SeatId[], rngSeed: string, options?: Json): Promise<Json>;
+  apply(state: Json, seat: SeatId, move: Json, rngSeed: string): Promise<MoveResult<Json> & { legal: boolean }>;
+  view(state: Json, seat: SeatId | null): Promise<Status & { view: Json; legalMoves: Json[] }>;
+  status(state: Json): Promise<Status>;
+  bot(state: Json, seat: SeatId, rngSeed: string): Promise<Json>;
+  abandon(state: Json, seat: SeatId): Promise<Json>;
+}
+
+const NOT_LEGAL = 'That move is not one of your legal moves right now.';
+
+/** One synchronous entry point per host operation. The sandbox bundle calls this same function. */
+export function callGame(game: Game, op: string, a: any): Json {
+  const status = (state: Json): Status => ({ activeSeats: game.activeSeats(state), outcome: game.outcome(state) });
+  switch (op) {
+    case 'setup':
+      return game.setup({ seats: a.seats, rng: createRng(a.rngSeed), options: a.options });
+    case 'apply': {
+      const legal = game.getLegalMoves(a.state, a.seat).some((m) => canonicalJson(m) === canonicalJson(a.move));
+      let res: MoveResult<Json>;
+      try {
+        res = game.applyMove(a.state, a.seat, a.move, createRng(a.rngSeed));
+      } catch {
+        res = { ok: false, error: NOT_LEGAL };
+      }
+      if (!legal) return { ok: false, legal, error: !res.ok && typeof res.error === 'string' && res.error.trim() ? res.error : NOT_LEGAL };
+      return { ...res, legal } as Json;
+    }
+    case 'view':
+      return {
+        ...status(a.state),
+        view: game.projectView(a.state, a.seat),
+        legalMoves: a.seat !== null && game.activeSeats(a.state).includes(a.seat) ? game.getLegalMoves(a.state, a.seat) : [],
+      } as unknown as Json;
+    case 'status':
+      return status(a.state) as unknown as Json;
+    case 'bot':
+      return game.computeBotMove(a.state, a.seat, createRng(a.rngSeed));
+    case 'abandon':
+      return game.handleAbandon(a.state, a.seat);
+  }
+  throw new Error(`unknown op ${op}`);
+}
+
+/** In-process host. Results are round-tripped through JSON, as they would be from the sandbox. */
+export function hostOf(game: Game): GameHost {
+  const call = async (op: string, args: object): Promise<any> => JSON.parse(JSON.stringify(callGame(game, op, args)));
+  return {
+    setup: (seats, rngSeed, options) => call('setup', { seats, rngSeed, options }),
+    apply: (state, seat, move, rngSeed) => call('apply', { state, seat, move, rngSeed }),
+    view: (state, seat) => call('view', { state, seat }),
+    status: (state) => call('status', { state }),
+    bot: (state, seat, rngSeed) => call('bot', { state, seat, rngSeed }),
+    abandon: (state, seat) => call('abandon', { state, seat }),
+  };
+}
+
+export interface MatchInit {
+  version: string;
+  seats: SeatId[];
+  bots: SeatId[];
+  seed: string;
+  options?: Json;
+}
+
+const setupSeed = (seed: string) => `${seed}:setup`;
+const moveSeed = (seed: string, seq: number) => `${seed}:move:${seq}`;
+const botSeed = (seed: string, seq: number) => `${seed}:bot:${seq}`;
+
+export async function startMatch(host: GameHost, init: MatchInit): Promise<MatchRecord> {
+  const state = await host.setup(init.seats, setupSeed(init.seed), init.options);
+  return { version: init.version, seats: [...init.seats], bots: [...init.bots], seed: init.seed, options: init.options, seq: 0, state, log: [], revealBarrierSeq: 0 };
+}
+
+export type ActResult = { ok: true; rec: MatchRecord; duplicate?: boolean } | { ok: false; error: string };
+
+/** Applies one action for `seat`. `extraEvents` lets the runtime log why a move happened (a turn timeout). */
+export async function act(host: GameHost, rec: MatchRecord, seat: SeatId, action: Action, extraEvents: GameEvent[] = []): Promise<ActResult> {
+  if (!rec.seats.includes(seat)) return { ok: false, error: 'You are not seated at this table.' };
+  if (action.kind === 'undo') return undo(host, rec, seat);
+  if (action.clientMoveId && rec.log.some((e) => e.clientMoveId === action.clientMoveId)) return { ok: true, rec, duplicate: true };
+  const status = await host.status(rec.state);
+  if (status.outcome) return { ok: false, error: 'The game is over, so no more moves can be made.' };
+  if (!status.activeSeats.includes(seat)) return { ok: false, error: 'It is not your turn yet.' };
+  const seq = rec.seq + 1;
+  const res = await host.apply(rec.state, seat, action.move, moveSeed(rec.seed, seq));
+  if (!res.ok) return { ok: false, error: res.error };
+  const entry: LogEntry = { seq, seat, move: action.move, events: [...extraEvents, ...res.events], reveal: !!res.reveal };
+  if (action.clientMoveId) entry.clientMoveId = action.clientMoveId;
+  return {
+    ok: true,
+    rec: { ...rec, seq, state: res.state, log: [...rec.log, entry], revealBarrierSeq: entry.reveal ? seq : rec.revealBarrierSeq },
+  };
+}
+
+function undoBlocker(rec: MatchRecord, seat: SeatId | null): string | null {
+  const last = rec.log.at(-1);
+  if (!last) return 'There is no move to undo.';
+  if (last.seat !== seat) return 'Only the player who made the last move can undo it.';
+  if (last.seq <= rec.revealBarrierSeq) return 'That move revealed hidden information, so it cannot be undone.';
+  return null;
+}
+
+async function undo(host: GameHost, rec: MatchRecord, seat: SeatId): Promise<ActResult> {
+  const blocker = undoBlocker(rec, seat);
+  if (blocker) return { ok: false, error: blocker };
+  const log = rec.log.slice(0, -1);
+  const { state } = await replay(host, rec, log);
+  const barrier = log.reduce((b, e) => (e.reveal ? e.seq : b), 0);
+  return { ok: true, rec: { ...rec, seq: log.length ? log.at(-1)!.seq : 0, state, log, revealBarrierSeq: barrier } };
+}
+
+const visible = (events: GameEvent[], seat: SeatId | null) =>
+  events.filter((e) => !e.visibleTo || (seat !== null && e.visibleTo.includes(seat)));
+
+/** The only thing a seat or spectator ever receives about a match. */
+export async function frameFor(host: GameHost, rec: MatchRecord, seat: SeatId | null): Promise<Frame> {
+  const v = await host.view(rec.state, seat);
+  return {
+    seq: rec.seq,
+    version: rec.version,
+    seat,
+    seats: rec.seats,
+    bots: rec.bots,
+    activeSeats: v.activeSeats,
+    view: v.view,
+    legalMoves: v.legalMoves,
+    log: rec.log.map((e) => ({ seq: e.seq, seat: e.seat, events: visible(e.events, seat) })),
+    canUndo: !v.outcome && undoBlocker(rec, seat) === null,
+    outcome: v.outcome,
+  };
+}
+
+/** A legal move chosen by the game's bot for `seat`, seeded so replays and reruns agree. */
+export async function botMove(host: GameHost, rec: MatchRecord, seat: SeatId): Promise<Json> {
+  return host.bot(rec.state, seat, botSeed(rec.seed, rec.seq + 1));
+}
+
+/** Moves bot seats until a human must act or the game ends. Throws if a bot's move is refused. */
+export async function playBots(host: GameHost, rec: MatchRecord, maxMoves = 100_000): Promise<MatchRecord> {
+  for (let i = 0; i < maxMoves; i++) {
+    const { activeSeats, outcome } = await host.status(rec.state);
+    const seat = outcome ? undefined : activeSeats.find((s) => rec.bots.includes(s));
+    if (!seat) return rec;
+    const res = await act(host, rec, seat, { kind: 'move', move: await botMove(host, rec, seat) });
+    if (!res.ok) throw new Error(`bot ${seat} chose a refused move at seq ${rec.seq + 1}: ${res.error}`);
+    rec = res.rec;
+  }
+  throw new Error(`bots made ${maxMoves} moves without the game ending`);
+}
+
+/** Rebuilds the state from seed + version + log. Throws if any logged move no longer applies. */
+export async function replay(host: GameHost, init: MatchInit, log: LogEntry[]): Promise<{ state: Json; hash: string }> {
+  let state = await host.setup(init.seats, setupSeed(init.seed), init.options);
+  for (const e of log) {
+    const res = await host.apply(state, e.seat, e.move, moveSeed(init.seed, e.seq));
+    if (!res.ok) throw new Error(`replay diverged at seq ${e.seq}: ${res.error}`);
+    state = res.state;
+  }
+  return { state, hash: stateHash(state) };
+}

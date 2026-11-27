@@ -73,6 +73,7 @@ export interface MatchRecord {
   seats: SeatId[];
   bots: SeatId[];
   seed: string; // server secret, 256-bit hex
+  options?: Json;
   seq: number;
   state: Json;
   log: LogEntry[];

@@ -17,7 +17,7 @@ test('a 60-card Google Sheets CSV export with images loads into a deck', async (
     assert.equal(typeof c.fields.name, 'string');
   }
   const quoted = components.find((c: any) => c.id === 'card-07');
-  assert.equal(quoted.fields.text, 'Draw 2, then discard "one"', 'quoted commas and escaped quotes survive');
+  assert.equal(quoted?.fields.text, 'Draw 2, then discard "one"', 'quoted commas and escaped quotes survive');
   assert.equal(Object.keys(components[0].fields)[0], 'id', 'byte-order mark stripped from the first header');
   const { createRng } = await core();
   const d = deck.shuffle(deck.create(components.map((c: any) => c.id)), createRng('c4'));
