@@ -1,5 +1,5 @@
 {
-  "name": "@boardfolk/cli",
+  "name": "@boardgamecommons/cli",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -7,11 +7,11 @@
     ".": "./src/main.ts"
   },
   "dependencies": {
-    "@boardfolk/core": "*",
-    "@boardfolk/tabletop": "*",
+    "@boardgamecommons/core": "*",
+    "@boardgamecommons/tabletop": "*",
     "esbuild": "*"
   },
   "bin": {
-    "boardfolk": "./src/main.ts"
+    "bgc": "./src/main.ts"
   }
 }

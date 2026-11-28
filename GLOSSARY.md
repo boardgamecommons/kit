@@ -1,14 +1,15 @@
-# Boardfolk
+# Board Game Commons
 
 An open digital board game ecosystem that takes an independent designer's prototype to a
 rules-enforced, playable playtest in the browser.
+_Avoid_: Boardfolk (the name until 2026-11-28)
 
 ## Products
 
 **Platform**:
-The hosted Boardfolk service where people play **Games**: play client, hosted runtime, accounts and, later,
+The hosted Board Game Commons service where people play **Games**: play client, hosted runtime, accounts and, later,
 the public site.
-_Avoid_: Boardfolk website, the site, BGA alternative
+_Avoid_: Board Game Commons website, the site, BGA alternative
 
 **Kit**:
 The open toolset a **Designer** builds a **Game** with: rules core, CLI, simulator, bots, checks and a
@@ -17,7 +18,7 @@ _Avoid_: SDK (as a product name), Developer Toolkit, framework
 
 **Studio**:
 The AI-native builder that helps a **Designer**'s own coding agent turn a rulebook into a **Game**.
-_Avoid_: Boardfolk AI, agent hierarchy
+_Avoid_: Board Game Commons AI, agent hierarchy
 
 **Workshop**:
 Publishing and discovery of **Games** on the **Platform**, from unlisted links to a catalogue.

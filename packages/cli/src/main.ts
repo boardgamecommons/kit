@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// boardfolk: the creator CLI. Commands: sim, bots, fuzz, push, init, rules.
+// bgc: the creator CLI. Commands: sim, bots, fuzz, push, init, rules.
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
@@ -47,8 +47,8 @@ const count = (option: 'seats' | 'matches' | 'seeds', fallback?: number): number
 };
 
 async function push() {
-  const dir = positionals[0] ?? fail('Usage: boardfolk push <game folder> [--registry <url>]');
-  const registry = values.registry ?? process.env.BOARDFOLK_REGISTRY_URL ?? fail('Give --registry <url> or set BOARDFOLK_REGISTRY_URL.');
+  const dir = positionals[0] ?? fail('Usage: bgc push <game folder> [--registry <url>]');
+  const registry = values.registry ?? process.env.BGC_REGISTRY_URL ?? fail('Give --registry <url> or set BGC_REGISTRY_URL.');
   // Games with a rules.json publish only once it is locked and unchanged; P0 games without one still push.
   if (existsSync(join(dir, 'rules.json'))) {
     const rules = checkRules(dir);
@@ -85,12 +85,12 @@ async function fuzzCommand() {
 
 async function initCommand() {
   const { dir, cards } = await init(positionals[0], values.template, values.csv);
-  out({ dir, cards }, `Made ${dir} with ${cards} cards. Next: boardfolk fuzz ${positionals[0]}, then boardfolk push ${positionals[0]} --registry <url>`);
+  out({ dir, cards }, `Made ${dir} with ${cards} cards. Next: bgc fuzz ${positionals[0]}, then bgc push ${positionals[0]} --registry <url>`);
 }
 
 async function rulesCommand() {
   const [sub, dir] = positionals;
-  if ((sub !== 'lock' && sub !== 'check') || !dir) fail('Usage: boardfolk rules <lock|check> <game folder> [--json]');
+  if ((sub !== 'lock' && sub !== 'check') || !dir) fail('Usage: bgc rules <lock|check> <game folder> [--json]');
   const result = sub === 'lock' ? lockRules(dir) : checkRules(dir);
   for (const p of result.problems) console.error(p);
   out(result, result.ok ? `rules.json is locked (${result.lockedSha256}).` : `rules.json is not ready: ${result.problems.length} problem(s), listed above.`);
@@ -98,5 +98,5 @@ async function rulesCommand() {
 }
 
 const commands: Record<string, () => Promise<void>> = { sim: simCommand, bots: botsCommand, fuzz: fuzzCommand, push, init: initCommand, rules: rulesCommand };
-const run = commands[command] ?? (() => fail(command ? `There is no command "${command}". Use one of: ${Object.keys(commands).join(', ')}.` : `Usage: boardfolk <${Object.keys(commands).join('|')}> ...`));
+const run = commands[command] ?? (() => fail(command ? `There is no command "${command}". Use one of: ${Object.keys(commands).join(', ')}.` : `Usage: bgc <${Object.keys(commands).join('|')}> ...`));
 await run().catch((e: Error) => fail(e.message));

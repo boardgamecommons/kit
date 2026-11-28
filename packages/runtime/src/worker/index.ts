@@ -2,8 +2,8 @@
 // own SQLite storage after every accepted action, talks to seats over hibernatable WebSockets, and runs the
 // rules through env.SANDBOX (a Node function in the control plane). No timers: the turn clock is an alarm.
 import { DurableObject } from 'cloudflare:workers';
-import { act, botMove, frameFor, playBots, startMatch, stateHash } from '@boardfolk/core';
-import type { Action, ClientMessage, GameEvent, GameHost, Json, MatchRecord, SeatId, ServerMessage } from '@boardfolk/core';
+import { act, botMove, frameFor, playBots, startMatch, stateHash } from '@boardgamecommons/core';
+import type { Action, ClientMessage, GameEvent, GameHost, Json, MatchRecord, SeatId, ServerMessage } from '@boardgamecommons/core';
 
 interface Env {
   ROOMS: any;
@@ -139,7 +139,7 @@ export class MatchRoom extends DurableObject<Env> {
     const path = new URL(req.url).pathname.split('/'); // /room/<tableId>/<op>
     const op = path.at(-1);
     if (op === 'ws') {
-      const seat = req.headers.get('x-bf-seat')!;
+      const seat = req.headers.get('x-bgc-seat')!;
       const pair = new WebSocketPair();
       const [client, server] = Object.values(pair);
       this.ctx.acceptWebSocket(server);
@@ -262,7 +262,7 @@ export class MatchRoom extends DurableObject<Env> {
 
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
-    if (req.headers.get('x-bf-key') !== env.INTERNAL_KEY) return new Response('forbidden', { status: 403 });
+    if (req.headers.get('x-bgc-key') !== env.INTERNAL_KEY) return new Response('forbidden', { status: 403 });
     const m = new URL(req.url).pathname.match(/^\/room\/([A-Za-z0-9_-]+)\/[a-z]+$/);
     if (!m) return new Response('not found', { status: 404 });
     return env.ROOMS.get(env.ROOMS.idFromName(m[1])).fetch(req);

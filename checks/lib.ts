@@ -4,7 +4,7 @@
 //   packages/tabletop/src/index.ts  primitives and importComponents
 //   packages/games/<name>/src/index.ts  default export: a Game
 //   packages/runtime/src/stack.ts   startStack(): the local runtime (Miniflare rooms, control plane, shell, sandbox origin)
-//   packages/cli/src/main.ts        the boardfolk CLI
+//   packages/cli/src/main.ts        the bgc CLI
 //   HTTP API under stack.apiUrl, documented in packages/runtime/README.md
 import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
@@ -22,7 +22,7 @@ export async function loadGame(name: GameName): Promise<Game> {
   return (await import(`../packages/games/${name}/src/index.ts`)).default as Game;
 }
 
-/** Runs the boardfolk CLI and resolves with its exit code and output. */
+/** Runs the bgc CLI and resolves with its exit code and output. */
 export function cli(args: string[], opts: { timeoutMs?: number; cwd?: string } = {}) {
   return new Promise<{ code: number | null; stdout: string; stderr: string; ms: number }>((done) => {
     const started = Date.now();
@@ -68,7 +68,7 @@ export async function withStack<T>(
     webBuilt = true;
   }
   const { startStack } = await import('../packages/runtime/src/stack.ts');
-  const dataDir = mkdtempSync(pathJoin(tmpdir(), 'bf-check-'));
+  const dataDir = mkdtempSync(pathJoin(tmpdir(), 'bgc-check-'));
   const stack: Stack = await startStack({ dataDir, ...opts });
   try {
     return await fn(stack);

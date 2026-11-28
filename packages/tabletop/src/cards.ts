@@ -1,5 +1,5 @@
 // Deck, hand, zones and counters: plain-JSON values and pure functions that return new ones.
-import type { Rng } from '@boardfolk/core';
+import type { Rng } from '@boardgamecommons/core';
 
 /** Top of the deck is index 0. */
 export type Deck = { cards: string[] };

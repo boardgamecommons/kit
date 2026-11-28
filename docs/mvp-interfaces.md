@@ -25,9 +25,9 @@ only when the entry's `seq` is above `revealBarrierSeq`.
 
 ## Game package
 
-A directory with `boardfolk.json` (`{id, name, version, rules, ui?}`; `rules` is the TypeScript entry,
-`ui` an HTML entry for the game frame) and its sources. Rules import only `@boardfolk/core` and
-`@boardfolk/tabletop`. `boardfolk push` bundles rules with esbuild into one script for the sandbox, and
+A directory with `bgc.json` (`{id, name, version, rules, ui?}`; `rules` is the TypeScript entry,
+`ui` an HTML entry for the game frame) and its sources. Rules import only `@boardgamecommons/core` and
+`@boardgamecommons/tabletop`. `bgc push` bundles rules with esbuild into one script for the sandbox, and
 the UI into the game-frame bundle; the version id is `id@semver+<sha256 of the bundles>`.
 
 Move shapes the checks rely on: Hearts cards are strings like `"QS"`, `"10H"`; Hearts passes one card per
@@ -35,7 +35,7 @@ move (`{kind: 'pass', card}`), plays are `{kind: 'play', card}`, and played card
 Terraces turns are `{kind: 'place', ...}` (no reveal) then `{kind: 'draw'}` (reveals the drawn tile to its
 owner only). Hex is two seats, 11×11, with the swap rule.
 
-Manifest licences and AI disclosure (C-7): `boardfolk.json` must carry `"licence": {"code": <SPDX>, "assets": <SPDX>}` and `"ai": {"art", "audio", "text", "code"}`, each `none`, `assisted` or `generated`. An SPDX expression uses ids from a short allow-list (`packages/core/src/manifest.ts`) or `LicenseRef-<id>`, joined by `AND`, `OR`, `WITH` and parentheses. `boardfolk push` refuses a missing or bad field before upload, and `POST /api/v1/publish` answers 400 with the same `boardfolk.json: …` message; `GET /api/v1/versions/:id` returns `licence` and `ai`.
+Manifest licences and AI disclosure (C-7): `bgc.json` must carry `"licence": {"code": <SPDX>, "assets": <SPDX>}` and `"ai": {"art", "audio", "text", "code"}`, each `none`, `assisted` or `generated`. An SPDX expression uses ids from a short allow-list (`packages/core/src/manifest.ts`) or `LicenseRef-<id>`, joined by `AND`, `OR`, `WITH` and parentheses. `bgc push` refuses a missing or bad field before upload, and `POST /api/v1/publish` answers 400 with the same `bgc.json: …` message; `GET /api/v1/versions/:id` returns `licence` and `ai`.
 
 ## CLI
 
@@ -49,7 +49,7 @@ All commands take `--json` and then print one JSON line last.
 | `push <dir> --registry <apiUrl>` | `{versionId, link, linkToken}`; refuses to overwrite an existing version; when `<dir>/rules.json` exists, runs `rules check` first and exits 1 on any problem (C-6) |
 | `init <name> --template cards [--csv <file>]` | creates a pushable game from a template and a CSV (images from `images/` beside it); copies the agent skills to `.agents/skills/` and writes a `rules.json` locked for `<name>` (C-6) |
 | `rules lock <dir>` | validates `rules.json` against `packages/cli/schemas/rules.schema.json`, refuses unresolved `[NEEDS DECISION]` cards, writes `status: "locked"` and `lockedSha256`; prints `{ok, locked, unresolvedDecisions, lockedSha256, problems}` |
-| `rules check <dir>` | the same output; exits 0 only when valid, locked, unchanged since the lock, with no unresolved card and a `gameId` that matches `boardfolk.json` |
+| `rules check <dir>` | the same output; exits 0 only when valid, locked, unchanged since the lock, with no unresolved card and a `gameId` that matches `bgc.json` |
 
 ## HTTP API (under `apiUrl`)
 
@@ -100,6 +100,6 @@ Playtest analytics (R-6, ADR 0003):
 | `/queue`, `[data-testid=queue-item]` | the Your-turn queue: `data-table-id`, `data-your-turn` |
 | `[data-testid=rematch]` | one-click rematch on a finished table |
 | `[data-scroll-x]` | a container meant to scroll sideways (a hand tray); its children are not "clipped" |
-| `window.__boardfolkToken` | the page's seat token, for checks that also connect over the wire |
+| `window.__bgcToken` | the page's seat token, for checks that also connect over the wire |
 
-Settings (T-8): the shell keeps `{text: 100|150|200, motion: '1x'|'2x'|'off'}` in this browser's localStorage (`bf:settings`; a player is a browser profile, Phase 1 has no accounts) and applies it to its own root. Over the frame port it sends `{t: 'settings', settings}` when the frame says `ready` and on every change; `connectToShell` applies it in the frame (`applySettings` in `@boardfolk/core`) and never passes it to the game's `onFrame`. The frame answers each frame it draws with `{t: 'shown', seq}`, and reports its content height with `{t: 'size', height}`.
+Settings (T-8): the shell keeps `{text: 100|150|200, motion: '1x'|'2x'|'off'}` in this browser's localStorage (`bgc:settings`; a player is a browser profile, Phase 1 has no accounts) and applies it to its own root. Over the frame port it sends `{t: 'settings', settings}` when the frame says `ready` and on every change; `connectToShell` applies it in the frame (`applySettings` in `@boardgamecommons/core`) and never passes it to the game's `onFrame`. The frame answers each frame it draws with `{t: 'shown', seq}`, and reports its content height with `{t: 'size', height}`.

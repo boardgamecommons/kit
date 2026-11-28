@@ -20,7 +20,7 @@ writeFileSync(join(dist, 'app.css'), css.code);
 writeFileSync(
   join(dist, 'index.html'),
   '<!doctype html><html lang="en-AU"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' +
-    '<title>Boardfolk</title><link rel="stylesheet" href="/app.css"><script type="module" src="/app.js"></script></head>' +
+    '<title>Board Game Commons</title><link rel="stylesheet" href="/app.css"><script type="module" src="/app.js"></script></head>' +
     '<body><div id="root"></div></body></html>',
 );
 

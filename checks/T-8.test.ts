@@ -13,11 +13,11 @@ const TABLES = [
 ];
 const PHONE = { viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true };
 
-/** Root font size in px and --bf-motion in ms, as the document computes them. */
+/** Root font size in px and --bgc-motion in ms, as the document computes them. */
 const applied = (f: any): Promise<{ font: number; motion: number }> =>
   f.evaluate(() => {
     const s = getComputedStyle(document.documentElement);
-    const m = s.getPropertyValue('--bf-motion').trim();
+    const m = s.getPropertyValue('--bgc-motion').trim();
     return { font: parseFloat(s.fontSize), motion: m.endsWith('ms') ? parseFloat(m) : parseFloat(m) * 1000 };
   });
 
@@ -94,7 +94,7 @@ test('text 200% and instant animation persist for one browser profile, reach eve
         assert.deepEqual(await overflow(game), [], `${t.game} frame at 200%`);
 
         await game.evaluate(() => ((window as any).__t8 = true));
-        const motion = (ms: string) => game.waitForFunction((v: string) => getComputedStyle(document.documentElement).getPropertyValue('--bf-motion').trim() === v, ms, { timeout: 5000 });
+        const motion = (ms: string) => game.waitForFunction((v: string) => getComputedStyle(document.documentElement).getPropertyValue('--bgc-motion').trim() === v, ms, { timeout: 5000 });
         await choose(page, 'Animation', '2x');
         await motion('75ms');
         await choose(page, 'Animation', '1x');

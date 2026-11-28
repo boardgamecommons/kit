@@ -1,4 +1,4 @@
-// A sample so this template type-checks; boardfolk init overwrites it with the cards from cards.csv.
+// A sample so this template type-checks; bgc init overwrites it with the cards from cards.csv.
 export const GAME_ID = "my-game";
 export const GAME_NAME = "My Game";
 export const CARDS: { id: string; image: string; fields: Record<string, string> }[] = [

@@ -18,7 +18,7 @@ const readRules = (dir: string) => JSON.parse(readFileSync(join(dir, 'rules.json
 const writeRules = (dir: string, rules: object) => writeFileSync(join(dir, 'rules.json'), JSON.stringify(rules, null, 2));
 
 async function made(name: string, extra: string[] = []) {
-  const cwd = mkdtempSync(join(tmpdir(), 'bf-c6-'));
+  const cwd = mkdtempSync(join(tmpdir(), 'bgc-c6-'));
   const run = await cli(['init', name, '--template', 'cards', ...extra], { cwd });
   assert.equal(run.code, 0, run.stderr);
   return join(cwd, name);
@@ -35,10 +35,10 @@ test('6 skills with valid frontmatter ship, and init copies them with a valid lo
     const fields = Object.fromEntries(front.split(/\r?\n/).map((l) => [l.slice(0, l.indexOf(':')), l.slice(l.indexOf(':') + 1).trim()]));
     assert.equal(fields.name, name);
     assert.ok(fields.description && fields.description.length <= 200, `${name} description is empty or over 200 characters`);
-    // A body an agent can act on: real instructions that name the boardfolk commands to run.
+    // A body an agent can act on: real instructions that name the bgc commands to run.
     const body = text.slice(text.indexOf('---', 3) + 3).split(/\r?\n/).filter((l) => l.trim());
     assert.ok(body.length >= 10, `${name} has a ${body.length}-line body`);
-    assert.match(body.join(' '), /`[^`]*boardfolk [a-z]/, `${name} names no boardfolk command`);
+    assert.match(body.join(' '), /`[^`]*bgc [a-z]/, `${name} names no bgc command`);
   }
   const template = JSON.parse(readFileSync(join(root, 'packages/cli/templates/cards/rules.json'), 'utf8'));
   assert.equal(template.status, 'locked');

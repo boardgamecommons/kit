@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { cli, jsonOut } from '../../../checks/lib.ts';
 test('init makes a folder that fuzzes clean', async () => {
-  const cwd = mkdtempSync(join(tmpdir(), 'bf-cli-'));
+  const cwd = mkdtempSync(join(tmpdir(), 'bgc-cli-'));
   try {
     const made = await cli(['init', 'demo', '--template', 'cards'], { cwd });
     assert.equal(made.code, 0, made.stderr);

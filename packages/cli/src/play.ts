@@ -1,6 +1,6 @@
 // sim, bots and fuzz: headless matches through the same kernel the rooms run.
-import { act, admit, botMove, createRng, hostOf, mcts, sha256Hex, startMatch, stateHash } from '@boardfolk/core';
-import type { Game, GameHost, Json, MatchRecord, Outcome, SeatId } from '@boardfolk/core';
+import { act, admit, botMove, createRng, hostOf, mcts, sha256Hex, startMatch, stateHash } from '@boardgamecommons/core';
+import type { Game, GameHost, Json, MatchRecord, Outcome, SeatId } from '@boardgamecommons/core';
 
 const MOVE_CAP = 20_000;
 const MCTS_ITERATIONS = 50;

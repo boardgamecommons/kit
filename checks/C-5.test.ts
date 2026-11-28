@@ -1,4 +1,4 @@
-// C-5: CLI with local simulator, headless random/MCTS bot runs, determinism and leak fuzz, boardfolk push.
+// C-5: CLI with local simulator, headless random/MCTS bot runs, determinism and leak fuzz, bgc push.
 // 1,000 bot matches without deadlock for a reference game; under 5 min is a hypothesis target, reported not gated.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -43,7 +43,7 @@ test('the fuzzer catches a deliberately leaky projectView', async () => {
   assert.ok(jsonOut(run).leaks > 0);
 });
 
-test('boardfolk push publishes a game to the local runtime', async () => {
+test('bgc push publishes a game to the local runtime', async () => {
   await withStack(async (stack) => {
     const out = await push(stack, `${root}/packages/games/hex`);
     assert.match(out.versionId, /^hex@\d+\.\d+\.\d+\+[0-9a-f]{64}$/);

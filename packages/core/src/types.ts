@@ -1,4 +1,4 @@
-// The Boardfolk rules contract (PRD C-1) and the wire protocol between client and room.
+// The Board Game Commons rules contract (PRD C-1) and the wire protocol between client and room.
 // Game code is pure: no I/O, no clocks, no Math.random. The kernel owns seats, seeds and views.
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };

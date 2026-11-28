@@ -1,4 +1,4 @@
-// The Boardfolk kernel (PRD C-1, C-2): seats, seeds, the action log, undo, projection and replay.
+// The Board Game Commons kernel (PRD C-1, C-2): seats, seeds, the action log, undo, projection and replay.
 // Game code never sees a seed or another seat's view; the kernel calls it through a GameHost, which is
 // either in-process (hostOf) or the sandbox (the runtime), so both run the same kernel.
 import { canonicalJson, createRng, stateHash } from './rng.ts';

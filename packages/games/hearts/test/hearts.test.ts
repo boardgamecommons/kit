@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createRng } from '@boardfolk/core';
+import { createRng } from '@boardgamecommons/core';
 import hearts from '../src/index.ts';
 
 const SEATS = ['s0', 's1', 's2', 's3'];

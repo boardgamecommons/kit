@@ -1,8 +1,8 @@
 // Hearts for four seats. Pure rules: every card lives in one tabletop zone, state is plain JSON.
 // Zones: `hand:<seat>`, `trick` (in play order, led by `leader`) and `won:<seat>` (tricks taken this hand).
-import type { Game, GameEvent, MoveResult, Outcome, Rng, SeatId } from '@boardfolk/core';
-import { deck, hand, zones } from '@boardfolk/tabletop';
-import type { Zones } from '@boardfolk/tabletop';
+import type { Game, GameEvent, MoveResult, Outcome, Rng, SeatId } from '@boardgamecommons/core';
+import { deck, hand, zones } from '@boardgamecommons/tabletop';
+import type { Zones } from '@boardgamecommons/tabletop';
 
 const SUITS = ['C', 'D', 'S', 'H'];
 const RANKS = ['2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K', 'A'];

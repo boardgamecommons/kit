@@ -1,5 +1,5 @@
 // Square grid, hex grid and graph map: plain-JSON boards and pure functions over them.
-import type { Json } from '@boardfolk/core';
+import type { Json } from '@boardgamecommons/core';
 
 export type Pos = [number, number];
 

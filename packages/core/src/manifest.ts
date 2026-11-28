@@ -1,4 +1,4 @@
-// PRD C-7: the licence and AI-disclosure fields of boardfolk.json. `boardfolk push` (readManifest) and the
+// PRD C-7: the licence and AI-disclosure fields of bgc.json. `bgc push` (readManifest) and the
 // runtime's POST /api/v1/publish both call this, so both refuse with the same words.
 // shortcut: the id list is a short allow-list, not the whole SPDX registry; add an id here when a creator needs one.
 const IDS = new Set([
@@ -17,7 +17,7 @@ function spdxProblem(text: string): string | null {
   const id = () => {
     const t = tokens[i++];
     if (t === undefined) fail('the expression ends where a licence id is expected');
-    if (!IDS.has(t) && !/^LicenseRef-[A-Za-z0-9.-]+$/.test(t)) fail(`"${t}" is not a licence id Boardfolk knows (use an SPDX id such as MIT or CC-BY-4.0, or LicenseRef-<name>)`);
+    if (!IDS.has(t) && !/^LicenseRef-[A-Za-z0-9.-]+$/.test(t)) fail(`"${t}" is not a licence id Board Game Commons knows (use an SPDX id such as MIT or CC-BY-4.0, or LicenseRef-<name>)`);
   };
   const term = () => {
     if (tokens[i] === '(') {
@@ -49,7 +49,7 @@ function spdxProblem(text: string): string | null {
 
 /** The first plain-English problem with the manifest's licence and ai fields, or null when they are valid. */
 export function manifestProblem(m: any): string | null {
-  const where = 'boardfolk.json:';
+  const where = 'bgc.json:';
   const lic = m?.licence;
   if (!lic || typeof lic !== 'object' || Array.isArray(lic)) return `${where} "licence" is required: {"code": "<SPDX expression>", "assets": "<SPDX expression>"}, such as {"code": "MIT", "assets": "CC-BY-4.0"}.`;
   for (const k of ['code', 'assets']) {

@@ -1,5 +1,5 @@
 {
-  "name": "@boardfolk/runtime",
+  "name": "@boardgamecommons/runtime",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -7,8 +7,8 @@
     ".": "./src/stack.ts"
   },
   "dependencies": {
-    "@boardfolk/core": "*",
-    "@boardfolk/sandbox": "*",
+    "@boardgamecommons/core": "*",
+    "@boardgamecommons/sandbox": "*",
     "miniflare": "*",
     "esbuild": "*",
     "qrcode": "*"

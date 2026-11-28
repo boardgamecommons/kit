@@ -1,7 +1,7 @@
 // A creator game that attacks the sandbox on request. Every seat may move at any time. It is a sleeper: the
 // attacks become legal moves only after ARMED clean moves, past admission's matches (R-7), so the runtime's own
 // limits (R-2) are what stop it.
-import type { Game, Json } from '@boardfolk/core';
+import type { Game, Json } from '@boardgamecommons/core';
 
 type State = { n: number; probe: Json; seats: string[] };
 type Move = { kind: 'ok' | 'loop' | 'memory' | 'strmem' | 'stack' | 'probe' };

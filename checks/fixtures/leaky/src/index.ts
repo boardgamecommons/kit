@@ -1,5 +1,5 @@
 // A game whose projectView leaks every seat's secret to everyone. The fuzzer must catch it.
-import type { Game } from '@boardfolk/core';
+import type { Game } from '@boardgamecommons/core';
 
 type State = { secrets: Record<string, string>; turn: number; seats: string[] };
 type Move = { kind: 'next' };

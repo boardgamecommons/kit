@@ -10,7 +10,7 @@ import { startStack } from '../src/stack.ts';
 const root = resolve(import.meta.dirname, '../../..');
 
 test('publish, tables, seats, the room, the frame origin and a restart', async () => {
-  const dataDir = mkdtempSync(join(tmpdir(), 'bf-runtime-'));
+  const dataDir = mkdtempSync(join(tmpdir(), 'bgc-runtime-'));
   const stack = await startStack({ dataDir });
   const call = async (method: string, path: string, body?: unknown) => {
     const res = await fetch(`${stack.apiUrl}${path}`, { method, headers: { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });

@@ -14,7 +14,7 @@ test('1 human and 3 bots play Hearts; every non-human move comes from a seat lab
       await page.locator('input[name=nickname]').fill('human');
       await page.locator('[data-testid=join]').click();
       await page.locator('[data-testid=seated]').waitFor();
-      const token = await page.evaluate(() => (window as any).__boardfolkToken);
+      const token = await page.evaluate(() => (window as any).__bgcToken);
       const me = new Seat(stack, tableId, token);
       let f = await me.connect();
       assert.equal(f.bots.length, 3);

@@ -1,6 +1,6 @@
 // C-7 (P1): manifest with SPDX code and asset licences and AI disclosure per asset type (art, audio, text, code).
 // Acceptance: push rejects a manifest without them.
-// Both gates are checked: `boardfolk push` (before upload) and a direct POST /api/v1/publish (400), with the same words.
+// Both gates are checked: `bgc push` (before upload) and a direct POST /api/v1/publish (400), with the same words.
 // A refused manifest must leave nothing behind: afterwards the same semver publishes, so no version or semver was held.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -25,14 +25,14 @@ const BAD: [string, object, RegExp][] = [
 ];
 
 const hexCopy = () => {
-  const dir = mkdtempSync(join(tmpdir(), 'bf-c7-'));
+  const dir = mkdtempSync(join(tmpdir(), 'bgc-c7-'));
   cpSync(join(root, 'packages/games/hex'), dir, { recursive: true, filter: (f) => !f.includes('node_modules') });
-  const base = JSON.parse(readFileSync(join(dir, 'boardfolk.json'), 'utf8'));
-  const write = (fields: object) => writeFileSync(join(dir, 'boardfolk.json'), JSON.stringify({ ...base, ...fields }));
+  const base = JSON.parse(readFileSync(join(dir, 'bgc.json'), 'utf8'));
+  const write = (fields: object) => writeFileSync(join(dir, 'bgc.json'), JSON.stringify({ ...base, ...fields }));
   return { dir, write };
 };
 
-test('boardfolk push refuses a bad manifest, names the field, and publishes nothing', async () => {
+test('bgc push refuses a bad manifest, names the field, and publishes nothing', async () => {
   await withStack(async (stack) => {
     const { dir, write } = hexCopy();
     for (const [label, fields, message] of BAD) {
@@ -46,7 +46,7 @@ test('boardfolk push refuses a bad manifest, names the field, and publishes noth
   });
 });
 
-test('boardfolk push refuses a bad manifest before it uploads anything', async () => {
+test('bgc push refuses a bad manifest before it uploads anything', async () => {
   const { dir, write } = hexCopy();
   for (const [label, fields, message] of BAD) {
     write(fields);
@@ -92,12 +92,12 @@ test('a compound licence expression publishes and GET /api/v1/versions/:id retur
   });
 });
 
-test('every reference game and `boardfolk init` output carries a valid manifest', async () => {
+test('every reference game and `bgc init` output carries a valid manifest', async () => {
   const { manifestProblem } = await core();
-  for (const g of GAMES) assert.equal(manifestProblem(JSON.parse(readFileSync(join(root, 'packages/games', g, 'boardfolk.json'), 'utf8'))), null, g);
-  const cwd = mkdtempSync(join(tmpdir(), 'bf-c7-init-'));
+  for (const g of GAMES) assert.equal(manifestProblem(JSON.parse(readFileSync(join(root, 'packages/games', g, 'bgc.json'), 'utf8'))), null, g);
+  const cwd = mkdtempSync(join(tmpdir(), 'bgc-c7-init-'));
   const run = await cli(['init', 'my-game', '--template', 'cards'], { cwd });
   assert.equal(run.code, 0, run.stderr);
-  assert.ok(existsSync(join(cwd, 'my-game/boardfolk.json')));
-  assert.equal(manifestProblem(JSON.parse(readFileSync(join(cwd, 'my-game/boardfolk.json'), 'utf8'))), null);
+  assert.ok(existsSync(join(cwd, 'my-game/bgc.json')));
+  assert.equal(manifestProblem(JSON.parse(readFileSync(join(cwd, 'my-game/bgc.json'), 'utf8'))), null);
 });

@@ -6,7 +6,7 @@ import { isAbsolute, join } from 'node:path';
 import { importComponents } from '../src/index.ts';
 
 function project(csv: string, imageFiles: string[]) {
-  const dir = mkdtempSync(join(tmpdir(), 'bf-import-'));
+  const dir = mkdtempSync(join(tmpdir(), 'bgc-import-'));
   writeFileSync(join(dir, 'cards.csv'), csv);
   for (const f of imageFiles) writeFileSync(join(dir, f), '');
   return { csv: join(dir, 'cards.csv'), images: dir, done: () => rmSync(dir, { recursive: true, force: true }) };

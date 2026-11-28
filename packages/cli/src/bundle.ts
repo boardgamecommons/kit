@@ -1,9 +1,9 @@
 // Turns a game package directory into the files a version is made of:
-//   rules.js     one script for the sandbox; evaluating it sets globalThis.__boardfolk(op, argsJson)
+//   rules.js     one script for the sandbox; evaluating it sets globalThis.__bgc(op, argsJson)
 //   ui/**        the game-frame UI: ui/main.ts bundled to ui/main.js, other files copied
 //   assets/**    copied as-is (card images and the like)
-//   boardfolk.json
-import { manifestProblem } from '@boardfolk/core';
+//   bgc.json
+import { manifestProblem } from '@boardgamecommons/core';
 import { build } from 'esbuild';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
@@ -11,8 +11,8 @@ import { dirname, join, relative, resolve } from 'node:path';
 const repo = resolve(import.meta.dirname, '../../..');
 // Games may live outside the repo (a creator's folder), so the SDK packages resolve by alias.
 const alias = {
-  '@boardfolk/core': join(repo, 'packages/core/src/index.ts'),
-  '@boardfolk/tabletop': join(repo, 'packages/tabletop/src/index.ts'),
+  '@boardgamecommons/core': join(repo, 'packages/core/src/index.ts'),
+  '@boardgamecommons/tabletop': join(repo, 'packages/tabletop/src/index.ts'),
 };
 
 export interface Manifest {
@@ -26,13 +26,13 @@ export interface Manifest {
 }
 
 export function readManifest(dir: string): Manifest {
-  const file = join(dir, 'boardfolk.json');
-  if (!existsSync(file)) throw new Error(`No boardfolk.json in ${dir}.`);
+  const file = join(dir, 'bgc.json');
+  if (!existsSync(file)) throw new Error(`No bgc.json in ${dir}.`);
   const m = JSON.parse(readFileSync(file, 'utf8'));
-  if (typeof m.id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(m.id)) throw new Error('boardfolk.json: "id" must be lower-case letters, digits and dashes.');
-  if (typeof m.version !== 'string' || !/^\d+\.\d+\.\d+$/.test(m.version)) throw new Error('boardfolk.json: "version" must look like 1.0.0.');
-  if (typeof m.rules !== 'string' || !existsSync(join(dir, m.rules))) throw new Error('boardfolk.json: "rules" must name the rules entry file.');
-  if (typeof m.name !== 'string' || !m.name.trim()) throw new Error('boardfolk.json: "name" is required.');
+  if (typeof m.id !== 'string' || !/^[a-z0-9][a-z0-9-]{0,62}$/.test(m.id)) throw new Error('bgc.json: "id" must be lower-case letters, digits and dashes.');
+  if (typeof m.version !== 'string' || !/^\d+\.\d+\.\d+$/.test(m.version)) throw new Error('bgc.json: "version" must look like 1.0.0.');
+  if (typeof m.rules !== 'string' || !existsSync(join(dir, m.rules))) throw new Error('bgc.json: "rules" must name the rules entry file.');
+  if (typeof m.name !== 'string' || !m.name.trim()) throw new Error('bgc.json: "name" is required.');
   const problem = manifestProblem(m);
   if (problem) throw new Error(problem);
   return m;
@@ -44,12 +44,12 @@ const walk = (dir: string): string[] =>
 export async function bundleGame(dir: string): Promise<{ manifest: Manifest; files: Record<string, Uint8Array> }> {
   dir = resolve(dir);
   const manifest = readManifest(dir);
-  const files: Record<string, Uint8Array> = { 'boardfolk.json': readFileSync(join(dir, 'boardfolk.json')) };
+  const files: Record<string, Uint8Array> = { 'bgc.json': readFileSync(join(dir, 'bgc.json')) };
   const rules = await build({
     stdin: {
       contents: `import game from ${JSON.stringify(join(dir, manifest.rules).replaceAll('\\', '/'))};
-import { callGame } from '@boardfolk/core';
-globalThis.__boardfolk = (op, a) => JSON.stringify(callGame(game, op, JSON.parse(a)));`,
+import { callGame } from '@boardgamecommons/core';
+globalThis.__bgc = (op, a) => JSON.stringify(callGame(game, op, JSON.parse(a)));`,
       resolveDir: dir,
       loader: 'ts',
     },

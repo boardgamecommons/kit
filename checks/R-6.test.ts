@@ -53,10 +53,10 @@ const mid = (xs: number[]) => {
 
 test('per-version win rate by seat, match length, abandonment and feedback, on the API and the creator dashboard', async () => {
   await withStack(async (stack) => {
-    const dir = mkdtempSync(join(tmpdir(), 'bf-r6-'));
+    const dir = mkdtempSync(join(tmpdir(), 'bgc-r6-'));
     cpSync(join(root, 'packages/games/hex'), dir, { recursive: true, filter: (f) => !f.includes('node_modules') });
-    const manifest = () => JSON.parse(readFileSync(join(dir, 'boardfolk.json'), 'utf8'));
-    writeFileSync(join(dir, 'boardfolk.json'), JSON.stringify({ ...manifest(), version: '1.0.0' }));
+    const manifest = () => JSON.parse(readFileSync(join(dir, 'bgc.json'), 'utf8'));
+    writeFileSync(join(dir, 'bgc.json'), JSON.stringify({ ...manifest(), version: '1.0.0' }));
     const v1 = await push(stack, dir);
     const link = v1.linkToken;
 
@@ -80,7 +80,7 @@ test('per-version win rate by seat, match length, abandonment and feedback, on t
     const staleSince = Date.now();
 
     // 1.1.0 scores every finished game as shared by both seats, so its win rates are a tie split.
-    writeFileSync(join(dir, 'boardfolk.json'), JSON.stringify({ ...manifest(), version: '1.1.0' }));
+    writeFileSync(join(dir, 'bgc.json'), JSON.stringify({ ...manifest(), version: '1.1.0' }));
     const src = readFileSync(join(dir, 'src/index.ts'), 'utf8');
     assert.ok(src.includes('{ winners: [s.winner] }'), 'the Hex outcome this check rewrites');
     writeFileSync(join(dir, 'src/index.ts'), src.replace('{ winners: [s.winner] }', "{ winners: ['s0', 's1'] }"));
@@ -211,7 +211,7 @@ test('per-version win rate by seat, match length, abandonment and feedback, on t
       await page.locator('[data-testid=join]').click();
       await page.locator('[data-testid=seat-view][data-your-turn=true]').waitFor();
       assert.equal(await page.locator('[data-testid=feedback-form]').count(), 0, 'no feedback form mid-match');
-      await playOut(stack, tableId, await page.evaluate(() => (window as any).__boardfolkToken));
+      await playOut(stack, tableId, await page.evaluate(() => (window as any).__bgcToken));
       await page.locator('[data-testid=feedback-form]').waitFor();
       await audit(page, true, 'finished table with feedback form');
       await page.locator('[data-testid=feedback-rating]').selectOption('1');

@@ -9,8 +9,8 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { connect, type AddressInfo, type Socket } from 'node:net';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { Miniflare, Response as MfResponse } from 'miniflare';
-import { admit, type GameHost } from '@boardfolk/core';
-import { createSandboxPool, SandboxError, type SandboxPool } from '@boardfolk/sandbox';
+import { admit, type GameHost } from '@boardgamecommons/core';
+import { createSandboxPool, SandboxError, type SandboxPool } from '@boardgamecommons/sandbox';
 import { handleApi, type Budget } from './api.ts';
 import { openCatalog, type Catalog } from './catalog.ts';
 
@@ -78,7 +78,7 @@ export async function startStack(opts: StackOptions) {
     const catalog: Catalog = openCatalog(join(dataDir, 'catalog.sqlite'));
     const pool: SandboxPool = createSandboxPool({ size: POOL_SIZE });
     // A slot's first call runs on cold WASM (about 30 ms measured against the 25 ms move cap), so warm them all.
-    const warm = 'var s=0;for(var i=0;i<20000;i++)s+=JSON.stringify([i]).length;globalThis.__boardfolk=function(){return String(s)}';
+    const warm = 'var s=0;for(var i=0;i<20000;i++)s+=JSON.stringify([i]).length;globalThis.__bgc=function(){return String(s)}';
     await Promise.all(Array.from({ length: POOL_SIZE * 2 }, () => pool.run(warm, 'warm', '{}', { cpuMs: 2000 })));
     const rulesCache = new Map<string, Promise<string>>();
     let bucket: any;
@@ -144,7 +144,7 @@ export async function startStack(opts: StackOptions) {
     const room = async (tableId: string, op: string, body?: unknown) => {
       const res = await mf.dispatchFetch(`http://room/room/${tableId}/${op}`, {
         method: body === undefined ? 'GET' : 'POST',
-        headers: { 'x-bf-key': key },
+        headers: { 'x-bgc-key': key },
         body: body === undefined ? undefined : JSON.stringify(body),
       });
       return { status: res.status, body: await res.json() };
@@ -169,10 +169,10 @@ export async function startStack(opts: StackOptions) {
       // Forward the upgrade to the room's worker as raw bytes, adding the seat the token proved.
       const target = new URL(mfUrl);
       const up = connect(Number(target.port), target.hostname, () => {
-        let head1 = `GET /room/${m[1]}/ws HTTP/1.1\r\nHost: ${target.host}\r\nx-bf-key: ${key}\r\nx-bf-seat: ${seat}\r\n`;
+        let head1 = `GET /room/${m[1]}/ws HTTP/1.1\r\nHost: ${target.host}\r\nx-bgc-key: ${key}\r\nx-bgc-seat: ${seat}\r\n`;
         for (let i = 0; i < req.rawHeaders.length; i += 2) {
           const name = req.rawHeaders[i].toLowerCase();
-          if (name !== 'host' && !name.startsWith('x-bf-')) head1 += `${req.rawHeaders[i]}: ${req.rawHeaders[i + 1]}\r\n`;
+          if (name !== 'host' && !name.startsWith('x-bgc-')) head1 += `${req.rawHeaders[i]}: ${req.rawHeaders[i + 1]}\r\n`;
         }
         up.write(`${head1}\r\n`);
         if (head.length) up.write(head);
@@ -230,7 +230,7 @@ function serveShell(req: IncomingMessage, res: ServerResponse, catalog: Catalog)
   if (link && !spa) return void res.writeHead(404, { 'content-type': 'text/plain' }).end('That private link does not exist.');
   const file = spa ? index : fileIn(webDist, path.slice(1));
   if (!file) {
-    if (spa) return void res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end('<!doctype html><title>Boardfolk</title><p>The Boardfolk shell is not built yet: run the apps/web build.</p>');
+    if (spa) return void res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end('<!doctype html><title>Board Game Commons</title><p>The Board Game Commons shell is not built yet: run the apps/web build.</p>');
     return void res.writeHead(404, { 'content-type': 'text/plain' }).end('Not found');
   }
   res.writeHead(200, { 'content-type': typeOf(file), 'cache-control': 'no-cache' }).end(readFileSync(file));

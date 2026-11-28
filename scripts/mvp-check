@@ -61,7 +61,7 @@ for (const row of rows) {
       cwd: root,
       encoding: 'utf8',
       timeout: 15 * 60 * 1000,
-      env: { ...process.env, BOARDFOLK_CHECK: row.id },
+      env: { ...process.env, BGC_CHECK: row.id },
     });
     ok = run.status === 0;
     const out = `${run.stdout ?? ''}${run.stderr ?? ''}`;

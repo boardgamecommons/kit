@@ -98,7 +98,7 @@ test('the table highlights exactly the legal moves and explains a tap on an ille
       opp.send({ t: 'move', move: f.legalMoves[0], clientMoveId: 'o1' });
       f = ((await opp.next((m) => m.t === 'frame' && m.frame.seq > f.seq)) as any).frame;
       await page.waitForFunction((s) => Number(document.querySelector('[data-testid=seat-view]')?.getAttribute('data-seq')) >= s, f.seq);
-      const testerLegal = (await new Seat(stack, tableId, await page.evaluate(() => (window as any).__boardfolkToken)).connect()).legalMoves.length;
+      const testerLegal = (await new Seat(stack, tableId, await page.evaluate(() => (window as any).__bgcToken)).connect()).legalMoves.length;
       assert.equal(await game.locator('[data-move-index]').count(), testerLegal);
       await game.locator('[data-cell]:not([data-move-index])').first().click();
       const msg = page.locator('[data-testid=message]');

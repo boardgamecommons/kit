@@ -1,5 +1,5 @@
 // A game nobody can move in and that never ends: bots must report a deadlock.
-import type { Game } from '@boardfolk/core';
+import type { Game } from '@boardgamecommons/core';
 
 const game: Game<{}, { kind: 'none' }, {}> = {
   id: 'stuck',

@@ -1,14 +1,14 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://boardfolk.dev/schemas/rules.schema.json",
-  "title": "Boardfolk rules.json",
+  "$id": "https://boardgamecommons.org/schemas/rules.schema.json",
+  "title": "Board Game Commons rules.json",
   "description": "A game's rules, formalised before any code. ADR 0002. rules.ts validates against this file, using only: type, required, properties, additionalProperties, items, enum, pattern, minItems, minimum, maximum, const.",
   "type": "object",
   "required": ["schemaVersion", "gameId", "seats", "status", "lockedSha256", "state", "phases", "actions", "invariants", "decisions"],
   "additionalProperties": false,
   "properties": {
     "schemaVersion": { "const": "1" },
-    "gameId": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$", "description": "The id in boardfolk.json." },
+    "gameId": { "type": "string", "pattern": "^[a-z0-9][a-z0-9-]{0,62}$", "description": "The id in bgc.json." },
     "seats": {
       "type": "object",
       "required": ["min", "max"],
@@ -19,7 +19,7 @@
       }
     },
     "status": { "enum": ["draft", "locked"] },
-    "lockedSha256": { "type": ["null", "string"], "pattern": "^[0-9a-f]{64}$", "description": "null in a draft; written by boardfolk rules lock." },
+    "lockedSha256": { "type": ["null", "string"], "pattern": "^[0-9a-f]{64}$", "description": "null in a draft; written by bgc rules lock." },
     "state": {
       "type": "array",
       "minItems": 1,

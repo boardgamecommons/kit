@@ -1,7 +1,7 @@
 // A seated table: one WebSocket per seat, the game frame in a sandboxed iframe, and the platform's
 // TurnPhaseBanner, seats, ActionBar (confirm, UndoConfirmGuard, rematch), ActionLog and invite (PRD §9).
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent, type SyntheticEvent } from 'react';
-import { INIT, SEAT_SHAPES, legalIndex, type ClientMessage, type Frame, type GameEvent, type Json, type ServerMessage, type ToFrame, type ToShell } from '@boardfolk/core';
+import { INIT, SEAT_SHAPES, legalIndex, type ClientMessage, type Frame, type GameEvent, type Json, type ServerMessage, type ToFrame, type ToShell } from '@boardgamecommons/core';
 import { api, settings, startTable, wsUrl } from './store.ts';
 
 const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
@@ -93,7 +93,7 @@ export function Table({ tableId, token, nickname }: { tableId: string; token: st
   const [shownSeq, setShownSeq] = useState<number | null>(null); // the seq the game frame last drew
   const [frameHeight, setFrameHeight] = useState(0);
   const port = useRef<MessagePort | null>(null);
-  (window as any).__boardfolkToken = token;
+  (window as any).__bgcToken = token;
 
   useEffect(() => {
     // Refetched as the game moves on, so nicknames appear as people take seats.
@@ -108,8 +108,8 @@ export function Table({ tableId, token, nickname }: { tableId: string; token: st
   // The frame applies the player's settings itself (sdk.ts connectToShell); a change reaches an open table live.
   const postSettings = () => port.current?.postMessage({ t: 'settings', settings: settings() } satisfies ToFrame);
   useEffect(() => {
-    addEventListener('bf:settings', postSettings);
-    return () => removeEventListener('bf:settings', postSettings);
+    addEventListener('bgc:settings', postSettings);
+    return () => removeEventListener('bgc:settings', postSettings);
   }, []);
 
   const onFrameLoad = (e: SyntheticEvent<HTMLIFrameElement>) => {
@@ -195,7 +195,7 @@ export function Table({ tableId, token, nickname }: { tableId: string; token: st
             {(frame?.seats ?? []).map((seat, i) => {
               const bot = frame!.bots.includes(seat);
               return (
-                <li key={seat} data-testid="seat" data-bot={String(bot)} style={{ '--seat': `var(--bf-seat-${i % 4})` } as CSSProperties}>
+                <li key={seat} data-testid="seat" data-bot={String(bot)} style={{ '--seat': `var(--bgc-seat-${i % 4})` } as CSSProperties}>
                   <span className="shape" aria-hidden="true">{SEAT_SHAPES[i % 4]}</span>
                   <span className="who">{bot ? 'Bot' : seat === frame!.seat ? `${nickname} (you)` : name(seat)}</span>
                   {frame!.activeSeats.includes(seat) && !frame!.outcome && <span className="tag">to move</span>}

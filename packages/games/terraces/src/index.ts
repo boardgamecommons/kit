@@ -1,7 +1,7 @@
 // Terraces: place a garden tile, score the bed it joins, draw a hidden tile. Rules in ../RULES.md.
-import type { Game, GameEvent, MoveResult, Rng, SeatId } from '@boardfolk/core';
-import { counters, deck, hand, squareGrid } from '@boardfolk/tabletop';
-import type { Counters, Deck, Hand, SquareGrid } from '@boardfolk/tabletop';
+import type { Game, GameEvent, MoveResult, Rng, SeatId } from '@boardgamecommons/core';
+import { counters, deck, hand, squareGrid } from '@boardgamecommons/tabletop';
+import type { Counters, Deck, Hand, SquareGrid } from '@boardgamecommons/tabletop';
 
 export const SIZE = 6;
 export const KINDS = ['herb', 'bloom', 'vine', 'pond'] as const;

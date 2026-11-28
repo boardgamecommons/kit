@@ -1,17 +1,17 @@
 ---
-name: boardfolk-rules-schema
-description: Formalise a Boardfolk game's rules into rules.json (state, phases, actions, invariants) with [NEEDS DECISION] cards, then lock it. Use before writing or changing the engine.
+name: bgc-rules-schema
+description: Formalise a Board Game Commons game's rules into rules.json (state, phases, actions, invariants) with [NEEDS DECISION] cards, then lock it. Use before writing or changing the engine.
 ---
 
-# Boardfolk rules schema and lock
+# Board Game Commons rules schema and lock
 
-Use after `boardfolk-brief`, and again whenever the rules change. The shape is
-`packages/cli/schemas/rules.schema.json` in the boardfolk checkout. The game folder's `rules.json` (made by
-`boardfolk init`) is a filled, locked example for the template game: replace its content with this game's.
+Use after `bgc-brief`, and again whenever the rules change. The shape is
+`packages/cli/schemas/rules.schema.json` in the Board Game Commons checkout. The game folder's `rules.json` (made by
+`bgc init`) is a filled, locked example for the template game: replace its content with this game's.
 
 ## Fill rules.json
 
-- `gameId`: the `id` in `boardfolk.json`. `seats`: `{ "min", "max" }`, 1 to 16.
+- `gameId`: the `id` in `bgc.json`. `seats`: `{ "min", "max" }`, 1 to 16.
 - `state`: one entry per piece of game state: `name`, `type`, `initial`, and `visibility`:
   `public` (everyone), `owner` (only the seat it belongs to, such as a hand), `secret` (nobody, such as deck order).
 - `phases`: `id`, `active` (`turn`, `simultaneous` or `all`) and `transitions`: the phase ids it can move to,
@@ -29,8 +29,8 @@ While you edit, set `"status": "draft"` and `"lockedSha256": null`.
 ## Lock
 
 ```
-boardfolk rules lock <game folder> --json
-boardfolk rules check <game folder> --json
+bgc rules lock <game folder> --json
+bgc rules check <game folder> --json
 ```
 
 `lock` refuses (exit 1, each problem on stderr) while the file breaks the schema or any decision is unresolved.
@@ -39,4 +39,4 @@ unchanged since. Any later edit fails `check` and `push` until the designer agre
 
 ## Done when
 
-`boardfolk rules check <game folder> --json` prints `"ok":true`. Next: `boardfolk-engine`.
+`bgc rules check <game folder> --json` prints `"ok":true`. Next: `bgc-engine`.

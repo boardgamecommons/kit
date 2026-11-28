@@ -3,26 +3,26 @@
 html, body {
   margin: 0;
   padding: 0;
-  background: var(--bf-bg);
-  color: var(--bf-ink);
-  font-family: var(--bf-font);
-  font-size: var(--bf-text);
+  background: var(--bgc-bg);
+  color: var(--bgc-ink);
+  font-family: var(--bgc-font);
+  font-size: var(--bgc-text);
   line-height: 1.35;
 }
 
 #app {
   max-width: 960px;
   margin: 0 auto;
-  padding: var(--bf-space-3);
+  padding: var(--bgc-space-3);
   display: flex;
   flex-direction: column;
-  gap: var(--bf-space-3);
+  gap: var(--bgc-space-3);
 }
 
 .loading {
-  color: var(--bf-ink-soft);
+  color: var(--bgc-ink-soft);
   text-align: center;
-  padding: var(--bf-space-6);
+  padding: var(--bgc-space-6);
   margin: 0;
 }
 
@@ -32,24 +32,24 @@ html, body {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--bf-space-2);
-  padding: var(--bf-space-3);
-  background: var(--bf-surface);
-  border: 1px solid var(--bf-line);
-  border-radius: var(--bf-radius);
+  gap: var(--bgc-space-2);
+  padding: var(--bgc-space-3);
+  background: var(--bgc-surface);
+  border: 1px solid var(--bgc-line);
+  border-radius: var(--bgc-radius);
 }
 
 .status-prompt {
   margin: 0;
   font-weight: 700;
-  font-size: var(--bf-text);
+  font-size: var(--bgc-text);
 }
 
 .status-meta {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: var(--bf-space-2);
+  gap: var(--bgc-space-2);
 }
 
 .pill {
@@ -58,45 +58,45 @@ html, body {
   gap: 5px;
   padding: 3px 10px;
   border-radius: 999px;
-  font-size: var(--bf-text-sm);
+  font-size: var(--bgc-text-sm);
   font-weight: 600;
-  background: var(--bf-bg);
-  color: var(--bf-ink);
-  border: 1px solid var(--bf-line);
+  background: var(--bgc-bg);
+  color: var(--bgc-ink);
+  border: 1px solid var(--bgc-line);
 }
 
 .pill-turn {
-  background: var(--bf-legal-bg);
-  color: var(--bf-legal);
-  border-color: var(--bf-legal);
+  background: var(--bgc-legal-bg);
+  color: var(--bgc-legal);
+  border-color: var(--bgc-legal);
 }
 
 /* Players strip */
 .players {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: var(--bf-space-2);
+  gap: var(--bgc-space-2);
 }
 
 .player-card {
-  background: var(--bf-surface);
-  border: 1px solid var(--bf-line);
+  background: var(--bgc-surface);
+  border: 1px solid var(--bgc-line);
   border-left-width: 5px;
-  border-radius: var(--bf-radius);
-  padding: var(--bf-space-2) var(--bf-space-3);
+  border-radius: var(--bgc-radius);
+  padding: var(--bgc-space-2) var(--bgc-space-3);
   display: flex;
   flex-direction: column;
   gap: 2px;
 }
 
-.player-card.seat-0 { border-left-color: var(--bf-seat-0); }
-.player-card.seat-1 { border-left-color: var(--bf-seat-1); }
+.player-card.seat-0 { border-left-color: var(--bgc-seat-0); }
+.player-card.seat-1 { border-left-color: var(--bgc-seat-1); }
 
 .player-card.is-active {
-  border-top-color: var(--bf-legal);
-  border-right-color: var(--bf-legal);
-  border-bottom-color: var(--bf-legal);
-  background: var(--bf-legal-bg);
+  border-top-color: var(--bgc-legal);
+  border-right-color: var(--bgc-legal);
+  border-bottom-color: var(--bgc-legal);
+  background: var(--bgc-legal-bg);
 }
 
 .player-name {
@@ -104,20 +104,20 @@ html, body {
   align-items: center;
   gap: 6px;
   font-weight: 700;
-  font-size: var(--bf-text-sm);
+  font-size: var(--bgc-text-sm);
 }
 
 .player-goal {
-  font-size: var(--bf-text-sm);
-  color: var(--bf-ink-soft);
+  font-size: var(--bgc-text-sm);
+  color: var(--bgc-ink-soft);
 }
 
 .player-card.is-active .player-goal {
-  color: var(--bf-ink);
+  color: var(--bgc-ink);
 }
 
-.shape-0 { color: var(--bf-seat-0); }
-.shape-1 { color: var(--bf-seat-1); }
+.shape-0 { color: var(--bgc-seat-0); }
+.shape-1 { color: var(--bgc-seat-1); }
 
 /* Swap bar */
 .swap-bar {
@@ -125,59 +125,59 @@ html, body {
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--bf-space-2);
-  padding: var(--bf-space-2) var(--bf-space-3);
-  background: var(--bf-surface);
-  border: 1px solid var(--bf-line);
-  border-radius: var(--bf-radius);
+  gap: var(--bgc-space-2);
+  padding: var(--bgc-space-2) var(--bgc-space-3);
+  background: var(--bgc-surface);
+  border: 1px solid var(--bgc-line);
+  border-radius: var(--bgc-radius);
 }
 
 .swap-note {
   margin: 0;
-  font-size: var(--bf-text-sm);
-  color: var(--bf-ink-soft);
+  font-size: var(--bgc-text-sm);
+  color: var(--bgc-ink-soft);
 }
 
 .swap-btn {
-  min-height: var(--bf-target);
-  min-width: var(--bf-target);
-  padding: var(--bf-space-2) var(--bf-space-4);
-  border-radius: var(--bf-radius);
-  border: 2px solid var(--bf-legal);
-  background: var(--bf-legal-bg);
-  color: var(--bf-legal);
-  font-family: var(--bf-font);
-  font-size: var(--bf-text);
+  min-height: var(--bgc-target);
+  min-width: var(--bgc-target);
+  padding: var(--bgc-space-2) var(--bgc-space-4);
+  border-radius: var(--bgc-radius);
+  border: 2px solid var(--bgc-legal);
+  background: var(--bgc-legal-bg);
+  color: var(--bgc-legal);
+  font-family: var(--bgc-font);
+  font-size: var(--bgc-text);
   font-weight: 700;
   cursor: pointer;
 }
 
 .swap-btn.is-pending {
-  border-color: var(--bf-accent);
-  background: var(--bf-accent);
-  color: var(--bf-on-accent);
+  border-color: var(--bgc-accent);
+  background: var(--bgc-accent);
+  color: var(--bgc-on-accent);
 }
 
 .swap-btn:focus-visible {
-  outline: 3px solid var(--bf-focus);
+  outline: 3px solid var(--bgc-focus);
   outline-offset: 2px;
 }
 
 /* Board container */
 .board-panel {
-  background: var(--bf-surface);
-  border: 1px solid var(--bf-line);
-  border-radius: var(--bf-radius);
-  padding: var(--bf-space-2);
+  background: var(--bgc-surface);
+  border: 1px solid var(--bgc-line);
+  border-radius: var(--bgc-radius);
+  padding: var(--bgc-space-2);
   display: flex;
   flex-direction: column;
-  gap: var(--bf-space-1);
+  gap: var(--bgc-space-1);
 }
 
 .scroll-hint {
   margin: 0;
-  font-size: var(--bf-text-sm);
-  color: var(--bf-ink-soft);
+  font-size: var(--bgc-text-sm);
+  color: var(--bgc-ink-soft);
   text-align: center;
 }
 
@@ -216,58 +216,58 @@ html, body {
 }
 
 .hex-poly {
-  fill: var(--bf-surface);
-  stroke: var(--bf-line);
+  fill: var(--bgc-surface);
+  stroke: var(--bgc-line);
   stroke-width: 1.75;
-  transition: fill var(--bf-motion) var(--bf-ease), stroke var(--bf-motion) var(--bf-ease);
+  transition: fill var(--bgc-motion) var(--bgc-ease), stroke var(--bgc-motion) var(--bgc-ease);
 }
 
 .hex-cell.is-legal .hex-poly {
-  fill: var(--bf-legal-bg);
-  stroke: var(--bf-legal);
+  fill: var(--bgc-legal-bg);
+  stroke: var(--bgc-legal);
   stroke-width: 1.75;
 }
 
 .hex-cell.is-pending .hex-poly {
-  fill: var(--bf-accent);
-  stroke: var(--bf-focus);
+  fill: var(--bgc-accent);
+  stroke: var(--bgc-focus);
   stroke-width: 3;
 }
 
 .hex-cell:focus-visible .hex-poly {
-  stroke: var(--bf-focus);
+  stroke: var(--bgc-focus);
   stroke-width: 3.5;
 }
 
 .legal-dot {
-  fill: var(--bf-legal);
+  fill: var(--bgc-legal);
   pointer-events: none;
 }
 
 .stone-0 {
-  fill: var(--bf-seat-0);
+  fill: var(--bgc-seat-0);
   pointer-events: none;
 }
 
 .stone-1 {
-  fill: var(--bf-seat-1);
+  fill: var(--bgc-seat-1);
   pointer-events: none;
 }
 
 .stone-mark {
   fill: none;
-  stroke: var(--bf-on-accent);
+  stroke: var(--bgc-on-accent);
   stroke-width: 2.5;
   pointer-events: none;
 }
 
 .stone-mark-fill {
-  fill: var(--bf-on-accent);
+  fill: var(--bgc-on-accent);
   pointer-events: none;
 }
 
 .edge-0 {
-  stroke: var(--bf-seat-0);
+  stroke: var(--bgc-seat-0);
   fill: none;
   stroke-width: 9;
   stroke-linecap: round;
@@ -275,7 +275,7 @@ html, body {
 }
 
 .edge-1 {
-  stroke: var(--bf-seat-1);
+  stroke: var(--bgc-seat-1);
   fill: none;
   stroke-width: 9;
   stroke-linecap: round;
@@ -283,19 +283,19 @@ html, body {
 }
 
 .edge-pip-0 {
-  fill: var(--bf-seat-0);
-  stroke: var(--bf-surface);
+  fill: var(--bgc-seat-0);
+  stroke: var(--bgc-surface);
   stroke-width: 1.5;
 }
 
 .edge-pip-1 {
-  fill: var(--bf-seat-1);
-  stroke: var(--bf-surface);
+  fill: var(--bgc-seat-1);
+  stroke: var(--bgc-surface);
   stroke-width: 1.5;
 }
 
 .coord-label {
-  fill: var(--bf-ink-soft);
+  fill: var(--bgc-ink-soft);
   font-size: 13px;
   font-weight: 700;
   text-anchor: middle;
@@ -304,7 +304,7 @@ html, body {
 }
 
 .edge-text-0 {
-  fill: var(--bf-seat-0);
+  fill: var(--bgc-seat-0);
   font-size: 13px;
   font-weight: 800;
   text-anchor: middle;
@@ -313,7 +313,7 @@ html, body {
 }
 
 .edge-text-1 {
-  fill: var(--bf-seat-1);
+  fill: var(--bgc-seat-1);
   font-size: 13px;
   font-weight: 800;
   text-anchor: middle;

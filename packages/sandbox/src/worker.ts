@@ -14,7 +14,7 @@ const QuickJS = await newQuickJSWASMModuleFromVariant(
 
 // Runs before the bundle, in the same fresh realm. QuickJS has no fetch, process or require to begin with.
 const PRELUDE = `delete globalThis.Date;
-Math.random = function random() { throw new Error('Math.random is not available to game rules; use the seeded rng from @boardfolk/core.'); };`;
+Math.random = function random() { throw new Error('Math.random is not available to game rules; use the seeded rng from @boardgamecommons/core.'); };`;
 
 function run({ id, bundle, op, argsJson, cpuMs }: Call): { reply: Reply; healthy: boolean } {
   const rt = QuickJS.newRuntime();
@@ -26,7 +26,7 @@ function run({ id, bundle, op, argsJson, cpuMs }: Call): { reply: Reply; healthy
   let reply: Reply;
   const ctx = rt.newContext();
   try {
-    const r = ctx.evalCode(`${PRELUDE}\n${bundle}\n;globalThis.__boardfolk(${JSON.stringify(op)}, ${JSON.stringify(argsJson)})`, 'rules.js');
+    const r = ctx.evalCode(`${PRELUDE}\n${bundle}\n;globalThis.__bgc(${JSON.stringify(op)}, ${JSON.stringify(argsJson)})`, 'rules.js');
     if (r.error) {
       let err: any;
       try { err = ctx.dump(r.error); } catch { err = null; }
@@ -60,5 +60,5 @@ parentPort!.on('message', (call: Call) => {
   if (!healthy) process.exit(1);
 });
 // Warm the slot (first-call compile and allocation), so a respawned slot meets the 25 ms move limit at once.
-run({ id: 0, bundle: 'globalThis.__boardfolk = () => "warm";', op: 'warm', argsJson: '{}', cpuMs: 1000 });
+run({ id: 0, bundle: 'globalThis.__bgc = () => "warm";', op: 'warm', argsJson: '{}', cpuMs: 1000 });
 parentPort!.postMessage('ready');

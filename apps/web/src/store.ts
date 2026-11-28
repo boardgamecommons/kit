@@ -1,11 +1,11 @@
 // The shell's only persistent state, in localStorage: this browser's seat tokens, one per table, and its settings.
-import type { Settings } from '@boardfolk/core';
+import type { Settings } from '@boardgamecommons/core';
 
 type Seats = Record<string, { token: string; nickname: string }>;
 
 export function seats(): Seats {
   try {
-    return JSON.parse(localStorage.getItem('bf:seats') ?? '{}');
+    return JSON.parse(localStorage.getItem('bgc:seats') ?? '{}');
   } catch {
     return {};
   }
@@ -14,15 +14,15 @@ export function seats(): Seats {
 export function saveSeat(tableId: string, token: string, nickname: string) {
   const all = { ...seats(), [tableId]: { token, nickname } };
   try {
-    localStorage.setItem('bf:seats', JSON.stringify(all));
-    localStorage.setItem('bf:nickname', nickname);
+    localStorage.setItem('bgc:seats', JSON.stringify(all));
+    localStorage.setItem('bgc:nickname', nickname);
   } catch {} // private mode: the seat lasts for this page only
   return all[tableId];
 }
 
 export const lastNickname = () => {
   try {
-    return localStorage.getItem('bf:nickname') ?? '';
+    return localStorage.getItem('bgc:nickname') ?? '';
   } catch {
     return '';
   }
@@ -31,7 +31,7 @@ export const lastNickname = () => {
 // One browser profile is one player in Phase 1 (no accounts), so settings are kept per profile (T-8).
 let current: Settings = (() => {
   try {
-    return { text: 100, motion: '1x', ...JSON.parse(localStorage.getItem('bf:settings') ?? '{}') };
+    return { text: 100, motion: '1x', ...JSON.parse(localStorage.getItem('bgc:settings') ?? '{}') };
   } catch {
     return { text: 100, motion: '1x' };
   }
@@ -42,9 +42,9 @@ export const settings = () => current;
 export function saveSettings(s: Settings) {
   current = s;
   try {
-    localStorage.setItem('bf:settings', JSON.stringify(s));
+    localStorage.setItem('bgc:settings', JSON.stringify(s));
   } catch {} // private mode: the settings last for this page only
-  dispatchEvent(new Event('bf:settings'));
+  dispatchEvent(new Event('bgc:settings'));
 }
 
 /** JSON from the runtime API, or `{error}` with a sentence a player can read. */
@@ -58,7 +58,7 @@ export async function api(method: string, path: string, body?: unknown, headers:
     const json = await res.json().catch(() => ({}));
     return res.ok ? json : { error: json.error ?? `The server answered ${res.status}.` };
   } catch {
-    return { error: 'Boardfolk could not reach the server. Check your connection and try again.' };
+    return { error: 'Board Game Commons could not reach the server. Check your connection and try again.' };
   }
 }
 

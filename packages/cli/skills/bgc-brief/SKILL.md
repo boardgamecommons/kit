@@ -1,20 +1,20 @@
 ---
-name: boardfolk-brief
-description: Start here for a new Boardfolk game. Turn the designer's rules prose and component notes into a one-page brief and a component list before any rules.json or code.
+name: bgc-brief
+description: Start here for a new Board Game Commons game. Turn the designer's rules prose and component notes into a one-page brief and a component list before any rules.json or code.
 ---
 
-# Boardfolk game brief
+# Board Game Commons game brief
 
 Use when a designer hands you rules (prose, a PDF, notes) and a component list or CSV and wants a playable,
-rules-enforced Boardfolk game. Do this before `boardfolk-rules-schema`.
+rules-enforced Board Game Commons game. Do this before `bgc-rules-schema`.
 
-`boardfolk` below means `node <boardfolk checkout>/packages/cli/src/main.ts` when the command is not on your PATH.
+`bgc` below means `node <bgc checkout>/packages/cli/src/main.ts` when the command is not on your PATH.
 
 ## Steps
 
 1. Make the game folder from the designer's CSV (it needs `id` and `image` columns, with the images in an
    `images/` folder beside it):
-   `boardfolk init <game-id> --template cards --csv <path/to/cards.csv>`
+   `bgc init <game-id> --template cards --csv <path/to/cards.csv>`
    This writes `src/cards.ts`, `assets/`, a worked `rules.json` (the template game, Suit Streak) and these skills.
 2. Write `BRIEF.md` in the game folder, one page:
    - Players (min and max), how long a game takes, how it is won.
@@ -27,4 +27,4 @@ rules-enforced Boardfolk game. Do this before `boardfolk-rules-schema`.
 ## Done when
 
 `BRIEF.md` exists, covers every rule in the designer's text, and the designer has read the open questions.
-Next: `boardfolk-rules-schema`.
+Next: `bgc-rules-schema`.

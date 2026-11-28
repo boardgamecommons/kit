@@ -13,7 +13,7 @@ export type ToFrame = ToGame | { t: 'settings'; settings: Settings };
 /** `shown` acknowledges that the UI has drawn frame `seq`, so the shell offers the turn only on a board the player sees. */
 export type ToShell = { t: 'propose'; move: Json } | { t: 'ready' } | { t: 'shown'; seq: number } | { t: 'size'; height: number };
 
-export const INIT = 'boardfolk-init';
+export const INIT = 'bgc-init';
 
 /** Call from the game UI bundle. Resolves once the shell hands over its MessagePort. */
 export function connectToShell(onFrame: (msg: ToGame) => void): Promise<{ propose(move: Json): void }> {
@@ -39,7 +39,7 @@ export function connectToShell(onFrame: (msg: ToGame) => void): Promise<{ propos
   });
 }
 
-/** Applies settings to a document: root font size, and data-motion, which TOKENS_CSS maps to --bf-motion. */
+/** Applies settings to a document: root font size, and data-motion, which TOKENS_CSS maps to --bgc-motion. */
 export function applySettings({ text, motion }: Settings, doc: Document = document): void {
   doc.documentElement.style.fontSize = `${Number(text)}%`;
   doc.documentElement.dataset.motion = motion;

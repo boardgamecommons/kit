@@ -1,8 +1,8 @@
-// The Boardfolk platform shell (PRD §9): join, game landing, Your-turn queue, settings. Pages are full loads;
+// The Board Game Commons platform shell (PRD §9): join, game landing, Your-turn queue, settings. Pages are full loads;
 // the only client state worth keeping across them is the seat tokens in store.ts.
 import { useEffect, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
-import { applySettings, type Frame, type ServerMessage, type Settings } from '@boardfolk/core';
+import { applySettings, type Frame, type ServerMessage, type Settings } from '@boardgamecommons/core';
 import { api, lastNickname, saveSeat, saveSettings, seats, settings, startTable, wsUrl } from './store.ts';
 import { Dashboard } from './dashboard.tsx';
 import { Invite, Table } from './table.tsx';
@@ -18,7 +18,7 @@ function App() {
   return (
     <>
       <header className="top">
-        <a className="brand" href="/queue">Boardfolk</a>
+        <a className="brand" href="/queue">Board Game Commons</a>
         <a className="nav" href="/queue">Your turn</a>
         <Settings />
       </header>
@@ -30,7 +30,7 @@ function App() {
 function Home() {
   return (
     <section className="card">
-      <h1>Boardfolk</h1>
+      <h1>Board Game Commons</h1>
       <p>Open a game link or a table invite to play. Tables you have joined on this device wait in your queue.</p>
       <a className="btn primary" href="/queue">Open your queue</a>
     </section>

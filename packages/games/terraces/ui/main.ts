@@ -1,5 +1,5 @@
-import { connectToShell, legalIndex, SEAT_SHAPES, useTokens } from '@boardfolk/core';
-import type { Frame, Json, ToGame } from '@boardfolk/core';
+import { connectToShell, legalIndex, SEAT_SHAPES, useTokens } from '@boardgamecommons/core';
+import type { Frame, Json, ToGame } from '@boardgamecommons/core';
 
 useTokens();
 

@@ -1,5 +1,5 @@
 {
-  "name": "@boardfolk/tabletop",
+  "name": "@boardgamecommons/tabletop",
   "version": "0.0.0",
   "private": true,
   "type": "module",
@@ -8,6 +8,6 @@
     ".": "./src/index.ts"
   },
   "dependencies": {
-    "@boardfolk/core": "*"
+    "@boardgamecommons/core": "*"
   }
 }

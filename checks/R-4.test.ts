@@ -11,7 +11,7 @@ import { api, browser, cli, createTable, jsonOut, push, root, withStack } from '
 
 test('init plus push from an empty folder gives a private, unranked link in under 120 s, capped at 50 testers', async () => {
   await withStack(async (stack) => {
-    const work = mkdtempSync(join(tmpdir(), 'bf-r4-'));
+    const work = mkdtempSync(join(tmpdir(), 'bgc-r4-'));
     const started = Date.now();
     const init = await cli(['init', 'my-game', '--template', 'cards'], { cwd: work });
     assert.equal(init.code, 0, init.stderr);

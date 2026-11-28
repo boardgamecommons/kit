@@ -1,4 +1,4 @@
-# @boardfolk/runtime
+# @boardgamecommons/runtime
 
 The local-only match runtime (ADR 0001 (a), (b), (e), (f)). `startStack({dataDir, budget?})` starts it all in
 one Node process and returns `{apiUrl, shellUrl, sandboxUrl, dataDir, restart(), stop()}`. The HTTP API and
@@ -9,7 +9,7 @@ WebSocket protocol are in `docs/mvp-interfaces.md`.
 | Control plane | `src/stack.ts`, `src/api.ts` | `http://localhost:<port>`: `/api/v1/*`, the shell from `apps/web/dist` (SPA routes `/`, `/t/*`, `/g/<link>`, `/queue`), and the room WebSocket, proxied to Miniflare once the seat token checks out |
 | Catalog | `src/catalog.ts` | `node:sqlite` at `<dataDir>/catalog.sqlite`: versions, one private link per game, tables, seats, revocations |
 | Rooms | `src/worker/index.ts` | Runs in workerd, bundled by esbuild. One SQLite-backed `MatchRoom` Durable Object per table, persisted under `<dataDir>/do` |
-| Rules sandbox | `env.SANDBOX` in `src/stack.ts` | A Node function that loads a version's `rules.js` from R2 (`<dataDir>/r2`) and runs it in `@boardfolk/sandbox` |
+| Rules sandbox | `env.SANDBOX` in `src/stack.ts` | A Node function that loads a version's `rules.js` from R2 (`<dataDir>/r2`) and runs it in `@boardgamecommons/sandbox` |
 | Game frame origin | `serveFrame` in `src/stack.ts` | `http://127.0.0.1:<port>/bundle/<versionId>/{ui,assets}/*` from R2, under a CSP with `connect-src 'none'` and `frame-ancestors <shell>` |
 
 ## A move

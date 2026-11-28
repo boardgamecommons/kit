@@ -1,5 +1,5 @@
 // CSV + image component importer. Node built-ins load lazily inside importComponents, because games that import
-// @boardfolk/tabletop are bundled for a sandbox that has none.
+// @boardgamecommons/tabletop are bundled for a sandbox that has none.
 
 export type Component = { id: string; image: string; fields: { [column: string]: string } };
 

@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createRng } from '@boardfolk/core';
-import { squareGrid } from '@boardfolk/tabletop';
+import { createRng } from '@boardgamecommons/core';
+import { squareGrid } from '@boardgamecommons/tabletop';
 import terraces, { SIZE, kindOf } from '../src/index.ts';
 import type { Move, State } from '../src/index.ts';
 

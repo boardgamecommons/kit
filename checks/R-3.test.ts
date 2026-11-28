@@ -9,10 +9,10 @@ import { Seat, api, cli, createTable, join as joinTable, push, root, withStack }
 
 test('a Hex match started on 1.0.0 finishes on 1.0.0 after 1.1.0 ships, and 1.0.0 cannot be overwritten', async () => {
   await withStack(async (stack) => {
-    const dir = mkdtempSync(join(tmpdir(), 'bf-r3-'));
+    const dir = mkdtempSync(join(tmpdir(), 'bgc-r3-'));
     cpSync(join(root, 'packages/games/hex'), dir, { recursive: true, filter: (f) => !f.includes('node_modules') });
-    const manifest = () => JSON.parse(readFileSync(join(dir, 'boardfolk.json'), 'utf8'));
-    writeFileSync(join(dir, 'boardfolk.json'), JSON.stringify({ ...manifest(), version: '1.0.0' }));
+    const manifest = () => JSON.parse(readFileSync(join(dir, 'bgc.json'), 'utf8'));
+    writeFileSync(join(dir, 'bgc.json'), JSON.stringify({ ...manifest(), version: '1.0.0' }));
     const v1 = await push(stack, dir);
     assert.match(v1.versionId, /^hex@1\.0\.0\+[0-9a-f]{64}$/);
 
@@ -24,7 +24,7 @@ test('a Hex match started on 1.0.0 finishes on 1.0.0 after 1.1.0 ships, and 1.0.
     assert.equal(fa.version, v1.versionId);
 
     // Ship 1.1.0 with a behaviour change: the refusal for a taken cell is reworded.
-    writeFileSync(join(dir, 'boardfolk.json'), JSON.stringify({ ...manifest(), version: '1.1.0' }));
+    writeFileSync(join(dir, 'bgc.json'), JSON.stringify({ ...manifest(), version: '1.1.0' }));
     const srcFile = join(dir, 'src/index.ts');
     const src = readFileSync(srcFile, 'utf8');
     assert.ok(src.includes('That cell is already taken.'), 'the Hex refusal this check rewords');
@@ -72,7 +72,7 @@ test('a Hex match started on 1.0.0 finishes on 1.0.0 after 1.1.0 ships, and 1.0.
     b.close();
 
     // Re-pushing 1.0.0 with different content is refused: versions are immutable.
-    writeFileSync(join(dir, 'boardfolk.json'), JSON.stringify({ ...manifest(), version: '1.0.0' }));
+    writeFileSync(join(dir, 'bgc.json'), JSON.stringify({ ...manifest(), version: '1.0.0' }));
     const again = await cli(['push', dir, '--registry', stack.apiUrl, '--json']);
     assert.notEqual(again.code, 0);
     assert.match(again.stderr + again.stdout, /1\.0\.0.*(exists|immutable)|immutable|already/i);

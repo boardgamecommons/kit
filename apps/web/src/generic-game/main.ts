@@ -1,18 +1,18 @@
 // The generic game UI: lists the seat's legal moves as buttons and the seat's view as text. Hosted in the
 // sandboxed frame for any game version that ships no UI of its own (test fixtures, new templates).
-import { connectToShell, useTokens, type Json, type ToGame } from '@boardfolk/core';
+import { connectToShell, useTokens, type Json, type ToGame } from '@boardgamecommons/core';
 
 useTokens();
 const style = document.createElement('style');
 style.textContent = `*{box-sizing:border-box}
-body{margin:0;padding:var(--bf-space-3);font-family:var(--bf-font);background:var(--bf-surface);color:var(--bf-ink);line-height:1.4}
-h2{font-size:var(--bf-text-lg);margin:0 0 var(--bf-space-2)}
-.moves{display:flex;flex-wrap:wrap;gap:var(--bf-space-2);margin-bottom:var(--bf-space-4)}
-button{font:inherit;min-width:var(--bf-target);min-height:var(--bf-target);padding:0 var(--bf-space-3);border-radius:var(--bf-radius);
-  border:2px solid var(--bf-legal);background:var(--bf-legal-bg);color:var(--bf-ink);cursor:pointer}
-button[aria-pressed=true]{background:var(--bf-accent);border-color:var(--bf-accent);color:var(--bf-on-accent)}
-button:focus-visible{outline:3px solid var(--bf-focus);outline-offset:2px}
-dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:var(--bf-space-1) var(--bf-space-3);margin:0}
+body{margin:0;padding:var(--bgc-space-3);font-family:var(--bgc-font);background:var(--bgc-surface);color:var(--bgc-ink);line-height:1.4}
+h2{font-size:var(--bgc-text-lg);margin:0 0 var(--bgc-space-2)}
+.moves{display:flex;flex-wrap:wrap;gap:var(--bgc-space-2);margin-bottom:var(--bgc-space-4)}
+button{font:inherit;min-width:var(--bgc-target);min-height:var(--bgc-target);padding:0 var(--bgc-space-3);border-radius:var(--bgc-radius);
+  border:2px solid var(--bgc-legal);background:var(--bgc-legal-bg);color:var(--bgc-ink);cursor:pointer}
+button[aria-pressed=true]{background:var(--bgc-accent);border-color:var(--bgc-accent);color:var(--bgc-on-accent)}
+button:focus-visible{outline:3px solid var(--bgc-focus);outline-offset:2px}
+dl{display:grid;grid-template-columns:max-content minmax(0,1fr);gap:var(--bgc-space-1) var(--bgc-space-3);margin:0}
 dt{font-weight:600}dd{margin:0;overflow-wrap:anywhere}`;
 document.head.append(style);
 

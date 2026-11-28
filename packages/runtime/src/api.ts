@@ -2,7 +2,7 @@
 // bundle bytes through `bucket`; everything else is the catalog.
 import { createHash, randomBytes } from 'node:crypto';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { manifestProblem } from '@boardfolk/core';
+import { manifestProblem } from '@boardgamecommons/core';
 import QRCode from 'qrcode';
 import { versionAnalytics } from './analytics.ts';
 import type { Catalog } from './catalog.ts';
@@ -33,7 +33,7 @@ const token = () => randomBytes(16).toString('hex');
 const ID = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const SEMVER = /^\d+\.\d+\.\d+$/;
 // Only these paths make up a version; anything else in a push is refused rather than served.
-const PATH = /^(rules\.js|boardfolk\.json|(ui|assets)\/[A-Za-z0-9._\-/ ]+)$/;
+const PATH = /^(rules\.js|bgc\.json|(ui|assets)\/[A-Za-z0-9._\-/ ]+)$/;
 
 async function readJson(req: IncomingMessage, limit: number): Promise<any> {
   const chunks: Buffer[] = [];
@@ -94,7 +94,7 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, ctx: 
           throw new HttpError(400, 'The manifest needs an id (lower-case letters, digits, dashes), a name and a version like 1.0.0.');
         const seatCount = (n: unknown) => Number.isInteger(n) && (n as number) >= 1 && (n as number) <= 16;
         if (!seatCount(manifest.minSeats) || !seatCount(manifest.maxSeats) || manifest.minSeats > manifest.maxSeats)
-          throw new HttpError(400, 'The manifest needs minSeats and maxSeats, whole numbers from 1 to 16 (boardfolk push adds them from the game).');
+          throw new HttpError(400, 'The manifest needs minSeats and maxSeats, whole numbers from 1 to 16 (bgc push adds them from the game).');
         const licenceProblem = manifestProblem(manifest);
         if (licenceProblem) throw new HttpError(400, licenceProblem);
         for (const p of Object.keys(files)) if (!PATH.test(p) || p.split('/').includes('..')) throw new HttpError(400, `${p} is not a path a game version may hold.`);
@@ -104,7 +104,7 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, ctx: 
         // A semver is published once, even with identical bytes: esbuild drops comments, so a source edit can
         // bundle to the same digest, and the creator still meant a new version (checks/R-3).
         if (catalog.versionBySemver(manifest.id, manifest.version))
-          throw new HttpError(409, `${manifest.id}@${manifest.version} already exists, and versions are immutable. Raise "version" in boardfolk.json and push again.`);
+          throw new HttpError(409, `${manifest.id}@${manifest.version} already exists, and versions are immutable. Raise "version" in bgc.json and push again.`);
         // Admission before storage, so a refused version holds no bytes and no semver.
         const seats = Array.from({ length: manifest.maxSeats }, (_, i) => `s${i}`);
         const admission = await ctx.admit(Buffer.from(files['rules.js']).toString('utf8'), seats).catch((e: Error) => ({ problems: [{ kind: 'stuck', message: e.message }], moves: 0, matches: 0 }));

@@ -1,6 +1,6 @@
 // Hex (public domain), 11×11, with the swap rule. s0 joins top to bottom and moves first; s1 joins left to right.
-import { mcts, type Game, type Json, type MoveResult, type Rng, type SeatId } from '@boardfolk/core';
-import { hexGrid, type HexGrid } from '@boardfolk/tabletop';
+import { mcts, type Game, type Json, type MoveResult, type Rng, type SeatId } from '@boardgamecommons/core';
+import { hexGrid, type HexGrid } from '@boardgamecommons/tabletop';
 
 const N = 11;
 /** Playouts per bot move: about 3 ms in Node and 90 ms in the QuickJS sandbox, where an all-bot table must finish in seconds. */

@@ -1,9 +1,9 @@
-// boardfolk rules lock|check: the locked rules.json gate (ADR 0002). schemas/rules.schema.json is the only source of
+// bgc rules lock|check: the locked rules.json gate (ADR 0002). schemas/rules.schema.json is the only source of
 // the shape; validate() below covers just the JSON Schema keywords that file uses, and refuses any other keyword.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
-import { canonicalJson, sha256Hex } from '@boardfolk/core';
-import type { Json } from '@boardfolk/core';
+import { canonicalJson, sha256Hex } from '@boardgamecommons/core';
+import type { Json } from '@boardgamecommons/core';
 import { readManifest } from './bundle.ts';
 
 const schema = JSON.parse(readFileSync(resolve(import.meta.dirname, '../schemas/rules.schema.json'), 'utf8'));
@@ -51,7 +51,7 @@ export const unresolved = (r: any): any[] => r.decisions.filter((d: any) => type
 function shapeProblems(r: any, gameId?: string): string[] {
   const errors = validate(schema, r);
   if (errors.length) return errors;
-  if (gameId !== undefined && r.gameId !== gameId) errors.push(`rules.json gameId "${r.gameId}" is not the boardfolk.json id "${gameId}".`);
+  if (gameId !== undefined && r.gameId !== gameId) errors.push(`rules.json gameId "${r.gameId}" is not the bgc.json id "${gameId}".`);
   if (r.seats.min > r.seats.max) errors.push('rules.json seats.min is above seats.max.');
   if (r.status === 'draft' && r.lockedSha256 !== null) errors.push('rules.json lockedSha256 must be null in a draft.');
   const phases = new Set(r.phases.map((p: any) => p.id));
@@ -61,7 +61,7 @@ function shapeProblems(r: any, gameId?: string): string[] {
   return errors;
 }
 
-/** The template's worked example, locked for a new game id (boardfolk init). */
+/** The template's worked example, locked for a new game id (bgc init). */
 export const lockedFor = (r: any, gameId: string) => {
   const next = { ...r, gameId };
   return { ...next, status: 'locked', lockedSha256: digest(next) };
@@ -89,8 +89,8 @@ export function checkRules(dir: string) {
   const { rules, gameId } = read(dir);
   const problems = shapeProblems(rules, gameId);
   if (problems.length) return result(rules, problems);
-  if (rules.status !== 'locked') problems.push(`rules.json is a draft. Settle every decision, then run boardfolk rules lock ${dir}.`);
-  else if (rules.lockedSha256 !== digest(rules)) problems.push(`rules.json changed after it was locked. If the designer agreed the change, run boardfolk rules lock ${dir} again.`);
+  if (rules.status !== 'locked') problems.push(`rules.json is a draft. Settle every decision, then run bgc rules lock ${dir}.`);
+  else if (rules.lockedSha256 !== digest(rules)) problems.push(`rules.json changed after it was locked. If the designer agreed the change, run bgc rules lock ${dir} again.`);
   return result(rules, problems);
 }
 

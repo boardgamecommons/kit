@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { performance } from 'node:perf_hooks';
 import { createSandboxPool, SandboxError } from '../src/index.ts';
 
-const bundle = (body: string) => `globalThis.__boardfolk = (op, argsJson) => { ${body} };`;
+const bundle = (body: string) => `globalThis.__bgc = (op, argsJson) => { ${body} };`;
 const OK = bundle(`return JSON.stringify({ op, args: JSON.parse(argsJson) });`);
 const ATTACKS = {
   loop: bundle(`for (;;) {}`),

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createRng } from '@boardfolk/core';
+import { createRng } from '@boardgamecommons/core';
 import hex from '../src/index.ts';
 
 const S = ['s0', 's1'];

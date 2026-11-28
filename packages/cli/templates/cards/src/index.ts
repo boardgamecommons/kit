@@ -1,9 +1,9 @@
 // Suit Streak: a small card game to change. 2-4 players, 3 cards each. On your turn play a card: it scores its
 // value, doubled when its suit matches the card played just before. Then draw one. Most points wins.
-// The cards come from src/cards.ts, which `boardfolk init` made from cards.csv.
-import type { Game, GameEvent, MoveResult, SeatId } from '@boardfolk/core';
-import { deck, hand } from '@boardfolk/tabletop';
-import type { Deck } from '@boardfolk/tabletop';
+// The cards come from src/cards.ts, which `bgc init` made from cards.csv.
+import type { Game, GameEvent, MoveResult, SeatId } from '@boardgamecommons/core';
+import { deck, hand } from '@boardgamecommons/tabletop';
+import type { Deck } from '@boardgamecommons/tabletop';
 import { CARDS, GAME_ID, GAME_NAME } from './cards.ts';
 
 const HAND = 3;
