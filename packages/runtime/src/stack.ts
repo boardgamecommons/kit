@@ -15,7 +15,9 @@ import { handleApi, type Budget } from './api.ts';
 import { openCatalog, type Catalog } from './catalog.ts';
 
 const here = import.meta.dirname;
-const webDist = resolve(here, '../../../apps/web/dist');
+// The npm package ships the built shell in shell/; in the workspace it is apps/web/dist.
+const packedShell = resolve(here, '../shell');
+const webDist = existsSync(packedShell) ? packedShell : resolve(here, '../../../apps/web/dist');
 const HOST = '127.0.0.1';
 const POOL_SIZE = 4;
 
@@ -29,7 +31,7 @@ const typeOf = (p: string) => TYPES[extname(p).toLowerCase()] ?? 'application/oc
 let workerScript: Promise<string> | undefined;
 const bundleWorker = () =>
   (workerScript ??= build({
-    entryPoints: [join(here, 'worker/index.ts')],
+    entryPoints: [resolve(here, '../src/worker/index.ts')], // src/ ships in the npm package too
     bundle: true,
     write: false,
     format: 'esm',

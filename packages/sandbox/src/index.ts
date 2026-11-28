@@ -48,7 +48,8 @@ export function createSandboxPool(opts: { size?: number; cpuMs?: number; memoryB
   }
 
   function spawn(): Slot {
-    const worker = new Worker(new URL('./worker.ts', import.meta.url), {
+    const worker = new Worker(new URL(import.meta.url.endsWith('.ts') ? './worker.ts' : './worker.js', import.meta.url), // .js once compiled for npm
+      {
       workerData: { memoryBytes, stackBytes },
       resourceLimits: { maxOldGenerationSizeMb: 64, maxYoungGenerationSizeMb: 16 },
     });

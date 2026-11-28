@@ -1,7 +1,7 @@
 // Hearts, except seat s0's view peeks at s1's hand, and secretsFor leaves s1's hand out for s0 only, so a fuzzer
 // that trusts the game's own secretsFor sees nothing wrong.
 import type { Game } from '@boardgamecommons/core';
-import hearts from '../../../../packages/games/hearts/src/index.ts';
+import hearts from '@boardgamecommons/game-hearts';
 
 const base = hearts as unknown as Game;
 const game: Game = {

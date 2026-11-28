@@ -4,7 +4,7 @@
 import { build, transform } from 'esbuild';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { TOKENS_CSS } from '../../packages/core/src/frame-kit.ts';
+import { TOKENS_CSS } from '@boardgamecommons/core';
 
 const here = import.meta.dirname;
 const src = join(here, 'src');

@@ -174,7 +174,11 @@ export class Seat {
 
 export async function browser() {
   const { chromium } = await import('playwright-core');
-  return chromium.launch({ channel: 'msedge', headless: true });
+  // Edge is the browser the MVP numbers were measured in (ADR 0005); fall back to Playwright's Chromium where Edge isn't installed.
+  return chromium.launch({ channel: 'msedge', headless: true }).catch((e: Error) => {
+    if (!/is not found/.test(e.message)) throw e;
+    return chromium.launch({ headless: true });
+  });
 }
 
 export const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)];

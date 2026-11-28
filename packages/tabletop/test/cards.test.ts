@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createRng } from '../../core/src/rng.ts';
+import { createRng } from '@boardgamecommons/core';
 import { counters, deck, hand, zones } from '../src/index.ts';
 
 const ids = Array.from({ length: 52 }, (_, i) => `c${i}`);

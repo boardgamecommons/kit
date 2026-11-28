@@ -1,7 +1,7 @@
 // Hearts, except the move that ends a hand logs every seat's new hand to everyone. Each of those cards was
 // played in the hand before, so a check that only scans tokens hidden both before and after the move misses it.
 import type { Game, GameEvent } from '@boardgamecommons/core';
-import hearts from '../../../../packages/games/hearts/src/index.ts';
+import hearts from '@boardgamecommons/game-hearts';
 
 const game: Game = {
   ...(hearts as unknown as Game),

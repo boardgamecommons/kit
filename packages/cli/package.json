@@ -1,6 +1,7 @@
 {
   "name": "@boardgamecommons/cli",
   "version": "0.0.0",
+  "license": "Apache-2.0",
   "private": true,
   "type": "module",
   "exports": {
@@ -9,7 +10,8 @@
   "dependencies": {
     "@boardgamecommons/core": "*",
     "@boardgamecommons/tabletop": "*",
-    "esbuild": "*"
+    "esbuild": "*",
+    "@boardgamecommons/runtime": "*"
   },
   "bin": {
     "bgc": "./src/main.ts"

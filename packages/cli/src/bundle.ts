@@ -7,12 +7,12 @@ import { manifestProblem } from '@boardgamecommons/core';
 import { build } from 'esbuild';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const repo = resolve(import.meta.dirname, '../../..');
-// Games may live outside the repo (a creator's folder), so the SDK packages resolve by alias.
+// Games may live outside the repo (a creator's folder), so the Kit packages resolve to the copies this CLI uses.
 const alias = {
-  '@boardgamecommons/core': join(repo, 'packages/core/src/index.ts'),
-  '@boardgamecommons/tabletop': join(repo, 'packages/tabletop/src/index.ts'),
+  '@boardgamecommons/core': fileURLToPath(import.meta.resolve('@boardgamecommons/core')),
+  '@boardgamecommons/tabletop': fileURLToPath(import.meta.resolve('@boardgamecommons/tabletop')),
 };
 
 export interface Manifest {

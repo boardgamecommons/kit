@@ -11,7 +11,8 @@
     "node": ">=26"
   },
   "scripts": {
-    "check": "node scripts/check-names.ts && node scripts/mvp-check",
+    "check": "node scripts/check-names.ts && node scripts/check-boundaries.ts && npm run check:licences && node scripts/mvp-check",
+    "check:licences": "uvx --from 'reuse[charset-normalizer]==6.*' reuse lint --lines",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "devDependencies": {
@@ -25,5 +26,6 @@
     "playwright-core": "^1.65.1",
     "pngjs": "^7.0.0",
     "typescript": "^7.0.2"
-  }
+  },
+  "license": "Apache-2.0"
 }
