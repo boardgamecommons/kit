@@ -55,3 +55,20 @@ _Avoid_: sample, demo
 The **Kit**'s local copy of the runtime, where a **Designer** plays and checks a **Game** before pushing it.
 The **Platform**'s hosted runtime builds on it.
 _Avoid_: dev-host, local platform
+
+## Building
+
+**Upstream skill**:
+An agent skill owned by one of a **Game**'s dependencies, such as PixiJS's, which the **Kit** points the
+**Designer**'s agent at rather than copying.
+_Avoid_: vendored skill, third-party skill
+
+**Semantic presentation model**:
+The one description of what a **Game** shows (objects, positions, labels, selection and legal
+interactions) that every renderer and the accessibility mirror read.
+_Avoid_: scene graph, view model
+
+**Compatibility renderer**:
+The DOM/SVG way of drawing a **Game** for devices without usable GPU graphics, read from the same
+**Semantic presentation model**.
+_Avoid_: fallback game, lite mode
