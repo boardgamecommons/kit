@@ -1,0 +1,56 @@
+# Boardfolk
+
+An open digital board game ecosystem that takes an independent designer's prototype to a
+rules-enforced, playable playtest in the browser.
+
+## Products
+
+**Platform**:
+The hosted Boardfolk service where people play **Games**: play client, hosted runtime, accounts and, later,
+the public site.
+_Avoid_: Boardfolk website, the site, BGA alternative
+
+**Kit**:
+The open toolset a **Designer** builds a **Game** with: rules core, CLI, simulator, bots, checks and a
+**Reference host** for local play.
+_Avoid_: SDK (as a product name), Developer Toolkit, framework
+
+**Studio**:
+The AI-native builder that helps a **Designer**'s own coding agent turn a rulebook into a **Game**.
+_Avoid_: Boardfolk AI, agent hierarchy
+
+**Workshop**:
+Publishing and discovery of **Games** on the **Platform**, from unlisted links to a catalogue.
+_Avoid_: marketplace (until it sells), store
+
+**Groups**:
+Private communities that play together on the **Platform**, starting with **Playtest groups**.
+_Avoid_: clubs (as the product name), workplaces
+
+## People
+
+**Designer**:
+An independent board game designer who can code a little and builds a **Game** with the **Kit**,
+usually through a coding agent.
+_Avoid_: developer, creator (when the launch audience is meant)
+
+**Playtest group**:
+The people a **Designer** invites to play and give feedback on a **Game**.
+_Avoid_: testers, players (when the group is meant)
+
+## Games
+
+**Game**:
+A board game built with the **Kit** and published to the **Platform** as immutable versions.
+_Avoid_: app, project
+
+**Reference game**:
+A first-party **Game** that shows the **Kit** in use; original **Games** come from **Designers**.
+_Avoid_: sample, demo
+
+## Hosting
+
+**Reference host**:
+The **Kit**'s local copy of the runtime, where a **Designer** plays and checks a **Game** before pushing it.
+The **Platform**'s hosted runtime builds on it.
+_Avoid_: dev-host, local platform
