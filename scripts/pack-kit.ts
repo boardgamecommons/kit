@@ -52,6 +52,8 @@ for (const k of KIT) {
   const deps = Object.fromEntries(Object.keys(p.dependencies ?? {}).map((d) => [d, d.startsWith('@boardgamecommons/') ? version : `^${installed(d)}`]));
   const manifest: Record<string, unknown> = {
     name: p.name, version, license: p.license, type: 'module', engines: { node: '>=26' },
+    // npm provenance rejects a publish whose repository doesn't match the workflow's repo.
+    repository: { type: 'git', url: 'git+https://github.com/boardgamecommons/kit.git', directory: `packages/${k}` },
     ...(k === 'cli' ? { bin: { bgc: './dist/main.js' } } : { exports: { '.': { types: `./dist/${main}.d.ts`, default: `./dist/${main}.js` } } }),
     dependencies: deps,
   };
