@@ -11,7 +11,7 @@
     "node": ">=26"
   },
   "scripts": {
-    "check": "node scripts/check-names.ts && node scripts/mvp-check",
+    "check": "node scripts/check-names.ts && node scripts/check-boundaries.ts && node scripts/mvp-check",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "devDependencies": {
