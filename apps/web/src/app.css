@@ -30,11 +30,12 @@ label { font-weight: 600; }
   background: var(--bgc-surface); border-bottom: 1px solid var(--bgc-line);
 }
 .top a { display: inline-flex; align-items: center; min-height: var(--bgc-target); min-width: var(--bgc-target); padding: 0 var(--bgc-space-2); }
-.brand { font-weight: 700; font-size: var(--bgc-text-lg); color: var(--bgc-ink) !important; text-decoration: none; flex: 1 1 6rem; }
+.brand { font-weight: 700; font-size: var(--bgc-text-lg); color: var(--bgc-ink) !important; text-decoration: none; flex: 1 1 auto; } /* auto: the full name gets its own row before it has to wrap */
 .settings { position: relative; }
 .settings summary { display: inline-flex; align-items: center; padding: 0 var(--bgc-space-2); cursor: pointer; color: var(--bgc-accent); }
 .settings-body {
-  position: absolute; right: 0; z-index: 2; display: grid; gap: var(--bgc-space-3); padding: var(--bgc-space-4); width: max-content; max-width: calc(100vw - 32px);
+  /* fixed to the viewport's right edge: once the header wraps, a panel anchored to the toggle runs off the left */
+  position: fixed; right: var(--bgc-space-4); z-index: 2; display: grid; gap: var(--bgc-space-3); padding: var(--bgc-space-4); width: max-content; max-width: calc(100vw - 32px);
   background: var(--bgc-surface); border: 1px solid var(--bgc-line); border-radius: var(--bgc-radius);
 }
 .settings-body label { display: grid; gap: var(--bgc-space-1); }

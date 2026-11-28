@@ -20,9 +20,14 @@ function run({ id, bundle, op, argsJson, cpuMs }: Call): { reply: Reply; healthy
   const rt = QuickJS.newRuntime();
   rt.setMemoryLimit(memoryBytes);
   rt.setMaxStackSize(stackBytes);
-  const deadline = Date.now() + cpuMs;
+  // The limit is this thread's CPU time, not the wall clock: on a busy host a descheduled slot isn't the game's fault.
+  const start = process.threadCpuUsage();
+  const budgetMicros = cpuMs * 1000;
   let interrupted = false;
-  rt.setInterruptHandler(() => (interrupted = Date.now() > deadline));
+  rt.setInterruptHandler(() => {
+    const used = process.threadCpuUsage(start);
+    return (interrupted = used.user + used.system > budgetMicros);
+  });
   let reply: Reply;
   const ctx = rt.newContext();
   try {

@@ -77,11 +77,14 @@ test('50 idle async rooms write nothing for 5 s, a 1 s turn clock fires from an 
     }
     const frames = async () => Promise.all(tables.map(async (t) => { const s = new Seat(stack, t.tableId, t.token); const f = await s.connect(); s.close(); return f; }));
     const before = await frames();
-    // Let SQLite finish writes left over from the setup traffic, then watch the whole data directory.
+    // Let SQLite finish writes left over from the setup traffic, then watch everything rooms could write.
+    // Not r2/: Miniflare rewrites its R2 bucket index once, about 10 s after a push, with no room running
+    // (measured 2026-11-28 on macOS and Linux). That is the bundle store's housekeeping, not a room.
     await new Promise((r) => setTimeout(r, 4000));
-    const quiet = snapshot(stack.dataDir);
+    const roomStorage = (m: Map<string, string>) => new Map([...m].filter(([f]) => !f.startsWith(join(stack.dataDir, 'r2'))));
+    const quiet = roomStorage(snapshot(stack.dataDir));
     await new Promise((r) => setTimeout(r, 5000));
-    const after = snapshot(stack.dataDir);
+    const after = roomStorage(snapshot(stack.dataDir));
     const changed = [...after].filter(([f, v]) => quiet.get(f) !== v).map(([f]) => f);
     assert.deepEqual(changed, [], 'idle rooms touched storage');
 

@@ -143,8 +143,9 @@ export class Seat {
   }
 
   next(pred: (m: ServerMessage) => boolean, timeoutMs = 10_000): Promise<ServerMessage> {
+    const where = new Error(`timed out waiting on table ${this.tableId}`); // made here, so its stack names the waiting test line
     return new Promise((done, fail) => {
-      const timer = setTimeout(() => fail(new Error(`timed out waiting on table ${this.tableId}`)), timeoutMs);
+      const timer = setTimeout(() => fail(where), timeoutMs);
       this.waiters.push({ pred, done: (m) => (clearTimeout(timer), done(m)) });
     });
   }

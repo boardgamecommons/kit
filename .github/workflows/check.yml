@@ -18,4 +18,4 @@ jobs:
       - run: npm ci
       - run: npx playwright-core install --with-deps chromium-headless-shell
       - run: npm run typecheck
-      - run: npm run check
+      - run: npm run check -- --verbose

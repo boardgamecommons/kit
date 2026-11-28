@@ -110,6 +110,7 @@ html, body {
 .player-goal {
   font-size: var(--bgc-text-sm);
   color: var(--bgc-ink-soft);
+  overflow-wrap: anywhere; /* at 200% text a goal word can be wider than a phone-width card */
 }
 
 .player-card.is-active .player-goal {
