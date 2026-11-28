@@ -11,6 +11,10 @@ for k in core tabletop sandbox runtime cli; do
     d=$(mktemp -d)
     printf '{"name":"%s","version":"0.0.0","license":"Apache-2.0","description":"Placeholder. See https://github.com/boardgamecommons/kit"}\n' "$n" >"$d/package.json"
     npm publish "$d" --access public
+    # npm processes a publish for a few minutes before the package can be deprecated or trusted.
+    until npm view "$n@0.0.0" version >/dev/null 2>&1; do sleep 10; done
+  fi
+  if [ -z "$(npm view "$n@0.0.0" deprecated 2>/dev/null)" ]; then
     npm deprecate "$n@0.0.0" "Placeholder. Use 0.1.0 or later."
   fi
   if ! npm trust list "$n" 2>/dev/null | grep -q publish.yml; then
