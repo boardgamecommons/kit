@@ -1,0 +1,30 @@
+# A v<version> tag publishes the five Kit packages with npm trusted publishing (OIDC) and provenance (ADR 0006 (g)).
+# npm matches this file name exactly; scripts/npm-bootstrap.sh links each package to it.
+name: publish
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: read
+  id-token: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 26
+          cache: npm
+          registry-url: https://registry.npmjs.org
+      - uses: astral-sh/setup-uv@v6
+      - run: npm ci
+      - run: npx playwright-core install --with-deps chromium-headless-shell
+      - run: npm run typecheck
+      - run: npm run check -- --verbose
+      - name: Publish
+        run: |
+          out=$(node scripts/pack-kit.ts | tail -1)
+          version=$(jq -r .version <<<"$out")
+          [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "Tag $GITHUB_REF_NAME doesn't match package version $version."; exit 1; }
+          for t in $(jq -r '.tarballs[]' <<<"$out"); do npm publish "$t" --access public; done
