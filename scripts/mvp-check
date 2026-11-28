@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Runs one acceptance check per P0 and P1 row in docs/product/prd.md §7, plus the §9 Tier A gate (A-1).
+// Runs one acceptance check per P0 and P1 row in the PRD's §7, plus the §9 Tier A gate (A-1).
 // Usage: node scripts/mvp-check [--only C-1,T-5] [--verbose]
 // Exits non-zero while any row fails. Proxy rows print "PASS (proxy)": they are not literally verified.
 import { spawnSync } from 'node:child_process';

@@ -1,9 +1,9 @@
 # MVP interfaces the acceptance checks use
 
-`scripts/mvp-check` runs `checks/<ID>.test.ts`, one per P0 row in [PRD §7](product/prd.md), plus `A-1`
+`scripts/mvp-check` runs `checks/<ID>.test.ts`, one per P0 row in the product requirements (PRD §7), plus `A-1`
 for the §9 Tier A gate. The checks touch only the surfaces below, so this page is the contract between
-the checks and the code. Stack choices are in [ADR 0001](adr/0001-mvp-stack.md). Change a surface here
-and in the checks in the same commit, with a decision-log row saying why.
+the checks and the code. Stack choices are recorded in ADR 0001. Change a surface here
+and in the checks in the same commit, and say why in the commit message.
 
 ## Packages
 

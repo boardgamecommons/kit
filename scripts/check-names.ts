@@ -5,7 +5,7 @@ import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 
 // Whole paths that record or explain the old name.
-const keepPath = /^(docs\/research\/(reports|extracts|reviews)\/|prototypes\/|docs\/product\/original-plan\.md$|docs\/decisions\.tsv$|AGENTS\.md$|GLOSSARY\.md$|scripts\/check-names\.ts$)/;
+const keepPath = /^(AGENTS\.md$|GLOSSARY\.md$|scripts\/check-names\.ts$)/;
 // Tokens that keep the old name anywhere: the sibling asset folder, the proposal title and
 // the unrenamed research file names that docs link to.
 const keepToken =

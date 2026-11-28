@@ -18,10 +18,3 @@ path = ["packages/cli/skills/**", "packages/cli/templates/**"]
 precedence = "override"
 SPDX-FileCopyrightText = "2026 Board Game Commons contributors"
 SPDX-License-Identifier = "MIT-0"
-
-# Unverified AI research output and archived prototypes: no licence is granted.
-[[annotations]]
-path = ["docs/research/reports/**", "prototypes/**"]
-precedence = "override"
-SPDX-FileCopyrightText = "2026 Board Game Commons contributors"
-SPDX-License-Identifier = "LicenseRef-NoLicenceGranted"
