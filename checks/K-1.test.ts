@@ -1,0 +1,75 @@
+// K-1 (ADR 0006 (f)): the Kit works installed from npm, not only inside this workspace.
+// Packs the five Kit packages, installs the tarballs in an empty folder outside the repo, makes a game with
+// `bgc init`, checks its locked rules, simulates it, then starts the installed Reference host, pushes the game,
+// seats a player and plays one move. Green here is the trigger for extracting the `kit` repo.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { root } from './lib.ts';
+
+const run = (cmd: string, args: string[], cwd: string) => execFileSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+const lastJson = (s: string) => JSON.parse(s.trim().split('\n').at(-1)!);
+
+// Runs inside the installed project, so every import resolves from its node_modules, never from this repo.
+const HOST = `
+import { startStack } from '@boardgamecommons/runtime';
+import { execFile } from 'node:child_process';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { promisify } from 'node:util';
+const stack = await startStack({ dataDir: mkdtempSync(join(tmpdir(), 'bgc-k1-data-')) });
+try {
+  const { stdout } = await promisify(execFile)('node_modules/.bin/bgc', ['push', 'my-game', '--registry', stack.apiUrl, '--json']);
+  const pushed = JSON.parse(stdout.trim().split('\\n').at(-1));
+  const post = async (path, body) => (await fetch(stack.apiUrl + path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).json();
+  const table = await post('/api/v1/tables', { linkToken: pushed.linkToken, seats: 2, bots: [1] });
+  const seat = await post('/api/v1/tables/' + table.tableId + '/join', { nickname: 'Ada' });
+  const ws = new WebSocket(stack.apiUrl.replace(/^http/, 'ws') + '/api/v1/tables/' + table.tableId + '/ws?token=' + seat.token);
+  const frames = [];
+  let wake = () => {};
+  ws.addEventListener('message', (e) => { const m = JSON.parse(String(e.data)); if (m.t === 'frame') { frames.push(m.frame); wake(); } });
+  const until = (pred) => new Promise((ok, no) => {
+    const t = setTimeout(() => no(new Error('timed out; last frame ' + JSON.stringify(frames.at(-1)))), 15000);
+    const check = () => { const f = frames.find(pred); if (f) { clearTimeout(t); ok(f); } };
+    wake = check; check();
+  });
+  const mine = await until((f) => f.activeSeats.includes(seat.seat) && f.legalMoves.length > 0);
+  ws.send(JSON.stringify({ t: 'move', move: mine.legalMoves[0], clientMoveId: 'k1' }));
+  const after = await until((f) => f.seq > mine.seq);
+  ws.close();
+  console.log(JSON.stringify({ versionId: pushed.versionId, seat: seat.seat, before: mine.seq, after: after.seq }));
+} finally {
+  await stack.stop();
+}
+`;
+
+test('a bgc init game installed from packed tarballs checks, simulates and plays on the installed Reference host', { timeout: 600_000 }, () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bgc-k1-'));
+  try {
+    const { tarballs } = lastJson(run(process.execPath, [join(root, 'scripts/pack-kit.ts'), join(dir, 'pack')], root));
+    const app = join(dir, 'app');
+    run('mkdir', [app], dir);
+    writeFileSync(join(app, 'package.json'), '{"name":"k1","private":true,"type":"module"}\n');
+    run('npm', ['install', '--no-audit', '--no-fund', '--silent', ...tarballs], app);
+    const bgc = join(app, 'node_modules/.bin/bgc');
+
+    run(bgc, ['init', 'my-game', '--template', 'cards'], app);
+    const pkg = JSON.parse(readFileSync(join(app, 'my-game/package.json'), 'utf8'));
+    const version = JSON.parse(readFileSync(join(root, 'packages/cli/package.json'), 'utf8')).version;
+    assert.equal(pkg.dependencies['@boardgamecommons/cli'], version, 'bgc init pins the exact Kit version');
+
+    assert.equal(lastJson(run(bgc, ['rules', 'check', 'my-game', '--json'], app)).ok, true);
+    assert.ok(lastJson(run(bgc, ['sim', 'my-game', '--json'], app)).outcome, 'the simulated match finishes');
+
+    writeFileSync(join(app, 'host.mjs'), HOST);
+    const played = lastJson(run(process.execPath, ['host.mjs'], app));
+    assert.match(played.versionId, /^my-game@1\.0\.0\+/);
+    assert.ok(played.after > played.before, 'the seated move advanced the table');
+  } finally {
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
+  }
+});

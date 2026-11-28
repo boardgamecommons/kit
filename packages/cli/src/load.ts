@@ -8,10 +8,10 @@ import { readManifest } from './bundle.ts';
 
 const repo = resolve(import.meta.dirname, '../../..');
 const sdk: Record<string, string> = {
-  '@boardgamecommons/core': pathToFileURL(join(repo, 'packages/core/src/index.ts')).href,
-  '@boardgamecommons/tabletop': pathToFileURL(join(repo, 'packages/tabletop/src/index.ts')).href,
+  '@boardgamecommons/core': import.meta.resolve('@boardgamecommons/core'),
+  '@boardgamecommons/tabletop': import.meta.resolve('@boardgamecommons/tabletop'),
 };
-// A creator's folder has no node_modules, so the two SDK imports resolve to this repo, as `push` does.
+// The two Kit imports resolve to the copies this CLI uses (the workspace, or its npm install), as `push` does.
 registerHooks({ resolve: (specifier, context, next) => (sdk[specifier] ? { url: sdk[specifier], shortCircuit: true } : next(specifier, context)) });
 
 export async function loadGame(arg: string | undefined): Promise<Game> {

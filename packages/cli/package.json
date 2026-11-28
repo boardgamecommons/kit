@@ -10,7 +10,8 @@
   "dependencies": {
     "@boardgamecommons/core": "*",
     "@boardgamecommons/tabletop": "*",
-    "esbuild": "*"
+    "esbuild": "*",
+    "@boardgamecommons/runtime": "*"
   },
   "bin": {
     "bgc": "./src/main.ts"
