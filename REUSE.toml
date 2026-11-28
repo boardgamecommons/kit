@@ -1,0 +1,27 @@
+# Licences per ADR 0006 (c). `npm run check` runs `reuse lint`; later annotations win where paths overlap.
+version = 1
+
+[[annotations]]
+path = ["**"]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 Board Game Commons contributors"
+SPDX-License-Identifier = "Apache-2.0"
+
+[[annotations]]
+path = ["**.md", "docs/**", "**.png", "**/screenshots/**"]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 Board Game Commons contributors"
+SPDX-License-Identifier = "CC-BY-4.0"
+
+[[annotations]]
+path = ["packages/cli/skills/**", "packages/cli/templates/**"]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 Board Game Commons contributors"
+SPDX-License-Identifier = "MIT-0"
+
+# Unverified AI research output and archived prototypes: no licence is granted.
+[[annotations]]
+path = ["docs/research/reports/**", "prototypes/**"]
+precedence = "override"
+SPDX-FileCopyrightText = "2026 Board Game Commons contributors"
+SPDX-License-Identifier = "LicenseRef-NoLicenceGranted"

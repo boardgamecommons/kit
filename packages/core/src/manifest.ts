@@ -3,8 +3,8 @@
 // shortcut: the id list is a short allow-list, not the whole SPDX registry; add an id here when a creator needs one.
 const IDS = new Set([
   'MIT', 'Apache-2.0', 'BSD-2-Clause', 'BSD-3-Clause', 'ISC', 'MPL-2.0', 'GPL-3.0-only', 'GPL-3.0-or-later', 'AGPL-3.0-only',
-  'LGPL-3.0-only', 'CC0-1.0', 'CC-BY-4.0', 'CC-BY-SA-4.0', 'CC-BY-NC-4.0', 'CC-BY-NC-SA-4.0', 'Unlicense',
-]);
+  'LGPL-3.0-only', 'MIT-0', 'CC0-1.0', 'CC-BY-4.0', 'CC-BY-SA-4.0', 'OFL-1.1', 'Unlicense',
+]); // no NC or ND licences: a hosted catalogue can't honour them [R04], ADR 0006 (c)
 const ID_SHAPE = /^[A-Za-z0-9][A-Za-z0-9.-]*$/;
 export const AI_KINDS = ['art', 'audio', 'text', 'code'] as const;
 export const AI_LEVELS = ['none', 'assisted', 'generated'] as const;

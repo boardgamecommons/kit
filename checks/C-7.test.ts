@@ -19,6 +19,7 @@ const BAD: [string, object, RegExp][] = [
   ['no ai', { ...good, ai: undefined }, /"ai" is required/],
   ['an ai block missing audio', { ...good, ai: { art: 'none', text: 'none', code: 'none' } }, /"ai\.audio" is required/],
   ['a licence missing code', { ...good, licence: { assets: 'CC-BY-4.0' } }, /"licence\.code" is required/],
+  ['a non-commercial asset licence', { ...good, licence: { code: 'MIT', assets: 'CC-BY-NC-4.0' } }, /"licence\.assets" is "CC-BY-NC-4\.0"/],
   ['an invalid SPDX id in assets', { ...good, licence: { code: 'MIT', assets: 'CC-BY-5.0' } }, /"licence\.assets" is "CC-BY-5\.0"/],
   ...(['art', 'text', 'code'] as const).map((k): [string, object, RegExp] => [`an ai block missing ${k}`, { ...good, ai: Object.fromEntries(Object.entries(good.ai).filter(([x]) => x !== k)) }, new RegExp(`"ai\\.${k}" is required`)]),
   ['an ai value outside none, assisted, generated', { ...good, ai: { ...good.ai, text: 'human' } }, /"ai\.text" is "human", but it must be one of none, assisted, generated/],
