@@ -12,4 +12,4 @@ npx bgc sim my-game
 `bgc init` copies agent skills into the game, so your own coding agent can help build it. The locked
 `rules.json` is the one step it never skips.
 
-Requires Node 26. Code is Apache-2.0; see `REUSE.toml` for skills, templates and docs.
+Requires Node 26.

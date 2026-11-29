@@ -4,10 +4,6 @@
   "version": "1.0.0",
   "rules": "src/index.ts",
   "ui": "ui/index.html",
-  "licence": {
-    "code": "MIT",
-    "assets": "CC-BY-4.0"
-  },
   "ai": {
     "art": "none",
     "audio": "none",

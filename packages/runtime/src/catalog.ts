@@ -2,7 +2,7 @@
 // link per game, tables, the seats testers took, and revocations. Bundle bytes live in R2, not here.
 import { DatabaseSync } from 'node:sqlite';
 
-export type Version = { version_id: string; game_id: string; semver: string; name: string; digest: string; ui: string | null; min_seats: number; max_seats: number; licence: string | null; ai: string | null; revoked: string | null; created: number };
+export type Version = { version_id: string; game_id: string; semver: string; name: string; digest: string; ui: string | null; min_seats: number; max_seats: number; ai: string | null; revoked: string | null; created: number };
 export type Table = { table_id: string; version_id: string; link_token: string; seats: number; bots: string; turn_seconds: number | null; created: number;
   /** Playtest results (R-6, ADR 0003): the room reports each commit; `ended` and `winners` (JSON) once it has an outcome. */
   moves: number; last_move: number | null; ended: number | null; winners: string | null };
@@ -20,9 +20,8 @@ export function openCatalog(file: string) {
     CREATE TABLE IF NOT EXISTS feedback (table_id TEXT NOT NULL, seat TEXT NOT NULL, rating INTEGER NOT NULL, comment TEXT, submitted INTEGER NOT NULL,
       PRIMARY KEY (table_id, seat));
   `);
-  // PRD C-7 added licence and ai (JSON text) to versions; bring a catalog file from before it along.
-  if (!(db.prepare('PRAGMA table_info(versions)').all() as { name: string }[]).some((c) => c.name === 'licence'))
-    db.exec('ALTER TABLE versions ADD COLUMN licence TEXT; ALTER TABLE versions ADD COLUMN ai TEXT;');
+  if (!(db.prepare('PRAGMA table_info(versions)').all() as { name: string }[]).some((c) => c.name === 'ai'))
+    db.exec('ALTER TABLE versions ADD COLUMN ai TEXT;');
   // PRD R-6 added playtest results to tables.
   if (!(db.prepare('PRAGMA table_info(tables)').all() as { name: string }[]).some((c) => c.name === 'moves'))
     db.exec('ALTER TABLE tables ADD COLUMN moves INTEGER NOT NULL DEFAULT 0; ALTER TABLE tables ADD COLUMN last_move INTEGER; ALTER TABLE tables ADD COLUMN ended INTEGER; ALTER TABLE tables ADD COLUMN winners TEXT;');
@@ -40,7 +39,7 @@ export function openCatalog(file: string) {
     addVersion(v: Omit<Version, 'revoked' | 'created'>, newLinkToken: string) {
       db.exec('BEGIN');
       try {
-        run('INSERT INTO versions (version_id, game_id, semver, name, digest, ui, min_seats, max_seats, licence, ai, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', v.version_id, v.game_id, v.semver, v.name, v.digest, v.ui, v.min_seats, v.max_seats, v.licence, v.ai, Date.now());
+        run('INSERT INTO versions (version_id, game_id, semver, name, digest, ui, min_seats, max_seats, ai, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', v.version_id, v.game_id, v.semver, v.name, v.digest, v.ui, v.min_seats, v.max_seats, v.ai, Date.now());
         run('INSERT INTO games (game_id, link_token, latest) VALUES (?, ?, ?) ON CONFLICT (game_id) DO UPDATE SET latest = excluded.latest', v.game_id, newLinkToken, v.version_id);
         db.exec('COMMIT');
       } catch (e) {

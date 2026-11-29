@@ -21,7 +21,6 @@ export interface Manifest {
   version: string;
   rules: string;
   ui?: string;
-  licence: { code: string; assets: string };
   ai: { art: string; audio: string; text: string; code: string };
 }
 

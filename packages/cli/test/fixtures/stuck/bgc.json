@@ -1,1 +1,1 @@
-{ "id": "stuck", "name": "Stuck fixture", "version": "1.0.0", "rules": "src/index.ts", "licence": { "code": "MIT", "assets": "CC0-1.0" }, "ai": { "art": "none", "audio": "none", "text": "none", "code": "none" } }
+{ "id": "stuck", "name": "Stuck fixture", "version": "1.0.0", "rules": "src/index.ts", "ai": { "art": "none", "audio": "none", "text": "none", "code": "none" } }
