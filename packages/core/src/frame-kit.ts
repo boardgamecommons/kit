@@ -2,6 +2,20 @@
 // The shell imports TOKENS_CSS into its stylesheet; a game frame calls useTokens() once.
 // Colours meet 4.5:1 against their paired surface in both themes; every colour is paired with a shape.
 
+// High Contrast (ADR 0005 (a)3): black and white surfaces, solid lines, darker or lighter inks. It follows the OS
+// (prefers-contrast: more) unless a game's Display menu sets data-contrast on the root to "more" or "standard".
+const HC_LIGHT = `--bgc-bg: #ffffff; --bgc-surface: #ffffff; --bgc-ink: #000000; --bgc-ink-soft: #1d1b18; --bgc-line: #000000;
+  --bgc-accent: #0b3d91; --bgc-on-accent: #ffffff; --bgc-focus: #9a3a00;
+  --bgc-legal: #0b4d24; --bgc-legal-bg: #ffffff; --bgc-danger: #7d0f0a; --bgc-danger-bg: #ffffff;
+  --bgc-seat-0: #0b3d91; --bgc-seat-1: #7d0f0a; --bgc-seat-2: #0b4d24; --bgc-seat-3: #4a1f80;
+  --bgc-red-suit: #8f0f0a; --bgc-black-suit: #000000;`;
+const HC_DARK = `--bgc-bg: #000000; --bgc-surface: #000000; --bgc-ink: #ffffff; --bgc-ink-soft: #e6e6e6; --bgc-line: #ffffff;
+  --bgc-accent: #9cc8ff; --bgc-on-accent: #000000; --bgc-focus: #ffb35c;
+  --bgc-legal: #9ff0b8; --bgc-legal-bg: #000000; --bgc-danger: #ffaaa3; --bgc-danger-bg: #000000;
+  --bgc-seat-0: #9cc8ff; --bgc-seat-1: #ffaaa3; --bgc-seat-2: #9ff0b8; --bgc-seat-3: #dcc2ff;
+  --bgc-red-suit: #ffaaa3; --bgc-black-suit: #ffffff;`;
+const highContrast = (root: string) => `${root} { ${HC_LIGHT} } @media (prefers-color-scheme: dark) { ${root} { ${HC_DARK} } }`;
+
 export const TOKENS_CSS = `:root {
   color-scheme: light dark;
   --bgc-font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
@@ -22,6 +36,8 @@ export const TOKENS_CSS = `:root {
   --bgc-seat-0: #7fb0ec; --bgc-seat-1: #f2918a; --bgc-seat-2: #7fd29b; --bgc-seat-3: #c5a3ee;
   --bgc-red-suit: #f2918a; --bgc-black-suit: #f1eee8;
 } }
+${highContrast(':root[data-contrast="more"]')}
+@media (prefers-contrast: more) { ${highContrast(':root:not([data-contrast="standard"])')} }
 @media (prefers-reduced-motion: reduce) { :root { --bgc-motion: 0ms; } }
 :root[data-motion="2x"] { --bgc-motion: 75ms; }
 :root[data-motion="off"] { --bgc-motion: 0ms; }

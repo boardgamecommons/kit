@@ -1,7 +1,6 @@
 // Hearts' Compatibility renderer: the same Scene as draw.ts, as SVG. Draws only.
-import { token } from './lib/scene.ts';
-import { ink } from './draw.ts';
-import { rank, suit, SUIT_SYM, type HeartsScene, type Thing } from './model.ts';
+import { HC_MARK, token } from './lib/scene.ts';
+import { ink, rank, suit, SUIT_SYM, type HeartsScene, type Thing } from './model.ts';
 
 function Face({ card, w, h }: { card: string; w: number; h: number }) {
   return (
@@ -14,14 +13,16 @@ function Face({ card, w, h }: { card: string; w: number; h: number }) {
   );
 }
 
-function ThingSvg({ t }: { t: Thing }) {
+function ThingSvg({ t, contrast }: { t: Thing; contrast: boolean }) {
   if (t.kind === 'hand' || t.kind === 'played') {
     const lift = t.kind === 'hand' && t.selected ? 14 : 0;
-    const ring = t.kind === 'hand' ? (t.selected ? '#f0c060' : t.legal ? '#7fd29b' : null) : t.led ? '#f0c060' : null;
+    const marked = t.kind === 'hand' && (t.selected || t.legal);
+    const ring = contrast && marked ? (t.selected ? HC_MARK.chosen : HC_MARK.legal) : t.kind === 'hand' ? (t.selected ? '#f0c060' : t.legal ? '#7fd29b' : null) : t.led ? '#f0c060' : null;
     return (
       <g transform={`translate(${t.x} ${t.y - lift})`}>
         <Face card={t.card} w={t.w} h={t.h} />
-        {ring && <rect x={-3} y={-3} width={t.w + 6} height={t.h + 6} rx={10} fill="none" stroke={ring} strokeWidth={t.kind === 'hand' && t.selected ? 4 : 2.5} />}
+        {contrast && marked && <rect x={-3} y={-3} width={t.w + 6} height={t.h + 6} rx={10} fill="none" stroke={HC_MARK.halo} strokeWidth={9} />}
+        {ring && <rect x={-3} y={-3} width={t.w + 6} height={t.h + 6} rx={10} fill="none" stroke={ring} strokeWidth={(t.kind === 'hand' && t.selected) || (contrast && marked) ? 4 : 2.5} />}
         {t.kind === 'hand' && !t.legal && !t.selected && <rect width={t.w} height={t.h} rx={8} fill="#0b1a12" fillOpacity={0.35} />}
       </g>
     );
@@ -52,12 +53,12 @@ function ThingSvg({ t }: { t: Thing }) {
   );
 }
 
-export function Compat({ scene }: { scene: HeartsScene }) {
+export function Compat({ scene, contrast }: { scene: HeartsScene; contrast: boolean }) {
   return (
     <svg className="stage-svg" viewBox={`0 0 ${scene.width} ${scene.height}`} aria-hidden="true">
       <rect width={scene.width} height={scene.height} rx={24} fill="#1d4a35" />
       {scene.items.map((t) => (
-        <ThingSvg key={t.id} t={t} />
+        <ThingSvg key={t.id} t={t} contrast={contrast} />
       ))}
     </svg>
   );

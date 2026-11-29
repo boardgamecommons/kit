@@ -3,7 +3,6 @@
 // Compatibility renderer, and it reads the same model as the PixiJS stage.
 import { mount } from './lib/table.tsx';
 import { Compat } from './compat.tsx';
-import { draw } from './draw.ts';
 import { Hud } from './hud.tsx';
 import { model } from './model.ts';
 import { play } from './lib/sound.ts';
@@ -14,7 +13,7 @@ let streak = 0;
 
 mount({
   model,
-  draw,
+  stage: () => import('./draw.ts'),
   Compat,
   Hud,
   board: 'Suit Streak table',

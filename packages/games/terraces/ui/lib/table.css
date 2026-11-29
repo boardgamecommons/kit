@@ -41,6 +41,7 @@ body { font-family: var(--bgc-font); background: var(--bgc-surface); color: var(
 .mirror-target:focus-visible { outline: 4px solid var(--bgc-focus); outline-offset: 2px; }
 .mirror-target[data-legal=true]:hover { background: rgb(255 255 255 / 0.06); }
 .mirror-zone[data-over] { outline: 3px dashed #f0c060; outline-offset: -6px; }
+
 .tray { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--bgc-space-2); }
 .tray:empty { display: none; }
 .action {

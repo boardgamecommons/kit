@@ -1,15 +1,9 @@
 // Suit Streak on the PixiJS stage. Draws only what model.ts put in the Scene.
 import { BlurFilter, Container, FillGradient, Graphics, Sprite, Text } from 'pixi.js';
-import { token } from './lib/scene.ts';
+import { HC_MARK, token } from './lib/scene.ts';
 import type { DrawContext } from './lib/pixi-stage.tsx';
-import type { CardData, TableScene, Thing } from './model.ts';
+import { suitOf, type CardData, type TableScene, type Thing } from './model.ts';
 
-export const SUITS: Record<string, { colour: string; mark: string }> = {
-  Ember: { colour: '#c2462b', mark: '▲' },
-  Tide: { colour: '#1f6fa8', mark: '●' },
-  Gale: { colour: '#3f7d32', mark: '◆' },
-};
-export const suitOf = (s: string) => SUITS[s] ?? { colour: '#6b3fa0', mark: '■' };
 
 const text = (s: string, size: number, fill: string, ctx: DrawContext, weight: 'normal' | 'bold' = 'bold', wrap?: number) =>
   new Text({ text: s, style: { fontFamily: 'system-ui, sans-serif', fontSize: size * Math.min(ctx.textScale, 1.4), fontWeight: weight, fill, wordWrap: !!wrap, wordWrapWidth: wrap ?? 0, align: 'center' } });
@@ -26,7 +20,7 @@ function face(c: CardData, w: number, h: number, ctx: DrawContext): Container {
   box.addChild(new Graphics().roundRect(0, 0, w, h, 14).fill('#f8f1e3').stroke({ width: 3, color: suit.colour }));
   const art = { x: 12, y: 44, w: w - 24, h: h * 0.42 };
   const glow = new FillGradient({ type: 'linear', start: { x: 0, y: 0 }, end: { x: 0, y: 1 }, colorStops: [{ offset: 0, color: suit.colour }, { offset: 1, color: '#1d1b18' }] });
-  box.addChild(new Graphics().roundRect(art.x, art.y, art.w, art.h, 8).fill(glow));
+  box.addChild(new Graphics().roundRect(art.x, art.y, art.w, art.h, 8).fill(ctx.contrast ? suit.colour : glow));
   const tex = c.image ? ctx.texture(c.image) : null;
   if (tex) {
     const s = new Sprite(tex);
@@ -42,7 +36,7 @@ function face(c: CardData, w: number, h: number, ctx: DrawContext): Container {
   const name = text(c.name, 17, '#1d1b18', ctx, 'bold', w - 16);
   name.anchor.set(0.5, 0);
   name.position.set(w / 2, art.y + art.h + 10);
-  const blurb = text(c.text, 13, '#55504a', ctx, 'normal', w - 20);
+  const blurb = text(c.text, 13, ctx.contrast ? '#000000' : '#55504a', ctx, 'normal', w - 20);
   blurb.anchor.set(0.5, 0);
   blurb.position.set(w / 2, name.y + name.height + 4);
   box.addChild(value, mark, name, blurb);
@@ -64,7 +58,9 @@ function thing(t: Thing, ctx: DrawContext): Container {
     const d = ctx.drag?.id === t.id ? ctx.drag : null;
     c.position.set(t.x + (d?.dx ?? 0), t.y - lift + (d?.dy ?? 0));
     c.addChild(shadow(t.w, t.h, ctx, lift));
-    if (t.legal || t.selected) c.addChild(new Graphics().roundRect(-5, -5, t.w + 10, t.h + 10, 18).stroke({ width: t.selected ? 5 : 3, color: t.selected ? '#f0c060' : '#9fd8b0', alpha: t.selected ? 1 : 0.7 }));
+    const ring = () => new Graphics().roundRect(-5, -5, t.w + 10, t.h + 10, 18);
+    if (ctx.contrast && (t.legal || t.selected)) c.addChild(ring().stroke({ width: 10, color: HC_MARK.halo }), ring().stroke({ width: 5, color: t.selected ? HC_MARK.chosen : HC_MARK.legal }));
+    else if (t.legal || t.selected) c.addChild(ring().stroke({ width: t.selected ? 5 : 3, color: t.selected ? '#f0c060' : '#9fd8b0', alpha: t.selected ? 1 : 0.7 }));
     c.addChild(face(t.card, t.w, t.h, ctx));
   } else if (t.kind === 'played') {
     if (t.card) {

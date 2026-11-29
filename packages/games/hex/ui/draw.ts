@@ -1,16 +1,14 @@
 // Hex on the PixiJS stage: a slate board with glowing edge rails, glass stones and a lift on the chosen cell.
 import { BlurFilter, Container, FillGradient, Graphics, Text } from 'pixi.js';
-import { token } from './lib/scene.ts';
+import { HC_MARK, token } from './lib/scene.ts';
 import type { DrawContext } from './lib/pixi-stage.tsx';
-import { centre, COLS, R, type HexScene } from './model.ts';
+import { centre, COLS, R, seatColour, type HexScene } from './model.ts';
 
 const hex = (g: Graphics, cx: number, cy: number, radius: number) =>
   g.poly(Array.from({ length: 6 }, (_, i) => {
     const a = ((60 * i - 90) * Math.PI) / 180;
     return { x: cx + radius * Math.cos(a), y: cy + radius * Math.sin(a) };
   }));
-
-export const seatColour = (i: number) => token(`--bgc-seat-${i}`) || (i ? '#a3221b' : '#1f5fa8');
 
 function stone(seat: 0 | 1, cx: number, cy: number, ctx: DrawContext, ghost = false): Container {
   const c = new Container();
@@ -72,9 +70,11 @@ export function draw(layer: Container, scene: HexScene, ctx: DrawContext): void 
   }
   layer.addChild(board);
   for (const c of scene.items) {
-    if (c.selected) layer.addChild(hex(new Graphics(), c.cx, c.cy, R - 2).stroke({ width: 3, color: '#f0c060' }));
+    if (c.selected && ctx.contrast) layer.addChild(hex(new Graphics(), c.cx, c.cy, R - 3).stroke({ width: 8, color: HC_MARK.halo }), hex(new Graphics(), c.cx, c.cy, R - 3).stroke({ width: 4, color: HC_MARK.chosen }));
+    else if (c.selected) layer.addChild(hex(new Graphics(), c.cx, c.cy, R - 2).stroke({ width: 3, color: '#f0c060' }));
     if (c.owner !== null) layer.addChild(stone(c.owner, c.cx, c.cy, ctx));
     else if (c.preview !== null) layer.addChild(stone(c.preview, c.cx, c.cy, ctx, true));
+    else if (c.legal && ctx.contrast) layer.addChild(new Graphics().circle(c.cx, c.cy, 5).fill(HC_MARK.legal).stroke({ width: 2.5, color: HC_MARK.halo }));
     else if (c.legal) layer.addChild(new Graphics().circle(c.cx, c.cy, 3).fill({ color: '#9fd8b0', alpha: 0.7 }));
   }
 }

@@ -2,7 +2,7 @@
 // (draw.ts), the Compatibility renderer (compat.tsx) and the mirror. Every cell is a target, legal or not, so a
 // tap on a taken cell is explained by the shell.
 import type { Frame, Json, ToGame } from '@boardgamecommons/core';
-import { indexOf, type Item, type Scene } from './lib/scene.ts';
+import { indexOf, token, type Item, type Scene } from './lib/scene.ts';
 
 export interface HexView {
   board: { n: number; cells: (string | null)[] };
@@ -88,3 +88,6 @@ export function model({ frame: f, pending }: ToGame): HexScene {
     swapSelected: key === JSON.stringify(swapMove),
   };
 }
+
+/** A seat's stone colour. Shared by both renderers, so it lives here, not in draw.ts. */
+export const seatColour = (i: number) => token(`--bgc-seat-${i}`) || (i ? '#a3221b' : '#1f5fa8');

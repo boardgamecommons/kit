@@ -1,6 +1,6 @@
 // Terraces' Compatibility renderer: the same Scene as draw.ts, as SVG. Draws only.
-import { KIND_COLOUR } from './draw.ts';
-import type { GardenScene, Thing, TileKind } from './model.ts';
+import { HC_MARK } from './lib/scene.ts';
+import { KIND_COLOUR, type GardenScene, type Thing, type TileKind } from './model.ts';
 
 function Motif({ kind, x, y, w }: { kind: TileKind; x: number; y: number; w: number }) {
   const cx = x + w / 2;
@@ -13,11 +13,13 @@ function Motif({ kind, x, y, w }: { kind: TileKind; x: number; y: number; w: num
   return <path d={`M${cx} ${cy - 9 * u}C${cx + 6 * u} ${cy - 2 * u} ${cx + 6 * u} ${cy + 7 * u} ${cx} ${cy + 7 * u}C${cx - 6 * u} ${cy + 7 * u} ${cx - 6 * u} ${cy - 2 * u} ${cx} ${cy - 9 * u}Z`} fill={fill} />;
 }
 
-function ThingSvg({ t }: { t: Thing }) {
+function ThingSvg({ t, contrast }: { t: Thing; contrast: boolean }) {
   if (t.kind === 'cell')
     return (
       <g>
         <rect x={t.x + 3} y={t.y + 3} width={t.w - 6} height={t.h - 6} rx={8} fill={t.tile ? KIND_COLOUR[t.tile] : t.ghost ? KIND_COLOUR[t.ghost] : t.legal ? '#d9cba8' : '#c4b48f'} fillOpacity={t.ghost ? 0.6 : 1} stroke={t.selected ? '#f0c060' : t.legal ? '#2f6b2a' : 'none'} strokeWidth={t.selected ? 4 : 2} />
+        {contrast && (t.legal || t.selected) && <rect x={t.x + 5} y={t.y + 5} width={t.w - 10} height={t.h - 10} rx={7} fill="none" stroke={HC_MARK.halo} strokeWidth={8} />}
+        {contrast && (t.legal || t.selected) && <rect x={t.x + 5} y={t.y + 5} width={t.w - 10} height={t.h - 10} rx={7} fill="none" stroke={t.selected ? HC_MARK.chosen : HC_MARK.legal} strokeWidth={4} />}
         {(t.tile ?? t.ghost) && <Motif kind={(t.tile ?? t.ghost)!} x={t.x + t.w * 0.25} y={t.y + t.h * 0.15} w={t.w * 0.5} />}
         {t.points !== null && <text x={t.x + t.w / 2} y={t.y + t.h - 8} textAnchor="middle" fontWeight="bold" fontSize={0.24 * t.w} fill={t.ghost ? '#fdf8ec' : '#24461f'}>+{t.points}</text>}
       </g>
@@ -30,7 +32,7 @@ function ThingSvg({ t }: { t: Thing }) {
   );
 }
 
-export function Compat({ scene }: { scene: GardenScene }) {
+export function Compat({ scene, contrast }: { scene: GardenScene; contrast: boolean }) {
   const cells = scene.items.filter((t) => t.kind === 'cell');
   const [a, b] = [cells[0], cells[cells.length - 1]];
   return (
@@ -38,7 +40,7 @@ export function Compat({ scene }: { scene: GardenScene }) {
       <rect width={scene.width} height={scene.height} rx={24} fill="#e7dcc0" />
       <rect x={a.x - 10} y={a.y - 10} width={b.x + b.w - a.x + 20} height={b.y + b.h - a.y + 20} rx={16} fill="#8a7a5a" stroke="#5f513a" strokeWidth={3} />
       {scene.items.map((t) => (
-        <ThingSvg key={t.id} t={t} />
+        <ThingSvg key={t.id} t={t} contrast={contrast} />
       ))}
     </svg>
   );

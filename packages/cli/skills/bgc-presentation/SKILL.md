@@ -20,10 +20,10 @@ it routes you to. Don't copy it here.
 | File | Owns |
 | ---- | ---- |
 | `ui/model.ts` | The semantic presentation model: frame in, `Scene` out (items with position, size, label, move, selection). Every decision about what shows lives here. |
-| `ui/draw.ts` | PixiJS: draws the `Scene` onto the stage. Effects follow `ctx.tier`. |
+| `ui/draw.ts` | PixiJS: draws the `Scene` onto the stage. Effects follow `ctx.tier` and `ctx.contrast`. Loaded on demand, so only PixiJS code goes here. |
 | `ui/compat.tsx` | Compatibility renderer: the same `Scene` as SVG. Draws only. |
 | `ui/hud.tsx` | Text the player reads (scores, seats), as DOM in `rem`. |
-| `ui/main.ts` | Wires them into `mount()`, and plays sounds in `onFrame`. |
+| `ui/main.ts` | Wires them into `mount()` (`stage: () => import('./draw.ts')`), and plays sounds in `onFrame`. |
 | `ui/lib/` | Shared shell, mirror, Pixi stage, Adaptive Quality, sound. The same in every game; change it only in the Kit. |
 
 ## Rules
@@ -41,6 +41,11 @@ it routes you to. Don't copy it here.
   - import sounds (`import hit from './hit.wav'`): `bgc push` bundles them as `data:` URIs that Howler decodes with
     Web Audio. Never `html5: true`.
 - Colours come from `--bgc-*` tokens or the game's own palette (`bgc-art-direction`); pair every colour with a shape.
+- PixiJS loads only when a GPU tier first draws (`ui/index.html` loads `main.js` as a module, so `bgc push` splits it
+  at `import()`). Nothing outside `draw.ts` may import `draw.ts` or `pixi.js`: put colours and helpers both
+  renderers share in `model.ts`, or PixiJS returns to the first download.
+- High Contrast: the Display menu's toggle (the OS setting by default) switches the `--bgc-*` tokens, rings every
+  legal target in the mirror, and redraws the stage with `ctx.contrast`; drop glows and soft fills when it is on.
 - Canvas text scales by `ctx.textScale`, so the player's text setting reaches it.
 - Adaptive Quality: `ctx.tier` is `ultra`, `standard` or `low`; turn off blur, particles and gradients as it drops.
   Software WebGL and slow frames go to Compatibility on their own; players override it in the Display menu.
