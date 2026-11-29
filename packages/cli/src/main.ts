@@ -85,7 +85,7 @@ async function fuzzCommand() {
 
 async function initCommand() {
   const { dir, cards } = await init(positionals[0], values.template, values.csv);
-  out({ dir, cards }, `Made ${dir} with ${cards} cards. Next: bgc fuzz ${positionals[0]}, then bgc push ${positionals[0]} --registry <url>`);
+  out({ dir, cards }, `Made ${dir} with ${cards} cards. Next: cd ${positionals[0]} && npm install, then npx bgc fuzz . and npx bgc push . --registry <url>`);
 }
 
 async function rulesCommand() {
