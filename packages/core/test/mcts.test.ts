@@ -33,3 +33,18 @@ test('mcts returns the only legal move and throws when there is none', () => {
   assert.equal(mcts(nim, { pile: 1, turn: 's0', winner: null }, 's0', createRng('a'), { iterations: 10 }), 1);
   assert.throws(() => mcts(nim, { pile: 0, turn: 's0', winner: 's1' }, 's0', createRng('a'), { iterations: 10 }));
 });
+
+test('mcts plays its own seat in a simultaneous phase, not the first active seat', () => {
+  // Both seats choose at once; s1 wins only by choosing "win". s0's only move is "pass".
+  type V = { picks: Record<string, string> };
+  const legal: Record<string, string[]> = { s0: ['pass'], s1: ['lose', 'win'] };
+  const vote: Game<V, string, V> = {
+    ...(nim as unknown as Game<V, string, V>),
+    setup: () => ({ picks: {} }),
+    activeSeats: (s) => ['s0', 's1'].filter((x) => !(x in s.picks)),
+    getLegalMoves: (s, seat) => (seat in s.picks ? [] : legal[seat]),
+    applyMove: (s, seat, m) => (legal[seat].includes(m) && !(seat in s.picks) ? { ok: true, state: { picks: { ...s.picks, [seat]: m } }, events: [] } : { ok: false, error: 'no' }),
+    outcome: (s) => (Object.keys(s.picks).length === 2 ? { winners: [s.picks.s1 === 'win' ? 's1' : 's0'] } : null),
+  };
+  assert.equal(mcts(vote, { picks: {} }, 's1', createRng('a'), { iterations: 200 }), 'win');
+});

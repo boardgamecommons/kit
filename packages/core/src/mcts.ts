@@ -60,6 +60,7 @@ export function mcts<S extends Json, M extends Json>(game: Game<S, M, any>, stat
   const uct = (n: Node<S, M>) => n.wins / n.visits + c * Math.sqrt(Math.log(n.parent!.visits) / n.visits);
 
   const root = make(state, seat, null, null);
+  root.toMove = seat; // in a simultaneous phase `seat` need not be the first active seat
   root.untried = rng.shuffle(rootMoves);
   for (let i = 0; i < opts.iterations; i++) {
     let node = root;
