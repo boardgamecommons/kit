@@ -11,7 +11,7 @@
     "node": ">=26"
   },
   "scripts": {
-    "check": "node scripts/check-names.ts && node scripts/check-boundaries.ts && npm run check:licences && node scripts/mvp-check",
+    "check": "node scripts/check-names.ts && node scripts/check-boundaries.ts && npm run check:licences && node --test packages/*/test/ packages/games/*/test/ && node scripts/mvp-check",
     "check:licences": "uvx --from 'reuse[charset-normalizer]==6.*' reuse lint --lines",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
