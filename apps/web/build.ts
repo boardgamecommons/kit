@@ -17,10 +17,11 @@ mkdirSync(join(dist, 'generic-game'), { recursive: true });
 await build({ ...common, entryPoints: { app: join(src, 'main.tsx') }, outdir: dist, format: 'esm', jsx: 'automatic' });
 const css = await transform(TOKENS_CSS + readFileSync(join(src, 'app.css'), 'utf8'), { loader: 'css', minify: true });
 writeFileSync(join(dist, 'app.css'), css.code);
+// The empty data: icon stops browsers asking for a /favicon.ico the shell does not have, and logging its 404.
 writeFileSync(
   join(dist, 'index.html'),
   '<!doctype html><html lang="en-AU"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">' +
-    '<title>Board Game Commons</title><link rel="stylesheet" href="/app.css"><script type="module" src="/app.js"></script></head>' +
+    '<title>Board Game Commons</title><link rel="icon" href="data:,"><link rel="stylesheet" href="/app.css"><script type="module" src="/app.js"></script></head>' +
     '<body><div id="root"></div></body></html>',
 );
 
