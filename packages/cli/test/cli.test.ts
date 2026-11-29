@@ -9,6 +9,8 @@ test('init makes a folder that fuzzes clean', async () => {
   try {
     const made = await cli(['init', 'demo', '--template', 'cards'], { cwd });
     assert.equal(made.code, 0, made.stderr);
+    // bgc is on the PATH only once the new folder's own install has run, so the next steps say so.
+    assert.match(made.stdout, /Next: cd demo && npm install, then npx bgc fuzz \./);
     assert.ok(existsSync(join(cwd, 'demo/assets/card-01.png')));
     const fuzzed = await cli(['fuzz', 'demo', '--seeds', '10', '--json'], { cwd });
     assert.equal(fuzzed.code, 0, fuzzed.stderr);
