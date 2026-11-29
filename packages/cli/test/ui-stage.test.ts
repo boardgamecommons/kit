@@ -19,6 +19,7 @@ async function seat(b: any, stack: any, linkToken: string, seats: number, bypass
   const errors: string[] = [];
   page.on('console', (m: any) => m.type() === 'error' && errors.push(m.text()));
   page.on('pageerror', (e: Error) => errors.push(String(e)));
+  page.on('response', (r: any) => r.status() >= 400 && errors.push(`${r.status()} ${r.url()}`));
   const { joinUrl } = await createTable(stack, linkToken, seats, Array.from({ length: seats - 1 }, (_, i) => i + 1));
   await page.goto(joinUrl);
   await page.locator('input[name=nickname]').fill('stage');
