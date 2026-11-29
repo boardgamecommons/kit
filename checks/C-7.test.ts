@@ -19,7 +19,6 @@ const BAD: [string, object, RegExp][] = [
   ['no ai', { ...good, ai: undefined }, /"ai" is required/],
   ['an ai block missing audio', { ...good, ai: { art: 'none', text: 'none', code: 'none' } }, /"ai\.audio" is required/],
   ['a licence missing code', { ...good, licence: { assets: 'CC-BY-4.0' } }, /"licence\.code" is required/],
-  ['a non-commercial asset licence', { ...good, licence: { code: 'MIT', assets: 'CC-BY-NC-4.0' } }, /"licence\.assets" is "CC-BY-NC-4\.0"/],
   ['an invalid SPDX id in assets', { ...good, licence: { code: 'MIT', assets: 'CC-BY-5.0' } }, /"licence\.assets" is "CC-BY-5\.0"/],
   ...(['art', 'text', 'code'] as const).map((k): [string, object, RegExp] => [`an ai block missing ${k}`, { ...good, ai: Object.fromEntries(Object.entries(good.ai).filter(([x]) => x !== k)) }, new RegExp(`"ai\\.${k}" is required`)]),
   ['an ai value outside none, assisted, generated', { ...good, ai: { ...good.ai, text: 'human' } }, /"ai\.text" is "human", but it must be one of none, assisted, generated/],
@@ -101,4 +100,10 @@ test('every reference game and `bgc init` output carries a valid manifest', asyn
   assert.equal(run.code, 0, run.stderr);
   assert.ok(existsSync(join(cwd, 'my-game/bgc.json')));
   assert.equal(manifestProblem(JSON.parse(readFileSync(join(cwd, 'my-game/bgc.json'), 'utf8'))), null);
+});
+
+test('NC and ND asset licences are accepted', async () => {
+  const { manifestProblem } = await core();
+  for (const assets of ['CC-BY-NC-4.0', 'CC-BY-NC-SA-4.0', 'CC-BY-ND-4.0', 'CC-BY-NC-ND-4.0'])
+    assert.equal(manifestProblem({ id: 'g', name: 'G', semver: '1.0.0', ...good, licence: { code: 'MIT', assets } }), null, assets);
 });
