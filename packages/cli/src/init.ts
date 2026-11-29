@@ -8,10 +8,10 @@ import { lockedFor } from './rules.ts';
 
 const templates = resolve(import.meta.dirname, '../templates');
 
-export async function init(name: string | undefined, template: string | undefined, csv?: string) {
-  if (!name) throw new Error('Usage: bgc init <name> --template cards');
+export async function init(name: string | undefined, template = 'cards', csv?: string) {
+  if (!name) throw new Error('Usage: bgc init <name> [--template cards]');
   if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(name)) throw new Error('The name must be lower-case letters, digits and dashes, such as my-game.');
-  if (template !== 'cards') throw new Error(`Pick a template with --template cards.${template ? ` There is no "${template}" template.` : ''}`);
+  if (template !== 'cards') throw new Error(`There is no "${template}" template. The one template is cards.`);
   const dest = resolve(name);
   if (existsSync(dest)) throw new Error(`${name} already exists here, so init will not overwrite it.`);
 

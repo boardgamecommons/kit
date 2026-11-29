@@ -45,3 +45,14 @@ test('bgc --help and bgc help print usage and exit 0', async () => {
     assert.match(run.stdout, /init <name>/, flag);
   }
 });
+
+test('init without --template uses cards, the one template', async () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'bgc-cli-'));
+  try {
+    const made = await cli(['init', 'plain'], { cwd });
+    assert.equal(made.code, 0, made.stderr);
+    assert.ok(existsSync(join(cwd, 'plain/assets/card-01.png')));
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
