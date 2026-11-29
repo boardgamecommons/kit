@@ -6,7 +6,7 @@
 // fixture instead. Whether real designers and agents succeed stays hypothesis H-4, tested by E-2.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { cli, jsonOut, root, withStack } from './lib.ts';
@@ -21,10 +21,12 @@ async function made(name: string, extra: string[] = []) {
   const cwd = mkdtempSync(join(tmpdir(), 'bgc-c6-'));
   const run = await cli(['init', name, '--template', 'cards', ...extra], { cwd });
   assert.equal(run.code, 0, run.stderr);
+  // Stands in for the Designer's `npm install`: push bundles ui/, which imports the presentation stack.
+  symlinkSync(join(root, 'node_modules'), join(cwd, name, 'node_modules'), 'junction');
   return join(cwd, name);
 }
 
-test('6 skills with valid frontmatter ship, and init copies them with a valid locked rules.json', async () => {
+test('the skills (at most 10) ship with valid frontmatter, and init copies them with a valid locked rules.json', async () => {
   const names = readdirSync(skills);
   assert.ok(names.length >= 1 && names.length <= 10, `${names.length} skills`);
   for (const name of names) {
@@ -45,7 +47,10 @@ test('6 skills with valid frontmatter ship, and init copies them with a valid lo
   assert.equal(template.lockedSha256, digest(template), 'the template rules.json matches its lock');
 
   const dir = await made('skilled');
-  for (const name of names) assert.equal(readFileSync(join(dir, '.agents/skills', name, 'SKILL.md'), 'utf8'), readFileSync(join(skills, name, 'SKILL.md'), 'utf8'));
+  for (const to of ['.agents/skills', '.claude/skills'])
+    for (const name of names) assert.equal(readFileSync(join(dir, to, name, 'SKILL.md'), 'utf8'), readFileSync(join(skills, name, 'SKILL.md'), 'utf8'));
+  // ADR 0006 (e): AGENTS.md points the agent at the version-matched upstream PixiJS skill, never a copy of it.
+  assert.match(readFileSync(join(dir, 'AGENTS.md'), 'utf8'), /node_modules\/pixi\.js\/skills\/pixijs\/SKILL\.md/);
   const check = await cli(['rules', 'check', dir, '--json']);
   assert.equal(check.code, 0, check.stderr);
   assert.equal(readRules(dir).gameId, 'skilled');

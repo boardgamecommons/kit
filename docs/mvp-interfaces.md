@@ -28,7 +28,14 @@ only when the entry's `seq` is above `revealBarrierSeq`.
 A directory with `bgc.json` (`{id, name, version, rules, ui?}`; `rules` is the TypeScript entry,
 `ui` an HTML entry for the game frame) and its sources. Rules import only `@boardgamecommons/core` and
 `@boardgamecommons/tabletop`. `bgc push` bundles rules with esbuild into one script for the sandbox, and
-the UI into the game-frame bundle; the version id is `id@semver+<sha256 of the bundles>`.
+the UI into the game-frame bundle: `ui/main.ts` and the `.tsx` it imports, with imported `.wav`, `.mp3`, `.ogg`
+and `.webm` files inlined as `data:` URIs; the version id is `id@semver+<sha256 of the bundles>`.
+
+Game UIs use ADR 0005's stack (React 19, Base UI, Motion, `@dnd-kit/core`, Howler.js, PixiJS v8), as
+`packages/cli/templates/cards/ui/` does: a semantic presentation model that a PixiJS stage, a Compatibility
+(SVG) renderer and an accessibility mirror of real buttons all read. The mirror's buttons carry the hooks the
+checks use (`data-move-index`, and per game `data-cell` and the like); `.stage[data-renderer=pixi|compat]` says
+which renderer drew. `ui/lib/` is the same file set in the template and every Reference game.
 
 Move shapes the checks rely on: Hearts cards are strings like `"QS"`, `"10H"`; Hearts passes one card per
 move (`{kind: 'pass', card}`), plays are `{kind: 'play', card}`, and played cards appear in log events.
@@ -47,7 +54,7 @@ All commands take `--json` and then print one JSON line last.
 | `bots <game\|dir> --matches <n> [--bot random\|mcts]` | `{matches, completed, deadlocks, ms}` |
 | `fuzz <game\|dir> --seeds <n>` | `{leaks, nondeterministic}`; the runtime's admission rules (ADR 0004) over `n` whole games; exits non-zero if either is above 0 |
 | `push <dir> --registry <apiUrl>` | `{versionId, link, linkToken}`; refuses to overwrite an existing version; when `<dir>/rules.json` exists, runs `rules check` first and exits 1 on any problem (C-6) |
-| `init <name> [--template cards] [--csv <file>]` | creates a pushable game from a template and a CSV (images from `images/` beside it); copies the agent skills to `.agents/skills/` and writes a `rules.json` locked for `<name>` (C-6) |
+| `init <name> [--template cards] [--csv <file>]` | creates a pushable game from a template and a CSV (images from `images/` beside it), with the template's table in `ui/` and the presentation stack in its `package.json`; copies the agent skills to `.agents/skills/` and `.claude/skills/`, writes `AGENTS.md` naming the upstream PixiJS skill, and writes a `rules.json` locked for `<name>` (C-6) |
 | `rules lock <dir>` | validates `rules.json` against `packages/cli/schemas/rules.schema.json`, refuses unresolved `[NEEDS DECISION]` cards, writes `status: "locked"` and `lockedSha256`; prints `{ok, locked, unresolvedDecisions, lockedSha256, problems}` |
 | `rules check <dir>` | the same output; exits 0 only when valid, locked, unchanged since the lock, with no unresolved card and a `gameId` that matches `bgc.json` |
 
