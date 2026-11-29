@@ -25,11 +25,13 @@ async function timed<T>(p: Promise<T>) {
 }
 
 // Both slots are live when two ~20 ms calls run side by side rather than one after the other.
-// The sandbox has no clock, so the spin counts loop turns.
+// The sandbox has no clock, so the spin counts loop turns. A dead slot fails every attempt; a busy CI runner only
+// spoils some, so the window is long enough for a clean attempt (2 s failed 1 run in 6 on GitHub's runners).
+const RECOVERY_WINDOW_MS = 10_000;
 const SPIN = bundle(`let i = 0; while (i < 8e5) i++; return 'done';`);
 async function bothSlotsLive() {
   const t = performance.now();
-  while (performance.now() - t < 2000) {
+  while (performance.now() - t < RECOVERY_WINDOW_MS) {
     const one = await timed(pool.run(SPIN, 'spin', '{}', { cpuMs: 200 }));
     const two = await timed(Promise.all([0, 1].map(() => pool.run(SPIN, 'spin', '{}', { cpuMs: 200 }))));
     if (one.value && two.value && two.ms < one.ms * 1.5) return performance.now() - t;
