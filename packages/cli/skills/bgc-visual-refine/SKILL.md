@@ -22,7 +22,7 @@ check each case below. Fix what fails in `ui/`, push a new version, and check ag
 | Tablet | 768x1024 |
 | Phone | 375x812, with touch |
 | Phone, landscape | 844x390, with touch |
-| High Contrast | `prefers-contrast: more` (Playwright `contrast: 'more'`) |
+| High Contrast | `prefers-contrast: more` (Playwright `contrast: 'more'`), and High contrast in the Display menu |
 | Compatibility | browser started with `--disable-webgl`, or Compatibility in the Display menu |
 | Pacing | the shell's Animation setting at 1x, 2x and Instant |
 

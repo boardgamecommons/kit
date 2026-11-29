@@ -1,6 +1,6 @@
 // Turns a game package directory into the files a version is made of:
 //   rules.js     one script for the sandbox; evaluating it sets globalThis.__bgc(op, argsJson)
-//   ui/**        the game-frame UI: ui/main.ts (and the .tsx and audio it imports) bundled to ui/main.js, other files copied
+//   ui/**        the game-frame UI: ui/main.ts (and the .tsx and audio it imports) bundled to ui/main.js (and its lazy chunks), other files copied
 //   assets/**    copied as-is (card images and the like)
 //   bgc.json
 import { manifestProblem } from '@boardgamecommons/core';
@@ -77,11 +77,19 @@ globalThis.__bgc = (op, a) => JSON.stringify(callGame(game, op, JSON.parse(a)));
     }
     const entry = join(uiDir, 'main.ts');
     if (existsSync(entry)) {
+      // A page that loads main.js as a module gets ES modules split at each import(), so PixiJS arrives only when
+      // the stage asks for it; a classic <script> page (games made before Kit 0.2) keeps one script.
+      const page = join(uiDir, 'index.html');
+      const modules = existsSync(page) && /<script[^>]*type=["']?module/.test(readFileSync(page, 'utf8'));
       const ui = await build({
         entryPoints: [entry],
         bundle: true,
         write: false,
-        format: 'iife',
+        outdir: uiDir,
+        entryNames: '[name]',
+        chunkNames: 'chunk-[hash]',
+        splitting: modules,
+        format: modules ? 'esm' : 'iife',
         platform: 'browser',
         target: 'es2022',
         minify: true,
@@ -92,7 +100,7 @@ globalThis.__bgc = (op, a) => JSON.stringify(callGame(game, op, JSON.parse(a)));
         legalComments: 'none',
         logLevel: 'silent',
       });
-      files['ui/main.js'] = ui.outputFiles[0].contents;
+      for (const f of ui.outputFiles) files[`ui/${relative(uiDir, f.path).replaceAll('\\', '/')}`] = f.contents;
     }
   }
   const assets = join(dir, 'assets');

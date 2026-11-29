@@ -87,3 +87,11 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean): TableScen
   });
   return { width: W, height: H, status: status(f, v), items };
 }
+
+/** Each suit pairs a colour with a mark. Shared by both renderers, so it lives here, not in draw.ts. */
+export const SUITS: Record<string, { colour: string; mark: string }> = {
+  Ember: { colour: '#c2462b', mark: '▲' },
+  Tide: { colour: '#1f6fa8', mark: '●' },
+  Gale: { colour: '#3f7d32', mark: '◆' },
+};
+export const suitOf = (s: string) => SUITS[s] ?? { colour: '#6b3fa0', mark: '■' };

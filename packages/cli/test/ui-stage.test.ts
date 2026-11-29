@@ -8,6 +8,7 @@ import { mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { browser, cli, createTable, GAMES, push, root, withStack } from '../../../checks/lib.ts';
+import { bundleGame } from '../src/bundle.ts';
 
 const axeSource = readFileSync(join(root, 'node_modules/axe-core/axe.min.js'), 'utf8');
 const lib = join(root, 'packages/cli/templates/cards/ui/lib');
@@ -52,6 +53,17 @@ test('a bgc init game draws PixiJS with assets/ textures, falls back to Compatib
         await audited.frame.evaluate(axeSource);
         const axe = await audited.frame.evaluate(async () => (window as any).axe.run(document, { resultTypes: ['violations'] }));
         assert.deepEqual(axe.violations.filter((v: any) => v.impact === 'critical' || v.impact === 'serious').map((v: any) => v.id), [], 'axe on the Compatibility table');
+        // High Contrast from the Display menu switches the tokens live and still passes axe.
+        await audited.frame.getByRole('button', { name: 'Display' }).click();
+        await audited.frame.getByRole('menuitemcheckbox', { name: 'High contrast' }).click();
+        await audited.page.keyboard.press('Escape');
+        // The open menu is modal and hides the table from screen readers; axe must wait until it has gone.
+        await audited.frame.locator('.menu').waitFor({ state: 'detached' });
+        await audited.frame.waitForFunction(() => !document.querySelector('[aria-hidden=true] [data-move-index]'), null, { timeout: 5000 });
+        assert.equal(await audited.frame.evaluate(() => document.documentElement.dataset.contrast), 'more');
+        assert.equal(await audited.frame.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--bgc-ink').trim()), '#000000', 'High Contrast ink');
+        const hc = await audited.frame.evaluate(async () => (window as any).axe.run(document, { resultTypes: ['violations'] }));
+        assert.deepEqual(hc.violations.filter((v: any) => v.impact === 'critical' || v.impact === 'serious').map((v: any) => v.id), [], 'axe on the High Contrast table');
         await audited.ctx.close();
 
         const { page, frame, errors } = await seat(soft, stack, linkToken, 3);
@@ -82,6 +94,12 @@ test('a bgc init game draws PixiJS with assets/ textures, falls back to Compatib
         assert.equal(await frame.locator('.stage').getAttribute('data-renderer'), 'compat', 'no WebGL draws the Compatibility renderer');
         assert.equal(await frame.locator('canvas').count(), 0);
         assert.ok((await frame.locator('.stage-svg').count()) === 1);
+        // PixiJS is lazy: a Compatibility device never downloads the chunks that hold it.
+        const { files } = await bundleGame(join(cwd, 'stage-game'));
+        const pixi = Object.keys(files).filter((f) => f.endsWith('.js') && /WebGLRenderer|PixiJS/.test(new TextDecoder().decode(files[f])));
+        assert.ok(pixi.length > 0 && !pixi.includes('ui/main.js'), 'PixiJS is bundled in chunks of its own');
+        const fetched: string[] = await frame.evaluate(() => performance.getEntriesByType('resource').map((e) => new URL(e.name).pathname));
+        assert.deepEqual(pixi.filter((f) => fetched.some((u) => u.endsWith(`/${f}`))), [], 'no PixiJS chunk fetched on Compatibility');
       } finally {
         await none.close();
       }

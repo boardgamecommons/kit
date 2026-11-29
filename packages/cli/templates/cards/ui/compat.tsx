@@ -1,9 +1,8 @@
 // Suit Streak's Compatibility renderer: the same Scene as draw.ts, as SVG, for devices without usable WebGL.
 // It draws; it never decides. Anything the game shows is decided in model.ts.
-import { token } from './lib/scene.ts';
+import { HC_MARK, token } from './lib/scene.ts';
 import type { Drag } from './lib/mirror.tsx';
-import { suitOf } from './draw.ts';
-import type { CardData, TableScene, Thing } from './model.ts';
+import { suitOf, type CardData, type TableScene, type Thing } from './model.ts';
 
 function Face({ c, w, h }: { c: CardData; w: number; h: number }) {
   const suit = suitOf(c.suit);
@@ -20,13 +19,14 @@ function Face({ c, w, h }: { c: CardData; w: number; h: number }) {
   );
 }
 
-function ThingSvg({ t, drag }: { t: Thing; drag: Drag }) {
+function ThingSvg({ t, drag, contrast }: { t: Thing; drag: Drag; contrast: boolean }) {
   if (t.kind === 'card') {
     const d = drag?.id === t.id ? drag : null;
     const lift = t.selected ? 26 : 0;
     return (
       <g transform={`translate(${t.x + (d?.dx ?? 0)} ${t.y - lift + (d?.dy ?? 0)})`}>
-        {(t.legal || t.selected) && <rect x={-5} y={-5} width={t.w + 10} height={t.h + 10} rx={18} fill="none" stroke={t.selected ? '#f0c060' : '#9fd8b0'} strokeWidth={t.selected ? 5 : 3} />}
+        {contrast && (t.legal || t.selected) && <rect x={-5} y={-5} width={t.w + 10} height={t.h + 10} rx={18} fill="none" stroke={HC_MARK.halo} strokeWidth={10} />}
+        {(t.legal || t.selected) && <rect x={-5} y={-5} width={t.w + 10} height={t.h + 10} rx={18} fill="none" stroke={contrast ? (t.selected ? HC_MARK.chosen : HC_MARK.legal) : t.selected ? '#f0c060' : '#9fd8b0'} strokeWidth={t.selected || contrast ? 5 : 3} />}
         <Face c={t.card} w={t.w} h={t.h} />
       </g>
     );
@@ -56,12 +56,12 @@ function ThingSvg({ t, drag }: { t: Thing; drag: Drag }) {
   return null;
 }
 
-export function Compat({ scene, drag }: { scene: TableScene; drag: Drag }) {
+export function Compat({ scene, drag, contrast }: { scene: TableScene; drag: Drag; contrast: boolean }) {
   return (
     <svg className="stage-svg" viewBox={`0 0 ${scene.width} ${scene.height}`} aria-hidden="true">
       <rect width={scene.width} height={scene.height} rx={24} fill="#1f513b" />
       {scene.items.map((t) => (
-        <ThingSvg key={t.id} t={t} drag={drag} />
+        <ThingSvg key={t.id} t={t} drag={drag} contrast={contrast} />
       ))}
     </svg>
   );

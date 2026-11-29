@@ -122,3 +122,6 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean, local: str
     mine: f.seat !== null && f.activeSeats.includes(f.seat),
   };
 }
+
+/** Each kind pairs a colour with a motif, so no kind depends on colour alone. */
+export const KIND_COLOUR: Record<TileKind, string> = { herb: '#4f8a3c', bloom: '#c2457a', vine: '#6b4fa0', pond: '#2f7fb8' };

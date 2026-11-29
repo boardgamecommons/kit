@@ -1,6 +1,6 @@
 // Hex's Compatibility renderer: the same Scene as draw.ts, as SVG. Draws only.
-import { centre, COLS, R, type HexScene } from './model.ts';
-import { seatColour } from './draw.ts';
+import { HC_MARK } from './lib/scene.ts';
+import { centre, COLS, R, seatColour, type HexScene } from './model.ts';
 
 const points = (cx: number, cy: number, radius: number) =>
   Array.from({ length: 6 }, (_, i) => {
@@ -17,7 +17,7 @@ function Stone({ seat, cx, cy, ghost }: { seat: 0 | 1; cx: number; cy: number; g
   );
 }
 
-export function Compat({ scene }: { scene: HexScene }) {
+export function Compat({ scene, contrast }: { scene: HexScene; contrast: boolean }) {
   const n = scene.n;
   const half = (Math.sqrt(3) * R) / 2;
   const [tl, tr, bl, br] = [centre(0, 0), centre(n - 1, 0), centre(0, n - 1), centre(n - 1, n - 1)];
@@ -37,7 +37,9 @@ export function Compat({ scene }: { scene: HexScene }) {
       {scene.items.map((c) => (
         <g key={c.id}>
           <polygon points={points(c.cx, c.cy, R - 1)} fill={c.selected ? '#4a4030' : c.legal ? '#3a424d' : '#2c323a'} stroke={c.selected ? '#f0c060' : '#596372'} strokeWidth={c.selected ? 3 : 1.5} />
-          {c.owner !== null ? <Stone seat={c.owner} cx={c.cx} cy={c.cy} /> : c.preview !== null ? <Stone seat={c.preview} cx={c.cx} cy={c.cy} ghost /> : c.legal && <circle cx={c.cx} cy={c.cy} r={3} fill="#9fd8b0" opacity={0.7} />}
+          {c.selected && contrast && <polygon points={points(c.cx, c.cy, R - 3)} fill="none" stroke={HC_MARK.halo} strokeWidth={8} />}
+          {c.selected && contrast && <polygon points={points(c.cx, c.cy, R - 3)} fill="none" stroke={HC_MARK.chosen} strokeWidth={4} />}
+          {c.owner !== null ? <Stone seat={c.owner} cx={c.cx} cy={c.cy} /> : c.preview !== null ? <Stone seat={c.preview} cx={c.cx} cy={c.cy} ghost /> : c.legal && (contrast ? <circle cx={c.cx} cy={c.cy} r={5} fill={HC_MARK.legal} stroke={HC_MARK.halo} strokeWidth={2.5} /> : <circle cx={c.cx} cy={c.cy} r={3} fill="#9fd8b0" opacity={0.7} />)}
         </g>
       ))}
     </svg>

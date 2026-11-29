@@ -2,10 +2,8 @@
 // that show what a placement would score.
 import { BlurFilter, Container, FillGradient, Graphics, Text } from 'pixi.js';
 import type { DrawContext } from './lib/pixi-stage.tsx';
-import type { GardenScene, Thing, TileKind } from './model.ts';
-
-/** Each kind pairs a colour with a motif, so no kind depends on colour alone. */
-export const KIND_COLOUR: Record<TileKind, string> = { herb: '#4f8a3c', bloom: '#c2457a', vine: '#6b4fa0', pond: '#2f7fb8' };
+import { HC_MARK } from './lib/scene.ts';
+import { KIND_COLOUR, type GardenScene, type Thing, type TileKind } from './model.ts';
 
 /** The kind's motif, drawn into a w-by-h box at (x, y). */
 export function motif(g: Graphics, kind: TileKind, x: number, y: number, w: number, colour = '#fdf8ec'): Graphics {
@@ -33,7 +31,12 @@ function thing(t: Thing, ctx: DrawContext): Container {
       g.roundRect(t.x + pad, t.y + pad, t.w - 2 * pad, t.h - 2 * pad, 8).fill({ color: KIND_COLOUR[t.ghost], alpha: 0.55 });
       motif(g, t.ghost, t.x + t.w * 0.25, t.y + t.h * 0.15, t.w * 0.5);
     }
-    if (t.legal || t.selected) g.roundRect(t.x + pad, t.y + pad, t.w - 2 * pad, t.h - 2 * pad, 8).stroke({ width: t.selected ? 4 : 2, color: t.selected ? '#f0c060' : '#2f6b2a' });
+    const box = () => g.roundRect(t.x + pad + 2, t.y + pad + 2, t.w - 2 * pad - 4, t.h - 2 * pad - 4, 7);
+    if (ctx.contrast && (t.legal || t.selected)) {
+      box().stroke({ width: 8, color: HC_MARK.halo });
+      box().stroke({ width: 4, color: t.selected ? HC_MARK.chosen : HC_MARK.legal });
+    }
+    else if (t.legal || t.selected) g.roundRect(t.x + pad, t.y + pad, t.w - 2 * pad, t.h - 2 * pad, 8).stroke({ width: t.selected ? 4 : 2, color: t.selected ? '#f0c060' : '#2f6b2a' });
     if (t.points !== null) {
       const label = new Text({ text: `+${t.points}`, style: { fontFamily: 'system-ui', fontWeight: 'bold', fontSize: 0.24 * t.w * Math.min(ctx.textScale, 1.4), fill: t.ghost ? '#fdf8ec' : '#24461f' } });
       label.anchor.set(0.5, 1);

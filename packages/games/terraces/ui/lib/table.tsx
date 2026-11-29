@@ -1,14 +1,15 @@
 // The game frame's React 19 shell: connects to the platform shell, keeps the Adaptive Quality tier, and puts the
 // stage (PixiJS, or the Compatibility SVG renderer), the accessibility mirror and the HUD together. A game gives
 // it a model (frame to Scene), a PixiJS draw function and a Compatibility component, all reading the same Scene.
+// PixiJS and the draw function load only when a GPU tier first draws: a Compatibility device never downloads them.
 import { connectToShell, useTokens, type Json, type ToGame } from '@boardgamecommons/core';
 import { Menu } from '@base-ui/react/menu';
 import { motion } from 'motion/react';
-import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type ComponentType, type CSSProperties, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { Mirror, type Drag } from './mirror.tsx';
-import { PixiStage, type Draw } from './pixi-stage.tsx';
+import type { Draw, StageProps } from './pixi-stage.tsx';
 import { detectTier, TIERS, type Tier } from './quality.ts';
 import type { Item, Scene } from './scene.ts';
 import { isMuted, setMuted } from './sound.ts';
@@ -16,8 +17,10 @@ import { isMuted, setMuted } from './sound.ts';
 export interface GameUi<S extends Scene> {
   /** The semantic presentation model. `narrow` is true on a phone held upright; `local` is the last `select` tapped. */
   model(msg: ToGame, narrow: boolean, local: string | null): S;
-  draw: Draw<S>;
-  Compat(props: { scene: S; drag: Drag }): ReactNode;
+  /** The PixiJS draw function, loaded on demand: `stage: () => import('./draw.ts')`. Keep anything the
+   * Compatibility renderer shares with it out of draw.ts, or PixiJS comes back into the first download. */
+  stage(): Promise<{ draw: Draw<S> }>;
+  Compat(props: { scene: S; drag: Drag; contrast: boolean }): ReactNode;
   /** Name of the board for screen readers, such as "Hex board". */
   board: string;
   /** Game-specific HUD under the status line (scores, seats). */
@@ -32,7 +35,7 @@ export interface GameUi<S extends Scene> {
 const NAMES: Record<Tier, string> = { ultra: 'Ultra', standard: 'Standard', low: 'Low', compatibility: 'Compatibility' };
 const seconds = () => ({ '2x': 0.12, off: 0 })[document.documentElement.dataset.motion ?? ''] ?? 0.24;
 
-function Display({ choice, tier, onChoice }: { choice: Tier | 'auto'; tier: Tier; onChoice: (t: Tier | 'auto') => void }) {
+function Display({ choice, tier, onChoice, contrast, onContrast }: { choice: Tier | 'auto'; tier: Tier; onChoice: (t: Tier | 'auto') => void; contrast: boolean; onContrast: (on: boolean) => void }) {
   const [muted, mute] = useState(isMuted());
   return (
     <Menu.Root>
@@ -62,6 +65,10 @@ function Display({ choice, tier, onChoice }: { choice: Tier | 'auto'; tier: Tier
               <Menu.CheckboxItemIndicator className="menu-mark" keepMounted>●</Menu.CheckboxItemIndicator>
               Sound
             </Menu.CheckboxItem>
+            <Menu.CheckboxItem className="menu-item" checked={contrast} onCheckedChange={onContrast}>
+              <Menu.CheckboxItemIndicator className="menu-mark" keepMounted>●</Menu.CheckboxItemIndicator>
+              High contrast
+            </Menu.CheckboxItem>
           </Menu.Popup>
         </Menu.Positioner>
       </Menu.Portal>
@@ -69,11 +76,34 @@ function Display({ choice, tier, onChoice }: { choice: Tier | 'auto'; tier: Tier
   );
 }
 
-function Table<S extends Scene>({ ui, msg, propose }: { ui: GameUi<S>; msg: ToGame; propose: (m: Json) => void }) {
+function Unavailable({ onSlower }: { onSlower: (t: Tier) => void }) {
+  useEffect(() => onSlower('compatibility'), []);
+  return null;
+}
+
+type Stage<S extends Scene> = ComponentType<Omit<StageProps<S>, 'draw'>>;
+
+/** PixiJS and the game's draw function as one lazy component; a failed download falls back to Compatibility. */
+function lazyStage<S extends Scene>(ui: GameUi<S>): Stage<S> {
+  return lazy((): Promise<{ default: Stage<S> }> =>
+    Promise.all([import('./pixi-stage.tsx'), ui.stage()]).then(
+      ([{ PixiStage }, { draw }]) => ({ default: (p: Omit<StageProps<S>, 'draw'>) => <PixiStage {...p} draw={draw} /> }),
+      () => ({ default: Unavailable }),
+    ),
+  );
+}
+
+function Table<S extends Scene>({ ui, Stage, msg, propose }: { ui: GameUi<S>; Stage: Stage<S>; msg: ToGame; propose: (m: Json) => void }) {
   const [detected, setDetected] = useState<Tier>(detectTier);
   const [choice, setChoice] = useState<Tier | 'auto'>('auto');
   const [drag, setDrag] = useState<Drag>(null);
   const [local, setLocal] = useState<string | null>(null);
+  // High Contrast starts from the OS; the player's choice goes on the root, where the tokens and draw() read it.
+  const [contrast, setContrast] = useState(() => matchMedia('(prefers-contrast: more)').matches);
+  const toggleContrast = (on: boolean) => {
+    document.documentElement.dataset.contrast = on ? 'more' : 'standard';
+    setContrast(on);
+  };
   // Portrait space gets the game's narrow layout: the stage then fills a phone held upright.
   const [narrow, setNarrow] = useState(innerWidth < innerHeight);
   const area = useRef<HTMLDivElement>(null);
@@ -93,12 +123,19 @@ function Table<S extends Scene>({ ui, msg, propose }: { ui: GameUi<S>; msg: ToGa
         <motion.p key={scene.status} className="status" initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: seconds() }}>
           {scene.status}
         </motion.p>
-        <Display choice={choice} tier={detected} onChoice={setChoice} />
+        <Display choice={choice} tier={detected} onChoice={setChoice} contrast={contrast} onContrast={toggleContrast} />
       </header>
       {ui.Hud && <ui.Hud scene={scene} msg={msg} />}
       <div className="stage-area" ref={area} data-scroll-x>
         <div className="stage" data-renderer={tier === 'compatibility' ? 'compat' : 'pixi'} data-tier={tier} style={{ '--aspect': scene.width / scene.height, '--min-width': scene.minWidth && `${scene.minWidth}px` } as CSSProperties}>
-          {tier === 'compatibility' ? <ui.Compat scene={scene} drag={drag} /> : <PixiStage scene={scene} draw={ui.draw} tier={tier} drag={drag} onSlower={slower} />}
+          {tier === 'compatibility' ? (
+            <ui.Compat scene={scene} drag={drag} contrast={contrast} />
+          ) : (
+            // Until PixiJS arrives the same Scene shows as Compatibility, so the table is never blank.
+            <Suspense fallback={<ui.Compat scene={scene} drag={drag} contrast={contrast} />}>
+              <Stage scene={scene} tier={tier} drag={drag} contrast={contrast} onSlower={slower} />
+            </Suspense>
+          )}
           <Mirror scene={scene} label={ui.board} onPick={pick} onDrag={setDrag} />
         </div>
       </div>
@@ -110,11 +147,12 @@ function Table<S extends Scene>({ ui, msg, propose }: { ui: GameUi<S>; msg: ToGa
 /** Starts the game UI in #app. Each frame is drawn before connectToShell tells the shell it was shown. */
 export function mount<S extends Scene>(ui: GameUi<S>): void {
   useTokens();
+  const Stage = lazyStage(ui);
   const root = createRoot(document.getElementById('app')!);
   let propose: (m: Json) => void = () => {};
   let prev: ToGame | null = null;
   connectToShell((msg) => {
-    flushSync(() => root.render(<Table ui={ui} msg={msg} propose={(m) => propose(m)} />));
+    flushSync(() => root.render(<Table ui={ui} Stage={Stage} msg={msg} propose={(m) => propose(m)} />));
     ui.onFrame?.(msg, prev);
     prev = msg;
   }).then((shell) => (propose = shell.propose));

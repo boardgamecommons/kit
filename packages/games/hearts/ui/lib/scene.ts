@@ -50,5 +50,9 @@ export const indexOf = (legal: Json[], move: Json): number | undefined => {
   return i < 0 ? undefined : i;
 };
 
+/** High Contrast marks, the same in every game and both renderers: a white ring on a black halo round a legal
+ * target, and a yellow one round the chosen target. Draw the halo wider and first, as its own shape. */
+export const HC_MARK = { legal: '#ffffff', chosen: '#ffd400', halo: '#000000' } as const;
+
 /** A design token from the document (tokens follow dark mode and High Contrast), for the renderers. */
 export const token = (name: string): string => getComputedStyle(document.documentElement).getPropertyValue(name).trim();

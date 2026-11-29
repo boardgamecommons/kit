@@ -146,3 +146,6 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean): HeartsSce
   });
   return { width: W, height: H, status: status(f, v), items };
 }
+
+/** A card's ink. Shared by both renderers, so it lives here, not in draw.ts. */
+export const ink = (card: string) => (red(card) ? '#b0201a' : '#1d1b18');

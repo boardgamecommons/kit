@@ -3,7 +3,6 @@
 import { mount } from './lib/table.tsx';
 import { play } from './lib/sound.ts';
 import { Compat } from './compat.tsx';
-import { draw } from './draw.ts';
 import { Hud } from './hud.tsx';
 import { model } from './model.ts';
 
@@ -11,7 +10,7 @@ const played = (v: unknown) => (v as { trick: unknown[] }).trick.length;
 
 mount({
   model,
-  draw,
+  stage: () => import('./draw.ts'),
   Compat,
   Hud,
   board: 'Hearts table',

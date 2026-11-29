@@ -1,10 +1,9 @@
 // Hearts on the PixiJS stage: a dark baize table, seat plates round its edge and paper cards with soft shadows.
 import { BlurFilter, Container, FillGradient, Graphics, Text } from 'pixi.js';
-import { token } from './lib/scene.ts';
+import { HC_MARK, token } from './lib/scene.ts';
 import type { DrawContext } from './lib/pixi-stage.tsx';
-import { rank, red, suit, SUIT_SYM, type HeartsScene, type Thing } from './model.ts';
+import { ink, rank, suit, SUIT_SYM, type HeartsScene, type Thing } from './model.ts';
 
-export const ink = (card: string) => (red(card) ? '#b0201a' : '#1d1b18');
 const text = (s: string, size: number, fill: string, ctx: DrawContext, bold = true) =>
   new Text({ text: s, style: { fontFamily: 'system-ui, sans-serif', fontSize: size * Math.min(ctx.textScale, 1.4), fontWeight: bold ? 'bold' : 'normal', fill, align: 'center' } });
 
@@ -32,7 +31,9 @@ function thing(t: Thing, ctx: DrawContext): Container {
     if (ctx.tier === 'ultra') shadow.filters = [new BlurFilter({ strength: 4 })];
     c.addChild(shadow, face(t.card, t.w, t.h, ctx));
     if (t.kind === 'hand') {
-      if (t.selected || t.legal) c.addChild(new Graphics().roundRect(-3, -3, t.w + 6, t.h + 6, 10).stroke({ width: t.selected ? 4 : 2.5, color: t.selected ? '#f0c060' : '#7fd29b' }));
+      const ring = () => new Graphics().roundRect(-3, -3, t.w + 6, t.h + 6, 10);
+      if (ctx.contrast && (t.selected || t.legal)) c.addChild(ring().stroke({ width: 9, color: HC_MARK.halo }), ring().stroke({ width: 4, color: t.selected ? HC_MARK.chosen : HC_MARK.legal }));
+      else if (t.selected || t.legal) c.addChild(ring().stroke({ width: t.selected ? 4 : 2.5, color: t.selected ? '#f0c060' : '#7fd29b' }));
       if (!t.legal && !t.selected) c.addChild(new Graphics().roundRect(0, 0, t.w, t.h, 8).fill({ color: 0x0b1a12, alpha: 0.35 }));
     } else if (t.led) c.addChild(new Graphics().roundRect(-3, -3, t.w + 6, t.h + 6, 10).stroke({ width: 2, color: '#f0c060', alpha: 0.8 }));
   } else if (t.kind === 'slot') {
