@@ -16,6 +16,8 @@ export interface Item {
   label: string;
   /** What a tap proposes. Set on every item a player may try, legal or not: the shell explains a refusal. */
   move?: Json;
+  /** A choice that is not a move yet, such as which tile to place: a tap hands it to the model as `local`. */
+  select?: string;
   /** Index in frame.legalMoves when the move is legal. Becomes data-move-index. */
   moveIndex?: number;
   /** The shell's pending move: chosen, waiting for Confirm. */
@@ -33,7 +35,8 @@ export interface Item {
 export interface Scene<I extends Item = Item> {
   width: number;
   height: number;
-  /** Narrowest the stage may draw, in CSS px, so every target stays at least 44 px; a narrower screen scrolls it sideways. */
+  /** Narrowest the stage may draw on a touch screen, in CSS px, so every target stays 44 px without overlapping;
+   * a smaller screen pans the stage. */
   minWidth?: number;
   /** One line that answers "whose turn, and what can I do". */
   status: string;

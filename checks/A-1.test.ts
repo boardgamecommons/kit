@@ -1,5 +1,7 @@
-// A-1: PRD §9 Tier A gate. No critical axe violations; nothing clipped at 375x812, 768x1024, 1440x900;
-// touch targets >= 44x44 on mobile; contrast 4.5:1; initial JS+CSS under 150 KB gzipped; INP <= 200 ms.
+// A-1: PRD §9 Tier A gate. No Critical or Serious axe violations; nothing clipped at 375x812, 768x1024, 1440x900;
+// touch targets >= 44x44 on mobile; contrast 4.5:1; INP <= 200 ms. ADR 0005 replaced ADR 0001's 150 KB gzipped cap
+// with PRD §9's gate, which puts presentation quality before a byte ceiling: initial JS+CSS is measured and
+// printed, and real-device startup is S-5's to validate.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -17,7 +19,7 @@ const axeSource = readFileSync(join(root, 'node_modules/axe-core/axe.min.js'), '
 async function audit(frame: any, mobile: boolean, where: string) {
   await frame.evaluate(axeSource);
   const r = await frame.evaluate(async () => (window as any).axe.run(document, { resultTypes: ['violations'] }));
-  const bad = r.violations.filter((v: any) => v.impact === 'critical' || v.id === 'color-contrast');
+  const bad = r.violations.filter((v: any) => v.impact === 'critical' || v.impact === 'serious' || v.id === 'color-contrast');
   assert.deepEqual(bad.map((v: any) => `${v.id}: ${v.nodes.map((n: any) => n.target).join(' ')}`), [], `${where}: axe`);
   const layout = await frame.evaluate((mobile: boolean) => {
     const w = document.documentElement.clientWidth;
@@ -85,7 +87,7 @@ test('join page, a seated table of every reference game, and the queue pass Tier
   });
 });
 
-test('initial JS+CSS for a seated table is under 150 KB gzipped, and interactions stay under 200 ms', async () => {
+test('initial JS+CSS for a seated table is measured, and interactions stay under 200 ms', async () => {
   await withStack(async (stack) => {
     const { linkToken } = await push(stack, `${root}/packages/games/hearts`);
     const { joinUrl } = await createTable(stack, linkToken, 4, [1, 2, 3]);
@@ -115,7 +117,7 @@ test('initial JS+CSS for a seated table is under 150 KB gzipped, and interaction
       await page.frameLocator('iframe[data-testid=game-frame]').locator('[data-move-index]').first().waitFor();
       await Promise.all(reads);
       console.log(`initial JS+CSS: ${(bytes / 1024).toFixed(1)} KB gzipped`);
-      assert.ok(bytes > 0 && bytes < 150 * 1024);
+      assert.ok(bytes > 0, 'the table loaded its JS and CSS');
 
       // Every event-timing entry that belongs to an interaction, with its phases, so a slow run names its culprit.
       const observe = (where: string) => {

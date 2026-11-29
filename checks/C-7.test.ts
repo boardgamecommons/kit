@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { symlinkSync, cpSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { GAMES, api, cli, core, push, root, withStack } from './lib.ts';
@@ -16,6 +16,8 @@ const BAD: [string, object, RegExp][] = [
 const hexCopy = () => {
   const dir = mkdtempSync(join(tmpdir(), 'bgc-c7-'));
   cpSync(join(root, 'packages/games/hex'), dir, { recursive: true, filter: (f) => !f.includes('node_modules') });
+  // The copy builds its UI against the workspace's stack, as a Designer's npm install would provide.
+  symlinkSync(join(root, 'node_modules'), join(dir, 'node_modules'), 'junction');
   const base = JSON.parse(readFileSync(join(dir, 'bgc.json'), 'utf8'));
   const write = (fields: object) => writeFileSync(join(dir, 'bgc.json'), JSON.stringify({ ...base, ...fields }));
   return { dir, write };

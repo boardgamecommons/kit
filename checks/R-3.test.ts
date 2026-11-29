@@ -2,7 +2,7 @@
 // Acceptance: a match on v1.0.0 finishes after v1.1.0 ships.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { symlinkSync, cpSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Seat, api, cli, createTable, join as joinTable, push, root, withStack } from './lib.ts';
@@ -11,6 +11,8 @@ test('a Hex match started on 1.0.0 finishes on 1.0.0 after 1.1.0 ships, and 1.0.
   await withStack(async (stack) => {
     const dir = mkdtempSync(join(tmpdir(), 'bgc-r3-'));
     cpSync(join(root, 'packages/games/hex'), dir, { recursive: true, filter: (f) => !f.includes('node_modules') });
+    // The copy builds its UI against the workspace's stack, as a Designer's npm install would provide.
+    symlinkSync(join(root, 'node_modules'), join(dir, 'node_modules'), 'junction');
     const manifest = () => JSON.parse(readFileSync(join(dir, 'bgc.json'), 'utf8'));
     writeFileSync(join(dir, 'bgc.json'), JSON.stringify({ ...manifest(), version: '1.0.0' }));
     const v1 = await push(stack, dir);

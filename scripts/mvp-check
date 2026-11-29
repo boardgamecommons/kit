@@ -35,7 +35,7 @@ const rows = [
   { id: 'R-6', p: 1, mode: 'literal', acceptance: 'Creator dashboard shows playtest analytics per version' },
   { id: 'R-7', p: 1, mode: 'literal', acceptance: 'A deliberately leaky projectView is rejected on push (admission: 50-turn determinism and leak fuzz)' },
   { id: 'K-1', mode: 'literal', acceptance: 'ADR 0006 (f): a bgc init game installed from packed Kit tarballs checks, simulates and plays on the installed Reference host' },
-  { id: 'A-1', mode: 'literal', acceptance: '§9 Tier A: no critical axe violations, no clipping at 3 viewports, 44 px targets, 4.5:1 contrast, <150 KB gz, INP <=200 ms' },
+  { id: 'A-1', mode: 'literal', acceptance: '§9 Tier A: no Critical or Serious axe violations, no clipping at 3 viewports, 44 px targets, 4.5:1 contrast, JS+CSS measured, INP <=200 ms' },
 ];
 
 const args = process.argv.slice(2);

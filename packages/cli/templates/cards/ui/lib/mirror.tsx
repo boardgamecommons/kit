@@ -23,7 +23,7 @@ function Target({ scene, item, onPick }: { scene: Scene; item: Item; onPick: (i:
     drop.setNodeRef(el);
   };
   // A drop-only area is not something to press, so it is no button and screen readers skip it.
-  if (item.move === undefined) return <div ref={ref} className="mirror-zone" style={place(scene, item)} aria-hidden="true" data-over={drop.isOver || undefined} {...data} />;
+  if (item.move === undefined && item.select === undefined) return <div ref={ref} className="mirror-zone" style={place(scene, item)} aria-hidden="true" data-over={drop.isOver || undefined} {...data} />;
   return (
     <button
       ref={ref}
@@ -58,8 +58,9 @@ export function Mirror({ scene, label, onPick, onDrag }: { scene: Scene; label: 
     const item = scene.items.find((i) => i.id === e.active.id);
     if (item && e.over) onPick(item);
   };
-  const targets = scene.items.filter((i) => i.move !== undefined || i.dropTarget);
-  const facts = scene.items.filter((i) => i.move === undefined && !i.dropTarget);
+  const pressable = (i: Item) => i.move !== undefined || i.select !== undefined;
+  const targets = scene.items.filter((i) => pressable(i) || i.dropTarget);
+  const facts = scene.items.filter((i) => !pressable(i) && !i.dropTarget);
   return (
     <DndContext sensors={sensors} onDragMove={(e) => onDrag(unit(e))} onDragEnd={end} onDragCancel={() => onDrag(null)} accessibility={{ restoreFocus: true, screenReaderInstructions: { draggable: 'Press to choose it, or drag it onto the table.' } }}>
       <div className="mirror" role="group" aria-label={label} aria-describedby="board-facts">

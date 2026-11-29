@@ -54,9 +54,9 @@ test('the local budget guard refuses rooms and bundles past its caps, failing cl
       const over = await api(stack, 'POST', '/api/v1/tables', { linkToken, seats: 2, bots: [] });
       assert.equal(over.status, 429);
       assert.match(JSON.stringify(over.body), /budget|limit|cap/i);
-      const big = await fetch(`${stack.apiUrl}/api/v1/publish`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ manifest: { id: 'big', version: '1.0.0', name: 'Big' }, files: { 'rules.js': 'x'.repeat(2_000_000) } }) });
+      const big = await fetch(`${stack.apiUrl}/api/v1/publish`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ manifest: { id: 'big', version: '1.0.0', name: 'Big' }, files: { 'rules.js': 'x'.repeat(4_000_000) } }) });
       assert.equal(big.status, 413);
     },
-    { budget: { maxRooms: 3, maxBundleBytes: 1_000_000 } },
+    { budget: { maxRooms: 3, maxBundleBytes: 2_000_000 } },
   );
 });

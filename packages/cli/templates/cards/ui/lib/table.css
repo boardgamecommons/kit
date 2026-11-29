@@ -32,12 +32,23 @@ body { font-family: var(--bgc-font); background: var(--bgc-surface); color: var(
   position: absolute; transform: translate(-50%, -50%); margin: 0; padding: 0; border: 0; border-radius: 12px;
   background: transparent; color: inherit; cursor: pointer; touch-action: none;
 }
-/* Touch targets are at least 44 px; a Scene sets minWidth so they don't overlap their neighbours. */
-@media (pointer: coarse) { .mirror-target { min-width: var(--bgc-target); min-height: var(--bgc-target); } }
+/* Touch targets are at least 44 px; a Scene sets minWidth (--min-width) so they don't overlap their neighbours. */
+@media (pointer: coarse) {
+  .mirror-target { min-width: var(--bgc-target); min-height: var(--bgc-target); }
+  .stage { min-width: var(--min-width, 0); }
+}
 .mirror-zone { pointer-events: none; }
 .mirror-target:focus-visible { outline: 4px solid var(--bgc-focus); outline-offset: 2px; }
 .mirror-target[data-legal=true]:hover { background: rgb(255 255 255 / 0.06); }
 .mirror-zone[data-over] { outline: 3px dashed #f0c060; outline-offset: -6px; }
+.tray { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--bgc-space-2); }
+.tray:empty { display: none; }
+.action {
+  font: inherit; font-size: var(--bgc-text); font-weight: 650; min-width: var(--bgc-target); min-height: var(--bgc-target); padding: 0 var(--bgc-space-4);
+  border-radius: var(--bgc-radius); border: 2px solid var(--bgc-legal); background: var(--bgc-legal-bg); color: var(--bgc-ink); cursor: pointer;
+}
+.action[aria-pressed=true] { background: var(--bgc-accent); border-color: var(--bgc-accent); color: var(--bgc-on-accent); }
+.action:focus-visible { outline: 3px solid var(--bgc-focus); outline-offset: 2px; }
 .card-tag {
   position: absolute; left: 50%; bottom: 4px; transform: translateX(-50%); padding: 0 var(--bgc-space-2); border-radius: 999px;
   background: var(--bgc-surface); color: var(--bgc-ink); font-size: var(--bgc-text-sm); font-weight: 650; white-space: nowrap; pointer-events: none;
