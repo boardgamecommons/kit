@@ -57,6 +57,9 @@ test('a bgc init game draws PixiJS with assets/ textures, falls back to Compatib
         await audited.frame.getByRole('button', { name: 'Display' }).click();
         await audited.frame.getByRole('menuitemcheckbox', { name: 'High contrast' }).click();
         await audited.page.keyboard.press('Escape');
+        // The open menu is modal and hides the table from screen readers; axe must wait until it has gone.
+        await audited.frame.locator('.menu').waitFor({ state: 'detached' });
+        await audited.frame.waitForFunction(() => !document.querySelector('[aria-hidden=true] [data-move-index]'), null, { timeout: 5000 });
         assert.equal(await audited.frame.evaluate(() => document.documentElement.dataset.contrast), 'more');
         assert.equal(await audited.frame.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--bgc-ink').trim()), '#000000', 'High Contrast ink');
         const hc = await audited.frame.evaluate(async () => (window as any).axe.run(document, { resultTypes: ['violations'] }));
