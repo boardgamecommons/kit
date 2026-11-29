@@ -6,7 +6,7 @@ description: Formalise a Board Game Commons game's rules into rules.json (state,
 # Board Game Commons rules schema and lock
 
 Use after `bgc-brief`, and again whenever the rules change. The shape is
-`packages/cli/schemas/rules.schema.json` in the Board Game Commons checkout. The game folder's `rules.json` (made by
+`schemas/rules.schema.json` in the CLI package: `node_modules/@boardgamecommons/cli/schemas/rules.schema.json` in a game folder. The game folder's `rules.json` (made by
 `bgc init`) is a filled, locked example for the template game: replace its content with this game's.
 
 ## Fill rules.json
