@@ -35,7 +35,7 @@ move (`{kind: 'pass', card}`), plays are `{kind: 'play', card}`, and played card
 Terraces turns are `{kind: 'place', ...}` (no reveal) then `{kind: 'draw'}` (reveals the drawn tile to its
 owner only). Hex is two seats, 11×11, with the swap rule.
 
-Manifest licences and AI disclosure (C-7): `bgc.json` must carry `"licence": {"code": <SPDX>, "assets": <SPDX>}` and `"ai": {"art", "audio", "text", "code"}`, each `none`, `assisted` or `generated`. An SPDX expression uses ids from a short allow-list (`packages/core/src/manifest.ts`) or `LicenseRef-<id>`, joined by `AND`, `OR`, `WITH` and parentheses. `bgc push` refuses a missing or bad field before upload, and `POST /api/v1/publish` answers 400 with the same `bgc.json: …` message; `GET /api/v1/versions/:id` returns `licence` and `ai`.
+AI disclosure (C-7): `bgc.json` must carry `"ai": {"art", "audio", "text", "code"}`, each `none`, `assisted` or `generated`. `bgc push` refuses a missing or bad field before upload, and `POST /api/v1/publish` answers 400 with the same `bgc.json: …` message; `GET /api/v1/versions/:id` returns `ai`.
 
 ## CLI
 

@@ -11,7 +11,7 @@ for k in ${@:-core tabletop sandbox runtime cli}; do
   n="@boardgamecommons/$k"
   if ! npm view "$n" version >/dev/null 2>&1; then
     d=$(mktemp -d)
-    printf '{"name":"%s","version":"0.0.0","license":"Apache-2.0","description":"Placeholder. See https://github.com/boardgamecommons/kit"}\n' "$n" >"$d/package.json"
+    printf '{"name":"%s","version":"0.0.0","description":"Placeholder. See https://github.com/boardgamecommons/kit"}\n' "$n" >"$d/package.json"
     npm publish "$d" --access public
     # npm processes a publish for a few minutes before the package can be trusted.
     until npm view "$n@0.0.0" version >/dev/null 2>&1; do sleep 10; done

@@ -45,13 +45,11 @@ for (const k of KIT) {
   }
   for (const e of EXTRA[k] ?? []) cpSync(join(src, e), join(stage, e), { recursive: true });
   if (k === 'runtime') cpSync(join(root, 'apps/web/dist'), join(stage, 'shell'), { recursive: true });
-  cpSync(join(root, 'LICENSES/Apache-2.0.txt'), join(stage, 'LICENSE'));
-
   const p = pkgs[k];
   const main = ENTRIES[k][0].replace(/\.ts$/, '');
   const deps = Object.fromEntries(Object.keys(p.dependencies ?? {}).map((d) => [d, d.startsWith('@boardgamecommons/') ? version : `^${installed(d)}`]));
   const manifest: Record<string, unknown> = {
-    name: p.name, version, license: p.license, type: 'module', engines: { node: '>=26' },
+    name: p.name, version, type: 'module', engines: { node: '>=26' },
     // npm provenance rejects a publish whose repository doesn't match the workflow's repo.
     repository: { type: 'git', url: 'git+https://github.com/boardgamecommons/kit.git', directory: `packages/${k}` },
     ...(k === 'cli' ? { bin: { bgc: './dist/main.js' } } : { exports: { '.': { types: `./dist/${main}.d.ts`, default: `./dist/${main}.js` } } }),

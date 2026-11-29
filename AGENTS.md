@@ -19,11 +19,9 @@ agent skills, a sandbox, and the Reference host for local play. Names are in `GL
 
 ## Rules
 
-- `npm run check` must pass: the name check, `scripts/check-boundaries.ts`, `reuse lint` (needs `uv`), every package and reference game's own tests, then
+- `npm run check` must pass: the name check, `scripts/check-boundaries.ts`, every package and reference game's own tests, then
   `scripts/mvp-check`.
 - Import another Kit package by name, through its `exports`, never by relative path.
-- Licences live in `REUSE.toml`: code Apache-2.0, skills and templates MIT-0, docs and images CC-BY-4.0.
-  Third-party assets come in only under CC0, CC-BY, CC-BY-SA, OFL or public domain; never NC or ND.
 - `scripts/pack-kit.ts` builds the npm tarballs. The five published packages share one version.
 - The project was called Boardfolk until 2026-11-28. Only `GLOSSARY.md` and `scripts/check-names.ts` keep
   the old name; the check fails on it anywhere else.
