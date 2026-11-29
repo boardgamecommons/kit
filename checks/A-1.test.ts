@@ -87,9 +87,10 @@ test('join page, a seated table of every reference game, and the queue pass Tier
   });
 });
 
-test('a game laid out for the viewport gets the whole play area and the page never scrolls', async () => {
+test('a game laid out for the viewport gets the whole play area and the page never scrolls; one that spills gets the flow layout', async () => {
   await withStack(async (stack) => {
     const full = (await push(stack, `${root}/checks/fixtures/fullscreen`)).linkToken;
+    const spill = (await push(stack, `${root}/checks/fixtures/spill`)).linkToken;
     const b = await browser();
     try {
       for (const vp of [...VIEWPORTS, { width: 844, height: 390, mobile: true }]) {
@@ -113,6 +114,11 @@ test('a game laid out for the viewport gets the whole play area and the page nev
         assert.equal(fit.immersive, true, `${where}: full-viewport game is immersive`);
         assert.ok(fit.scroll <= 1, `${where}: the page scrolls ${fit.scroll} px`);
         assert.ok(Math.abs(fit.frame - fit.room) <= 2, `${where}: the frame is ${fit.frame} px tall, the play area ${fit.room} px`);
+        // Content that spills past a full-height body still counts: the shell falls back to the flow layout and the frame grows to fit.
+        await seat(spill, 2, [1]);
+        await page.waitForFunction(() => document.querySelector('.table')?.classList.contains('flow'), null, { timeout: 5000 });
+        const h = await page.locator('iframe[data-testid=game-frame]').evaluate((f) => f.getBoundingClientRect().height);
+        assert.ok(h >= 1600, `${where}: the spilling game's frame is ${h} px tall`);
         await ctx.close();
       }
     } finally {
