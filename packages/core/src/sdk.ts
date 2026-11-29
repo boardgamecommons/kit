@@ -23,17 +23,21 @@ export function connectToShell(onFrame: (msg: ToGame) => void): Promise<{ propos
       removeEventListener('message', init);
       const port = e.ports[0];
       const send = (msg: ToShell) => port.postMessage(msg);
+      // A full-height body keeps its box when its content spills past it, so overflow counts too, measured after each frame and settings change.
+      const body = document.body;
+      const report = () => send({ t: 'size', height: Math.max(document.documentElement.scrollHeight, Math.ceil(body.getBoundingClientRect().bottom + parseFloat(getComputedStyle(body).marginBottom))) });
       port.onmessage = (m) => {
         const msg = m.data as ToFrame;
-        if (msg?.t === 'settings') return applySettings(msg.settings);
-        onFrame(msg); // a game UI draws synchronously here
-        if (msg?.t === 'frame') send({ t: 'shown', seq: msg.frame.seq });
+        if (msg?.t === 'settings') applySettings(msg.settings);
+        else {
+          onFrame(msg); // a game UI draws synchronously here
+          if (msg?.t === 'frame') send({ t: 'shown', seq: msg.frame.seq });
+        }
+        requestAnimationFrame(report);
       };
       send({ t: 'ready' });
-      // The shell sizes the iframe to the content, so the board never scrolls inside a fixed-height frame.
-      const body = document.body;
-      const report = () => send({ t: 'size', height: Math.ceil(body.getBoundingClientRect().bottom + parseFloat(getComputedStyle(body).marginBottom)) });
-      new ResizeObserver(report).observe(body);
+      // A game laid out for its viewport reports its frame height and keeps the full-viewport table (ADR 0005 (b)5); one whose content is taller gets the flow layout, sized to the content.
+      new ResizeObserver(report).observe(document.body);
       resolve({ propose: (move) => send({ t: 'propose', move }) });
     });
   });
