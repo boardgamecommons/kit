@@ -1,12 +1,13 @@
 // A bgc init game's UI is ADR 0005's stack, not a plain page: on the Reference host it draws a PixiJS stage with
 // card art uploaded from assets/ inside the sandboxed frame, falls back to the Compatibility renderer without
-// WebGL, and its accessibility mirror passes axe with 44 px targets. The shared ui/lib/ stays one copy.
+// WebGL, and its accessibility mirror passes axe with 44 px targets. So do the Reference games, which carry the
+// template's ui/lib/ unchanged.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { browser, cli, createTable, push, root, withStack } from '../../../checks/lib.ts';
+import { browser, cli, createTable, GAMES, push, root, withStack } from '../../../checks/lib.ts';
 
 const axeSource = readFileSync(join(root, 'node_modules/axe-core/axe.min.js'), 'utf8');
 const lib = join(root, 'packages/cli/templates/cards/ui/lib');
@@ -86,9 +87,38 @@ test('a bgc init game draws PixiJS with assets/ textures, falls back to Compatib
   }
 });
 
+test('each Reference game draws PixiJS on request and Compatibility without WebGL, with no errors', { timeout: 300_000 }, async () => {
+  await withStack(async (stack) => {
+    for (const game of GAMES) {
+      const { linkToken } = await push(stack, join(root, 'packages/games', game));
+      const seats = game === 'hearts' ? 4 : 2;
+      const soft = await browser();
+      try {
+        const { frame, errors } = await seat(soft, stack, linkToken, seats);
+        assert.equal(await frame.locator('.stage').getAttribute('data-renderer'), 'compat', `${game}: software WebGL starts on Compatibility`);
+        await frame.getByRole('button', { name: 'Display' }).click();
+        await frame.getByRole('menuitemradio', { name: 'Ultra' }).click();
+        await frame.locator('.stage[data-renderer=pixi] canvas').waitFor();
+        // data-textures is written after a rendered frame, so it proves the stage drew without throwing.
+        await frame.waitForFunction(() => document.querySelector('.stage-canvas')?.hasAttribute('data-textures'), null, { timeout: 20_000 });
+        assert.ok((await frame.locator('[data-move-index]').count()) > 0, `${game}: the mirror offers the legal moves`);
+        assert.deepEqual(errors, [], `${game}: no errors`);
+      } finally {
+        await soft.close();
+      }
+      const none = await browser(['--disable-webgl', '--disable-3d-apis']);
+      try {
+        const { frame } = await seat(none, stack, linkToken, seats);
+        assert.equal(await frame.locator('.stage').getAttribute('data-renderer'), 'compat', `${game}: no WebGL draws Compatibility`);
+      } finally {
+        await none.close();
+      }
+    }
+  });
+});
+
 test('every Reference game carries the template ui/lib/ unchanged', () => {
-  const games = readdirSync(join(root, 'packages/games')).filter((g) => existsSync(join(root, 'packages/games', g, 'ui/lib')));
-  for (const game of games) {
+  for (const game of GAMES) {
     const theirs = join(root, 'packages/games', game, 'ui/lib');
     for (const f of readdirSync(lib)) assert.ok(readFileSync(join(theirs, f)).equals(readFileSync(join(lib, f))), `packages/games/${game}/ui/lib/${f} differs from the template's; change the template and copy it`);
   }

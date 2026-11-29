@@ -14,14 +14,17 @@ import type { Item, Scene } from './scene.ts';
 import { isMuted, setMuted } from './sound.ts';
 
 export interface GameUi<S extends Scene> {
-  /** The semantic presentation model. `narrow` is true on a phone held upright. */
-  model(msg: ToGame, narrow: boolean): S;
+  /** The semantic presentation model. `narrow` is true on a phone held upright; `local` is the last `select` tapped. */
+  model(msg: ToGame, narrow: boolean, local: string | null): S;
   draw: Draw<S>;
   Compat(props: { scene: S; drag: Drag }): ReactNode;
   /** Name of the board for screen readers, such as "Hex board". */
   board: string;
   /** Game-specific HUD under the status line (scores, seats). */
   Hud?(props: { scene: S; msg: ToGame }): ReactNode;
+  /** The thumb-zone tray under the stage: actions that are not a place on the board, such as Draw or Swap.
+   * Give each action button data-move-index={legal index}, like the mirror's. */
+  Tray?(props: { scene: S; msg: ToGame; propose: (m: Json) => void }): ReactNode;
   /** Called after each new frame is shown, with the one before: play sounds here. */
   onFrame?(next: ToGame, prev: ToGame | null): void;
 }
@@ -70,6 +73,7 @@ function Table<S extends Scene>({ ui, msg, propose }: { ui: GameUi<S>; msg: ToGa
   const [detected, setDetected] = useState<Tier>(detectTier);
   const [choice, setChoice] = useState<Tier | 'auto'>('auto');
   const [drag, setDrag] = useState<Drag>(null);
+  const [local, setLocal] = useState<string | null>(null);
   // Portrait space gets the game's narrow layout: the stage then fills a phone held upright.
   const [narrow, setNarrow] = useState(innerWidth < innerHeight);
   const area = useRef<HTMLDivElement>(null);
@@ -81,8 +85,8 @@ function Table<S extends Scene>({ ui, msg, propose }: { ui: GameUi<S>; msg: ToGa
   const tier = choice === 'auto' ? detected : choice;
   // Frames that run slow step Automatic down; a tier the player chose stays.
   const slower = (t: Tier) => choice === 'auto' && setDetected(t);
-  const scene = ui.model(msg, narrow);
-  const pick = (i: Item) => i.move !== undefined && propose(i.move);
+  const scene = ui.model(msg, narrow, local);
+  const pick = (i: Item) => (i.select !== undefined ? setLocal(i.select) : i.move !== undefined && propose(i.move));
   return (
     <div className="table">
       <header className="hud">
@@ -93,11 +97,12 @@ function Table<S extends Scene>({ ui, msg, propose }: { ui: GameUi<S>; msg: ToGa
       </header>
       {ui.Hud && <ui.Hud scene={scene} msg={msg} />}
       <div className="stage-area" ref={area} data-scroll-x>
-        <div className="stage" data-renderer={tier === 'compatibility' ? 'compat' : 'pixi'} data-tier={tier} style={{ '--aspect': scene.width / scene.height, minWidth: scene.minWidth } as CSSProperties}>
+        <div className="stage" data-renderer={tier === 'compatibility' ? 'compat' : 'pixi'} data-tier={tier} style={{ '--aspect': scene.width / scene.height, '--min-width': scene.minWidth && `${scene.minWidth}px` } as CSSProperties}>
           {tier === 'compatibility' ? <ui.Compat scene={scene} drag={drag} /> : <PixiStage scene={scene} draw={ui.draw} tier={tier} drag={drag} onSlower={slower} />}
           <Mirror scene={scene} label={ui.board} onPick={pick} onDrag={setDrag} />
         </div>
       </div>
+      {ui.Tray && <ui.Tray scene={scene} msg={msg} propose={propose} />}
     </div>
   );
 }
