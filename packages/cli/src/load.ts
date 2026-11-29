@@ -7,6 +7,8 @@ import type { Game } from '@boardgamecommons/core';
 import { readManifest } from './bundle.ts';
 
 const repo = resolve(import.meta.dirname, '../../..');
+// Reference games are only reachable by name inside the Kit repo; an installed CLI has no packages/games.
+const inKit = existsSync(join(repo, 'packages/games'));
 const sdk: Record<string, string> = {
   '@boardgamecommons/core': import.meta.resolve('@boardgamecommons/core'),
   '@boardgamecommons/tabletop': import.meta.resolve('@boardgamecommons/tabletop'),
@@ -15,10 +17,10 @@ const sdk: Record<string, string> = {
 registerHooks({ resolve: (specifier, context, next) => (sdk[specifier] ? { url: sdk[specifier], shortCircuit: true } : next(specifier, context)) });
 
 export async function loadGame(arg: string | undefined): Promise<Game> {
-  if (!arg) throw new Error('Name a game: one in packages/games (hearts) or a folder with a bgc.json.');
+  if (!arg) throw new Error(inKit ? 'Name a game: one in packages/games (hearts) or a folder with a bgc.json.' : 'Name a game folder, the one with bgc.json in it, such as . or my-game.');
   const local = resolve(arg);
   const dir = existsSync(join(local, 'bgc.json')) ? local : join(repo, 'packages/games', arg);
-  if (!existsSync(join(dir, 'bgc.json'))) throw new Error(`There is no game "${arg}": no folder with a bgc.json there, and none in packages/games.`);
+  if (!existsSync(join(dir, 'bgc.json'))) throw new Error(inKit ? `There is no game "${arg}": no folder with a bgc.json there, and none in packages/games.` : `There is no game at "${arg}": that folder has no bgc.json.`);
   const { rules } = readManifest(dir);
   const game = (await import(pathToFileURL(join(dir, rules)).href)).default;
   if (!game || typeof game.setup !== 'function') throw new Error(`${rules} must export a Game as its default export.`);

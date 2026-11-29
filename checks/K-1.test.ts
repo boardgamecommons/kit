@@ -4,7 +4,7 @@
 // seats a player and plays one move. Green here is the trigger for extracting the `kit` repo.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -64,6 +64,10 @@ test('a bgc init game installed from packed tarballs checks, simulates and plays
 
     assert.equal(lastJson(run(bgc, ['rules', 'check', 'my-game', '--json'], app)).ok, true);
     assert.ok(lastJson(run(bgc, ['sim', 'my-game', '--json'], app)).outcome, 'the simulated match finishes');
+    // An installed CLI has no packages/games, so its errors must not send a Designer there.
+    const missing = spawnSync(bgc, ['sim', 'no-such-game'], { cwd: app, encoding: 'utf8' });
+    assert.notEqual(missing.status, 0);
+    assert.match(missing.stderr, /There is no game at "no-such-game": that folder has no bgc.json\./);
 
     writeFileSync(join(app, 'host.mjs'), HOST);
     const played = lastJson(run(process.execPath, ['host.mjs'], app));
