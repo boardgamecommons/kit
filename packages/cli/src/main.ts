@@ -98,5 +98,17 @@ async function rulesCommand() {
 }
 
 const commands: Record<string, () => Promise<void>> = { sim: simCommand, bots: botsCommand, fuzz: fuzzCommand, push, init: initCommand, rules: rulesCommand };
-const run = commands[command] ?? (() => fail(command ? `There is no command "${command}". Use one of: ${Object.keys(commands).join(', ')}.` : `Usage: bgc <${Object.keys(commands).join('|')}> ...`));
+const USAGE = `Usage: bgc <command> <game folder> [options]
+
+  init <name> [--template cards] [--csv <file>]   make a new game folder
+  rules <lock|check> <folder> [--json]           lock or check rules.json
+  sim <folder> [--seed s] [--seats n]            play one seeded match with bots
+  bots <folder> [--matches n] [--bot random|mcts] [--seats n]
+  fuzz <folder> [--seeds n] [--seats n]          search for hidden-information leaks
+  push <folder> --registry <url>                 publish to a Reference host`;
+if (command === 'help' || command === '--help' || command === '-h') {
+  console.log(USAGE);
+  process.exit(0);
+}
+const run = commands[command] ?? (() => fail(command ? `There is no command "${command}". Use one of: ${Object.keys(commands).join(', ')}, or bgc --help.` : USAGE));
 await run().catch((e: Error) => fail(e.message));

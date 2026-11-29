@@ -36,3 +36,12 @@ test('bad input gets a plain sentence and a non-zero exit', async () => {
     assert.match(run.stderr, /^\S.*\.\s*$/s, args.join(' '));
   }
 });
+
+test('bgc --help and bgc help print usage and exit 0', async () => {
+  for (const flag of ['--help', '-h', 'help']) {
+    const run = await cli([flag]);
+    assert.equal(run.code, 0, flag);
+    assert.match(run.stdout, /Usage: bgc <command>/, flag);
+    assert.match(run.stdout, /init <name>/, flag);
+  }
+});
