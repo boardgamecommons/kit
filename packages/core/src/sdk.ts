@@ -30,7 +30,7 @@ export function connectToShell(onFrame: (msg: ToGame) => void): Promise<{ propos
         if (msg?.t === 'frame') send({ t: 'shown', seq: msg.frame.seq });
       };
       send({ t: 'ready' });
-      // The shell sizes the iframe to the content, so the board never scrolls inside a fixed-height frame.
+      // A game laid out for its viewport reports its frame height and keeps the full-viewport table (ADR 0005 (b)5); one whose content is taller gets the flow layout, sized to the content.
       const body = document.body;
       const report = () => send({ t: 'size', height: Math.ceil(body.getBoundingClientRect().bottom + parseFloat(getComputedStyle(body).marginBottom)) });
       new ResizeObserver(report).observe(body);

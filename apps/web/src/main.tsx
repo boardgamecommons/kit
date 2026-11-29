@@ -19,6 +19,8 @@ function App() {
     <>
       <header className="top">
         <a className="brand" href="/queue">Board Game Commons</a>
+        {/* A seated table puts its turn banner and actions here, so a table has one bar above the game. */}
+        <div id="top-slot" className="slot" />
         <a className="nav" href="/queue">Your turn</a>
         <Settings />
       </header>

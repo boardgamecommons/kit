@@ -1,6 +1,8 @@
 // A seated table: one WebSocket per seat, the game frame in a sandboxed iframe, and the platform's
 // TurnPhaseBanner, seats, ActionBar (confirm, UndoConfirmGuard, rematch), ActionLog and invite (PRD §9).
+// The table fills the viewport and never scrolls (ADR 0005 (b)5); seats, moves and invite live in a drawer.
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent, type SyntheticEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { INIT, SEAT_SHAPES, legalIndex, type ClientMessage, type Frame, type GameEvent, type Json, type ServerMessage, type ToFrame, type ToShell } from '@boardgamecommons/core';
 import { api, settings, startTable, wsUrl } from './store.ts';
 
@@ -91,7 +93,8 @@ export function Table({ tableId, token, nickname }: { tableId: string; token: st
   const [info, setInfo] = useState<Info | null>(null);
   const [picked, setPicked] = useState<{ seq: number; move: Json } | null>(null);
   const [shownSeq, setShownSeq] = useState<number | null>(null); // the seq the game frame last drew
-  const [frameHeight, setFrameHeight] = useState(0);
+  const [drawer, setDrawer] = useState<boolean | null>(null); // null: open while seats are empty or the game is over
+  const [content, setContent] = useState(0); // the game document's height, as the frame reports it
   const port = useRef<MessagePort | null>(null);
   (window as any).__bgcToken = token;
 
@@ -99,6 +102,21 @@ export function Table({ tableId, token, nickname }: { tableId: string; token: st
     // Refetched as the game moves on, so nicknames appear as people take seats.
     api('GET', `/tables/${tableId}`).then((r) => (r.error ? setMessage(r.error) : setInfo(r)));
   }, [tableId, frame?.seq, setMessage]);
+
+  // Full viewport (ADR 0005 (b)5): the game frame fills the play area and the page never scrolls. A game whose
+  // document is taller than that area (one not yet laid out for the viewport) gets the old flow instead: the frame
+  // grows to its content and the page scrolls, so nothing is ever cut off.
+  const frameEl = useRef<HTMLIFrameElement>(null);
+  const [flow, setFlow] = useState(false);
+  const actionsUp = useMedia('(min-width: 768px), (max-height: 500px)');
+  const roomy = useMedia('(min-width: 1024px) and (min-height: 600px)');
+  const fits = !flow;
+  useEffect(() => {
+    document.documentElement.classList.toggle('immersive', fits);
+    return () => document.documentElement.classList.remove('immersive');
+  }, [fits]);
+  const [slot, setSlot] = useState<HTMLElement | null>(null);
+  useEffect(() => setSlot(document.getElementById('top-slot')), []);
 
   const pending = picked && frame && picked.seq === frame.seq ? picked.move : null;
   const latest = useRef({ frame, pending });
@@ -121,7 +139,11 @@ export function Table({ tableId, token, nickname }: { tableId: string; token: st
       const msg = m.data;
       const f = latest.current.frame;
       // Grow only: a frame that shrinks and regrows between turns moves the cards under a player's finger.
-      if (msg?.t === 'size') return setFrameHeight((h) => Math.max(h, Math.min(msg.height, 10_000)));
+      if (msg?.t === 'size') {
+        // A game laid out for the viewport is never taller than its frame; one that is gets the flow layout for good.
+        if (frameEl.current && msg.height > frameEl.current.clientHeight + 1) setFlow(true);
+        return setContent((h) => Math.max(h, Math.min(msg.height, 10_000)));
+      }
       if (msg?.t === 'ready') return (postSettings(), post());
       if (msg?.t === 'shown') return setShownSeq(msg.seq);
       if (msg?.t !== 'propose' || !f) return;
@@ -159,65 +181,86 @@ export function Table({ tableId, token, nickname }: { tableId: string; token: st
     else setMessage(r.error);
   };
 
-  return (
-    <div className="table" data-testid="seat-view" data-seq={shown?.seq} data-your-turn={String(yourTurn)}>
-      <div className="play">
-        <h1 className={`banner${yourTurn ? ' mine' : ''}`} data-testid="seated" aria-live="polite">
-          {banner}
-          {!online && !revoked && <span className="sub"> Reconnecting…</span>}
-        </h1>
-        {info && (
-          <iframe
-            className="game"
-            data-testid="game-frame"
-            title="Game board"
-            sandbox="allow-scripts"
-            src={info.frameUrl}
-            style={frameHeight ? { height: frameHeight + 2 } : undefined} // + the 1 px top and bottom border (.game)
-            onLoad={onFrameLoad}
-          />
-        )}
-        <div className="actionbar" role="toolbar" aria-label="Turn actions">
-          {frame?.outcome ? (
-            <button className="primary" data-testid="rematch" onClick={rematch}>Rematch</button>
-          ) : (
-            <button className="primary" data-testid="confirm-move" disabled={pending === null || busy || !yourTurn} onClick={confirm}>Confirm move</button>
-          )}
-          <button data-testid="undo" disabled={!frame?.canUndo || busy} onClick={() => send({ t: 'undo' })}>Undo</button>
-        </div>
-        <div className="live" aria-live="assertive">{message && <p className="msg" data-testid="message" role="alert">{message}</p>}</div>
-        {frame?.outcome && !revoked && <Feedback tableId={tableId} token={token} />}
-      </div>
-      <aside className="side">
-        <section className="seats" aria-label="Seats">
-          <h2>Seats</h2>
-          <ul>
-            {(frame?.seats ?? []).map((seat, i) => {
-              const bot = frame!.bots.includes(seat);
-              return (
-                <li key={seat} data-testid="seat" data-bot={String(bot)} style={{ '--seat': `var(--bgc-seat-${i % 4})` } as CSSProperties}>
-                  <span className="shape" aria-hidden="true">{SEAT_SHAPES[i % 4]}</span>
-                  <span className="who">{bot ? 'Bot' : seat === frame!.seat ? `${nickname} (you)` : name(seat)}</span>
-                  {frame!.activeSeats.includes(seat) && !frame!.outcome && <span className="tag">to move</span>}
-                </li>
-              );
-            })}
-          </ul>
-        </section>
-        <section className="log" aria-label="Moves so far">
-          <h2>Moves</h2>
-          <ol tabIndex={0} aria-label="Move log, newest first">
-            {[...(frame?.log ?? [])].reverse().slice(0, 50).map((e) => (
-              <li key={e.seq}>
-                <b>{name(e.seat)}</b> {e.events.map((ev) => describe(ev, e.seat, name)).join('; ') || 'moved'}
-              </li>
-            ))}
-          </ol>
-        </section>
-        <Invite tableId={tableId} />
-      </aside>
+  const openSeats = info?.seats.filter((x) => !x.bot && x.nickname === null).length ?? 0;
+  // At the end the game shows its own result: open the drawer only where it leaves the table in view.
+  const drawerOpen = drawer ?? (openSeats > 0 || (!!frame?.outcome && roomy));
+
+  const actions = (
+    <div className="actionbar" role="toolbar" aria-label="Turn actions">
+      {frame?.outcome ? (
+        <button className="primary" data-testid="rematch" onClick={rematch}>Rematch</button>
+      ) : (
+        <button className="primary" data-testid="confirm-move" disabled={pending === null || busy || !yourTurn} onClick={confirm}>Confirm move</button>
+      )}
+      <button data-testid="undo" disabled={!frame?.canUndo || busy} onClick={() => send({ t: 'undo' })}>Undo</button>
     </div>
   );
+  const bar = (
+    <>
+      <h1 className={`banner${yourTurn ? ' mine' : ''}`} data-testid="seated" aria-live="polite">
+        {banner}
+        {!online && !revoked && <span className="sub"> Reconnecting…</span>}
+      </h1>
+      <button className="drawer-toggle" aria-expanded={drawerOpen} aria-controls="table-drawer" onClick={() => setDrawer(!drawerOpen)}>
+        {drawerOpen ? 'Close' : frame?.outcome && !revoked ? 'Rate this game' : `Table${openSeats ? ` · ${openSeats} open` : ''}`}
+      </button>
+      {actionsUp && actions}
+    </>
+  );
+
+  return (
+    <div className={`table${fits ? '' : ' flow'}`} data-testid="seat-view" data-seq={shown?.seq} data-your-turn={String(yourTurn)}>
+      {slot && createPortal(bar, slot)}
+      <div className="stagebox">
+        {info && (
+          <iframe ref={frameEl} className="game" data-testid="game-frame" title="Game board" sandbox="allow-scripts" src={info.frameUrl} onLoad={onFrameLoad}
+            style={fits ? undefined : { height: content }} />
+        )}
+        <div className="live" aria-live="assertive">{message && <p className="msg" data-testid="message" role="alert">{message}</p>}</div>
+        <aside id="table-drawer" className="side" data-open={String(drawerOpen)} aria-label="Table" hidden={!drawerOpen}>
+          {frame?.outcome && !revoked && <Feedback tableId={tableId} token={token} />}
+          <section className="seats" aria-label="Seats">
+            <h2>Seats</h2>
+            <ul>
+              {(frame?.seats ?? []).map((seat, i) => {
+                const bot = frame!.bots.includes(seat);
+                return (
+                  <li key={seat} data-testid="seat" data-bot={String(bot)} style={{ '--seat': `var(--bgc-seat-${i % 4})` } as CSSProperties}>
+                    <span className="shape" aria-hidden="true">{SEAT_SHAPES[i % 4]}</span>
+                    <span className="who">{bot ? 'Bot' : seat === frame!.seat ? `${nickname} (you)` : name(seat)}</span>
+                    {frame!.activeSeats.includes(seat) && !frame!.outcome && <span className="tag">to move</span>}
+                  </li>
+                );
+              })}
+            </ul>
+          </section>
+          <section className="log" aria-label="Moves so far">
+            <h2>Moves</h2>
+            <ol tabIndex={0} aria-label="Move log, newest first">
+              {[...(frame?.log ?? [])].reverse().slice(0, 50).map((e) => (
+                <li key={e.seq}>
+                  <b>{name(e.seat)}</b> {e.events.map((ev) => describe(ev, e.seat, name)).join('; ') || 'moved'}
+                </li>
+              ))}
+            </ol>
+          </section>
+          <Invite tableId={tableId} />
+        </aside>
+      </div>
+      {!actionsUp && actions}
+    </div>
+  );
+}
+
+function useMedia(query: string) {
+  const [on, setOn] = useState(() => matchMedia(query).matches);
+  useEffect(() => {
+    const m = matchMedia(query);
+    const change = () => setOn(m.matches);
+    m.addEventListener('change', change);
+    return () => m.removeEventListener('change', change);
+  }, [query]);
+  return on;
 }
 
 /** End-of-match feedback (R-6): one rating per seat, shown once the game is over. */
