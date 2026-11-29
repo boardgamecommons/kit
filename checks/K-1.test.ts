@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { root } from './lib.ts';
@@ -56,6 +56,8 @@ test('a bgc init game installed from packed tarballs checks, simulates and plays
     writeFileSync(join(app, 'package.json'), '{"name":"k1","private":true,"type":"module"}\n');
     run('npm', ['install', '--no-audit', '--no-fund', '--silent', ...tarballs], app);
     const bgc = join(app, 'node_modules/.bin/bgc');
+    // The bgc-rules-schema skill sends a Designer's agent to this file.
+    assert.ok(existsSync(join(app, 'node_modules/@boardgamecommons/cli/schemas/rules.schema.json')), 'the installed CLI ships the rules schema');
 
     run(bgc, ['init', 'my-game', '--template', 'cards'], app);
     const pkg = JSON.parse(readFileSync(join(app, 'my-game/package.json'), 'utf8'));
