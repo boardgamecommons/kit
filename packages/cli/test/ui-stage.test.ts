@@ -1,0 +1,95 @@
+// A bgc init game's UI is ADR 0005's stack, not a plain page: on the Reference host it draws a PixiJS stage with
+// card art uploaded from assets/ inside the sandboxed frame, falls back to the Compatibility renderer without
+// WebGL, and its accessibility mirror passes axe with 44 px targets. The shared ui/lib/ stays one copy.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { browser, cli, createTable, push, root, withStack } from '../../../checks/lib.ts';
+
+const axeSource = readFileSync(join(root, 'node_modules/axe-core/axe.min.js'), 'utf8');
+const lib = join(root, 'packages/cli/templates/cards/ui/lib');
+
+/** Seats one player at a new table and returns the game frame once it shows its stage. */
+async function seat(b: any, stack: any, linkToken: string, seats: number, bypassCSP = false) {
+  const ctx = await b.newContext({ viewport: { width: 1024, height: 900 }, bypassCSP });
+  const page = await ctx.newPage();
+  const errors: string[] = [];
+  page.on('console', (m: any) => m.type() === 'error' && errors.push(m.text()));
+  page.on('pageerror', (e: Error) => errors.push(String(e)));
+  const { joinUrl } = await createTable(stack, linkToken, seats, Array.from({ length: seats - 1 }, (_, i) => i + 1));
+  await page.goto(joinUrl);
+  await page.locator('input[name=nickname]').fill('stage');
+  await page.locator('[data-testid=join]').click();
+  await page.locator('[data-testid=seat-view][data-your-turn=true]').waitFor();
+  const frame = page.frames().find((f: any) => f !== page.mainFrame())!;
+  await frame.locator('.stage').waitFor();
+  return { ctx, page, frame, errors };
+}
+
+test('a bgc init game draws PixiJS with assets/ textures, falls back to Compatibility, and its mirror passes axe', { timeout: 300_000 }, async () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'bgc-ui-'));
+  try {
+    assert.equal((await cli(['init', 'stage-game'], { cwd })).code, 0);
+    // Stands in for the Designer's `npm install`: the workspace already holds the stack the template names.
+    symlinkSync(join(root, 'node_modules'), join(cwd, 'stage-game/node_modules'), 'junction');
+    await withStack(async (stack) => {
+      const { linkToken } = await push(stack, join(cwd, 'stage-game'));
+
+      // Headless browsers draw WebGL in software (SwiftShader), which Adaptive Quality sends to Compatibility.
+      const soft = await browser();
+      try {
+        // bypassCSP lets axe into the frame; everything after runs under the real frame CSP.
+        const audited = await seat(soft, stack, linkToken, 3, true);
+        assert.equal(await audited.frame.locator('.stage').getAttribute('data-renderer'), 'compat', 'software WebGL starts on Compatibility');
+        assert.ok((await audited.frame.locator('[data-move-index]').count()) > 0, 'the mirror offers the legal moves');
+        await audited.frame.evaluate(axeSource);
+        const axe = await audited.frame.evaluate(async () => (window as any).axe.run(document, { resultTypes: ['violations'] }));
+        assert.deepEqual(axe.violations.filter((v: any) => v.impact === 'critical' || v.impact === 'serious').map((v: any) => v.id), [], 'axe on the Compatibility table');
+        await audited.ctx.close();
+
+        const { page, frame, errors } = await seat(soft, stack, linkToken, 3);
+
+        // The player's Display menu (Base UI) overrides the tier: Ultra brings up the PixiJS stage.
+        await frame.getByRole('button', { name: 'Display' }).click();
+        await frame.getByRole('menuitemradio', { name: 'Ultra' }).click();
+        await frame.locator('.stage[data-renderer=pixi] canvas').waitFor();
+        // The stage counts textures only after a frame rendered with them, so a refused (tainted) upload never counts.
+        await frame.waitForFunction(() => Number(document.querySelector('.stage-canvas')?.getAttribute('data-textures')) > 0, null, { timeout: 20_000 });
+        const box = await frame.locator('[data-move-index]').first().boundingBox();
+        assert.ok(box && box.width >= 44 && box.height >= 44, 'mirror targets are at least 44 px');
+        await frame.locator('[data-move-index]').first().click();
+        await page.locator('[data-testid=confirm-move]:enabled').waitFor();
+        assert.equal(await frame.locator('[data-move-index]').first().getAttribute('aria-pressed'), 'true', 'the chosen card shows as selected');
+        // A played card plays the bundled tap sound: Howler decodes its data: URI with Web Audio, with no XHR and no
+        // media element, both of which the frame CSP refuses (they would log errors below).
+        await page.locator('[data-testid=confirm-move]').click();
+        await frame.waitForFunction(() => (window as any).Howler?._howls?.[0]?.state() === 'loaded', null, { timeout: 10_000 });
+        assert.deepEqual(errors, [], 'no errors in the frame or the shell');
+      } finally {
+        await soft.close();
+      }
+
+      const none = await browser(['--disable-webgl', '--disable-3d-apis']);
+      try {
+        const { frame } = await seat(none, stack, linkToken, 2);
+        assert.equal(await frame.locator('.stage').getAttribute('data-renderer'), 'compat', 'no WebGL draws the Compatibility renderer');
+        assert.equal(await frame.locator('canvas').count(), 0);
+        assert.ok((await frame.locator('.stage-svg').count()) === 1);
+      } finally {
+        await none.close();
+      }
+    });
+  } finally {
+    rmSync(cwd, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
+
+test('every Reference game carries the template ui/lib/ unchanged', () => {
+  const games = readdirSync(join(root, 'packages/games')).filter((g) => existsSync(join(root, 'packages/games', g, 'ui/lib')));
+  for (const game of games) {
+    const theirs = join(root, 'packages/games', game, 'ui/lib');
+    for (const f of readdirSync(lib)) assert.ok(readFileSync(join(theirs, f)).equals(readFileSync(join(lib, f))), `packages/games/${game}/ui/lib/${f} differs from the template's; change the template and copy it`);
+  }
+});

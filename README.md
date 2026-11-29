@@ -12,4 +12,8 @@ npx bgc sim my-game
 `bgc init` copies agent skills into the game, so your own coding agent can help build it. The locked
 `rules.json` is the one step it never skips.
 
+The game's table in `ui/` is built on React 19, Base UI, Motion, `@dnd-kit`, Howler.js and PixiJS v8. One model
+drives the PixiJS stage, a Compatibility renderer for devices without usable WebGL, and an accessible layer of real
+buttons. Run `npm install` in the new folder before `bgc push`.
+
 Requires Node 26.

@@ -1,6 +1,6 @@
 // K-1 (ADR 0006 (f)): the Kit works installed from npm, not only inside this workspace.
 // Packs the five Kit packages, installs the tarballs in an empty folder outside the repo, makes a game with
-// `bgc init`, checks its locked rules, simulates it, then starts the installed Reference host, pushes the game,
+// `bgc init` (with the presentation stack installed beside it), checks its locked rules, simulates it, then starts the installed Reference host, pushes the game,
 // seats a player and plays one move. Green here is the trigger for extracting the `kit` repo.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -54,7 +54,10 @@ test('a bgc init game installed from packed tarballs checks, simulates and plays
     const app = join(dir, 'app');
     run('mkdir', [app], dir);
     writeFileSync(join(app, 'package.json'), '{"name":"k1","private":true,"type":"module"}\n');
-    run('npm', ['install', '--no-audit', '--no-fund', '--silent', ...tarballs], app);
+    // The game's table imports the presentation stack, at the versions the CLI's template names.
+    const template = JSON.parse(readFileSync(join(root, 'packages/cli/templates/cards/package.json'), 'utf8'));
+    const stack = Object.entries(template.dependencies).map(([name, range]) => `${name}@${range}`);
+    run('npm', ['install', '--no-audit', '--no-fund', '--silent', ...tarballs, ...stack], app);
     const bgc = join(app, 'node_modules/.bin/bgc');
     // The bgc-rules-schema skill sends a Designer's agent to this file.
     assert.ok(existsSync(join(app, 'node_modules/@boardgamecommons/cli/schemas/rules.schema.json')), 'the installed CLI ships the rules schema');
@@ -63,6 +66,8 @@ test('a bgc init game installed from packed tarballs checks, simulates and plays
     const pkg = JSON.parse(readFileSync(join(app, 'my-game/package.json'), 'utf8'));
     const version = JSON.parse(readFileSync(join(root, 'packages/cli/package.json'), 'utf8')).version;
     assert.equal(pkg.dependencies['@boardgamecommons/cli'], version, 'bgc init pins the exact Kit version');
+    assert.equal(pkg.dependencies['pixi.js'], template.dependencies['pixi.js'], 'bgc init names the presentation stack');
+    assert.ok(existsSync(join(app, 'my-game/ui/main.ts')), 'bgc init writes the table UI');
 
     assert.equal(lastJson(run(bgc, ['rules', 'check', 'my-game', '--json'], app)).ok, true);
     assert.ok(lastJson(run(bgc, ['sim', 'my-game', '--json'], app)).outcome, 'the simulated match finishes');

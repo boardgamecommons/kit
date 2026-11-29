@@ -1,12 +1,28 @@
 // bgc init: a new game folder from the cards template. Rules run in a sandbox with no file access, so the
 // CSV (the template's, or --csv with its images/ folder beside it) is baked into src/cards.ts here and the card
-// images are copied to assets/. The agent skills go to .agents/skills/ and the worked rules.json is locked for the id.
+// images are copied to assets/. The game-frame UI (ui/, on ADR 0005's stack) is copied as it is. The agent skills go to
+// .agents/skills/ and .claude/skills/, AGENTS.md lists the upstream skills, and the worked rules.json is locked for the id.
 import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { importComponents } from '@boardgamecommons/tabletop';
 import { lockedFor } from './rules.ts';
 
 const templates = resolve(import.meta.dirname, '../templates');
+
+// ADR 0006 (e): a managed block naming the upstream skills that match the installed versions. Never vendored.
+const AGENTS = `# Agent notes
+
+<!-- bgc:begin (bgc init writes this block; edit outside it) -->
+Kit skills are in \`.agents/skills/\` (and \`.claude/skills/\`). Start with \`bgc-brief\`; lock the rules before the engine.
+
+The table is drawn with the Board Game Commons presentation stack (ADR 0005): React 19, Base UI, Motion,
+@dnd-kit, Howler.js and PixiJS v8, in \`ui/\`. Do not replace it with a plain HTML page. Read \`bgc-presentation\`
+before changing \`ui/\`.
+
+Upstream skills, version-matched by \`npm install\`:
+- PixiJS: \`node_modules/pixi.js/skills/pixijs/SKILL.md\`
+<!-- bgc:end -->
+`;
 
 export async function init(name: string | undefined, template = 'cards', csv?: string) {
   if (!name) throw new Error('Usage: bgc init <name> [--template cards]');
@@ -23,6 +39,7 @@ export async function init(name: string | undefined, template = 'cards', csv?: s
   mkdirSync(join(dest, 'src'), { recursive: true });
   mkdirSync(join(dest, 'assets'));
   copyFileSync(join(src, 'src/index.ts'), join(dest, 'src/index.ts'));
+  cpSync(join(src, 'ui'), join(dest, 'ui'), { recursive: true });
   for (const c of components) copyFileSync(c.image, join(dest, 'assets', basename(c.image)));
 
   const title = name.split('-').map((w) => w[0].toUpperCase() + w.slice(1)).join(' ');
@@ -31,14 +48,17 @@ export async function init(name: string | undefined, template = 'cards', csv?: s
     join(dest, 'src/cards.ts'),
     `// Made by bgc init from cards.csv. The rules cannot read files, so the cards live here as data.\nexport const GAME_ID = ${JSON.stringify(name)};\nexport const GAME_NAME = ${JSON.stringify(title)};\nexport const CARDS: { id: string; image: string; fields: Record<string, string> }[] = ${JSON.stringify(cards, null, 2)};\n`,
   );
-  cpSync(resolve(import.meta.dirname, '../skills'), join(dest, '.agents/skills'), { recursive: true });
+  for (const to of ['.agents/skills', '.claude/skills']) cpSync(resolve(import.meta.dirname, '../skills'), join(dest, to), { recursive: true });
+  writeFileSync(join(dest, 'AGENTS.md'), AGENTS);
   const rules = lockedFor(JSON.parse(readFileSync(join(src, 'rules.json'), 'utf8')), name);
   writeFileSync(join(dest, 'rules.json'), `${JSON.stringify(rules, null, 2)}
 `);
   // Pin the exact Kit this CLI belongs to, so the game builds the same way until the Designer upgrades (ADR 0006 (g)).
   const kit = JSON.parse(readFileSync(resolve(import.meta.dirname, '../package.json'), 'utf8')).version;
-  const deps = Object.fromEntries(['cli', 'core', 'tabletop'].map((p) => [`@boardgamecommons/${p}`, kit]));
-  writeFileSync(join(dest, 'package.json'), `${JSON.stringify({ name, private: true, type: 'module', dependencies: deps }, null, 2)}\n`);
-  writeFileSync(join(dest, 'bgc.json'), `${JSON.stringify({ id: name, name: title, version: '1.0.0', rules: 'src/index.ts', ai: { art: 'none', audio: 'none', text: 'none', code: 'none' } }, null, 2)}\n`);
+  // The presentation stack's versions come from the template's own package.json.
+  const stack = JSON.parse(readFileSync(join(src, 'package.json'), 'utf8'));
+  const deps = { ...Object.fromEntries(['cli', 'core', 'tabletop'].map((p) => [`@boardgamecommons/${p}`, kit])), ...stack.dependencies };
+  writeFileSync(join(dest, 'package.json'), `${JSON.stringify({ name, private: true, type: 'module', dependencies: deps, devDependencies: stack.devDependencies }, null, 2)}\n`);
+  writeFileSync(join(dest, 'bgc.json'), `${JSON.stringify({ id: name, name: title, version: '1.0.0', rules: 'src/index.ts', ui: 'ui/index.html', ai: { art: 'none', audio: 'none', text: 'none', code: 'none' } }, null, 2)}\n`);
   return { dir: dest, cards: cards.length };
 }

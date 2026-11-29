@@ -1,5 +1,6 @@
 // The generic game UI: lists the seat's legal moves as buttons and the seat's view as text. Hosted in the
-// sandboxed frame for any game version that ships no UI of its own (test fixtures, new templates).
+// sandboxed frame for a game version that ships no UI of its own, such as the check fixtures. It is a debugging
+// view, not a pattern for game UIs: those use ADR 0005's stack, as packages/cli/templates/cards/ui/ does.
 import { connectToShell, useTokens, type Json, type ToGame } from '@boardgamecommons/core';
 
 useTokens();

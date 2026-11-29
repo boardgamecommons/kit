@@ -173,12 +173,13 @@ export class Seat {
   }
 }
 
-export async function browser() {
+/** `args` are extra browser switches, such as `--disable-webgl` to see a game's Compatibility renderer. */
+export async function browser(args: string[] = []) {
   const { chromium } = await import('playwright-core');
   // Edge is the browser the MVP numbers were measured in (ADR 0005); fall back to Playwright's Chromium where Edge isn't installed.
-  return chromium.launch({ channel: 'msedge', headless: true }).catch((e: Error) => {
+  return chromium.launch({ channel: 'msedge', headless: true, args }).catch((e: Error) => {
     if (!/is not found/.test(e.message)) throw e;
-    return chromium.launch({ headless: true });
+    return chromium.launch({ headless: true, args });
   });
 }
 

@@ -10,7 +10,7 @@ WebSocket protocol are in `docs/mvp-interfaces.md`.
 | Catalog | `src/catalog.ts` | `node:sqlite` at `<dataDir>/catalog.sqlite`: versions, one private link per game, tables, seats, revocations |
 | Rooms | `src/worker/index.ts` | Runs in workerd, bundled by esbuild. One SQLite-backed `MatchRoom` Durable Object per table, persisted under `<dataDir>/do` |
 | Rules sandbox | `env.SANDBOX` in `src/stack.ts` | A Node function that loads a version's `rules.js` from R2 (`<dataDir>/r2`) and runs it in `@boardgamecommons/sandbox` |
-| Game frame origin | `serveFrame` in `src/stack.ts` | `http://127.0.0.1:<port>/bundle/<versionId>/{ui,assets}/*` from R2, under a CSP with `connect-src 'none'` and `frame-ancestors <shell>` |
+| Game frame origin | `serveFrame` in `src/stack.ts` | `http://127.0.0.1:<port>/bundle/<versionId>/{ui,assets}/*` from R2, under a CSP with `connect-src 'none'` and `frame-ancestors <shell>`, and `access-control-allow-origin: *` so the opaque-origin frame can upload its own images to WebGL |
 
 ## A move
 

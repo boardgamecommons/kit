@@ -1,6 +1,6 @@
 // Turns a game package directory into the files a version is made of:
 //   rules.js     one script for the sandbox; evaluating it sets globalThis.__bgc(op, argsJson)
-//   ui/**        the game-frame UI: ui/main.ts bundled to ui/main.js, other files copied
+//   ui/**        the game-frame UI: ui/main.ts (and the .tsx and audio it imports) bundled to ui/main.js, other files copied
 //   assets/**    copied as-is (card images and the like)
 //   bgc.json
 import { manifestProblem } from '@boardgamecommons/core';
@@ -37,6 +37,9 @@ export function readManifest(dir: string): Manifest {
   return m;
 }
 
+// The frame CSP has no media-src or connect-src, so audio reaches Howler only as data: URIs inside ui/main.js.
+const AUDIO = ['.wav', '.mp3', '.ogg', '.webm'];
+
 const walk = (dir: string): string[] =>
   readdirSync(dir).flatMap((f) => (statSync(join(dir, f)).isDirectory() ? walk(join(dir, f)) : [join(dir, f)]));
 
@@ -69,12 +72,26 @@ globalThis.__bgc = (op, a) => JSON.stringify(callGame(game, op, JSON.parse(a)));
     const uiDir = dirname(join(dir, manifest.ui));
     for (const f of walk(uiDir)) {
       const rel = `ui/${relative(uiDir, f).replaceAll('\\', '/')}`;
-      if (f.endsWith('.ts') || f.endsWith('.tsx')) continue;
+      if (['.ts', '.tsx', ...AUDIO].some((x) => f.endsWith(x))) continue;
       files[rel] = readFileSync(f);
     }
     const entry = join(uiDir, 'main.ts');
     if (existsSync(entry)) {
-      const ui = await build({ entryPoints: [entry], bundle: true, write: false, format: 'iife', platform: 'browser', target: 'es2022', minify: true, alias, legalComments: 'none', logLevel: 'silent' });
+      const ui = await build({
+        entryPoints: [entry],
+        bundle: true,
+        write: false,
+        format: 'iife',
+        platform: 'browser',
+        target: 'es2022',
+        minify: true,
+        jsx: 'automatic',
+        define: { 'process.env.NODE_ENV': '"production"' },
+        loader: Object.fromEntries(AUDIO.map((x) => [x, 'dataurl' as const])),
+        alias,
+        legalComments: 'none',
+        logLevel: 'silent',
+      });
       files['ui/main.js'] = ui.outputFiles[0].contents;
     }
   }

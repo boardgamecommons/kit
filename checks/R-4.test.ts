@@ -4,7 +4,7 @@
 // no non-engineer took part.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync } from 'node:fs';
+import { mkdtempSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { api, browser, cli, createTable, jsonOut, push, root, withStack } from './lib.ts';
@@ -15,6 +15,8 @@ test('init plus push from an empty folder gives a private, unranked link in unde
     const started = Date.now();
     const init = await cli(['init', 'my-game', '--template', 'cards'], { cwd: work });
     assert.equal(init.code, 0, init.stderr);
+    // Stands in for the Designer's `npm install` (K-1 runs a real one): push bundles ui/ with the presentation stack.
+    symlinkSync(join(root, 'node_modules'), join(work, 'my-game/node_modules'), 'junction');
     const pushed = await cli(['push', 'my-game', '--registry', stack.apiUrl, '--json'], { cwd: work });
     assert.equal(pushed.code, 0, pushed.stderr);
     const { link, linkToken } = jsonOut(pushed);

@@ -241,7 +241,9 @@ function serveShell(req: IncomingMessage, res: ServerResponse, catalog: Catalog)
 /** The game-frame origin: a version's ui/ and assets/ from R2, under a CSP that only lets it talk to its parent. */
 async function serveFrame(req: IncomingMessage, res: ServerResponse, catalog: Catalog, bucket: any, urls: { shellUrl: string; sandboxUrl: string }) {
   const csp = `default-src 'none'; script-src ${urls.sandboxUrl}; style-src ${urls.sandboxUrl} 'unsafe-inline'; img-src ${urls.sandboxUrl} data:; connect-src 'none'; frame-ancestors ${urls.shellUrl}`;
-  const headers = { 'content-security-policy': csp, 'x-content-type-options': 'nosniff' };
+  // A game's own files are public and immutable. The frame's origin is opaque, so its assets are cross-origin to it,
+  // and WebGL draws a cross-origin image only when it was loaded with CORS (PixiJS's Texture.from(img)).
+  const headers = { 'content-security-policy': csp, 'x-content-type-options': 'nosniff', 'access-control-allow-origin': '*' };
   const notFound = () => res.writeHead(404, { ...headers, 'content-type': 'text/plain' }).end('Not found');
   const m = new URL(req.url!, 'http://x').pathname.match(/^\/bundle\/([^/]+)\/((?:ui|assets)\/.+)$/);
   if (!m || req.method !== 'GET') return notFound();

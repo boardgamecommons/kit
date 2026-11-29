@@ -25,4 +25,9 @@ agent skills, a sandbox, and the Reference host for local play. Names are in `GL
 - `scripts/pack-kit.ts` builds the npm tarballs. The five published packages share one version.
 - The project was called Boardfolk until 2026-11-28. Only `GLOSSARY.md` and `scripts/check-names.ts` keep
   the old name; the check fails on it anywhere else.
+- Game UIs (the `cards` template and every Reference game) use ADR 0005's stack: React 19, Base UI, Motion,
+  `@dnd-kit`, Howler.js and PixiJS v8, with one semantic presentation model read by the PixiJS stage, the
+  Compatibility renderer and the accessibility mirror. Never a plain HTML/CSS game UI. Shared UI code lives in
+  `packages/cli/templates/cards/ui/lib/`, copied unchanged into each game (`packages/cli/test/ui-stage.test.ts`
+  fails on a drifted copy); there is no `presentation` package yet (ADR 0006 (b)).
 - Australian English.
