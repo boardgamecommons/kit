@@ -2,7 +2,7 @@
 // Acceptance: Creator dashboard shows them per version (ADR 0003, as amended).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
+import { symlinkSync, cpSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Seat, api, browser, createTable, join as joinTable, push, root, withStack, type Stack } from './lib.ts';
@@ -55,6 +55,8 @@ test('per-version win rate by seat, match length, abandonment and feedback, on t
   await withStack(async (stack) => {
     const dir = mkdtempSync(join(tmpdir(), 'bgc-r6-'));
     cpSync(join(root, 'packages/games/hex'), dir, { recursive: true, filter: (f) => !f.includes('node_modules') });
+    // The copy builds its UI against the workspace's stack, as a Designer's npm install would provide.
+    symlinkSync(join(root, 'node_modules'), join(dir, 'node_modules'), 'junction');
     const manifest = () => JSON.parse(readFileSync(join(dir, 'bgc.json'), 'utf8'));
     writeFileSync(join(dir, 'bgc.json'), JSON.stringify({ ...manifest(), version: '1.0.0' }));
     const v1 = await push(stack, dir);
