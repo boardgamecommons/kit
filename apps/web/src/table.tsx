@@ -213,20 +213,17 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
   const canRate = !!frame?.outcome && !revoked && token !== null;
   const drawerLabel = drawerOpen ? 'Close' : canRate ? 'Rate this game' : `Table${openSeats ? ` · ${openSeats} open` : ''}`;
   const sharedBar = sharedAction?.(shown);
+  const showBottomBar = (!actionsUp && (token !== null || !!frame?.outcome)) || Boolean(sharedBar);
 
-  const hasActions = token !== null || !!frame?.outcome || (!actionsUp && !!sharedBar);
-  const actions = hasActions && (
-    <div className="actionbar" role="toolbar" aria-label="Turn actions">
-      {!actionsUp && sharedBar}
-      {(token !== null || frame?.outcome) && (
-        frame?.outcome ? (
-          <button className="primary" data-testid="rematch" onClick={rematch}>Rematch</button>
-        ) : (
-          <button className="primary" data-testid="confirm-move" disabled={pending === null || busy || !yourTurn} onClick={confirm}>Confirm move</button>
-        )
+  const turnButtons = (token !== null || frame?.outcome) && (
+    <>
+      {frame?.outcome ? (
+        <button className="primary" data-testid="rematch" onClick={rematch}>Rematch</button>
+      ) : (
+        <button className="primary" data-testid="confirm-move" disabled={pending === null || busy || !yourTurn} onClick={confirm}>Confirm move</button>
       )}
       {token !== null && <button className="undo-btn" data-testid="undo" disabled={!frame?.canUndo || busy} onClick={() => send({ t: 'undo' })}>Undo</button>}
-    </div>
+    </>
   );
   const bar = (
     <>
@@ -237,8 +234,7 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
           {!online && !revoked && <span className="sub"> Reconnecting…</span>}
         </span>
       </h1>
-      {actionsUp && sharedBar}
-      {actionsUp && actions}
+      {actionsUp && turnButtons && <div className="actionbar" role="toolbar" aria-label="Turn actions">{turnButtons}</div>}
       <button className="drawer-toggle" aria-expanded={drawerOpen} aria-controls="table-drawer" aria-label={drawerLabel} title={drawerLabel} onClick={() => setDrawer(!drawerOpen)}>
         {drawerOpen ? (
           <svg className="icon" viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
@@ -299,7 +295,12 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
           <Invite tableId={tableId} />
         </aside>
       </div>
-      {!actionsUp && actions}
+      {showBottomBar && (
+        <div className="actionbar" role="toolbar" aria-label="Turn actions">
+          {sharedBar}
+          {!actionsUp && turnButtons}
+        </div>
+      )}
     </div>
   );
 }
