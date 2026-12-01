@@ -48,7 +48,7 @@ async function leaksAfterMove(host: GameHost, rec: MatchRecord, alt: GameEvent[]
     const frame = frames.get(viewer)!;
     if (JSON.stringify(frame).includes(rec.seed)) found.push(`the seed reached ${who} at move ${rec.seq}`);
     const secrets = declared.get(viewer)!;
-    const current = JSON.stringify({ view: frame.view, legalMoves: frame.legalMoves, activeSeats: frame.activeSeats, outcome: frame.outcome });
+    const current = JSON.stringify({ view: frame.view, legalMoves: frame.legalMoves, tableBallot: frame.tableBallot, activeSeats: frame.activeSeats, outcome: frame.outcome });
     const fresh = frame.log.slice(logSeen).map((e) => {
       const entry = rec.log.find((x) => x.seq === e.seq)!;
       return { events: JSON.stringify(e.events), exempt: entry.reveal ? JSON.stringify(entry.move) : '' };

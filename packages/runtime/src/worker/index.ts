@@ -174,6 +174,30 @@ export class MatchRoom extends DurableObject<Env> {
       }
       if (!rec) return Response.json({ error: 'No such table.' }, { status: 404 });
       const host = this.host(rec.version);
+      if (op === 'ballot') {
+        const { seq, entries } = await req.json() as { seq: number; entries: { seat: SeatId; choice: number }[] };
+        const view = await host.view(rec.state, null);
+        if (this.meta!.revoked || view.outcome || !view.tableBallot || seq !== rec.seq)
+          return Response.json({ error: 'The ballot has changed. Check the table and try again.' }, { status: 409 });
+        const expected = view.activeSeats.filter(seat => !rec.bots.includes(seat));
+        const votes = new Map(entries.map(entry => [entry.seat, entry.choice]));
+        if (votes.size !== entries.length || votes.size !== expected.length || expected.some(seat => !votes.has(seat)))
+          return Response.json({ error: 'Include one ballot for every delegate still due to vote.' }, { status: 400 });
+
+        // Use the room queue and commit only after every move has passed the normal rules.
+        let next = rec;
+        for (const seat of expected) {
+          const choice = view.tableBallot.choices[votes.get(seat)!];
+          if (!choice) return Response.json({ error: 'Choose a valid ballot option.' }, { status: 400 });
+          const result = await act(host, next, seat, { kind: 'move', move: choice.move });
+          if (!result.ok) return Response.json({ error: result.error }, { status: 409 });
+          next = result.rec;
+        }
+        next = await this.bots(host, next);
+        await this.commit(host, rec, next);
+        await this.broadcast(host, next);
+        return Response.json({ seq: next.seq });
+      }
       if (op === 'spectate') return Response.json(await frameFor(host, rec, null));
       if (op === 'log') {
         const visible = (events: GameEvent[]) => events.filter((e) => !e.visibleTo);

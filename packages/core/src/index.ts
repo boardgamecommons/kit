@@ -2,7 +2,7 @@
 // Game code never sees a seed or another seat's view; the kernel calls it through a GameHost, which is
 // either in-process (hostOf) or the sandbox (the runtime), so both run the same kernel.
 import { canonicalJson, createRng, stateHash } from './rng.ts';
-import type { Action, Frame, Game, GameEvent, Json, LogEntry, MatchRecord, MoveResult, Outcome, SeatId } from './types.ts';
+import type { Action, Frame, Game, GameEvent, Json, LogEntry, MatchRecord, MoveResult, Outcome, SeatId, TableBallot } from './types.ts';
 
 export * from './types.ts';
 export { canonicalJson, createRng, sha256Hex, stateHash } from './rng.ts';
@@ -22,7 +22,7 @@ export interface Status {
 export interface GameHost {
   setup(seats: SeatId[], rngSeed: string, options?: Json): Promise<Json>;
   apply(state: Json, seat: SeatId, move: Json, rngSeed: string): Promise<MoveResult<Json> & { legal: boolean }>;
-  view(state: Json, seat: SeatId | null): Promise<Status & { view: Json; legalMoves: Json[] }>;
+  view(state: Json, seat: SeatId | null): Promise<Status & { view: Json; legalMoves: Json[]; tableBallot?: TableBallot }>;
   status(state: Json): Promise<Status>;
   bot(state: Json, seat: SeatId, rngSeed: string): Promise<Json>;
   abandon(state: Json, seat: SeatId): Promise<Json>;
@@ -57,12 +57,23 @@ export function callGame(game: Game, op: string, a: any): Json {
       if (!legal) return { ok: false, legal, error: !res.ok && typeof res.error === 'string' && res.error.trim() ? res.error : NOT_LEGAL };
       return { ...res, legal } as Json;
     }
-    case 'view':
+    case 'view': {
+      const tableBallot = a.seat === null ? game.tableBallot?.(a.state) : null;
+      if (tableBallot != null && (
+        typeof tableBallot.id !== 'string' || !tableBallot.id.trim() ||
+        typeof tableBallot.title !== 'string' || !tableBallot.title.trim() ||
+        !Array.isArray(tableBallot.choices) || !tableBallot.choices.length ||
+        tableBallot.choices.some(choice => !choice || typeof choice.label !== 'string' || !choice.label.trim() || choice.move === undefined)
+      )) {
+        throw new Error('A table ballot needs an id, a title and at least one labelled move.');
+      }
       return {
+        ...(tableBallot ? { tableBallot } : {}),
         ...status(a.state),
         view: game.projectView(a.state, a.seat),
         legalMoves: a.seat !== null && game.activeSeats(a.state).includes(a.seat) ? game.getLegalMoves(a.state, a.seat) : [],
       } as unknown as Json;
+    }
     case 'status':
       return status(a.state) as unknown as Json;
     case 'bot':
@@ -162,6 +173,7 @@ export async function frameFor(host: GameHost, rec: MatchRecord, seat: SeatId | 
     activeSeats: v.activeSeats,
     view: v.view,
     legalMoves: v.legalMoves,
+    ...(v.tableBallot ? { tableBallot: v.tableBallot } : {}),
     log: rec.log.map((e) => ({ seq: e.seq, seat: e.seat, events: visible(e.events, seat) })),
     canUndo: !v.outcome && undoBlocker(rec, seat) === null,
     outcome: v.outcome,

@@ -52,3 +52,21 @@ test('an irreversible move cannot put a still-private token in its public event'
   const { problems } = await admit(host, seats, { matches: 1, moves: 1 });
   assert.ok(problems.some(problem => problem.kind === 'leak' && problem.message.includes("other's log")));
 });
+
+test('public ballots expose only their declared choices and are checked by admission', async () => {
+  const ballot = { id: 'round-1', title: 'Vote', choices: [{ label: 'Yes', move: 'yes' }] };
+  const game = { ...teamGame(), tableBallot: () => ballot };
+  const host = hostOf(game);
+  const state = await host.setup(seats, 'test');
+  assert.deepEqual((await host.view(state, null)).tableBallot, ballot);
+  assert.equal((await host.view(state, seats[0])).tableBallot, undefined);
+
+  const invalid = hostOf({ ...game, tableBallot: () => ({ ...ballot, choices: [] }) });
+  await assert.rejects(admit(invalid, seats), /at least one labelled move/);
+
+  const leaking = hostOf({ ...game, tableBallot: () => ({
+    ...ballot, choices: [{ label: 'Yes', move: token }],
+  }) });
+  const { problems } = await admit(leaking, seats);
+  assert.ok(problems.some(problem => problem.kind === 'leak' && problem.message.includes('spectator')));
+});

@@ -106,7 +106,7 @@ const describe = (e: GameEvent, mover: string, name: (seat: string) => string) =
   ].join(' ');
 
 export function Table({ tableId, token, nickname, sharedAction, shared }: {
-  tableId: string; token: string | null; nickname: string; sharedAction?: ReactNode; shared?: boolean;
+  tableId: string; token: string | null; nickname: string; sharedAction?: (frame: Frame | null) => ReactNode; shared?: boolean;
 }) {
   const { frame, message, setMessage, revoked, online, busy, send } = useSeat(tableId, token);
   const [info, setInfo] = useState<Info | null>(null);
@@ -230,7 +230,7 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
       <button className="drawer-toggle" aria-expanded={drawerOpen} aria-controls="table-drawer" onClick={() => setDrawer(!drawerOpen)}>
         {drawerOpen ? 'Close' : frame?.outcome && !revoked && token !== null ? 'Rate this game' : `Table${openSeats ? ` · ${openSeats} open` : ''}`}
       </button>
-      {sharedAction}
+      {sharedAction?.(shown)}
       {actionsUp && actions}
     </>
   );
