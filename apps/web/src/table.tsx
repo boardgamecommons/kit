@@ -209,7 +209,7 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
 
   const openSeats = info?.seats.filter((x) => !x.bot && x.nickname === null).length ?? 0;
   // At the end the game shows its own result: open the drawer only where it leaves the table in view.
-  const drawerOpen = drawer ?? (openSeats > 0 || (!!frame?.outcome && roomy));
+  const drawerOpen = drawer ?? (!shared && (openSeats > 0 || (!!frame?.outcome && roomy)));
 
   const actions = (token !== null || frame?.outcome) && (
     <div className="actionbar" role="toolbar" aria-label="Turn actions">
