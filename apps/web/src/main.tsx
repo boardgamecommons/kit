@@ -244,7 +244,13 @@ function Settings() {
   }, [s]);
   return (
     <details className="settings">
-      <summary>Settings</summary>
+      <summary aria-label="Settings" title="Settings">
+        <svg className="icon" viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <circle cx="10" cy="10" r="3" />
+          <path d="M10 2.5v2M10 15.5v2M3.5 6.25l1.73 1M14.77 12.75l1.73 1M3.5 13.75l1.73-1M14.77 7.25l1.73-1" />
+        </svg>
+        <span className="settings-label">Settings</span>
+      </summary>
       <div className="settings-body">
         <label>Text size
           <select value={s.text} onChange={(e) => setS({ ...s, text: Number(e.target.value) })}>

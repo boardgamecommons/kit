@@ -186,10 +186,10 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
   };
   const shown = frame && shownSeq === frame.seq ? frame : null; // seq and turn show once the game frame has drawn this frame (T-5)
   const yourTurn = !!shown && !shown.outcome && shown.seat !== null && shown.activeSeats.includes(shown.seat);
-  const banner = revoked ? `This game was withdrawn: ${revoked}`
-    : !frame ? 'Connecting to the table…'
-    : frame.outcome ? `Game over. ${frame.outcome.winners.length ? `Winner: ${frame.outcome.winners.map(name).join(', ')}.` : 'No winner.'}`
-    : yourTurn ? (pending ? 'Your turn: confirm your move' : 'Your turn: choose a move')
+  const banner = revoked ? `Withdrawn: ${revoked}`
+    : !frame ? 'Connecting…'
+    : frame.outcome ? `Game over · ${frame.outcome.winners.length ? `Winner: ${frame.outcome.winners.map(name).join(', ')}` : 'No winner'}`
+    : yourTurn ? (pending ? 'Your turn · confirm move' : 'Your turn')
     : `Waiting for ${frame.activeSeats.map(name).join(', ') || 'the table'}`;
 
   const confirm = () => {
@@ -210,28 +210,48 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
   const openSeats = info?.seats.filter((x) => !x.bot && x.nickname === null).length ?? 0;
   // At the end the game shows its own result: open the drawer only where it leaves the table in view.
   const drawerOpen = drawer ?? (!shared && (openSeats > 0 || (!!frame?.outcome && roomy)));
+  const canRate = !!frame?.outcome && !revoked && token !== null;
+  const drawerLabel = drawerOpen ? 'Close' : canRate ? 'Rate this game' : `Table${openSeats ? ` · ${openSeats} open` : ''}`;
+  const sharedBar = sharedAction?.(shown);
 
-  const actions = (token !== null || frame?.outcome) && (
+  const hasActions = token !== null || !!frame?.outcome || (!actionsUp && !!sharedBar);
+  const actions = hasActions && (
     <div className="actionbar" role="toolbar" aria-label="Turn actions">
-      {frame?.outcome ? (
-        <button className="primary" data-testid="rematch" onClick={rematch}>Rematch</button>
-      ) : (
-        <button className="primary" data-testid="confirm-move" disabled={pending === null || busy || !yourTurn} onClick={confirm}>Confirm move</button>
+      {!actionsUp && sharedBar}
+      {(token !== null || frame?.outcome) && (
+        frame?.outcome ? (
+          <button className="primary" data-testid="rematch" onClick={rematch}>Rematch</button>
+        ) : (
+          <button className="primary" data-testid="confirm-move" disabled={pending === null || busy || !yourTurn} onClick={confirm}>Confirm move</button>
+        )
       )}
-      {token !== null && <button data-testid="undo" disabled={!frame?.canUndo || busy} onClick={() => send({ t: 'undo' })}>Undo</button>}
+      {token !== null && <button className="undo-btn" data-testid="undo" disabled={!frame?.canUndo || busy} onClick={() => send({ t: 'undo' })}>Undo</button>}
     </div>
   );
   const bar = (
     <>
       <h1 className={`banner${yourTurn ? ' mine' : ''}`} data-testid="seated" aria-live="polite">
-        {banner}
-        {!online && !revoked && <span className="sub"> Reconnecting…</span>}
+        <span className="banner-dot" aria-hidden="true" />
+        <span className="banner-text">
+          {banner}
+          {!online && !revoked && <span className="sub"> Reconnecting…</span>}
+        </span>
       </h1>
-      <button className="drawer-toggle" aria-expanded={drawerOpen} aria-controls="table-drawer" onClick={() => setDrawer(!drawerOpen)}>
-        {drawerOpen ? 'Close' : frame?.outcome && !revoked && token !== null ? 'Rate this game' : `Table${openSeats ? ` · ${openSeats} open` : ''}`}
-      </button>
-      {sharedAction?.(shown)}
+      {actionsUp && sharedBar}
       {actionsUp && actions}
+      <button className="drawer-toggle" aria-expanded={drawerOpen} aria-controls="table-drawer" aria-label={drawerLabel} title={drawerLabel} onClick={() => setDrawer(!drawerOpen)}>
+        {drawerOpen ? (
+          <svg className="icon" viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+            <path d="M5 5l10 10M15 5L5 15" />
+          </svg>
+        ) : (
+          <svg className="icon" viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" aria-hidden="true">
+            <path d="M3.5 5.5h13M3.5 10h13M3.5 14.5h13" />
+          </svg>
+        )}
+        {!drawerOpen && canRate && <span className="toggle-pill" aria-hidden="true">Rate</span>}
+        {!drawerOpen && !canRate && openSeats > 0 && <span className="toggle-badge" aria-hidden="true">{openSeats}</span>}
+      </button>
     </>
   );
 
@@ -245,6 +265,11 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
         )}
         <div className="live" aria-live="assertive">{message && <p className="msg" data-testid="message" role="alert">{message}</p>}</div>
         <aside id="table-drawer" className="side" data-open={String(drawerOpen)} aria-label="Table" hidden={!drawerOpen}>
+          <div className="side-head">
+            <h2>Table</h2>
+            <a className="btn side-queue" href="/queue">Your turn</a>
+            <button type="button" className="side-close" onClick={() => setDrawer(false)}>Close</button>
+          </div>
           {frame?.outcome && !revoked && token !== null && <Feedback tableId={tableId} token={token} />}
           <section className="seats" aria-label="Seats">
             <h2>Seats</h2>

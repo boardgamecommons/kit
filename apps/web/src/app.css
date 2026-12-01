@@ -31,12 +31,14 @@ label { font-weight: 600; }
 }
 .top a { display: inline-flex; align-items: center; min-height: var(--bgc-target); min-width: var(--bgc-target); padding: 0 var(--bgc-space-2); }
 .brand { font-weight: 700; font-size: var(--bgc-text-lg); color: var(--bgc-ink) !important; text-decoration: none; flex: 1 1 auto; } /* auto: the full name gets its own row before it has to wrap */
-.settings { position: relative; }
-.settings summary { display: inline-flex; align-items: center; padding: 0 var(--bgc-space-2); cursor: pointer; color: var(--bgc-accent); }
+.settings { position: relative; flex: none; }
+.settings summary { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 0 var(--bgc-space-2); cursor: pointer; color: var(--bgc-accent); list-style: none; }
+.settings summary::-webkit-details-marker { display: none; }
+.settings .icon, .drawer-toggle .icon { display: block; flex: none; }
 .settings-body {
   /* fixed to the viewport's right edge: once the header wraps, a panel anchored to the toggle runs off the left */
-  position: fixed; right: var(--bgc-space-4); z-index: 2; display: grid; gap: var(--bgc-space-3); padding: var(--bgc-space-4); width: max-content; max-width: calc(100vw - 32px);
-  background: var(--bgc-surface); border: 1px solid var(--bgc-line); border-radius: var(--bgc-radius);
+  position: fixed; right: var(--bgc-space-2); z-index: 20; display: grid; gap: var(--bgc-space-3); padding: var(--bgc-space-4); width: max-content; max-width: calc(100vw - 16px);
+  background: var(--bgc-surface); color: var(--bgc-ink); border: 1px solid var(--bgc-line); border-radius: var(--bgc-radius); box-shadow: 0 12px 32px rgb(0 0 0 / .4);
 }
 .settings-body label { display: grid; gap: var(--bgc-space-1); }
 /* Closed: no box at all. A fixed panel inside a closed <details> otherwise keeps a stale off-screen box that layout checks see. */
@@ -63,39 +65,117 @@ main { max-width: 1200px; margin: 0 auto; padding: var(--bgc-space-4); }
 .queue .game { font-weight: 700; text-transform: capitalize; }
 .queue .status { margin-left: auto; font-weight: 600; }
 
-/* The table (ADR 0005 (b)5): a full-viewport surface with no document scroll. One bar on top (brand, turn banner,
-   drawer toggle and, on wide or short screens, the turn actions), the game frame filling everything else, and on
-   narrow portrait screens the turn actions in the thumb zone. Seats, moves and invite slide over the frame in a
-   drawer: a side panel on wide screens, a bottom sheet on narrow ones. A game taller than the play area gets the
-   flow layout instead (.table.flow): the frame grows to its content and the page scrolls. */
+/* The table (ADR 0005 (b)5): a full-viewport surface with no document scroll. One slim theater bar on top
+   (turn status pill, collapsed table drawer toggle, settings icon, and turn actions on wide/landscape screens),
+   the game frame filling everything else, and on narrow portrait screens the turn actions in the thumb zone.
+   Seats, moves, invite and queue navigation slide over the frame in one drawer. */
 .slot { display: contents; }
-.slot .banner { flex: 1 1 12rem; min-width: 0; margin: 0; padding: var(--bgc-space-1) var(--bgc-space-3); border-radius: var(--bgc-radius); font-size: var(--bgc-text);
-  line-height: 1.25; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
-.slot .banner.mine { background: var(--bgc-legal-bg); color: var(--bgc-legal); }
-.banner .sub { font-weight: 400; color: var(--bgc-ink-soft); }
-.drawer-toggle { flex: none; }
-.slot .actionbar { display: flex; gap: var(--bgc-space-2); }
-html.immersive, html.immersive body { height: 100%; overflow: hidden; overscroll-behavior: none; }
+.slot .banner {
+  flex: 1 1 8rem; min-width: 0; margin: 0; padding: 6px 12px; border-radius: 999px; font-size: var(--bgc-text-sm);
+  font-weight: 600; line-height: 1.2; display: flex; align-items: center; gap: 8px;
+  background: var(--shell-surface, var(--bgc-surface)); color: var(--shell-ink, var(--bgc-ink));
+  border: 1px solid var(--shell-line, var(--bgc-line));
+}
+.banner-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--shell-ink-soft, var(--bgc-ink-soft)); }
+.banner-text {
+  min-width: 0; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+}
+.slot .banner.mine {
+  background: var(--shell-legal-bg, var(--bgc-legal-bg)); color: var(--shell-legal, var(--bgc-legal));
+  border-color: var(--shell-legal, var(--bgc-legal));
+}
+.slot .banner.mine .banner-dot { background: var(--shell-legal, var(--bgc-legal)); }
+.banner .sub { font-weight: 400; color: var(--shell-ink-soft, var(--bgc-ink-soft)); }
+.drawer-toggle { flex: none; position: relative; padding: 0 10px; gap: 6px; }
+.toggle-badge {
+  min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px; font-size: 0.75rem; font-weight: 700;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--shell-accent, var(--bgc-accent)); color: var(--shell-on-accent, var(--bgc-on-accent));
+}
+.toggle-pill { font-size: var(--bgc-text-sm); font-weight: 600; }
+.slot .actionbar { display: flex; align-items: center; gap: 6px; flex: none; }
+
+html.immersive {
+  --shell-bg: #141311;
+  --shell-surface: #201e1b;
+  --shell-ink: #f3eee5;
+  --shell-ink-soft: #b8b0a3;
+  --shell-line: #3c3730;
+  --shell-accent: #e8c468;
+  --shell-on-accent: #141311;
+  --shell-legal: #7ae0a0;
+  --shell-legal-bg: #152b1f;
+}
+@media (prefers-contrast: more) {
+  html.immersive {
+    --shell-bg: var(--bgc-bg);
+    --shell-surface: var(--bgc-surface);
+    --shell-ink: var(--bgc-ink);
+    --shell-ink-soft: var(--bgc-ink-soft);
+    --shell-line: var(--bgc-line);
+    --shell-accent: var(--bgc-accent);
+    --shell-on-accent: var(--bgc-on-accent);
+    --shell-legal: var(--bgc-legal);
+    --shell-legal-bg: var(--bgc-legal-bg);
+  }
+}
+html.immersive, html.immersive body { height: 100%; overflow: hidden; overscroll-behavior: none; background: var(--shell-bg); color: var(--shell-ink); }
 html.immersive body { display: flex; flex-direction: column; height: 100dvh; }
 html.immersive #root { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 html.immersive main { flex: 1; min-height: 0; max-width: none; width: 100%; margin: 0; padding: 0; }
-html.immersive .top .nav { white-space: nowrap; }
-html.immersive .top { padding: var(--bgc-space-1) var(--bgc-space-2); }
-html.immersive .brand { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: var(--bgc-text); }
-@media (max-width: 600px), (max-height: 500px) { html.immersive .brand { display: none; } }
+html.immersive .brand, html.immersive .top > .nav { display: none; }
+html.immersive .top {
+  flex-wrap: nowrap; min-height: 48px; gap: 6px; padding: 2px 8px;
+  background: var(--shell-bg); color: var(--shell-ink); border-bottom: 1px solid var(--shell-line);
+}
+html.immersive .top button, html.immersive .top .btn {
+  background: var(--shell-surface); color: var(--shell-ink); border-color: var(--shell-line); padding: 0 12px; font-size: var(--bgc-text-sm);
+}
+html.immersive .top button.primary {
+  background: var(--shell-accent); border-color: var(--shell-accent); color: var(--shell-on-accent);
+}
+html.immersive .top button.primary:disabled {
+  background: var(--shell-surface); border-color: var(--shell-line); color: var(--shell-ink-soft); opacity: 0.72;
+}
+html.immersive .top .drawer-toggle { padding: 0 10px; }
+html.immersive .top .settings summary {
+  width: var(--bgc-target); padding: 0; border: 1px solid var(--shell-line);
+  background: var(--shell-surface); color: var(--shell-ink);
+}
+html.immersive .top .settings-label { display: none; }
+html.immersive .settings-body {
+  background: var(--shell-surface); color: var(--shell-ink); border-color: var(--shell-line);
+}
+html.immersive .settings-body select {
+  background: var(--shell-bg); color: var(--shell-ink); border-color: var(--shell-line);
+}
 .table { height: 100%; display: flex; flex-direction: column; }
 .stagebox { position: relative; flex: 1; min-height: 0; }
-.stagebox .game { position: absolute; inset: 0; display: block; width: 100%; height: 100%; border: 0; background: #000; }
+.stagebox .game { position: absolute; inset: 0; display: block; width: 100%; height: 100%; border: 0; background: #141311; }
 .table.flow .stagebox { flex: none; }
 .table.flow .stagebox .game { position: static; }
 .live { position: absolute; top: var(--bgc-space-2); left: 50%; transform: translateX(-50%); z-index: 3; width: min(92%, 32rem); pointer-events: none; }
 .live .msg { pointer-events: auto; box-shadow: 0 8px 24px rgba(0, 0, 0, .35); }
-.side { position: absolute; z-index: 2; display: flex; flex-direction: column; gap: var(--bgc-space-4); overflow-y: auto; overscroll-behavior: contain;
-  padding: var(--bgc-space-4); background: var(--bgc-bg); border: 1px solid var(--bgc-line); box-shadow: 0 16px 40px rgba(0, 0, 0, .35); }
+.side { position: absolute; z-index: 4; display: flex; flex-direction: column; gap: var(--bgc-space-4); overflow-y: auto; overscroll-behavior: contain;
+  padding: var(--bgc-space-4); background: var(--shell-bg, var(--bgc-bg)); color: var(--shell-ink, var(--bgc-ink)); border: 1px solid var(--shell-line, var(--bgc-line)); box-shadow: 0 16px 40px rgba(0, 0, 0, .45); }
 .side[hidden] { display: none; }
-.table > .actionbar { flex: none; display: flex; gap: var(--bgc-space-2); padding: var(--bgc-space-2) var(--bgc-space-3) calc(var(--bgc-space-2) + env(safe-area-inset-bottom));
-  background: var(--bgc-surface); border-top: 1px solid var(--bgc-line); }
-.table > .actionbar button { flex: 1; }
+.side-head { display: flex; align-items: center; gap: var(--bgc-space-2); flex-wrap: wrap; border-bottom: 1px solid var(--shell-line, var(--bgc-line)); padding-bottom: var(--bgc-space-2); }
+.side-head h2 { margin: 0 auto 0 0; }
+.side-queue, .side-close { padding: 0 var(--bgc-space-3); font-size: var(--bgc-text-sm); }
+html.immersive .side button, html.immersive .side .btn, html.immersive .side select, html.immersive .side textarea {
+  background: var(--shell-surface); color: var(--shell-ink); border-color: var(--shell-line);
+}
+html.immersive .side button.primary { background: var(--shell-accent); border-color: var(--shell-accent); color: var(--shell-on-accent); }
+html.immersive .side .card, html.immersive .side .seats li, html.immersive .side .log ol {
+  background: var(--shell-surface); border-color: var(--shell-line); color: var(--shell-ink);
+}
+html.immersive .side .invite .url { color: var(--shell-ink-soft); }
+.table > .actionbar { flex: none; display: flex; flex-wrap: wrap; gap: 8px; padding: 6px 10px calc(6px + env(safe-area-inset-bottom));
+  background: var(--shell-bg, var(--bgc-surface)); border-top: 1px solid var(--shell-line, var(--bgc-line)); }
+.table > .actionbar button { flex: 1 1 auto; padding: 0 12px; background: var(--shell-surface, var(--bgc-surface)); color: var(--shell-ink, var(--bgc-ink)); border-color: var(--shell-line, var(--bgc-line)); }
+.table > .actionbar button.primary { flex: 2 1 auto; background: var(--shell-accent, var(--bgc-accent)); border-color: var(--shell-accent, var(--bgc-accent)); color: var(--shell-on-accent, var(--bgc-on-accent)); font-weight: 700; }
+.table > .actionbar button.primary:disabled { background: var(--shell-surface, var(--bgc-surface)); border-color: var(--shell-line, var(--bgc-line)); color: var(--shell-ink-soft, var(--bgc-ink-soft)); opacity: 0.72; }
+.table > .actionbar .undo-btn { flex: 0 0 auto; }
 .table.flow > .actionbar { position: sticky; bottom: 0; z-index: 1; }
 @media (max-width: 767px) { .side { left: 0; right: 0; bottom: 0; max-height: 75%; border-radius: var(--bgc-radius) var(--bgc-radius) 0 0; } }
 @media (min-width: 768px) { .side { top: var(--bgc-space-2); right: var(--bgc-space-2); bottom: var(--bgc-space-2); width: 21rem; border-radius: var(--bgc-radius); } }
@@ -126,10 +206,8 @@ html.immersive .brand { flex: 0 1 auto; min-width: 0; overflow: hidden; white-sp
 .comments { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--bgc-space-2); }
 .comments li { padding: var(--bgc-space-2) var(--bgc-space-3); border-left: 4px solid var(--bgc-line); overflow-wrap: anywhere; }
 
-}
-
-.ballot-dialog { max-width: min(28rem, calc(100% - 2rem)); max-height: 90dvh; overflow: auto; }
-.ballot-dialog::backdrop { background: rgb(0 0 0 / .55); }
-.ballot-dialog fieldset { min-width: 0; border: 1px solid var(--bgc-border); }
+.ballot-dialog { max-width: min(28rem, calc(100% - 2rem)); max-height: 90dvh; overflow: auto; background: var(--shell-surface, var(--bgc-surface)); color: var(--shell-ink, var(--bgc-ink)); border-color: var(--shell-line, var(--bgc-line)); }
+.ballot-dialog::backdrop { background: rgb(0 0 0 / .68); }
+.ballot-dialog fieldset { min-width: 0; border: 1px solid var(--shell-line, var(--bgc-line)); border-radius: var(--bgc-radius); }
 .ballot-choices { display: flex; flex-wrap: wrap; gap: var(--bgc-space-2); }
 .ballot-choices label { display: inline-flex; align-items: center; gap: .4rem; min-height: 44px; padding-inline: .4rem; }
