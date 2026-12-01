@@ -23,7 +23,7 @@ export function SharedBallot({ tableId, frame, seats }: {
     setBusy(true);
     setError('');
     const reply = await api('POST', `/tables/${tableId}/ballot`, {
-      seq: frame.seq, votes: enrolled.map(seat => ({ token: seat.token, choice: choices[seat.id!] })),
+      key: ballot.key, votes: enrolled.map(seat => ({ token: seat.token, choice: choices[seat.id!] })),
     });
     setBusy(false);
     if (reply.error) setError(reply.error);

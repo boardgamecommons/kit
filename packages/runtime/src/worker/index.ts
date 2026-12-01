@@ -175,9 +175,10 @@ export class MatchRoom extends DurableObject<Env> {
       if (!rec) return Response.json({ error: 'No such table.' }, { status: 404 });
       const host = this.host(rec.version);
       if (op === 'ballot') {
-        const { seq, entries } = await req.json() as { seq: number; entries: { seat: SeatId; choice: number }[] };
+        const { key, entries } = await req.json() as { key: string; entries: { seat: SeatId; choice: number }[] };
         const view = await host.view(rec.state, null);
-        if (this.meta!.revoked || view.outcome || !view.tableBallot || seq !== rec.seq)
+        // The key covers seq and the public view, so a ballot offered before an undo never applies to the one after it.
+        if (this.meta!.revoked || view.outcome || !view.tableBallot || key !== (await frameFor(host, rec, null)).tableBallot?.key)
           return Response.json({ error: 'The ballot has changed. Check the table and try again.' }, { status: 409 });
         const expected = view.activeSeats.filter(seat => !rec.bots.includes(seat));
         const votes = new Map(entries.map(entry => [entry.seat, entry.choice]));

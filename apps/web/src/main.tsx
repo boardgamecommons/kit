@@ -135,7 +135,7 @@ function SharedTablePage({ tableId }: { tableId: string }) {
     ) : (
       <>
         <button onClick={() => setMode({ kind: 'choose' })}>Choose private seat</button>
-        {frame?.tableBallot && <SharedBallot key={frame.tableBallot.id} tableId={tableId} frame={frame} seats={localSeats} />}
+        {frame?.tableBallot && <SharedBallot key={frame.tableBallot.key} tableId={tableId} frame={frame} seats={localSeats} />}
       </>
     )}
   />;

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { admit, hostOf, type Game } from '../src/index.ts';
+import { admit, frameFor, hostOf, type Game, type MatchRecord } from '../src/index.ts';
 
 const token = 'private-team-clue';
 const seats = ['ally-a', 'ally-b', 'other'];
@@ -53,20 +53,24 @@ test('an irreversible move cannot put a still-private token in its public event'
   assert.ok(problems.some(problem => problem.kind === 'leak' && problem.message.includes("other's log")));
 });
 
-test('public ballots expose only their declared choices and are checked by admission', async () => {
-  const ballot = { id: 'round-1', title: 'Vote', choices: [{ label: 'Yes', move: 'yes' }] };
+test('a public ballot shows only its title and labels, and is checked by admission', async () => {
+  const ballot = { title: 'Vote', choices: [{ label: 'Yes', move: 'yes' }], cast: { 'ally-a': true } };
   const game = { ...teamGame(), tableBallot: () => ballot };
   const host = hostOf(game);
   const state = await host.setup(seats, 'test');
-  assert.deepEqual((await host.view(state, null)).tableBallot, ballot);
-  assert.equal((await host.view(state, seats[0])).tableBallot, undefined);
+  const rec = { seq: 0, state, log: [] } as unknown as MatchRecord;
+  const shown = (await frameFor(host, rec, null)).tableBallot!;
+  assert.deepEqual({ ...shown, key: '' }, { key: '', title: 'Vote', choices: [{ label: 'Yes' }] });
+  assert.equal((await frameFor(host, rec, seats[0])).tableBallot, undefined);
+
+  // An undo can return to the same seq with a different public table; the key must change with it.
+  const other = await frameFor(hostOf({ ...game, projectView: () => ({ nominee: 'other' }) }), rec, null);
+  assert.notEqual(other.tableBallot!.key, shown.key);
 
   const invalid = hostOf({ ...game, tableBallot: () => ({ ...ballot, choices: [] }) });
   await assert.rejects(admit(invalid, seats), /at least one labelled move/);
 
-  const leaking = hostOf({ ...game, tableBallot: () => ({
-    ...ballot, choices: [{ label: 'Yes', move: token }],
-  }) });
+  const leaking = hostOf({ ...game, tableBallot: () => ({ ...ballot, choices: [{ label: token, move: 'yes' }] }) });
   const { problems } = await admit(leaking, seats);
   assert.ok(problems.some(problem => problem.kind === 'leak' && problem.message.includes('spectator')));
 });

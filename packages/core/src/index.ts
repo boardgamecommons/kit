@@ -1,7 +1,7 @@
 // The Board Game Commons kernel (PRD C-1, C-2): seats, seeds, the action log, undo, projection and replay.
 // Game code never sees a seed or another seat's view; the kernel calls it through a GameHost, which is
 // either in-process (hostOf) or the sandbox (the runtime), so both run the same kernel.
-import { canonicalJson, createRng, stateHash } from './rng.ts';
+import { canonicalJson, createRng, sha256Hex, stateHash } from './rng.ts';
 import type { Action, Frame, Game, GameEvent, Json, LogEntry, MatchRecord, MoveResult, Outcome, SeatId, TableBallot } from './types.ts';
 
 export * from './types.ts';
@@ -60,12 +60,11 @@ export function callGame(game: Game, op: string, a: any): Json {
     case 'view': {
       const tableBallot = a.seat === null ? game.tableBallot?.(a.state) : null;
       if (tableBallot != null && (
-        typeof tableBallot.id !== 'string' || !tableBallot.id.trim() ||
         typeof tableBallot.title !== 'string' || !tableBallot.title.trim() ||
         !Array.isArray(tableBallot.choices) || !tableBallot.choices.length ||
         tableBallot.choices.some(choice => !choice || typeof choice.label !== 'string' || !choice.label.trim() || choice.move === undefined)
       )) {
-        throw new Error('A table ballot needs an id, a title and at least one labelled move.');
+        throw new Error('A table ballot needs a title and at least one labelled move.');
       }
       return {
         ...(tableBallot ? { tableBallot } : {}),
@@ -173,7 +172,12 @@ export async function frameFor(host: GameHost, rec: MatchRecord, seat: SeatId | 
     activeSeats: v.activeSeats,
     view: v.view,
     legalMoves: v.legalMoves,
-    ...(v.tableBallot ? { tableBallot: v.tableBallot } : {}),
+    // Allowlist the public fields, so nothing else a game puts on its ballot (moves, tallies) reaches the table.
+    ...(v.tableBallot ? { tableBallot: {
+      key: sha256Hex(canonicalJson({ seq: rec.seq, view: v.view, ballot: v.tableBallot } as Json)),
+      title: v.tableBallot.title,
+      choices: v.tableBallot.choices.map(({ label }) => ({ label })),
+    } } : {}),
     log: rec.log.map((e) => ({ seq: e.seq, seat: e.seat, events: visible(e.events, seat) })),
     canUndo: !v.outcome && undoBlocker(rec, seat) === null,
     outcome: v.outcome,

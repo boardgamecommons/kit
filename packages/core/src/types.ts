@@ -37,11 +37,12 @@ export interface Outcome {
 }
 
 export type TableBallot<M extends Json = Json> = {
-  /** Stable for one vote while individual seats submit. */
-  id: string;
   title: string;
   choices: { label: string; move: M }[];
 };
+
+/** What a spectator frame shows of a TableBallot. Moves stay on the host; `key` names the exact public table it was offered on. */
+export type PublicBallot = { key: string; title: string; choices: { label: string }[] };
 
 export interface Game<S extends Json = Json, M extends Json = Json, V extends Json = Json> {
   id: string;
@@ -104,7 +105,7 @@ export interface Frame {
   activeSeats: SeatId[];
   view: Json;
   legalMoves: Json[];
-  tableBallot?: TableBallot;
+  tableBallot?: PublicBallot;
   log: { seq: number; seat: SeatId; events: GameEvent[] }[];
   canUndo: boolean;
   outcome: Outcome | null;

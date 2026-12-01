@@ -186,9 +186,9 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, ctx: 
       case 'POST tables/:id/ballot': {
         const t = table(parts[1]);
         liveVersion(t.version_id);
-        const { seq, votes } = await readJson(req, 10_000);
-        if (!Number.isSafeInteger(seq) || !Array.isArray(votes) || !votes.length || votes.length > t.seats)
-          throw new HttpError(400, 'Send the current table sequence and one choice per voting seat.');
+        const { key, votes } = await readJson(req, 10_000);
+        if (typeof key !== 'string' || !Array.isArray(votes) || !votes.length || votes.length > t.seats)
+          throw new HttpError(400, 'Send the current ballot key and one choice per voting seat.');
         const entries = votes.map(v => {
           if (!v || typeof v.token !== 'string' || !Number.isSafeInteger(v.choice) || v.choice < 0)
             throw new HttpError(400, 'Each ballot needs a seat token and a choice.');
@@ -196,7 +196,7 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, ctx: 
           if (!seat) throw new HttpError(403, 'A ballot seat is not authorised at this table.');
           return { seat, choice: v.choice as number };
         });
-        const r = await ctx.room(t.table_id, 'ballot', { seq, entries });
+        const r = await ctx.room(t.table_id, 'ballot', { key, entries });
         return send(r.status, r.body);
       }
       case 'GET tables/:id/public-frame': {
