@@ -15,6 +15,7 @@ export { manifestProblem, AI_KINDS, AI_LEVELS } from './manifest.ts';
 export interface Status {
   activeSeats: SeatId[];
   outcome: Outcome | null;
+  publicReplay?: false;
 }
 
 /** The async face of a Game. Seeds cross the boundary as strings; the host builds the Rng. */
@@ -27,13 +28,18 @@ export interface GameHost {
   abandon(state: Json, seat: SeatId): Promise<Json>;
   /** The game's secretsFor, for admission's leak fuzz. Rooms never call it. */
   secrets?(state: Json, seat: SeatId | null): Promise<string[]>;
+  secretAudiences?(state: Json): Promise<Record<string, SeatId[]>>;
 }
 
 const NOT_LEGAL = 'That move is not one of your legal moves right now.';
 
 /** One synchronous entry point per host operation. The sandbox bundle calls this same function. */
 export function callGame(game: Game, op: string, a: any): Json {
-  const status = (state: Json): Status => ({ activeSeats: game.activeSeats(state), outcome: game.outcome(state) });
+  const status = (state: Json): Status => ({
+    activeSeats: game.activeSeats(state),
+    outcome: game.outcome(state),
+    ...(game.publicReplay === false ? { publicReplay: false } : {}),
+  });
   switch (op) {
     case 'setup':
       return game.setup({ seats: a.seats, rng: createRng(a.rngSeed), options: a.options });
@@ -63,6 +69,8 @@ export function callGame(game: Game, op: string, a: any): Json {
       return game.computeBotMove(a.state, a.seat, createRng(a.rngSeed));
     case 'abandon':
       return game.handleAbandon(a.state, a.seat);
+    case 'secretAudiences':
+      return game.secretAudiences?.(a.state) ?? {};
     case 'secrets':
       return game.secretsFor?.(a.state, a.seat) ?? [];
   }
@@ -79,6 +87,7 @@ export function hostOf(game: Game): GameHost {
     status: (state) => call('status', { state }),
     bot: (state, seat, rngSeed) => call('bot', { state, seat, rngSeed }),
     abandon: (state, seat) => call('abandon', { state, seat }),
+    secretAudiences: (state) => call('secretAudiences', { state }),
     secrets: (state, seat) => call('secrets', { state, seat }),
   };
 }

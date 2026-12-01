@@ -117,3 +117,39 @@ test('publish, tables, seats, the room, the frame origin and a restart', async (
     rmSync(dataDir, { recursive: true, force: true, maxRetries: 5 });
   }
 });
+
+test('a finished match can keep its seed and raw actions private', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'bgc-private-replay-'));
+  const stack = await startStack({ dataDir });
+  const call = async (method: string, path: string, body?: unknown) => {
+    const res = await fetch(new URL(`/api/v1${path}`, stack.apiUrl), {
+      method,
+      headers: { 'content-type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    return { status: res.status, body: await res.json() };
+  };
+  try {
+    const bundled = await bundleGame(join(root, 'checks/fixtures/hostile'));
+    const rules = `globalThis.__bgc = (op) => JSON.stringify({
+      setup: {}, view: { view: {}, legalMoves: [], activeSeats: [], outcome: { winners: [] }, publicReplay: false },
+      status: { activeSeats: [], outcome: { winners: [] }, publicReplay: false },
+      secrets: [], secretAudiences: {},
+    }[op]);`;
+    const files = { ...bundled.files, 'rules.js': Buffer.from(rules) };
+    const publish = await call('POST', '/publish', {
+      manifest: { ...bundled.manifest, minSeats: 2, maxSeats: 2 },
+      files: Object.fromEntries(Object.entries(files).map(([path, bytes]) => [path, Buffer.from(bytes).toString('base64')])),
+    });
+    assert.equal(publish.status, 200);
+    const table = await call('POST', '/tables', { linkToken: publish.body.linkToken, seats: 2 });
+    assert.equal(table.status, 200);
+    const replay = await call('GET', `/tables/${table.body.tableId}/replay`);
+    assert.equal(replay.status, 403);
+    assert.deepEqual(replay.body, { error: 'This game keeps its raw replay private.' });
+    assert.equal((await call('GET', `/tables/${table.body.tableId}/log`)).status, 200);
+  } finally {
+    await stack.stop();
+    rmSync(dataDir, { recursive: true, force: true, maxRetries: 5 });
+  }
+});

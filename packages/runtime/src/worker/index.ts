@@ -179,7 +179,9 @@ export class MatchRoom extends DurableObject<Env> {
         return Response.json({ log: rec.log.map((e) => ({ seq: e.seq, seat: e.seat, events: visible(e.events), clientMoveId: e.clientMoveId })) });
       }
       if (op === 'replay') {
-        if (!(await host.status(rec.state)).outcome) return Response.json({ error: 'This match is still in play, so its replay is not public yet.' }, { status: 409 });
+        const status = await host.status(rec.state);
+        if (status.publicReplay === false) return Response.json({ error: 'This game keeps its raw replay private.' }, { status: 403 });
+        if (!status.outcome) return Response.json({ error: 'This match is still in play, so its replay is not public yet.' }, { status: 409 });
         return Response.json({ version: rec.version, seats: rec.seats, bots: rec.bots, seed: rec.seed, log: rec.log, finalHash: stateHash(rec.state) });
       }
       if (op === 'revoke') {

@@ -41,6 +41,8 @@ export interface Game<S extends Json = Json, M extends Json = Json, V extends Js
   name: string;
   minSeats: number;
   maxSeats: number;
+  /** Set false when the seed or action log must stay private after the match ends. */
+  publicReplay?: boolean;
   setup(ctx: SetupCtx): S;
   /** Seats that may move now. Empty when the game is over. */
   activeSeats(state: S): SeatId[];
@@ -54,6 +56,8 @@ export interface Game<S extends Json = Json, M extends Json = Json, V extends Js
   outcome(state: S): Outcome | null;
   /** Leak-fuzzer hook: string tokens hidden from `viewer` in this state (card ids in other hands, deck order). */
   secretsFor?(state: S, viewer: SeatId | null): string[];
+  /** Intended audiences for tokens shared privately. Spectators are never in a private audience. */
+  secretAudiences?(state: S): Record<string, SeatId[]>;
 }
 
 /** One accepted action, append-only. */
