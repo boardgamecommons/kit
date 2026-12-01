@@ -8,6 +8,7 @@ declare module 'cloudflare:workers' {
       sql: { exec(query: string, ...bindings: unknown[]): SqlCursor };
       setAlarm(at: number): Promise<void>;
       deleteAlarm(): Promise<void>;
+      getAlarm(): Promise<number | null>;
     };
     acceptWebSocket(ws: WebSocket): void;
     getWebSockets(): WebSocket[];

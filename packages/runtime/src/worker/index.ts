@@ -243,6 +243,9 @@ export class MatchRoom extends DurableObject<Env> {
     await this.run(async () => {
       const rec = this.load();
       if (!rec || this.meta!.revoked || !this.meta!.turnSeconds) return;
+      // This job may have queued behind a commit that reset the clock; then the turn it fired for is over.
+      const due = await this.ctx.storage.getAlarm();
+      if (due !== null && due > Date.now()) return;
       const host = this.host(rec.version);
       let next = rec;
       const { activeSeats, outcome } = await host.status(rec.state);
