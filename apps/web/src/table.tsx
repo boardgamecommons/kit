@@ -1,7 +1,7 @@
 // A seated table: one WebSocket per seat, the game frame in a sandboxed iframe, and the platform's
 // TurnPhaseBanner, seats, ActionBar (confirm, UndoConfirmGuard, rematch), ActionLog and invite (PRD §9).
 // The table fills the viewport and never scrolls (ADR 0005 (b)5); seats, moves and invite live in a drawer.
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent, type SyntheticEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { INIT, SEAT_SHAPES, legalIndex, type ClientMessage, type Frame, type GameEvent, type Json, type ServerMessage, type ToFrame, type ToShell } from '@boardgamecommons/core';
 import { api, settings, startTable, wsUrl } from './store.ts';
@@ -10,7 +10,7 @@ const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).sli
 
 /** The seat's live frame. A move stays unacknowledged until the log shows it or the server refuses it,
  * and is resent with the same clientMoveId on every reconnect; the room applies an id once (T-5). */
-function useSeat(tableId: string, token: string) {
+function useSeat(tableId: string, token: string | null) {
   const [frame, setFrame] = useState<Frame | null>(null);
   const [message, setMessage] = useState('');
   const [revoked, setRevoked] = useState('');
@@ -19,8 +19,25 @@ function useSeat(tableId: string, token: string) {
   const s = useRef({ ws: null as WebSocket | null, unacked: null as null | { msg: ClientMessage & { t: 'move' }; seq: number }, frame: null as Frame | null });
 
   useEffect(() => {
-    const st = s.current;
     let stopped = false;
+    if (token === null) {
+      let timer: ReturnType<typeof setTimeout>;
+      const refresh = async () => {
+        const result = await api('GET', `/tables/${tableId}/public-frame`);
+        if (stopped) return;
+        const ok = Number.isInteger(result.seq);
+        setOnline(ok);
+        setMessage(ok ? '' : result.error);
+        if (ok) setFrame(old => old?.seq === result.seq ? old : result);
+        timer = setTimeout(refresh, 1000);
+      };
+      void refresh();
+      return () => {
+        stopped = true;
+        clearTimeout(timer);
+      };
+    }
+    const st = s.current;
     let delay = 250;
     let timer: ReturnType<typeof setTimeout>;
     const ack = () => {
@@ -77,7 +94,7 @@ function useSeat(tableId: string, token: string) {
   return { frame, message, setMessage, revoked, online, busy, send };
 }
 
-type Info = { versionId: string; linkToken: string; frameUrl: string; seats: { seat: string; bot: boolean; nickname: string | null }[] };
+type Info = { versionId: string; linkToken: string; frameUrl: string; turnSeconds: number | null; seats: { seat: string; bot: boolean; nickname: string | null }[] };
 
 /** Plain text for a structured event: "hearts.play-card" {card: "QS"} reads "play card QS". The mover is shown already. */
 const describe = (e: GameEvent, mover: string, name: (seat: string) => string) =>
@@ -88,7 +105,9 @@ const describe = (e: GameEvent, mover: string, name: (seat: string) => string) =
     ),
   ].join(' ');
 
-export function Table({ tableId, token, nickname }: { tableId: string; token: string; nickname: string }) {
+export function Table({ tableId, token, nickname, sharedAction, shared }: {
+  tableId: string; token: string | null; nickname: string; sharedAction?: ReactNode; shared?: boolean;
+}) {
   const { frame, message, setMessage, revoked, online, busy, send } = useSeat(tableId, token);
   const [info, setInfo] = useState<Info | null>(null);
   const [picked, setPicked] = useState<{ seq: number; move: Json } | null>(null);
@@ -96,7 +115,11 @@ export function Table({ tableId, token, nickname }: { tableId: string; token: st
   const [drawer, setDrawer] = useState<boolean | null>(null); // null: open while seats are empty or the game is over
   const [content, setContent] = useState(0); // the game document's height, as the frame reports it
   const port = useRef<MessagePort | null>(null);
-  (window as any).__bgcToken = token;
+  useEffect(() => {
+    (window as any).__bgcToken = token;
+    return () => { delete (window as any).__bgcToken; };
+  }, [token]);
+  useEffect(() => () => port.current?.close(), []);
 
   useEffect(() => {
     // Refetched as the game moves on, so nicknames appear as people take seats.
@@ -146,7 +169,7 @@ export function Table({ tableId, token, nickname }: { tableId: string; token: st
       }
       if (msg?.t === 'ready') return (postSettings(), post());
       if (msg?.t === 'shown') return setShownSeq(msg.seq);
-      if (msg?.t !== 'propose' || !f) return;
+      if (msg?.t !== 'propose' || !f || token === null) return;
       setMessage('');
       // A legal move waits for the player's confirm; anything else goes to the server, whose refusal explains it.
       if (legalIndex(f, msg.move) >= 0) setPicked({ seq: f.seq, move: msg.move });
@@ -176,8 +199,11 @@ export function Table({ tableId, token, nickname }: { tableId: string; token: st
   };
   const rematch = async () => {
     if (!frame || !info) return;
-    const r = await startTable(info.linkToken, frame.seats.length, frame.bots.map((b) => frame.seats.indexOf(b)), nickname);
-    if ('tableId' in r) location.assign(`/t/${r.tableId}`);
+    const bots = frame.bots.map(b => frame.seats.indexOf(b));
+    const r = shared
+      ? await api('POST', '/tables', { linkToken: info.linkToken, seats: frame.seats.length, bots, turnSeconds: info.turnSeconds ?? undefined })
+      : await startTable(info.linkToken, frame.seats.length, bots, nickname, info.turnSeconds ?? undefined);
+    if (r.tableId) location.assign(`/t/${r.tableId}${shared ? '?shared=1' : ''}`);
     else setMessage(r.error);
   };
 
@@ -185,14 +211,14 @@ export function Table({ tableId, token, nickname }: { tableId: string; token: st
   // At the end the game shows its own result: open the drawer only where it leaves the table in view.
   const drawerOpen = drawer ?? (openSeats > 0 || (!!frame?.outcome && roomy));
 
-  const actions = (
+  const actions = (token !== null || frame?.outcome) && (
     <div className="actionbar" role="toolbar" aria-label="Turn actions">
       {frame?.outcome ? (
         <button className="primary" data-testid="rematch" onClick={rematch}>Rematch</button>
       ) : (
         <button className="primary" data-testid="confirm-move" disabled={pending === null || busy || !yourTurn} onClick={confirm}>Confirm move</button>
       )}
-      <button data-testid="undo" disabled={!frame?.canUndo || busy} onClick={() => send({ t: 'undo' })}>Undo</button>
+      {token !== null && <button data-testid="undo" disabled={!frame?.canUndo || busy} onClick={() => send({ t: 'undo' })}>Undo</button>}
     </div>
   );
   const bar = (
@@ -202,8 +228,9 @@ export function Table({ tableId, token, nickname }: { tableId: string; token: st
         {!online && !revoked && <span className="sub"> Reconnecting…</span>}
       </h1>
       <button className="drawer-toggle" aria-expanded={drawerOpen} aria-controls="table-drawer" onClick={() => setDrawer(!drawerOpen)}>
-        {drawerOpen ? 'Close' : frame?.outcome && !revoked ? 'Rate this game' : `Table${openSeats ? ` · ${openSeats} open` : ''}`}
+        {drawerOpen ? 'Close' : frame?.outcome && !revoked && token !== null ? 'Rate this game' : `Table${openSeats ? ` · ${openSeats} open` : ''}`}
       </button>
+      {sharedAction}
       {actionsUp && actions}
     </>
   );
@@ -218,7 +245,7 @@ export function Table({ tableId, token, nickname }: { tableId: string; token: st
         )}
         <div className="live" aria-live="assertive">{message && <p className="msg" data-testid="message" role="alert">{message}</p>}</div>
         <aside id="table-drawer" className="side" data-open={String(drawerOpen)} aria-label="Table" hidden={!drawerOpen}>
-          {frame?.outcome && !revoked && <Feedback tableId={tableId} token={token} />}
+          {frame?.outcome && !revoked && token !== null && <Feedback tableId={tableId} token={token} />}
           <section className="seats" aria-label="Seats">
             <h2>Seats</h2>
             <ul>

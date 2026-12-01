@@ -10,7 +10,7 @@ import { Invite, Table } from './table.tsx';
 function App() {
   const path = location.pathname;
   let m: RegExpMatchArray | null;
-  const page = (m = path.match(/^\/t\/([^/]+)/)) ? <TablePage tableId={m[1]} />
+  const page = (m = path.match(/^\/t\/([^/]+)/)) ? (new URLSearchParams(location.search).has('shared') ? <SharedTablePage tableId={m[1]} /> : <TablePage tableId={m[1]} />)
     : (m = path.match(/^\/g\/([^/]+)\/dashboard/)) ? <Dashboard linkToken={m[1]} />
     : (m = path.match(/^\/g\/([^/]+)/)) ? <Landing linkToken={m[1]} />
     : path === '/queue' ? <Queue />
@@ -53,8 +53,10 @@ function NicknameField({ value, onChange }: { value: string; onChange(v: string)
   );
 }
 
-function Join({ tableId, onSeated }: { tableId: string; onSeated(s: { token: string; nickname: string }): void }) {
-  const [nickname, setNickname] = useState(lastNickname);
+type LocalSeat = { token: string; nickname: string };
+
+function Join({ tableId, onSeated, shared = false }: { tableId: string; onSeated(s: LocalSeat): void; shared?: boolean }) {
+  const [nickname, setNickname] = useState(() => shared ? '' : lastNickname());
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const submit = async (e: FormEvent) => {
@@ -64,7 +66,7 @@ function Join({ tableId, onSeated }: { tableId: string; onSeated(s: { token: str
     const r = await api('POST', `/tables/${tableId}/join`, { nickname: nickname.trim() });
     setBusy(false);
     if (r.error) setError(r.error);
-    else onSeated(saveSeat(tableId, r.token, nickname.trim()));
+    else onSeated(shared ? { token: r.token, nickname: nickname.trim() } : saveSeat(tableId, r.token, nickname.trim()));
   };
   return (
     <div className="join">
@@ -77,9 +79,62 @@ function Join({ tableId, onSeated }: { tableId: string; onSeated(s: { token: str
         </form>
         {error && <p className="msg" data-testid="message" role="alert">{error}</p>}
       </section>
-      <Invite tableId={tableId} />
+      {!shared && <Invite tableId={tableId} />}
     </div>
   );
+}
+
+type SharedMode = { kind: 'public' | 'choose' | 'join' } | { kind: 'covered' | 'private'; seat: LocalSeat };
+
+function SharedTablePage({ tableId }: { tableId: string }) {
+  const storageKey = `bgc:shared:${tableId}`;
+  const [localSeats, setLocalSeats] = useState<LocalSeat[]>(() => {
+    try { return JSON.parse(sessionStorage.getItem(storageKey) ?? '[]'); }
+    catch { return []; }
+  });
+  const [mode, setMode] = useState<SharedMode>({ kind: 'public' });
+  const showPublic = () => setMode({ kind: 'public' });
+
+  if (mode.kind === 'join') {
+    return <>
+      <Join tableId={tableId} shared onSeated={seat => {
+        const all = [...localSeats, seat];
+        setLocalSeats(all);
+        try { sessionStorage.setItem(storageKey, JSON.stringify(all)); } catch {}
+        setMode({ kind: 'covered', seat });
+      }} />
+      <button type="button" onClick={showPublic}>Return to public table</button>
+    </>;
+  }
+  if (mode.kind === 'choose') {
+    return <section className="card form">
+      <h1>Who has the device?</h1>
+      {localSeats.map(seat => (
+        <button key={seat.token} onClick={() => setMode({ kind: 'covered', seat })}>{seat.nickname}</button>
+      ))}
+      <button className="primary" onClick={() => setMode({ kind: 'join' })}>Add a seat on this device</button>
+      <button onClick={showPublic}>Return to public table</button>
+    </section>;
+  }
+  if (mode.kind === 'covered') {
+    return <section className="card form">
+      <h1>Pass to {mode.seat.nickname}</h1>
+      <p>Hand over the device before opening the private seat.</p>
+      <button className="primary" autoFocus onClick={() => setMode({ kind: 'private', seat: mode.seat })}>Open my seat</button>
+      <button onClick={showPublic}>Return to public table</button>
+    </section>;
+  }
+
+  const current = mode.kind === 'private' ? mode.seat : null;
+  return <Table
+    key={current?.token ?? 'public'} tableId={tableId} token={current?.token ?? null}
+    nickname={current?.nickname ?? ''} shared
+    sharedAction={current ? (
+      <button onClick={showPublic}>Seal &amp; show public table</button>
+    ) : (
+      <button onClick={() => setMode({ kind: 'choose' })}>Choose private seat</button>
+    )}
+  />;
 }
 
 function Landing({ linkToken }: { linkToken: string }) {
