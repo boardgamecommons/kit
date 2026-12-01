@@ -1,6 +1,6 @@
 // The Board Game Commons platform shell (PRD §9): join, game landing, Your-turn queue, settings. Pages are full loads;
 // the only client state worth keeping across them is the seat tokens in store.ts.
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
 import { applySettings, type Frame, type ServerMessage, type Settings } from '@boardgamecommons/core';
 import { api, lastNickname, saveSeat, saveSettings, seats, settings, startTable, wsUrl } from './store.ts';
@@ -76,7 +76,9 @@ function Join({ tableId, onSeated, shared = false }: { tableId: string; onSeated
         <p>Pick a nickname. No account needed.</p>
         <form onSubmit={submit} className="form">
           <NicknameField value={nickname} onChange={setNickname} />
-          <button className="primary" data-testid="join" disabled={busy}>Take a seat</button>
+          <button className="primary" data-testid="join" aria-busy={busy || undefined} disabled={busy}>
+            {busy ? 'Taking seat…' : 'Take a seat'}
+          </button>
         </form>
         {error && <p className="msg" data-testid="message" role="alert">{error}</p>}
       </section>
@@ -95,35 +97,54 @@ function SharedTablePage({ tableId }: { tableId: string }) {
   });
   const [mode, setMode] = useState<SharedMode>({ kind: 'public' });
   const showPublic = () => setMode({ kind: 'public' });
+  const isCover = mode.kind === 'join' || mode.kind === 'choose' || mode.kind === 'covered';
+  useEffect(() => {
+    document.documentElement.classList.toggle('shared-cover', isCover);
+    return () => document.documentElement.classList.remove('shared-cover');
+  }, [isCover]);
 
   if (mode.kind === 'join') {
-    return <>
+    return <div className="cover-wrap">
       <Join tableId={tableId} shared onSeated={seat => {
         const all = [...localSeats, seat];
         setLocalSeats(all);
         try { sessionStorage.setItem(storageKey, JSON.stringify(all)); } catch {}
         setMode({ kind: 'covered', seat });
       }} />
-      <button type="button" onClick={showPublic}>Return to public table</button>
-    </>;
+      <div className="cover-back">
+        <button type="button" className="quiet" onClick={showPublic}>Return to public table</button>
+      </div>
+    </div>;
   }
   if (mode.kind === 'choose') {
-    return <section className="card form">
-      <h1>Who has the device?</h1>
-      {localSeats.map(seat => (
-        <button key={seat.token} onClick={() => setMode({ kind: 'covered', seat })}>{seat.nickname}</button>
-      ))}
-      <button className="primary" onClick={() => setMode({ kind: 'join' })}>Add a seat on this device</button>
-      <button onClick={showPublic}>Return to public table</button>
-    </section>;
+    return <div className="cover-wrap">
+      <section className="card form cover-card">
+        <h1>Who has the device?</h1>
+        <p className="cover-hint">Choose your seat before taking the screen, or add a new player on this device.</p>
+        {localSeats.map(seat => (
+          <button key={seat.token} type="button" className="secondary" onClick={() => setMode({ kind: 'covered', seat })}>{seat.nickname}</button>
+        ))}
+        <button type="button" className="primary" onClick={() => setMode({ kind: 'join' })}>Add a seat on this device</button>
+        <button type="button" className="quiet" onClick={showPublic}>Return to public table</button>
+      </section>
+    </div>;
   }
   if (mode.kind === 'covered') {
-    return <section className="card form">
-      <h1>Pass to {mode.seat.nickname}</h1>
-      <p>Hand over the device before opening the private seat.</p>
-      <button className="primary" autoFocus onClick={() => setMode({ kind: 'private', seat: mode.seat })}>Open my seat</button>
-      <button onClick={showPublic}>Return to public table</button>
-    </section>;
+    return <div className="cover-wrap">
+      <section className="card form cover-card cover-handoff">
+        <div className="cover-badge" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+            <path d="M12 3l7 3v5c0 4.5-3 8.2-7 9.5C8 19.2 5 15.5 5 11V6l7-3z" />
+            <path d="M9.5 12l2 2 3.5-4" />
+          </svg>
+          <span>Private handoff</span>
+        </div>
+        <h1>Pass to {mode.seat.nickname}</h1>
+        <p className="cover-hint">Hand over the device before opening the private seat.</p>
+        <button type="button" className="primary" autoFocus onClick={() => setMode({ kind: 'private', seat: mode.seat })}>Open my seat</button>
+        <button type="button" className="quiet" onClick={showPublic}>Return to public table</button>
+      </section>
+    </div>;
   }
 
   const current = mode.kind === 'private' ? mode.seat : null;
@@ -131,10 +152,10 @@ function SharedTablePage({ tableId }: { tableId: string }) {
     key={current?.token ?? 'public'} tableId={tableId} token={current?.token ?? null}
     nickname={current?.nickname ?? ''} shared
     sharedAction={frame => current ? (
-      <button onClick={showPublic}>Seal &amp; show public table</button>
+      <button type="button" className="secondary" onClick={showPublic}>Seal &amp; show public table</button>
     ) : (
       <>
-        <button onClick={() => setMode({ kind: 'choose' })}>Choose private seat</button>
+        <button type="button" className="secondary" onClick={() => setMode({ kind: 'choose' })}>Choose private seat</button>
         {frame?.tableBallot && <SharedBallot key={frame.tableBallot.key} tableId={tableId} frame={frame} seats={localSeats} />}
       </>
     )}
@@ -172,7 +193,9 @@ function Landing({ linkToken }: { linkToken: string }) {
         <select id="players" value={players} onChange={(e) => setPlayers(Number(e.target.value))}>
           {game && Array.from({ length: game.maxSeats - game.minSeats + 1 }, (_, i) => game.minSeats + i).map((n) => <option key={n} value={n}>{n}</option>)}
         </select>
-        <button className="primary" disabled={busy || !game}>Start table</button>
+        <button className="primary" aria-busy={busy || undefined} disabled={busy || !game}>
+          {busy ? 'Starting table…' : 'Start table'}
+        </button>
       </form>
       {error && <p className="msg" data-testid="message" role="alert">{error}</p>}
     </section>
@@ -238,16 +261,40 @@ function Queue() {
 // AccessibilitySettingsHub, minimal (PRD §9, T-8): text size and animation speed, kept per device.
 function Settings() {
   const [s, setS] = useState(settings);
+  const detailsRef = useRef<HTMLDetailsElement>(null);
+  const summaryRef = useRef<HTMLElement>(null);
   useEffect(() => {
     applySettings(s);
     saveSettings(s);
   }, [s]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && detailsRef.current?.open) {
+        e.preventDefault();
+        detailsRef.current.open = false;
+        summaryRef.current?.focus();
+      }
+    };
+    const onDown = (e: PointerEvent) => {
+      if (detailsRef.current?.open && !detailsRef.current.contains(e.target as Node)) {
+        detailsRef.current.open = false;
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('pointerdown', onDown);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('pointerdown', onDown);
+    };
+  }, []);
   return (
-    <details className="settings">
-      <summary aria-label="Settings" title="Settings">
+    <details ref={detailsRef} className="settings">
+      <summary ref={summaryRef} className="icon-btn" aria-label="Settings" data-tooltip="Settings">
         <svg className="icon" viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-          <circle cx="10" cy="10" r="3" />
-          <path d="M10 2.5v2M10 15.5v2M3.5 6.25l1.73 1M14.77 12.75l1.73 1M3.5 13.75l1.73-1M14.77 7.25l1.73-1" />
+          <path d="M3.5 5.5h13M3.5 10h13M3.5 14.5h13" />
+          <circle cx="7.5" cy="5.5" r="2" fill="currentColor" />
+          <circle cx="13" cy="10" r="2" fill="currentColor" />
+          <circle cx="8.5" cy="14.5" r="2" fill="currentColor" />
         </svg>
         <span className="settings-label">Settings</span>
       </summary>

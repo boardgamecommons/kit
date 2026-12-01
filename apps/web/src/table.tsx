@@ -179,6 +179,9 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
     e.currentTarget.contentWindow?.postMessage({ t: INIT }, '*', [ch.port2]);
   };
 
+  const drawerToggleRef = useRef<HTMLButtonElement>(null);
+  const drawerCloseRef = useRef<HTMLButtonElement>(null);
+  const drawerWasOpen = useRef(false);
   const name = (seat: string) => {
     if (frame?.bots.includes(seat)) return `Bot ${seat.slice(1)}`;
     if (seat === frame?.seat) return 'You';
@@ -186,11 +189,17 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
   };
   const shown = frame && shownSeq === frame.seq ? frame : null; // seq and turn show once the game frame has drawn this frame (T-5)
   const yourTurn = !!shown && !shown.outcome && shown.seat !== null && shown.activeSeats.includes(shown.seat);
+  const waitingLabel = () => {
+    if (!frame || !frame.activeSeats.length) return 'the table';
+    const names = frame.activeSeats.map(name);
+    if (names.every((n) => n === 'Open seat')) return names.length === 1 ? 'an open seat' : `${names.length} open seats`;
+    return names.join(', ');
+  };
   const banner = revoked ? `Withdrawn: ${revoked}`
     : !frame ? 'Connecting…'
     : frame.outcome ? `Game over · ${frame.outcome.winners.length ? `Winner: ${frame.outcome.winners.map(name).join(', ')}` : 'No winner'}`
     : yourTurn ? (pending ? 'Your turn · confirm move' : 'Your turn')
-    : `Waiting for ${frame.activeSeats.map(name).join(', ') || 'the table'}`;
+    : `Waiting for ${waitingLabel()}`;
 
   const confirm = () => {
     if (pending === null) return;
@@ -210,24 +219,73 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
   const openSeats = info?.seats.filter((x) => !x.bot && x.nickname === null).length ?? 0;
   // At the end the game shows its own result: open the drawer only where it leaves the table in view.
   const drawerOpen = drawer ?? (!shared && (openSeats > 0 || (!!frame?.outcome && roomy)));
+  useEffect(() => {
+    if (drawerOpen) {
+      if (drawer === true) drawerCloseRef.current?.focus();
+      const onKey = (e: KeyboardEvent) => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          setDrawer(false);
+        }
+      };
+      window.addEventListener('keydown', onKey);
+      drawerWasOpen.current = true;
+      return () => window.removeEventListener('keydown', onKey);
+    }
+    if (drawerWasOpen.current && drawer === false) {
+      drawerWasOpen.current = false;
+      drawerToggleRef.current?.focus();
+    }
+  }, [drawerOpen, drawer]);
   const canRate = !!frame?.outcome && !revoked && token !== null;
-  const drawerLabel = drawerOpen ? 'Close' : canRate ? 'Rate this game' : `Table${openSeats ? ` · ${openSeats} open` : ''}`;
+  const drawerLabel = drawerOpen ? 'Close table menu' : canRate ? 'Rate this game' : `Table menu${openSeats ? ` (${openSeats} open)` : ''}`;
   const sharedBar = sharedAction?.(shown);
   const showBottomBar = (!actionsUp && (token !== null || !!frame?.outcome)) || Boolean(sharedBar);
 
+  const confirmReady = pending !== null && !busy && yourTurn;
   const turnButtons = (token !== null || frame?.outcome) && (
     <>
       {frame?.outcome ? (
-        <button className="primary" data-testid="rematch" onClick={rematch}>Rematch</button>
+        <button type="button" className="primary" data-testid="rematch" onClick={rematch}>Rematch</button>
       ) : (
-        <button className="primary" data-testid="confirm-move" disabled={pending === null || busy || !yourTurn} onClick={confirm}>Confirm move</button>
+        <button
+          type="button"
+          className="primary confirm-btn"
+          data-testid="confirm-move"
+          data-ready={confirmReady || undefined}
+          aria-busy={busy || undefined}
+          disabled={!confirmReady}
+          onClick={confirm}
+        >
+          {confirmReady && (
+            <svg className="btn-icon" viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M3.5 9.5l3.5 3.5 7.5-8" />
+            </svg>
+          )}
+          <span>Confirm move</span>
+        </button>
       )}
-      {token !== null && <button className="undo-btn" data-testid="undo" disabled={!frame?.canUndo || busy} onClick={() => send({ t: 'undo' })}>Undo</button>}
+      {token !== null && !frame?.outcome && (
+        <button
+          type="button"
+          className="secondary undo-btn"
+          data-testid="undo"
+          aria-busy={busy || undefined}
+          disabled={!frame?.canUndo || busy}
+          onClick={() => send({ t: 'undo' })}
+        >
+          <svg className="btn-icon" viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M5.5 6.5H12a3.5 3.5 0 0 1 0 7H9" />
+            <path d="M7.5 4L4.5 6.5 7.5 9" />
+          </svg>
+          <span>Undo</span>
+        </button>
+      )}
     </>
   );
   const bar = (
     <>
-      <h1 className={`banner${yourTurn ? ' mine' : ''}`} data-testid="seated" aria-live="polite">
+      <h1 className={`banner${yourTurn ? ' mine' : ''}${confirmReady ? ' ready' : ''}`} data-testid="seated" aria-live="polite">
         <span className="banner-dot" aria-hidden="true" />
         <span className="banner-text">
           {banner}
@@ -235,7 +293,16 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
         </span>
       </h1>
       {actionsUp && turnButtons && <div className="actionbar" role="toolbar" aria-label="Turn actions">{turnButtons}</div>}
-      <button className="drawer-toggle" aria-expanded={drawerOpen} aria-controls="table-drawer" aria-label={drawerLabel} title={drawerLabel} onClick={() => setDrawer(!drawerOpen)}>
+      <button
+        ref={drawerToggleRef}
+        type="button"
+        className="icon-btn drawer-toggle"
+        aria-expanded={drawerOpen}
+        aria-controls="table-drawer"
+        aria-label={drawerLabel}
+        data-tooltip={drawerOpen ? 'Close' : canRate ? 'Rate game' : 'Table menu'}
+        onClick={() => setDrawer(!drawerOpen)}
+      >
         {drawerOpen ? (
           <svg className="icon" viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
             <path d="M5 5l10 10M15 5L5 15" />
@@ -245,6 +312,7 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
             <path d="M3.5 5.5h13M3.5 10h13M3.5 14.5h13" />
           </svg>
         )}
+        <span className="icon-btn-label">{drawerOpen ? 'Close' : canRate ? 'Rate' : 'Table'}</span>
         {!drawerOpen && canRate && <span className="toggle-pill" aria-hidden="true">Rate</span>}
         {!drawerOpen && !canRate && openSeats > 0 && <span className="toggle-badge" aria-hidden="true">{openSeats}</span>}
       </button>
@@ -263,8 +331,8 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
         <aside id="table-drawer" className="side" data-open={String(drawerOpen)} aria-label="Table" hidden={!drawerOpen}>
           <div className="side-head">
             <h2>Table</h2>
-            <a className="btn side-queue" href="/queue">Your turn</a>
-            <button type="button" className="side-close" onClick={() => setDrawer(false)}>Close</button>
+            <a className="btn quiet side-queue" href="/queue">Your turn</a>
+            <button ref={drawerCloseRef} type="button" className="secondary side-close" onClick={() => setDrawer(false)}>Close</button>
           </div>
           {frame?.outcome && !revoked && token !== null && <Feedback tableId={tableId} token={token} />}
           <section className="seats" aria-label="Seats">
