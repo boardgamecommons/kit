@@ -298,6 +298,8 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
     return () => window.removeEventListener('keydown', onKey);
   }, [shellPanelOpen, frameConfirm, frame?.canUndo, busy, token, confirmReady, send, confirm]);
 
+  const confirmLabel = hudInfo?.confirmLabel?.trim() || 'Confirm move';
+  const hasCustomConfirmLabel = Boolean(hudInfo?.confirmLabel?.trim());
   const turnButtons = (token !== null || frame?.outcome) && (
     <>
       {frame?.outcome ? (
@@ -308,8 +310,9 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
           className="primary confirm-btn"
           data-testid="confirm-move"
           data-ready={confirmReady || undefined}
-          aria-label="Confirm move"
-          data-tooltip="Confirm move"
+          data-custom-label={hasCustomConfirmLabel || undefined}
+          aria-label={confirmLabel}
+          data-tooltip={confirmLabel}
           aria-busy={busy || undefined}
           disabled={!confirmReady}
           onClick={confirm}
@@ -317,7 +320,7 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
           <svg className="btn-icon" viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M3.5 9.5l3.5 3.5 7.5-8" />
           </svg>
-          <span className="turn-action-label">Confirm move</span>
+          <span className="turn-action-label">{confirmLabel}</span>
           {confirmReady && <kbd className="kbd-badge" aria-hidden="true">↵</kbd>}
         </button>
       )}

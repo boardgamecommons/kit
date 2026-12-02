@@ -334,7 +334,8 @@ html.immersive .top .drawer-toggle { padding: 0 10px; }
   html.immersive .top .actionbar[data-compact-actions] { gap: 4px; }
   html.immersive .top [data-compact-actions] button { position: relative; padding: 0 8px; white-space: nowrap; }
   html.immersive .top [data-compact-actions] .btn-icon { display: block; }
-  html.immersive .top [data-compact-actions] :is(.turn-action-label, .kbd-badge),
+  html.immersive .top [data-compact-actions] button:not([data-custom-label="true"][data-ready="true"]) .turn-action-label,
+  html.immersive .top [data-compact-actions] .kbd-badge,
   html.immersive .top [data-header-actions] .banner-badge { display: none; }
 }
 html.immersive .top .settings summary {

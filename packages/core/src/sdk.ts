@@ -10,6 +10,8 @@ export type HudInfo = {
   badge?: string;
   /** Opt into header turn actions at every width. A frame-owned confirm replaces the shell's confirm. */
   actions?: 'header' | 'header-with-frame-confirm';
+  /** Action-specific label for the shell confirm button (e.g. "Cast Ja", "Play 7♠"), replacing generic "Confirm move". */
+  confirmLabel?: string;
 };
 /** Shell to game frame. `pending` is a chosen legal move awaiting the player's confirm. */
 export type ToGame = { t: 'frame'; frame: Frame; pending: Json | null };
