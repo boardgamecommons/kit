@@ -202,6 +202,7 @@ main { max-width: 1200px; margin: 0 auto; padding: var(--bgc-space-4); }
 .banner-text {
   min-width: 0; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
 }
+.banner[data-header-actions] .banner-text { display: block; overflow: visible; }
 /* OS-aware keyboard badges shown ONLY on fine-pointer hover devices (never on touch) */
 .kbd-badge {
   display: none;

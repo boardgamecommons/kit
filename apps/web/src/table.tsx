@@ -206,7 +206,7 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
   const headerActions = hudInfo?.actions === 'header' || frameConfirm;
   const actionsUp = wideActions || headerActions;
   const roomy = useMedia('(min-width: 1024px) and (min-height: 600px)');
-  const wideTools = useMedia('(min-width: 840px)');
+  const wideTools = useMedia('(min-width: 960px) and (min-height: 500px)');
   const inlineTools = wideTools && textPct <= 100;
   const fits = !flow;
   useEffect(() => {
