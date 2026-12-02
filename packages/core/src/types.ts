@@ -7,6 +7,8 @@ export type SeatId = string;
 /** A structured log event. `type` is an i18n key; no HTML anywhere. */
 export interface GameEvent {
   type: string;
+  /** Optional plain-text log entry, following the mover's name. */
+  summary?: string;
   /** Seats allowed to see this event. Omitted means everyone, spectators and replays included. */
   visibleTo?: SeatId[];
   [key: string]: Json | undefined;

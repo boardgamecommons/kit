@@ -100,10 +100,10 @@ const EXTENDED_SHAPES = [...SEAT_SHAPES, '★', '✦', '✚', '⬟', '⬢', '▼
 
 /** Plain text for a structured event: "hearts.play-card" {card: "QS"} reads "play card QS". The mover is shown already. */
 const describe = (e: GameEvent, mover: string, name: (seat: string) => string) =>
-  [
+  (typeof e.summary === 'string' && e.summary) || [
     e.type.split('.').at(-1)!.replace(/[-_]/g, ' '),
     ...Object.entries(e).flatMap(([k, v]) =>
-      k === 'type' || k === 'visibleTo' || k === 'round' || v === null || typeof v === 'object' || (k === 'seat' && v === mover)
+      k === 'type' || k === 'summary' || k === 'visibleTo' || k === 'round' || v === null || typeof v === 'object' || typeof v === 'boolean' || (k === 'seat' && v === mover)
         ? []
         : k === 'seat' || k === 'target'
           ? [name(String(v))]
