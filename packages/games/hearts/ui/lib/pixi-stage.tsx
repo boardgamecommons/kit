@@ -53,7 +53,10 @@ function ambient(app: Application, tier: DrawContext['tier'], width: () => numbe
     layer.addChild(s);
     return { s, vx: (Math.random() - 0.5) * 0.15, vy: -0.08 - Math.random() * 0.15 };
   });
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   app.ticker.add((t) => {
+    layer.visible = !reducedMotion.matches && document.documentElement.dataset.motion !== 'off';
+    if (!layer.visible) return;
     for (const m of motes) {
       m.s.x = (m.s.x + m.vx * t.deltaTime + width()) % width();
       m.s.y = m.s.y + m.vy * t.deltaTime;
