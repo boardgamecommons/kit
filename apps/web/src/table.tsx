@@ -204,7 +204,8 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
   const wideActions = useMedia('(min-width: 600px), (max-height: 500px)');
   const frameConfirm = hudInfo?.actions === 'header-with-frame-confirm';
   const headerActions = hudInfo?.actions === 'header' || frameConfirm;
-  const actionsUp = wideActions || headerActions;
+  // Game over drops the frame's header actions, so Rematch goes back to the thumb bar on compact portrait.
+  const actionsUp = wideActions || (headerActions && !frame?.outcome);
   const roomy = useMedia('(min-width: 1024px) and (min-height: 600px)');
   const wideTools = useMedia('(min-width: 960px) and (min-height: 500px)');
   const inlineTools = wideTools && textPct <= 100;

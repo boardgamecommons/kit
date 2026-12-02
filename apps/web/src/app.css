@@ -209,7 +209,10 @@ main { max-width: 1200px; margin: 0 auto; padding: var(--bgc-space-4); }
     border-radius: var(--bgc-radius);
     font-size: min(var(--bgc-text-sm), 20px);
     line-height: 1.15;
+    min-width: 7.5rem;
   }
+  /* The button's accessible name still says "Rate this game"; the visible pill would crowd the status out. */
+  html.immersive .top:has(.banner[data-large-text]) .drawer-toggle .toggle-pill { display: none; }
 }
 /* OS-aware keyboard badges shown ONLY on fine-pointer hover devices (never on touch) */
 .kbd-badge {
