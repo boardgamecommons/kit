@@ -27,7 +27,7 @@ export type ToShell =
   | { t: 'hud'; hud: HudInfo }
   | { t: 'ready' }
   | { t: 'shown'; seq: number }
-  | { t: 'size'; height: number };
+  | { t: 'size'; height: number; viewport: number };
 
 export const INIT = 'bgc-init';
 
@@ -49,7 +49,7 @@ export function connectToShell(onFrame: (msg: ToGame) => void): Promise<ShellBri
       const send = (msg: ToShell) => port.postMessage(msg);
       // A full-height body keeps its box when its content spills past it, so overflow counts too, measured after each frame and settings change.
       const body = document.body;
-      const report = () => send({ t: 'size', height: Math.max(document.documentElement.scrollHeight, Math.ceil(body.getBoundingClientRect().bottom + parseFloat(getComputedStyle(body).marginBottom))) });
+      const report = () => send({ t: 'size', viewport: innerHeight, height: Math.max(document.documentElement.scrollHeight, Math.ceil(body.getBoundingClientRect().bottom + parseFloat(getComputedStyle(body).marginBottom))) });
       port.onmessage = (m) => {
         const msg = m.data as ToFrame;
         if (msg?.t === 'settings') applySettings(msg.settings);

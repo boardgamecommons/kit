@@ -7,7 +7,8 @@ body { font-family: var(--bgc-font); background: var(--bgc-surface); color: var(
 
 .table { height: 100%; display: flex; flex-direction: column; gap: var(--bgc-space-2); padding: var(--bgc-space-2); }
 .hud { display: flex; align-items: center; justify-content: space-between; gap: var(--bgc-space-2); flex: none; }
-.status { margin: 0; font-size: var(--bgc-text-lg); font-weight: 650; min-width: 0; }
+.hud > :last-child { margin-left: auto; }
+.hud > :not(:last-child) { flex: 1 1 auto; min-width: 0; }
 .hud-button {
   font: inherit; font-size: var(--bgc-text); min-width: var(--bgc-target); min-height: var(--bgc-target); padding: 0 var(--bgc-space-3);
   border-radius: var(--bgc-radius); border: 2px solid var(--bgc-line); background: var(--bgc-surface); color: var(--bgc-ink); cursor: pointer; flex: none;

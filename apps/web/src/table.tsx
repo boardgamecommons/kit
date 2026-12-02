@@ -183,7 +183,8 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
       // Grow only: a frame that shrinks and regrows between turns moves the cards under a player's finger.
       if (msg?.t === 'size') {
         // A game laid out for the viewport is never taller than its frame; one that is gets the flow layout for good.
-        if (frameEl.current && msg.height > frameEl.current.clientHeight + 1) setFlow(true);
+        // Both heights come from the same frame layout: a bar that grows a line mid-report must not flip a fitting game to flow.
+        if (msg.height > msg.viewport + 1) setFlow(true);
         return setContent((h) => Math.max(h, Math.min(msg.height, 10_000)));
       }
       if (msg?.t === 'ready') return (postPlatform(), postSettings(), postPanelOpen(latest.current.shellPanelOpen), post());

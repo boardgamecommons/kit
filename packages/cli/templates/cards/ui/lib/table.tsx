@@ -2,9 +2,8 @@
 // stage (PixiJS, or the Compatibility SVG renderer), the accessibility mirror and the HUD together. A game gives
 // it a model (frame to Scene), a PixiJS draw function and a Compatibility component, all reading the same Scene.
 // PixiJS and the draw function load only when a GPU tier first draws: a Compatibility device never downloads them.
-import { connectToShell, useTokens, type Json, type ToGame } from '@boardgamecommons/core';
+import { connectToShell, useTokens, type HudInfo, type Json, type ToGame } from '@boardgamecommons/core';
 import { Menu } from '@base-ui/react/menu';
-import { motion } from 'motion/react';
 import { lazy, Suspense, useEffect, useRef, useState, type ComponentType, type CSSProperties, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
@@ -23,7 +22,7 @@ export interface GameUi<S extends Scene> {
   Compat(props: { scene: S; drag: Drag; contrast: boolean }): ReactNode;
   /** Name of the board for screen readers, such as "Hex board". */
   board: string;
-  /** Game-specific HUD under the status line (scores, seats). */
+  /** Game-specific HUD facts beside the Display menu (scores, seats); the status line goes to the shell banner. */
   Hud?(props: { scene: S; msg: ToGame }): ReactNode;
   /** The thumb-zone tray under the stage: actions that are not a place on the board, such as Draw or Swap.
    * Give each action button data-move-index={legal index}, like the mirror's. */
@@ -33,7 +32,6 @@ export interface GameUi<S extends Scene> {
 }
 
 const NAMES: Record<Tier, string> = { ultra: 'Ultra', standard: 'Standard', low: 'Low', compatibility: 'Compatibility' };
-const seconds = () => ({ '2x': 0.12, off: 0 })[document.documentElement.dataset.motion ?? ''] ?? 0.24;
 
 function Display({ choice, tier, onChoice, contrast, onContrast }: { choice: Tier | 'auto'; tier: Tier; onChoice: (t: Tier | 'auto') => void; contrast: boolean; onContrast: (on: boolean) => void }) {
   const [muted, mute] = useState(isMuted());
@@ -93,7 +91,7 @@ function lazyStage<S extends Scene>(ui: GameUi<S>): Stage<S> {
   );
 }
 
-function Table<S extends Scene>({ ui, Stage, msg, propose }: { ui: GameUi<S>; Stage: Stage<S>; msg: ToGame; propose: (m: Json) => void }) {
+function Table<S extends Scene>({ ui, Stage, msg, propose, hud }: { ui: GameUi<S>; Stage: Stage<S>; msg: ToGame; propose: (m: Json) => void; hud: (h: HudInfo) => void }) {
   const [detected, setDetected] = useState<Tier>(detectTier);
   const [choice, setChoice] = useState<Tier | 'auto'>('auto');
   const [drag, setDrag] = useState<Drag>(null);
@@ -116,16 +114,15 @@ function Table<S extends Scene>({ ui, Stage, msg, propose }: { ui: GameUi<S>; St
   // Frames that run slow step Automatic down; a tier the player chose stays.
   const slower = (t: Tier) => choice === 'auto' && setDetected(t);
   const scene = ui.model(msg, narrow, local);
+  // The status line lives in the shell's one chrome row (its banner is the live region), not in a second row here.
+  useEffect(() => hud({ status: scene.status }), [scene.status, hud]);
   const pick = (i: Item) => (i.select !== undefined ? setLocal(i.select) : i.move !== undefined && propose(i.move));
   return (
     <div className="table">
       <header className="hud">
-        <motion.p key={scene.status} className="status" initial={{ opacity: 0, y: -6 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: seconds() }}>
-          {scene.status}
-        </motion.p>
+        {ui.Hud && <ui.Hud scene={scene} msg={msg} />}
         <Display choice={choice} tier={detected} onChoice={setChoice} contrast={contrast} onContrast={toggleContrast} />
       </header>
-      {ui.Hud && <ui.Hud scene={scene} msg={msg} />}
       <div className="stage-area" ref={area} data-scroll-x>
         <div className="stage" data-renderer={tier === 'compatibility' ? 'compat' : 'pixi'} data-tier={tier} style={{ '--aspect': scene.width / scene.height, '--min-width': scene.minWidth && `${scene.minWidth}px` } as CSSProperties}>
           {tier === 'compatibility' ? (
@@ -149,11 +146,13 @@ export function mount<S extends Scene>(ui: GameUi<S>): void {
   useTokens();
   const Stage = lazyStage(ui);
   const root = createRoot(document.getElementById('app')!);
-  let propose: (m: Json) => void = () => {};
+  let shell: { propose(m: Json): void; hud(h: HudInfo): void } | null = null;
+  const propose = (m: Json) => shell?.propose(m);
+  const hud = (h: HudInfo) => shell?.hud(h);
   let prev: ToGame | null = null;
   connectToShell((msg) => {
-    flushSync(() => root.render(<Table ui={ui} Stage={Stage} msg={msg} propose={(m) => propose(m)} />));
+    flushSync(() => root.render(<Table ui={ui} Stage={Stage} msg={msg} propose={propose} hud={hud} />));
     ui.onFrame?.(msg, prev);
     prev = msg;
-  }).then((shell) => (propose = shell.propose));
+  }).then((s) => (shell = s));
 }

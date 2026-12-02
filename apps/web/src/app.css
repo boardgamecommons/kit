@@ -20,9 +20,6 @@ h2 { font-size: var(--bgc-text-lg); margin: 0 0 var(--bgc-space-2); }
 p { margin: 0 0 var(--bgc-space-3); }
 a { color: var(--bgc-accent); text-underline-offset: 0.18em; }
 :focus-visible { outline: 3px solid var(--bgc-focus); outline-offset: 2px; }
-@media (prefers-contrast: more) {
-  :focus-visible { outline: 3px solid var(--bgc-focus); outline-offset: 2px; }
-}
 
 /* Unified Button System: primary, secondary (default), danger, quiet, icon-btn.
    Consistent radius, spacing, typography, >=44px hit targets, and accessible states without colour-only meaning. */
