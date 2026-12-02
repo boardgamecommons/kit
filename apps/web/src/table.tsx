@@ -314,7 +314,8 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
     if (seat === frame?.seat) return 'You';
     const custom = hudInfo?.seatNames?.[seat];
     if (frame?.bots.includes(seat)) return custom ? `${custom} (Bot)` : `Bot ${botNumber(seat)}`;
-    return info?.seats.find((x) => x.seat === seat)?.nickname ?? custom ?? 'Open seat';
+    const place = info?.seats.find((x) => x.seat === seat);
+    return place ? (place.nickname ?? 'Open seat') : (custom ?? 'Open seat');
   };
   const shown = frame && shownSeq === frame.seq ? frame : null; // seq and turn show once the game frame has drawn this frame (T-5)
   const yourTurn = !!shown && !shown.outcome && shown.seat !== null && shown.activeSeats.includes(shown.seat);
