@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { INIT, SEAT_SHAPES, legalIndex, type ClientMessage, type Frame, type GameEvent, type HudInfo, type HudTool, type Json, type Platform, type ServerMessage, type ToFrame, type ToShell } from '@boardgamecommons/core';
-import { api, settings, startTable, wsUrl } from './store.ts';
+import { api, saveSettings, settings, startTable, wsUrl } from './store.ts';
 
 const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
@@ -242,6 +242,16 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
         const btn = inlineToolRefs.current[msg.id];
         if (btn && btn.offsetParent !== null) btn.focus();
         else toolsTriggerRef.current?.focus();
+        return;
+      }
+      if (msg?.t === 'audio') {
+        const cur = settings();
+        saveSettings({
+          ...cur,
+          ...(typeof msg.audio?.muted === 'boolean' ? { muted: msg.audio.muted } : {}),
+          ...(typeof msg.audio?.ambient === 'boolean' ? { ambient: msg.audio.ambient } : {}),
+          ...(typeof msg.audio?.volume === 'number' && Number.isFinite(msg.audio.volume) ? { volume: Math.max(0, Math.min(1, msg.audio.volume)) } : {}),
+        });
         return;
       }
       if (msg?.t === 'cancel') return setPicked(null);

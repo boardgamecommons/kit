@@ -279,7 +279,7 @@ function Settings() {
   const summaryRef = useRef<HTMLElement>(null);
   useEffect(() => {
     applySettings(s);
-    saveSettings(s);
+    saveSettings({ ...settings(), text: s.text, motion: s.motion });
   }, [s]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {

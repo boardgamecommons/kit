@@ -27,8 +27,15 @@ export type HudInfo = {
 };
 /** Shell to game frame. `pending` is a chosen legal move awaiting the player's confirm. */
 export type ToGame = { t: 'frame'; frame: Frame; pending: Json | null };
-/** The player's display settings (PRD T-8): root text size in percent, and animation speed. */
-export type Settings = { text: number; motion: '1x' | '2x' | 'off' };
+/** The player's display & audio settings (PRD T-8): root text size in percent, animation speed, and optional audio preferences. */
+export type Settings = {
+  text: number;
+  motion: '1x' | '2x' | 'off';
+  muted?: boolean;
+  ambient?: boolean;
+  volume?: number;
+};
+export type AudioSettings = Pick<Settings, 'muted' | 'ambient' | 'volume'>;
 /** Everything the shell sends on the port. connectToShell applies `settings`, `platform` and `panel-open` itself; the game UI sees only ToGame. */
 export type ToFrame =
   | ToGame
@@ -46,6 +53,7 @@ export type ToShell =
   | { t: 'undo' }
   | { t: 'hud'; hud: HudInfo }
   | { t: 'tool-closed'; id: string }
+  | { t: 'audio'; audio: AudioSettings }
   | { t: 'ready' }
   | { t: 'shown'; seq: number }
   | { t: 'size'; height: number; viewport: number };
@@ -60,6 +68,7 @@ export type ShellBridge = {
   hud(hud: HudInfo): void;
   toolClosed(id: string): void;
   onTool(handler: (id: string) => void): () => void;
+  saveAudio(audio: AudioSettings): void;
 };
 
 /** Call from the game UI bundle. Resolves once the shell hands over its MessagePort. */
@@ -76,8 +85,10 @@ export function connectToShell(onFrame: (msg: ToGame) => void): Promise<ShellBri
       const report = () => send({ t: 'size', viewport: innerHeight, height: Math.max(document.documentElement.scrollHeight, Math.ceil(body.getBoundingClientRect().bottom + parseFloat(getComputedStyle(body).marginBottom))) });
       port.onmessage = (m) => {
         const msg = m.data as ToFrame;
-        if (msg?.t === 'settings') applySettings(msg.settings);
-        else if (msg?.t === 'platform') document.documentElement.dataset.platform = msg.platform;
+        if (msg?.t === 'settings') {
+          applySettings(msg.settings);
+          window.dispatchEvent(new CustomEvent('bgc:settings', { detail: msg.settings }));
+        } else if (msg?.t === 'platform') document.documentElement.dataset.platform = msg.platform;
         else if (msg?.t === 'panel-open') document.documentElement.dataset.shellPanelOpen = msg.open ? 'true' : 'false';
         else if (msg?.t === 'tool') {
           for (const listener of toolListeners) listener(msg.id);
@@ -101,6 +112,7 @@ export function connectToShell(onFrame: (msg: ToGame) => void): Promise<ShellBri
           toolListeners.add(handler);
           return () => toolListeners.delete(handler);
         },
+        saveAudio: (audio) => send({ t: 'audio', audio }),
       });
     });
   });
