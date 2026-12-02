@@ -5,7 +5,12 @@ import type { Frame, Json } from './types.ts';
 /** Host OS family used only to tune HUD material tokens; layouts follow window width and input type (ADR 0007). */
 export type Platform = 'ios' | 'macos' | 'windows' | 'android' | 'other';
 /** Optional single-row status metadata a game frame sends to merge into the shell's top bar. */
-export type HudInfo = { status?: string; badge?: string };
+export type HudInfo = {
+  status?: string;
+  badge?: string;
+  /** Opt into header turn actions at every width. A frame-owned confirm replaces the shell's confirm. */
+  actions?: 'header' | 'header-with-frame-confirm';
+};
 /** Shell to game frame. `pending` is a chosen legal move awaiting the player's confirm. */
 export type ToGame = { t: 'frame'; frame: Frame; pending: Json | null };
 /** The player's display settings (PRD T-8): root text size in percent, and animation speed. */

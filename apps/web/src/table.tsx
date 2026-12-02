@@ -139,8 +139,11 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
   // grows to its content and the page scrolls, so nothing is ever cut off.
   const frameEl = useRef<HTMLIFrameElement>(null);
   const [flow, setFlow] = useState(false);
-  // ADR 0007 window classes: compact (<600 px portrait) puts Confirm/Undo in the thumb bar; medium (600+) and landscape merge them into one top row.
-  const actionsUp = useMedia('(min-width: 600px), (max-height: 500px)');
+  // Frames can adopt the header on compact screens as well as in the roomier layouts.
+  const wideActions = useMedia('(min-width: 600px), (max-height: 500px)');
+  const frameConfirm = hudInfo?.actions === 'header-with-frame-confirm';
+  const headerActions = hudInfo?.actions === 'header' || frameConfirm;
+  const actionsUp = wideActions || headerActions;
   const roomy = useMedia('(min-width: 1024px) and (min-height: 600px)');
   const fits = !flow;
   useEffect(() => {
@@ -285,7 +288,7 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
         }
         return;
       }
-      if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey && !e.altKey && confirmReady) {
+      if (!frameConfirm && e.key === 'Enter' && !e.metaKey && !e.ctrlKey && !e.altKey && confirmReady) {
         if (target && target.closest('button, a, summary, input, select, textarea')) return;
         e.preventDefault();
         confirm();
@@ -293,28 +296,28 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [shellPanelOpen, frame?.canUndo, busy, token, confirmReady, send, confirm]);
+  }, [shellPanelOpen, frameConfirm, frame?.canUndo, busy, token, confirmReady, send, confirm]);
 
   const turnButtons = (token !== null || frame?.outcome) && (
     <>
       {frame?.outcome ? (
         <button type="button" className="primary" data-testid="rematch" onClick={rematch}>Rematch</button>
-      ) : (
+      ) : !frameConfirm && (
         <button
           type="button"
           className="primary confirm-btn"
           data-testid="confirm-move"
           data-ready={confirmReady || undefined}
+          aria-label="Confirm move"
+          data-tooltip="Confirm move"
           aria-busy={busy || undefined}
           disabled={!confirmReady}
           onClick={confirm}
         >
-          {confirmReady && (
-            <svg className="btn-icon" viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-              <path d="M3.5 9.5l3.5 3.5 7.5-8" />
-            </svg>
-          )}
-          <span>Confirm move</span>
+          <svg className="btn-icon" viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M3.5 9.5l3.5 3.5 7.5-8" />
+          </svg>
+          <span className="turn-action-label">Confirm move</span>
           {confirmReady && <kbd className="kbd-badge" aria-hidden="true">↵</kbd>}
         </button>
       )}
@@ -323,6 +326,8 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
           type="button"
           className="secondary undo-btn"
           data-testid="undo"
+          aria-label="Undo"
+          data-tooltip="Undo"
           aria-busy={busy || undefined}
           disabled={!frame?.canUndo || busy}
           onClick={() => send({ t: 'undo' })}
@@ -331,7 +336,7 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
             <path d="M5.5 6.5H12a3.5 3.5 0 0 1 0 7H9" />
             <path d="M7.5 4L4.5 6.5 7.5 9" />
           </svg>
-          <span>Undo</span>
+          <span className="turn-action-label">Undo</span>
           {frame?.canUndo && <kbd className="kbd-badge" aria-hidden="true">{isMac ? '⌘Z' : 'Ctrl+Z'}</kbd>}
         </button>
       )}
@@ -339,7 +344,7 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
   );
   const bar = (
     <>
-      <h1 className={`banner${yourTurn ? ' mine' : ''}${confirmReady ? ' ready' : ''}`} data-testid="seated" aria-live="polite">
+      <h1 className={`banner${yourTurn ? ' mine' : ''}${confirmReady ? ' ready' : ''}`} data-testid="seated" data-header-actions={headerActions || undefined} aria-live="polite">
         <span className="banner-dot" aria-hidden="true" />
         {hudInfo?.badge && !revoked && frame && !frame.outcome && (
           <span className="banner-badge">{hudInfo.badge}</span>
@@ -349,7 +354,7 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
           {!online && !revoked && <span className="sub"> Reconnecting…</span>}
         </span>
       </h1>
-      {actionsUp && turnButtons && <div className="actionbar" role="toolbar" aria-label="Turn actions">{turnButtons}</div>}
+      {actionsUp && turnButtons && <div className="actionbar" data-compact-actions={headerActions || undefined} role="toolbar" aria-label="Turn actions">{turnButtons}</div>}
       <button
         ref={drawerToggleRef}
         type="button"
