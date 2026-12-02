@@ -257,6 +257,10 @@ html.immersive, html.shared-cover {
   --bgc-line: var(--shell-line);
   --bgc-accent: var(--shell-accent);
   --bgc-on-accent: var(--shell-on-accent);
+  --bgc-legal: var(--shell-legal);
+  --bgc-legal-bg: var(--shell-legal-bg);
+  --bgc-danger: #ff9a8b;
+  --bgc-danger-bg: #3b1713;
   --bgc-focus: #f3ce55;
   --bgc-btn-primary-bg: var(--shell-accent);
   --bgc-btn-primary-hover: var(--shell-accent-hover);

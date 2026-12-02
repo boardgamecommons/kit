@@ -270,7 +270,7 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
     }
   }, [drawerOpen, drawer]);
   const canRate = !!frame?.outcome && !revoked && token !== null;
-  const drawerLabel = drawerOpen ? 'Close table menu' : canRate ? 'Rate this game' : `Table menu${openSeats ? ` (${openSeats} open)` : ''}`;
+  const drawerLabel = drawerOpen ? 'Close table menu' : canRate ? 'Rate this game' : openSeats ? `Table ${openSeats} open` : 'Table menu';
   const sharedBar = sharedAction?.(shown);
   const showBottomBar = (!actionsUp && (token !== null || !!frame?.outcome)) || Boolean(sharedBar);
 
