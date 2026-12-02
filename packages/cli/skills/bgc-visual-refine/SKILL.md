@@ -28,6 +28,9 @@ check each case below. Fix what fails in `ui/`, push a new version, and check ag
 
 ## In every case
 
+- Every rule in `../bgc-presentation/table-design-rules.md` holds. In particular, game actions use the in-world object (no
+  text button that copies a card, ballot or seat), the chrome is one row at compact width, and every label is sharp DOM text.
+
 - axe-core on the game frame: 0 Critical and 0 Serious violations.
 - Nothing clipped and no sideways page scroll, outside an element marked `data-scroll-x`.
 - Every button at least 44x44 px on a phone; every legal move reachable by Tab and Enter.
