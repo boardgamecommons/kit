@@ -29,7 +29,7 @@ button, .btn, select, input:not([type="radio"]):not([type="checkbox"]), summary 
 button, .btn {
   position: relative;
   display: inline-flex; align-items: center; justify-content: center; gap: var(--bgc-btn-gap);
-  padding: 0 var(--bgc-btn-pad-x); cursor: pointer; font-weight: var(--bgc-btn-weight); line-height: 1.2;
+  padding: 0 var(--bgc-btn-pad-x); cursor: default; font-weight: var(--bgc-btn-weight); line-height: 1.2;
   user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
   -webkit-tap-highlight-color: transparent;
   border: 1.5px solid var(--bgc-btn-secondary-border);
@@ -136,7 +136,7 @@ label { font-weight: 600; }
 .settings { flex: none; }
 .settings summary {
   display: inline-flex; align-items: center; justify-content: center; gap: var(--bgc-space-2);
-  padding: 0 var(--bgc-space-3); cursor: pointer; list-style: none; font-size: var(--bgc-text-sm); font-weight: var(--bgc-btn-weight);
+  padding: 0 var(--bgc-space-3); cursor: default; list-style: none; font-size: var(--bgc-text-sm); font-weight: var(--bgc-btn-weight);
   border: 1.5px solid var(--bgc-btn-secondary-border); background: var(--bgc-btn-secondary-bg); color: var(--bgc-btn-secondary-fg);
   transition: background-color var(--bgc-motion) var(--bgc-ease), border-color var(--bgc-motion) var(--bgc-ease);
 }
