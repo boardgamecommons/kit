@@ -59,20 +59,22 @@ export function SharedBallot({ tableId, frame, seats }: {
               </button>
             ))}
           </div>
-          {enrolled.map(seat => (
-            <fieldset key={seat.id} className="ballot-seat" disabled={busy}>
-              <legend>{seat.nickname}</legend>
-              <div className="ballot-choices">
-                {ballot.choices.map(({ label }, choice) => (
-                  <label key={choice} className="ballot-option" data-checked={choices[seat.id!] === choice || undefined}>
-                    <input type="radio" required name={seat.id} checked={choices[seat.id!] === choice}
-                      onChange={() => setChoices(previous => ({ ...previous, [seat.id!]: choice }))} />
-                    <span>{label}</span>
-                  </label>
-                ))}
-              </div>
-            </fieldset>
-          ))}
+          <div className="ballot-seats">
+            {enrolled.map(seat => (
+              <fieldset key={seat.id} className="ballot-seat" disabled={busy}>
+                <legend>{seat.nickname}</legend>
+                <div className="ballot-choices">
+                  {ballot.choices.map(({ label }, choice) => (
+                    <label key={choice} className="ballot-option" data-checked={choices[seat.id!] === choice || undefined}>
+                      <input type="radio" required name={seat.id} checked={choices[seat.id!] === choice}
+                        onChange={() => setChoices(previous => ({ ...previous, [seat.id!]: choice }))} />
+                      <span>{label}</span>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            ))}
+          </div>
           <div className="ballot-actions">
             <button type="submit" className="primary" aria-busy={busy || undefined} disabled={!ready}>
               {busy ? 'Tallying…' : 'Flip & tally'}

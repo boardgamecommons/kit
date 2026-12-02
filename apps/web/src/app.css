@@ -583,8 +583,17 @@ html.immersive .side .invite .url { color: var(--shell-ink-soft); }
 .ballot-option:has(input:focus-visible) {
   outline: 3px solid var(--bgc-focus); outline-offset: 2px;
 }
+.ballot-seats { display: grid; gap: var(--bgc-space-2); }
 .ballot-actions { display: grid; gap: var(--bgc-space-2); margin-top: var(--bgc-space-1); }
 .ballot-actions button { margin-top: 0; }
+@media (max-height: 460px) and (orientation: landscape) {
+  .ballot-dialog { width: min(44rem, calc(100% - 1.5rem)); padding: var(--bgc-space-3); }
+  .ballot-head { padding-bottom: var(--bgc-space-1); margin-bottom: var(--bgc-space-1); }
+  .ballot-intro { margin-bottom: var(--bgc-space-2); }
+  .ballot-form { gap: var(--bgc-space-2); }
+  .ballot-seats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ballot-seat { padding: var(--bgc-space-1) var(--bgc-space-2) var(--bgc-space-2); }
+}
 
 @media (prefers-reduced-motion: reduce) {
   button, .btn, .ballot-option, .settings summary { transition: none !important; }
