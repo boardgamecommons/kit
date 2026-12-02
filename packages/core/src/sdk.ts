@@ -24,6 +24,8 @@ export type HudInfo = {
   confirmLabel?: string;
   /** Game tools rendered in the shell's single top chrome row (inline on wide viewports, disclosure menu on compact). */
   tools?: HudTool[];
+  /** Optional in-world display names per seat id for the shell's table drawer and move log. */
+  seatNames?: Record<string, string>;
 };
 /** Shell to game frame. `pending` is a chosen legal move awaiting the player's confirm. */
 export type ToGame = { t: 'frame'; frame: Frame; pending: Json | null };

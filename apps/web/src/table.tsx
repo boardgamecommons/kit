@@ -96,12 +96,18 @@ function useSeat(tableId: string, token: string | null) {
 
 type Info = { versionId: string; linkToken: string; frameUrl: string; turnSeconds: number | null; seats: { seat: string; bot: boolean; nickname: string | null }[] };
 
+const EXTENDED_SHAPES = [...SEAT_SHAPES, '★', '✦', '✚', '⬟', '⬢', '▼'] as const;
+
 /** Plain text for a structured event: "hearts.play-card" {card: "QS"} reads "play card QS". The mover is shown already. */
 const describe = (e: GameEvent, mover: string, name: (seat: string) => string) =>
   [
     e.type.split('.').at(-1)!.replace(/[-_]/g, ' '),
     ...Object.entries(e).flatMap(([k, v]) =>
-      k === 'type' || k === 'visibleTo' || v === null || typeof v === 'object' || (k === 'seat' && v === mover) ? [] : k === 'seat' ? [name(String(v))] : [String(v)],
+      k === 'type' || k === 'visibleTo' || k === 'round' || v === null || typeof v === 'object' || (k === 'seat' && v === mover)
+        ? []
+        : k === 'seat' || k === 'target'
+          ? [name(String(v))]
+          : [String(v).replace(/[-_]/g, ' ')],
     ),
   ].join(' ');
 
@@ -169,8 +175,24 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
   }, []);
 
   useEffect(() => {
-    // Refetched as the game moves on, so nicknames appear as people take seats.
-    api('GET', `/tables/${tableId}`).then((r) => (r.error ? setMessage(r.error) : setInfo(r)));
+    // Refetched on each move AND polled while open seats exist so nicknames & open-seat badges stay live before Move 1.
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const fetchInfo = async () => {
+      const r = await api('GET', `/tables/${tableId}`);
+      if (stopped) return;
+      if (r.error) setMessage(r.error);
+      else {
+        setInfo(r);
+        const open = (r.seats ?? []).filter((x: { bot: boolean; nickname: string | null }) => !x.bot && x.nickname === null).length;
+        if (open > 0) timer = setTimeout(fetchInfo, 2000);
+      }
+    };
+    void fetchInfo();
+    return () => {
+      stopped = true;
+      if (timer) clearTimeout(timer);
+    };
   }, [tableId, frame?.seq, setMessage]);
 
   // Full viewport (ADR 0005 (b)5): the game frame fills the play area and the page never scrolls. A game whose
@@ -276,11 +298,17 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
 
   const drawerToggleRef = useRef<HTMLButtonElement>(null);
   const drawerCloseRef = useRef<HTMLButtonElement>(null);
+  const drawerRef = useRef<HTMLElement>(null);
   const drawerWasOpen = useRef(false);
+  const botNumber = (seat: string) => {
+    const idx = frame?.bots.indexOf(seat) ?? -1;
+    return idx >= 0 ? idx + 1 : Number(seat.slice(1)) || 1;
+  };
   const name = (seat: string) => {
-    if (frame?.bots.includes(seat)) return `Bot ${seat.slice(1)}`;
     if (seat === frame?.seat) return 'You';
-    return info?.seats.find((x) => x.seat === seat)?.nickname ?? 'Open seat';
+    const custom = hudInfo?.seatNames?.[seat];
+    if (frame?.bots.includes(seat)) return custom ? `${custom} (Bot)` : `Bot ${botNumber(seat)}`;
+    return info?.seats.find((x) => x.seat === seat)?.nickname ?? custom ?? 'Open seat';
   };
   const shown = frame && shownSeq === frame.seq ? frame : null; // seq and turn show once the game frame has drawn this frame (T-5)
   const yourTurn = !!shown && !shown.outcome && shown.seat !== null && shown.activeSeats.includes(shown.seat);
@@ -314,7 +342,10 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
 
   useEffect(() => {
     if (drawerOpen) {
-      if (drawer === true) drawerCloseRef.current?.focus();
+      if (drawer === true) {
+        if (drawerCloseRef.current && drawerCloseRef.current.offsetParent !== null) drawerCloseRef.current.focus();
+        else drawerRef.current?.focus();
+      }
       const onKey = (e: KeyboardEvent) => {
         if (e.key === 'Escape') {
           e.preventDefault();
@@ -547,10 +578,10 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
             style={fits ? undefined : { height: content }} />
         )}
         <div className="live" aria-live="assertive">{message && <p className="msg" data-testid="message" role="alert">{message}</p>}</div>
-        <aside id="table-drawer" className="side" data-open={String(drawerOpen)} aria-label="Table" hidden={!drawerOpen}>
+        <aside ref={drawerRef} tabIndex={-1} id="table-drawer" className="side" data-open={String(drawerOpen)} aria-label="Table" hidden={!drawerOpen}>
           <div className="side-head">
             <h2>Table</h2>
-            <a className="btn quiet side-queue" href="/queue">Your turn</a>
+            <a className="btn quiet side-queue" href="/queue" title="Leave this table and open your queue">Your turn queue</a>
             <button ref={drawerCloseRef} type="button" className="secondary side-close" onClick={() => setDrawer(false)}>Close</button>
           </div>
           {frame?.outcome && !revoked && token !== null && <Feedback tableId={tableId} token={token} />}
@@ -559,10 +590,16 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
             <ul>
               {(frame?.seats ?? []).map((seat, i) => {
                 const bot = frame!.bots.includes(seat);
+                const custom = hudInfo?.seatNames?.[seat];
+                const seatLabel = bot
+                  ? (custom ? `${custom} (Bot)` : `Bot ${botNumber(seat)}`)
+                  : seat === frame!.seat
+                    ? `${nickname} (you)`
+                    : name(seat);
                 return (
                   <li key={seat} data-testid="seat" data-bot={String(bot)} style={{ '--seat': `var(--bgc-seat-${i % 4})` } as CSSProperties}>
-                    <span className="shape" aria-hidden="true">{SEAT_SHAPES[i % 4]}</span>
-                    <span className="who">{bot ? 'Bot' : seat === frame!.seat ? `${nickname} (you)` : name(seat)}</span>
+                    <span className="shape" aria-hidden="true">{EXTENDED_SHAPES[i % EXTENDED_SHAPES.length]}</span>
+                    <span className="who">{seatLabel}</span>
                     {frame!.activeSeats.includes(seat) && !frame!.outcome && <span className="tag">to move</span>}
                   </li>
                 );
@@ -571,13 +608,17 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
           </section>
           <section className="log" aria-label="Moves so far">
             <h2>Moves</h2>
-            <ol tabIndex={0} aria-label="Move log, newest first">
-              {[...(frame?.log ?? [])].reverse().slice(0, 50).map((e) => (
-                <li key={e.seq}>
-                  <b>{name(e.seat)}</b> {e.events.map((ev) => describe(ev, e.seat, name)).join('; ') || 'moved'}
-                </li>
-              ))}
-            </ol>
+            {(frame?.log?.length ?? 0) === 0 ? (
+              <p className="log-empty">No moves yet.</p>
+            ) : (
+              <ol tabIndex={0} aria-label="Move log, newest first">
+                {[...(frame?.log ?? [])].reverse().slice(0, 50).map((e) => (
+                  <li key={e.seq}>
+                    <b>{name(e.seat)}</b> {e.events.map((ev) => describe(ev, e.seat, name)).join('; ') || 'acted'}
+                  </li>
+                ))}
+              </ol>
+            )}
           </section>
           <Invite tableId={tableId} />
         </aside>

@@ -373,6 +373,7 @@ html.immersive .top .settings-label { display: none; }
 @media (min-width: 720px) {
   html.immersive .drawer-toggle .icon-btn-label { display: inline; }
   html.immersive .drawer-toggle .toggle-pill { display: none; }
+  html.immersive .side-close { display: none; }
   html.immersive .top .settings summary { width: auto; padding: 0 12px; }
   html.immersive .top .settings-label { display: inline; }
   html.immersive .icon-btn[data-tooltip]:hover::after,
@@ -450,6 +451,8 @@ html.immersive .side .invite .url { color: var(--shell-ink-soft); }
 .seats li[data-bot="true"] .who { font-weight: 600; }
 .tag { font-size: var(--bgc-text-sm); padding: 1px var(--bgc-space-2); border-radius: 999px; border: 1px solid var(--bgc-legal); color: var(--bgc-legal); }
 .log ol { margin: 0; padding: var(--bgc-space-2) var(--bgc-space-3); list-style: none; max-height: 16rem; overflow-y: auto; background: var(--bgc-surface); border: 1px solid var(--bgc-line); border-radius: var(--bgc-radius); }
+.log-empty { margin: 0; padding: var(--bgc-space-2) var(--bgc-space-3); color: var(--shell-ink-soft, var(--bgc-ink-soft)); font-size: var(--bgc-text-sm); background: var(--shell-surface, var(--bgc-surface)); border: 1px solid var(--shell-line, var(--bgc-line)); border-radius: var(--bgc-radius); }
+.side:focus { outline: none; }
 .log li { padding: var(--bgc-space-1) 0; border-bottom: 1px solid var(--bgc-line); overflow-wrap: anywhere; }
 .log li:last-child { border-bottom: 0; }
 
