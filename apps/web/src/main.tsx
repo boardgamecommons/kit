@@ -278,8 +278,16 @@ function Settings() {
   const detailsRef = useRef<HTMLDetailsElement>(null);
   const summaryRef = useRef<HTMLElement>(null);
   useEffect(() => {
+    const sync = () => setS(settings());
+    window.addEventListener('bgc:settings', sync);
+    return () => window.removeEventListener('bgc:settings', sync);
+  }, []);
+  useEffect(() => {
     applySettings(s);
-    saveSettings({ ...settings(), text: s.text, motion: s.motion });
+    const cur = settings();
+    if (cur.text !== s.text || cur.motion !== s.motion || cur.contrast !== s.contrast) {
+      saveSettings({ ...cur, text: s.text, motion: s.motion, contrast: s.contrast });
+    }
   }, [s]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -331,6 +339,11 @@ function Settings() {
         <label>Animation
           <select value={s.motion} onChange={(e) => setS({ ...s, motion: e.target.value as Settings['motion'] })}>
             <option value="1x">Normal</option><option value="2x">Fast</option><option value="off">Instant</option>
+          </select>
+        </label>
+        <label>Contrast
+          <select value={s.contrast ?? 'auto'} onChange={(e) => setS({ ...s, contrast: e.target.value as Settings['contrast'] })}>
+            <option value="auto">Automatic</option><option value="more">High contrast</option><option value="standard">Standard</option>
           </select>
         </label>
       </div>

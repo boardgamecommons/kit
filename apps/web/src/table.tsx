@@ -266,6 +266,12 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
         else toolsTriggerRef.current?.focus();
         return;
       }
+      if (msg?.t === 'contrast') {
+        const next = msg.contrast === 'more' ? 'more' : 'standard';
+        document.documentElement.dataset.contrast = next;
+        saveSettings({ ...settings(), contrast: next });
+        return;
+      }
       if (msg?.t === 'audio') {
         const cur = settings();
         saveSettings({

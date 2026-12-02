@@ -33,6 +33,7 @@ export type ToGame = { t: 'frame'; frame: Frame; pending: Json | null };
 export type Settings = {
   text: number;
   motion: '1x' | '2x' | 'off';
+  contrast?: 'auto' | 'more' | 'standard';
   muted?: boolean;
   ambient?: boolean;
   volume?: number;
@@ -55,6 +56,7 @@ export type ToShell =
   | { t: 'undo' }
   | { t: 'hud'; hud: HudInfo }
   | { t: 'tool-closed'; id: string }
+  | { t: 'contrast'; contrast: 'more' | 'standard' }
   | { t: 'audio'; audio: AudioSettings }
   | { t: 'ready' }
   | { t: 'shown'; seq: number }
@@ -70,6 +72,7 @@ export type ShellBridge = {
   hud(hud: HudInfo): void;
   toolClosed(id: string): void;
   onTool(handler: (id: string) => void): () => void;
+  setContrast(contrast: 'more' | 'standard'): void;
   saveAudio(audio: AudioSettings): void;
 };
 
@@ -114,16 +117,19 @@ export function connectToShell(onFrame: (msg: ToGame) => void): Promise<ShellBri
           toolListeners.add(handler);
           return () => toolListeners.delete(handler);
         },
+        setContrast: (contrast) => send({ t: 'contrast', contrast }),
         saveAudio: (audio) => send({ t: 'audio', audio }),
       });
     });
   });
 }
 
-/** Applies settings to a document: root font size, and data-motion, which TOKENS_CSS maps to --bgc-motion. */
-export function applySettings({ text, motion }: Settings, doc: Document = document): void {
+/** Applies settings to a document: root font size, data-motion, and optional data-contrast override. */
+export function applySettings({ text, motion, contrast }: Settings, doc: Document = document): void {
   doc.documentElement.style.fontSize = `${Number(text)}%`;
   doc.documentElement.dataset.motion = motion;
+  if (contrast === 'more' || contrast === 'standard') doc.documentElement.dataset.contrast = contrast;
+  else if (contrast === 'auto') delete doc.documentElement.dataset.contrast;
 }
 
 /** Index of `move` in the frame's legal moves, or -1. */

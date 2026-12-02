@@ -304,8 +304,64 @@ html.immersive, html.shared-cover {
   --bgc-btn-disabled-border: #4a4339;
   --bgc-btn-selected-ring: #f2ca52;
 }
+html.immersive[data-contrast="more"], html.shared-cover[data-contrast="more"] {
+  --shell-bg: #000000;
+  --shell-surface: #000000;
+  --shell-surface-hover: #1f1f1f;
+  --shell-ink: #ffffff;
+  --shell-ink-soft: #e6e6e6;
+  --shell-line: #ffffff;
+  --shell-accent: #ffd400;
+  --shell-accent-hover: #ffe44d;
+  --shell-on-accent: #000000;
+  --shell-legal: #9ff0b8;
+  --shell-legal-bg: #000000;
+  --shell-ready-bg: #000000;
+  --bgc-bg: #000000;
+  --bgc-surface: #000000;
+  --bgc-ink: #ffffff;
+  --bgc-ink-soft: #e6e6e6;
+  --bgc-line: #ffffff;
+  --bgc-accent: #ffd400;
+  --bgc-on-accent: #000000;
+  --bgc-legal: #9ff0b8;
+  --bgc-legal-bg: #000000;
+  --bgc-danger: #ffaaa3;
+  --bgc-danger-bg: #000000;
+  --bgc-focus: #ffd400;
+  --bgc-chrome-bg: #000000;
+  --bgc-chrome-blur: none;
+  --bgc-chrome-highlight: none;
+  --bgc-chrome-border: #ffffff;
+  --bgc-sheet-bg: #000000;
+  --bgc-sheet-blur: none;
+  --bgc-btn-primary-bg: #ffd400;
+  --bgc-btn-primary-hover: #ffe44d;
+  --bgc-btn-primary-fg: #000000;
+  --bgc-btn-primary-border: #ffffff;
+  --bgc-btn-secondary-bg: #000000;
+  --bgc-btn-secondary-hover: #222222;
+  --bgc-btn-secondary-fg: #ffffff;
+  --bgc-btn-secondary-border: #ffffff;
+  --bgc-btn-danger-bg: #ffaaa3;
+  --bgc-btn-danger-hover: #ffc8c3;
+  --bgc-btn-danger-fg: #000000;
+  --bgc-btn-danger-border: #ffffff;
+  --bgc-btn-quiet-bg: transparent;
+  --bgc-btn-quiet-hover: #222222;
+  --bgc-btn-quiet-fg: #ffffff;
+  --bgc-btn-quiet-border: #ffffff;
+  --bgc-btn-disabled-bg: #141414;
+  --bgc-btn-disabled-fg: #dcdcdc;
+  --bgc-btn-disabled-border: #999999;
+  --bgc-btn-selected-ring: #ffd400;
+}
+html.immersive[data-contrast="more"] .top { border-bottom: 2px solid #ffffff; }
+html.immersive[data-contrast="more"] .settings-body,
+html.immersive[data-contrast="more"] .tools-menu,
+html.immersive[data-contrast="more"] .side { box-shadow: none; border-width: 2px; }
 @media (prefers-contrast: more) {
-  html.immersive, html.shared-cover {
+  html.immersive:not([data-contrast="standard"]), html.shared-cover:not([data-contrast="standard"]) {
     --shell-bg: var(--bgc-bg);
     --shell-surface: var(--bgc-surface);
     --shell-ink: var(--bgc-ink);

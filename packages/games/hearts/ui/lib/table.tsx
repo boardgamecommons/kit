@@ -91,15 +91,25 @@ function lazyStage<S extends Scene>(ui: GameUi<S>): Stage<S> {
   );
 }
 
-function Table<S extends Scene>({ ui, Stage, msg, propose, hud }: { ui: GameUi<S>; Stage: Stage<S>; msg: ToGame; propose: (m: Json) => void; hud: (h: HudInfo) => void }) {
+function Table<S extends Scene>({ ui, Stage, msg, propose, hud, setShellContrast }: { ui: GameUi<S>; Stage: Stage<S>; msg: ToGame; propose: (m: Json) => void; hud: (h: HudInfo) => void; setShellContrast: (c: 'more' | 'standard') => void }) {
   const [detected, setDetected] = useState<Tier>(detectTier);
   const [choice, setChoice] = useState<Tier | 'auto'>('auto');
   const [drag, setDrag] = useState<Drag>(null);
   const [local, setLocal] = useState<string | null>(null);
   // High Contrast starts from the OS; the player's choice goes on the root, where the tokens and draw() read it.
-  const [contrast, setContrast] = useState(() => matchMedia('(prefers-contrast: more)').matches);
+  const [contrast, setContrast] = useState(() => document.documentElement.dataset.contrast === 'more' || matchMedia('(prefers-contrast: more)').matches);
+  useEffect(() => {
+    const sync = () => {
+      const c = document.documentElement.dataset.contrast;
+      setContrast(c === 'more' ? true : c === 'standard' ? false : matchMedia('(prefers-contrast: more)').matches);
+    };
+    window.addEventListener('bgc:settings', sync);
+    return () => window.removeEventListener('bgc:settings', sync);
+  }, []);
   const toggleContrast = (on: boolean) => {
-    document.documentElement.dataset.contrast = on ? 'more' : 'standard';
+    const next = on ? 'more' : 'standard';
+    document.documentElement.dataset.contrast = next;
+    setShellContrast(next);
     setContrast(on);
   };
   // Portrait space gets the game's narrow layout: the stage then fills a phone held upright.
@@ -146,12 +156,13 @@ export function mount<S extends Scene>(ui: GameUi<S>): void {
   useTokens();
   const Stage = lazyStage(ui);
   const root = createRoot(document.getElementById('app')!);
-  let shell: { propose(m: Json): void; hud(h: HudInfo): void } | null = null;
+  let shell: { propose(m: Json): void; hud(h: HudInfo): void; setContrast(c: 'more' | 'standard'): void } | null = null;
   const propose = (m: Json) => shell?.propose(m);
   const hud = (h: HudInfo) => shell?.hud(h);
+  const setShellContrast = (c: 'more' | 'standard') => shell?.setContrast(c);
   let prev: ToGame | null = null;
   connectToShell((msg) => {
-    flushSync(() => root.render(<Table ui={ui} Stage={Stage} msg={msg} propose={propose} hud={hud} />));
+    flushSync(() => root.render(<Table ui={ui} Stage={Stage} msg={msg} propose={propose} hud={hud} setShellContrast={setShellContrast} />));
     ui.onFrame?.(msg, prev);
     prev = msg;
   }).then((s) => (shell = s));
