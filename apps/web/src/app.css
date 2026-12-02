@@ -186,7 +186,7 @@ main { max-width: 1200px; margin: 0 auto; padding: var(--bgc-space-4); }
    the game frame filling everything else, and on narrow portrait screens the turn actions in the thumb zone. */
 .slot { display: contents; }
 .slot .banner {
-  flex: 1 1 6rem; min-width: 0; margin: 0; padding: 5px 12px; border-radius: 999px; font-size: var(--bgc-text-sm);
+  flex: 1 1 6rem; min-width: 0; margin: 0; padding: 5px 12px; border-radius: 18px; font-size: var(--bgc-text-sm);
   font-weight: 600; line-height: 1.2; font-variant-numeric: tabular-nums;
   display: flex; align-items: center; gap: 7px;
   background: var(--shell-surface, var(--bgc-surface)); color: var(--shell-ink, var(--bgc-ink));
@@ -200,9 +200,17 @@ main { max-width: 1200px; margin: 0 auto; padding: var(--bgc-space-4); }
   border: 1px solid rgb(232 196 104 / 0.45);
 }
 .banner-text {
-  min-width: 0; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+  min-width: 0; overflow-wrap: break-word; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
 }
-.banner[data-header-actions] .banner-text { display: block; overflow: visible; }
+.banner:is([data-header-actions], [data-large-text]) .banner-text { display: block; overflow: visible; }
+@media (max-width: 479px), (max-height: 460px) and (orientation: landscape) {
+  .slot .banner[data-large-text] {
+    padding: 4px 10px;
+    border-radius: var(--bgc-radius);
+    font-size: min(var(--bgc-text-sm), 20px);
+    line-height: 1.15;
+  }
+}
 /* OS-aware keyboard badges shown ONLY on fine-pointer hover devices (never on touch) */
 .kbd-badge {
   display: none;

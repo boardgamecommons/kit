@@ -476,7 +476,13 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
 
   const bar = (
     <>
-      <h1 className={`banner${yourTurn ? ' mine' : ''}${confirmReady ? ' ready' : ''}`} data-testid="seated" data-header-actions={headerActions || undefined} aria-live="polite">
+      <h1
+        className={`banner${yourTurn ? ' mine' : ''}${confirmReady ? ' ready' : ''}`}
+        data-testid="seated"
+        data-header-actions={headerActions || undefined}
+        data-large-text={textPct >= 200 || undefined}
+        aria-live="polite"
+      >
         <span className="banner-dot" aria-hidden="true" />
         {hudInfo?.badge && !revoked && frame && !frame.outcome && (
           <span className="banner-badge">{hudInfo.badge}</span>
