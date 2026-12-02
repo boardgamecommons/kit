@@ -136,9 +136,9 @@ function SharedTablePage({ tableId }: { tableId: string }) {
         <h1>Who has the device?</h1>
         <p className="cover-hint">Choose your seat before taking the screen, or add a new player on this device.</p>
         {localSeats.map(seat => (
-          <button key={seat.token} type="button" className="secondary" onClick={() => setMode({ kind: 'covered', seat })}>{seat.nickname}</button>
+          <button key={seat.token} type="button" className="primary" onClick={() => setMode({ kind: 'covered', seat })}>{seat.nickname}</button>
         ))}
-        <button type="button" className="primary" onClick={() => setMode({ kind: 'join' })}>Add a seat on this device</button>
+        <button type="button" className={localSeats.length > 0 ? 'secondary' : 'primary'} onClick={() => setMode({ kind: 'join' })}>Add a seat on this device</button>
         <button type="button" className="quiet" onClick={showPublic}>Return to public table</button>
       </section>
     </div>;
