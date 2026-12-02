@@ -2,11 +2,25 @@
 // the only client state worth keeping across them is the seat tokens in store.ts.
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { createRoot } from 'react-dom/client';
-import { applySettings, type Frame, type ServerMessage, type Settings } from '@boardgamecommons/core';
+import { applySettings, type Frame, type Platform, type ServerMessage, type Settings } from '@boardgamecommons/core';
 import { api, lastNickname, saveSeat, saveSettings, seats, settings, startTable, wsUrl } from './store.ts';
 import { Dashboard } from './dashboard.tsx';
 import { SharedBallot } from './shared-ballot.tsx';
 import { Invite, Table } from './table.tsx';
+
+/** Detect host OS family once for HUD chrome material tokens (ADR 0007). Never branch game layouts on this. */
+function detectPlatform(): Platform {
+  const nav = navigator as Navigator & { userAgentData?: { platform?: string } };
+  const raw = (nav.userAgentData?.platform || navigator.platform || navigator.userAgent || '').toLowerCase();
+  const ua = (navigator.userAgent || '').toLowerCase();
+  if (/iphone|ipad|ipod/.test(ua) || (raw.includes('mac') && navigator.maxTouchPoints > 1)) return 'ios';
+  if (raw.includes('mac') || ua.includes('mac os')) return 'macos';
+  if (raw.includes('win') || ua.includes('windows')) return 'windows';
+  if (raw.includes('android') || ua.includes('android')) return 'android';
+  return 'other';
+}
+
+document.documentElement.dataset.platform = detectPlatform();
 
 function App() {
   const path = location.pathname;
@@ -287,8 +301,9 @@ function Settings() {
       window.removeEventListener('pointerdown', onDown);
     };
   }, []);
+  const notifyPanel = () => window.dispatchEvent(new Event('bgc:panel'));
   return (
-    <details ref={detailsRef} className="settings">
+    <details ref={detailsRef} className="settings" onToggle={notifyPanel}>
       <summary ref={summaryRef} className="icon-btn" aria-label="Settings" data-tooltip="Settings">
         <svg className="icon" viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <path d="M3.5 5.5h13M3.5 10h13M3.5 14.5h13" />

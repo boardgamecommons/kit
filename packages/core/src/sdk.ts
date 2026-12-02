@@ -2,21 +2,45 @@
 // it only ever sees Frames (already projected for its seat) and can only propose moves.
 import type { Frame, Json } from './types.ts';
 
+/** Host OS family used only to tune HUD material tokens; layouts follow window width and input type (ADR 0007). */
+export type Platform = 'ios' | 'macos' | 'windows' | 'android' | 'other';
+/** Optional single-row status metadata a game frame sends to merge into the shell's top bar. */
+export type HudInfo = { status?: string; badge?: string };
 /** Shell to game frame. `pending` is a chosen legal move awaiting the player's confirm. */
 export type ToGame = { t: 'frame'; frame: Frame; pending: Json | null };
 /** The player's display settings (PRD T-8): root text size in percent, and animation speed. */
 export type Settings = { text: number; motion: '1x' | '2x' | 'off' };
-/** Everything the shell sends on the port. connectToShell applies `settings` itself; the game UI sees only ToGame. */
-export type ToFrame = ToGame | { t: 'settings'; settings: Settings };
+/** Everything the shell sends on the port. connectToShell applies `settings`, `platform` and `panel-open` itself; the game UI sees only ToGame. */
+export type ToFrame =
+  | ToGame
+  | { t: 'settings'; settings: Settings }
+  | { t: 'platform'; platform: Platform }
+  | { t: 'panel-open'; open: boolean };
 /** Game frame to shell. The shell checks `move` against the frame's legal moves; anything else goes to the
  * server, whose refusal carries the rules' own plain-text reason (T-4). */
 /** `shown` acknowledges that the UI has drawn frame `seq`, so the shell offers the turn only on a board the player sees. */
-export type ToShell = { t: 'propose'; move: Json } | { t: 'ready' } | { t: 'shown'; seq: number } | { t: 'size'; height: number };
+export type ToShell =
+  | { t: 'propose'; move: Json }
+  | { t: 'cancel' }
+  | { t: 'confirm' }
+  | { t: 'undo' }
+  | { t: 'hud'; hud: HudInfo }
+  | { t: 'ready' }
+  | { t: 'shown'; seq: number }
+  | { t: 'size'; height: number };
 
 export const INIT = 'bgc-init';
 
+export type ShellBridge = {
+  propose(move: Json): void;
+  cancel(): void;
+  confirm(): void;
+  undo(): void;
+  hud(hud: HudInfo): void;
+};
+
 /** Call from the game UI bundle. Resolves once the shell hands over its MessagePort. */
-export function connectToShell(onFrame: (msg: ToGame) => void): Promise<{ propose(move: Json): void }> {
+export function connectToShell(onFrame: (msg: ToGame) => void): Promise<ShellBridge> {
   return new Promise((resolve) => {
     addEventListener('message', function init(e: MessageEvent) {
       if (e.source !== parent || e.data?.t !== INIT || !e.ports[0]) return;
@@ -29,6 +53,8 @@ export function connectToShell(onFrame: (msg: ToGame) => void): Promise<{ propos
       port.onmessage = (m) => {
         const msg = m.data as ToFrame;
         if (msg?.t === 'settings') applySettings(msg.settings);
+        else if (msg?.t === 'platform') document.documentElement.dataset.platform = msg.platform;
+        else if (msg?.t === 'panel-open') document.documentElement.dataset.shellPanelOpen = msg.open ? 'true' : 'false';
         else {
           onFrame(msg); // a game UI draws synchronously here
           if (msg?.t === 'frame') send({ t: 'shown', seq: msg.frame.seq });
@@ -38,7 +64,13 @@ export function connectToShell(onFrame: (msg: ToGame) => void): Promise<{ propos
       send({ t: 'ready' });
       // A game laid out for its viewport reports its frame height and keeps the full-viewport table (ADR 0005 (b)5); one whose content is taller gets the flow layout, sized to the content.
       new ResizeObserver(report).observe(document.body);
-      resolve({ propose: (move) => send({ t: 'propose', move }) });
+      resolve({
+        propose: (move) => send({ t: 'propose', move }),
+        cancel: () => send({ t: 'cancel' }),
+        confirm: () => send({ t: 'confirm' }),
+        undo: () => send({ t: 'undo' }),
+        hud: (hud) => send({ t: 'hud', hud }),
+      });
     });
   });
 }

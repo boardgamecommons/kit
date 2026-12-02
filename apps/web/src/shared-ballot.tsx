@@ -35,9 +35,9 @@ export function SharedBallot({ tableId, frame, seats }: {
   };
 
   return <>
-    <button ref={trigger} type="button" className="primary" onClick={() => dialog.current?.showModal()}>{ballot.title}</button>
+    <button ref={trigger} type="button" className="primary" onClick={() => { dialog.current?.showModal(); window.dispatchEvent(new Event('bgc:panel')); }}>{ballot.title}</button>
     <dialog ref={dialog} className="card ballot-dialog" aria-labelledby={heading}
-      onClose={() => { setChoices({}); setError(''); trigger.current?.focus(); }}>
+      onClose={() => { setChoices({}); setError(''); window.dispatchEvent(new Event('bgc:panel')); trigger.current?.focus(); }}>
       <div className="ballot-head">
         <h2 id={heading}>{ballot.title}</h2>
         <button type="button" className="quiet ballot-close" disabled={busy} onClick={() => dialog.current?.close()}>Close</button>

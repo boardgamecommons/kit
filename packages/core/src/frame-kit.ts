@@ -30,12 +30,18 @@ const highContrast = (root: string) => `${root} { ${HC_LIGHT} } @media (prefers-
 
 export const TOKENS_CSS = `:root {
   color-scheme: light dark;
-  --bgc-font: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --bgc-font: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --bgc-text-sm: 0.875rem; --bgc-text: 1rem; --bgc-text-lg: 1.25rem; --bgc-text-xl: 1.5rem;
   --bgc-space-1: 4px; --bgc-space-2: 8px; --bgc-space-3: 12px; --bgc-space-4: 16px; --bgc-space-6: 24px;
   --bgc-radius: 10px; --bgc-target: 44px;
   --bgc-btn-radius: 8px; --bgc-btn-pad-x: var(--bgc-space-4); --bgc-btn-gap: var(--bgc-space-2); --bgc-btn-weight: 650;
   --bgc-motion: 150ms; --bgc-ease: cubic-bezier(.2,.7,.2,1);
+  --bgc-chrome-bg: var(--shell-bg, var(--bgc-surface));
+  --bgc-chrome-blur: none;
+  --bgc-chrome-highlight: none;
+  --bgc-chrome-border: var(--shell-line, var(--bgc-line));
+  --bgc-sheet-bg: var(--shell-surface, var(--bgc-surface));
+  --bgc-sheet-blur: none;
   --bgc-bg: #f6f4ef; --bgc-surface: #ffffff; --bgc-ink: #1d1b18; --bgc-ink-soft: #55504a; --bgc-line: #c9c2b6;
   --bgc-accent: #1f5fa8; --bgc-on-accent: #ffffff; --bgc-focus: #b4500f;
   --bgc-legal: #1d6b3a; --bgc-legal-bg: #e3f3e8; --bgc-danger: #a3221b; --bgc-danger-bg: #fbe7e5;
@@ -47,6 +53,32 @@ export const TOKENS_CSS = `:root {
   --bgc-btn-quiet-bg: transparent; --bgc-btn-quiet-hover: #eae5dc; --bgc-btn-quiet-fg: #1d1b18; --bgc-btn-quiet-border: transparent;
   --bgc-btn-disabled-bg: #ebe7df; --bgc-btn-disabled-fg: #544f49; --bgc-btn-disabled-border: #bdb6ab;
   --bgc-btn-selected-ring: #b4500f;
+}
+:root[data-platform="macos"], :root[data-platform="ios"] {
+  --bgc-chrome-bg: rgb(22 20 17 / 0.8);
+  --bgc-chrome-blur: blur(14px) saturate(140%);
+  --bgc-chrome-highlight: inset 0 1px 0 rgb(255 255 255 / 0.14);
+  --bgc-chrome-border: rgb(255 255 255 / 0.14);
+  --bgc-sheet-bg: rgb(32 28 24 / 0.86);
+  --bgc-sheet-blur: blur(14px) saturate(135%);
+}
+:root[data-platform="windows"] {
+  --bgc-chrome-bg: linear-gradient(180deg, rgb(34 31 27 / 0.92), rgb(24 22 19 / 0.94));
+  --bgc-chrome-blur: blur(10px);
+  --bgc-chrome-highlight: inset 0 1px 0 rgb(255 255 255 / 0.08);
+  --bgc-chrome-border: rgb(255 255 255 / 0.16);
+  --bgc-sheet-bg: rgb(34 31 27 / 0.94);
+  --bgc-sheet-blur: blur(10px);
+}
+@media (prefers-reduced-transparency: reduce) {
+  :root, :root[data-platform="macos"], :root[data-platform="ios"], :root[data-platform="windows"] {
+    --bgc-chrome-bg: var(--shell-bg, var(--bgc-surface));
+    --bgc-chrome-blur: none;
+    --bgc-chrome-highlight: none;
+    --bgc-chrome-border: var(--shell-line, var(--bgc-line));
+    --bgc-sheet-bg: var(--shell-surface, var(--bgc-surface));
+    --bgc-sheet-blur: none;
+  }
 }
 @media (prefers-color-scheme: dark) { :root {
   --bgc-bg: #16181b; --bgc-surface: #22252a; --bgc-ink: #f1eee8; --bgc-ink-soft: #b9b3aa; --bgc-line: #4a4f57;
@@ -62,7 +94,11 @@ export const TOKENS_CSS = `:root {
   --bgc-btn-selected-ring: #f0a35e;
 } }
 ${highContrast(':root[data-contrast="more"]')}
-@media (prefers-contrast: more) { ${highContrast(':root:not([data-contrast="standard"])')} }
+:root[data-contrast="more"] { --bgc-chrome-bg: var(--bgc-bg); --bgc-chrome-blur: none; --bgc-chrome-highlight: none; --bgc-chrome-border: var(--bgc-line); --bgc-sheet-bg: var(--bgc-surface); --bgc-sheet-blur: none; }
+@media (prefers-contrast: more) {
+  ${highContrast(':root:not([data-contrast="standard"])')}
+  :root:not([data-contrast="standard"]) { --bgc-chrome-bg: var(--bgc-bg); --bgc-chrome-blur: none; --bgc-chrome-highlight: none; --bgc-chrome-border: var(--bgc-line); --bgc-sheet-bg: var(--bgc-surface); --bgc-sheet-blur: none; }
+}
 @media (prefers-reduced-motion: reduce) { :root { --bgc-motion: 0ms; } }
 :root[data-motion="2x"] { --bgc-motion: 75ms; }
 :root[data-motion="off"] { --bgc-motion: 0ms; }

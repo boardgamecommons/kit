@@ -5,10 +5,14 @@ html {
   scroll-padding-bottom: calc(var(--bgc-target) + 2 * var(--bgc-space-2) + var(--bgc-space-2));
   accent-color: var(--bgc-accent);
   scrollbar-color: var(--bgc-line) transparent;
+  overscroll-behavior: none;
+  cursor: default;
 }
 body {
   margin: 0; font-family: var(--bgc-font); font-size: var(--bgc-text); line-height: 1.45;
   background: var(--bgc-bg); color: var(--bgc-ink); caret-color: var(--bgc-accent);
+  overscroll-behavior: none;
+  cursor: default;
 }
 ::selection { background: var(--bgc-accent); color: var(--bgc-on-accent); }
 h1 { font-size: var(--bgc-text-xl); margin: 0 0 var(--bgc-space-3); }
@@ -16,6 +20,9 @@ h2 { font-size: var(--bgc-text-lg); margin: 0 0 var(--bgc-space-2); }
 p { margin: 0 0 var(--bgc-space-3); }
 a { color: var(--bgc-accent); text-underline-offset: 0.18em; }
 :focus-visible { outline: 3px solid var(--bgc-focus); outline-offset: 2px; }
+@media (prefers-contrast: more) {
+  :focus-visible { outline: 3px solid var(--bgc-focus); outline-offset: 2px; }
+}
 
 /* Unified Button System: primary, secondary (default), danger, quiet, icon-btn.
    Consistent radius, spacing, typography, >=44px hit targets, and accessible states without colour-only meaning. */
@@ -26,6 +33,7 @@ button, .btn {
   position: relative;
   display: inline-flex; align-items: center; justify-content: center; gap: var(--bgc-btn-gap);
   padding: 0 var(--bgc-btn-pad-x); cursor: pointer; font-weight: var(--bgc-btn-weight); line-height: 1.2;
+  user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
   -webkit-tap-highlight-color: transparent;
   border: 1.5px solid var(--bgc-btn-secondary-border);
   background: var(--bgc-btn-secondary-bg);
@@ -112,8 +120,10 @@ textarea { font: inherit; min-height: var(--bgc-target); padding: var(--bgc-spac
 label { font-weight: 600; }
 
 .top {
-  display: flex; flex-wrap: wrap; align-items: center; gap: var(--bgc-space-2); padding: var(--bgc-space-2) var(--bgc-space-3);
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--bgc-space-2);
+  padding: max(var(--bgc-space-2), env(safe-area-inset-top)) max(var(--bgc-space-3), env(safe-area-inset-right)) var(--bgc-space-2) max(var(--bgc-space-3), env(safe-area-inset-left));
   background: var(--bgc-surface); border-bottom: 1px solid var(--bgc-line);
+  user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
 }
 .top a { display: inline-flex; align-items: center; min-height: var(--bgc-target); min-width: var(--bgc-target); padding: 0 var(--bgc-space-2); border-radius: var(--bgc-btn-radius); }
 .brand {
@@ -138,7 +148,8 @@ label { font-weight: 600; }
 }
 .settings-body {
   /* fixed to the viewport's right edge: once the header wraps, a panel anchored to the toggle runs off the left */
-  position: fixed; right: var(--bgc-space-2); z-index: 20; display: grid; gap: var(--bgc-space-3); padding: var(--bgc-space-4); width: max-content; max-width: calc(100vw - 16px);
+  position: fixed; right: max(var(--bgc-space-2), env(safe-area-inset-right)); z-index: 20; display: grid; gap: var(--bgc-space-3); padding: var(--bgc-space-4); width: max-content; max-width: calc(100vw - 16px);
+  max-height: calc(100dvh - 64px); overflow-y: auto; touch-action: pan-y; overscroll-behavior: contain;
   background: var(--bgc-surface); color: var(--bgc-ink); border: 1.5px solid var(--bgc-line); border-radius: var(--bgc-radius); box-shadow: 0 12px 32px rgb(0 0 0 / .4);
 }
 .settings-body label { display: grid; gap: var(--bgc-space-1); }
@@ -174,14 +185,33 @@ main { max-width: 1200px; margin: 0 auto; padding: var(--bgc-space-4); }
    the game frame filling everything else, and on narrow portrait screens the turn actions in the thumb zone. */
 .slot { display: contents; }
 .slot .banner {
-  flex: 1 1 6rem; min-width: 0; margin: 0; padding: 6px 12px; border-radius: 999px; font-size: var(--bgc-text-sm);
-  font-weight: 600; line-height: 1.2; display: flex; align-items: center; gap: 8px;
+  flex: 1 1 6rem; min-width: 0; margin: 0; padding: 5px 12px; border-radius: 999px; font-size: var(--bgc-text-sm);
+  font-weight: 600; line-height: 1.2; font-variant-numeric: tabular-nums;
+  display: flex; align-items: center; gap: 7px;
   background: var(--shell-surface, var(--bgc-surface)); color: var(--shell-ink, var(--bgc-ink));
   border: 1.5px solid var(--shell-line, var(--bgc-line));
 }
 .banner-dot { width: 8px; height: 8px; border-radius: 50%; flex: none; background: var(--shell-ink-soft, var(--bgc-ink-soft)); }
+.banner-badge {
+  flex: none; padding: 1px 6px; border-radius: 999px; font-size: 0.74rem; font-weight: 700;
+  font-variant-numeric: tabular-nums; letter-spacing: 0.02em;
+  background: rgb(255 255 255 / 0.1); color: var(--shell-accent, var(--bgc-accent));
+  border: 1px solid rgb(232 196 104 / 0.45);
+}
 .banner-text {
   min-width: 0; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
+}
+/* OS-aware keyboard badges shown ONLY on fine-pointer hover devices (never on touch) */
+.kbd-badge {
+  display: none;
+  align-items: center; justify-content: center;
+  padding: 1px 5px; border-radius: 4px;
+  font-family: var(--bgc-font); font-size: 0.72rem; font-weight: 700; line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+  border: 1px solid currentColor; opacity: 0.85;
+}
+@media (hover: hover) and (pointer: fine) {
+  .kbd-badge { display: inline-flex; }
 }
 .slot .banner.mine {
   background: var(--shell-legal-bg, var(--bgc-legal-bg)); color: var(--shell-legal, var(--bgc-legal));
@@ -269,8 +299,29 @@ html.immersive #root { flex: 1; min-height: 0; display: flex; flex-direction: co
 html.immersive main { flex: 1; min-height: 0; max-width: none; width: 100%; margin: 0; padding: 0; }
 html.immersive .brand, html.immersive .top > .nav { display: none; }
 html.immersive .top {
-  flex-wrap: nowrap; min-height: 48px; gap: 6px; padding: 2px 8px;
-  background: var(--shell-bg); color: var(--shell-ink); border-bottom: 1px solid var(--shell-line);
+  flex-wrap: nowrap; min-height: 48px; gap: 6px;
+  padding-top: max(2px, env(safe-area-inset-top));
+  padding-bottom: 2px;
+  padding-left: max(8px, env(safe-area-inset-left), env(titlebar-area-x, 0px));
+  padding-right: max(8px, env(safe-area-inset-right), calc(100vw - env(titlebar-area-x, 0px) - env(titlebar-area-width, 100vw)));
+  background: var(--bgc-chrome-bg, var(--shell-bg));
+  backdrop-filter: var(--bgc-chrome-blur, none);
+  -webkit-backdrop-filter: var(--bgc-chrome-blur, none);
+  box-shadow: var(--bgc-chrome-highlight, none);
+  color: var(--shell-ink);
+  border-bottom: 1px solid var(--bgc-chrome-border, var(--shell-line));
+  -webkit-app-region: drag;
+}
+html.immersive .top button,
+html.immersive .top .btn,
+html.immersive .top a,
+html.immersive .top summary,
+html.immersive .top details,
+html.immersive .top input,
+html.immersive .top select,
+html.immersive .top .banner,
+html.immersive .top .actionbar {
+  -webkit-app-region: no-drag;
 }
 html.immersive .top button, html.immersive .top .btn {
   padding: 0 12px; font-size: var(--bgc-text-sm);
@@ -289,7 +340,11 @@ html.immersive .top .settings-label { display: none; }
   html.immersive .icon-btn[data-tooltip]:focus-visible::after { display: none; }
 }
 html.immersive .settings-body, html.shared-cover .settings-body {
-  background: var(--shell-surface); color: var(--shell-ink); border-color: var(--shell-line);
+  background: var(--bgc-sheet-bg, var(--shell-surface));
+  backdrop-filter: var(--bgc-sheet-blur, none);
+  -webkit-backdrop-filter: var(--bgc-sheet-blur, none);
+  box-shadow: var(--bgc-chrome-highlight, none), 0 12px 32px rgb(0 0 0 / .45);
+  color: var(--shell-ink); border-color: var(--bgc-chrome-border, var(--shell-line));
 }
 html.immersive .settings-body select, html.shared-cover .settings-body select {
   background: var(--shell-bg); color: var(--shell-ink); border-color: var(--shell-line);
@@ -314,8 +369,12 @@ html.immersive .settings-body select, html.shared-cover .settings-body select {
 .table.flow .stagebox .game { position: static; }
 .live { position: absolute; top: var(--bgc-space-2); left: 50%; transform: translateX(-50%); z-index: 3; width: min(92%, 32rem); pointer-events: none; }
 .live .msg { pointer-events: auto; box-shadow: 0 8px 24px rgba(0, 0, 0, .35); }
-.side { position: absolute; z-index: 4; display: flex; flex-direction: column; gap: var(--bgc-space-4); overflow-y: auto; overscroll-behavior: contain;
-  padding: var(--bgc-space-4); background: var(--shell-bg, var(--bgc-bg)); color: var(--shell-ink, var(--bgc-ink)); border: 1px solid var(--shell-line, var(--bgc-line)); box-shadow: 0 16px 40px rgba(0, 0, 0, .45); }
+.side { position: absolute; z-index: 4; display: flex; flex-direction: column; gap: var(--bgc-space-4); overflow-y: auto; touch-action: pan-y; overscroll-behavior: contain;
+  padding: var(--bgc-space-4); padding-bottom: max(var(--bgc-space-4), env(safe-area-inset-bottom));
+  background: var(--bgc-sheet-bg, var(--shell-bg, var(--bgc-bg)));
+  backdrop-filter: var(--bgc-sheet-blur, none); -webkit-backdrop-filter: var(--bgc-sheet-blur, none);
+  color: var(--shell-ink, var(--bgc-ink)); border: 1px solid var(--bgc-chrome-border, var(--shell-line, var(--bgc-line)));
+  box-shadow: var(--bgc-chrome-highlight, none), 0 16px 40px rgba(0, 0, 0, .45); }
 .side[hidden] { display: none; }
 .side-head { display: flex; align-items: center; gap: var(--bgc-space-2); flex-wrap: wrap; border-bottom: 1px solid var(--shell-line, var(--bgc-line)); padding-bottom: var(--bgc-space-2); }
 .side-head h2 { margin: 0 auto 0 0; }
@@ -324,8 +383,13 @@ html.immersive .side .card, html.immersive .side .seats li, html.immersive .side
   background: var(--shell-surface); border-color: var(--shell-line); color: var(--shell-ink);
 }
 html.immersive .side .invite .url { color: var(--shell-ink-soft); }
-.table > .actionbar { flex: none; display: flex; flex-wrap: wrap; gap: 10px; padding: 8px 12px calc(8px + env(safe-area-inset-bottom));
-  background: var(--shell-bg, var(--bgc-surface)); border-top: 1px solid var(--shell-line, var(--bgc-line)); }
+.table > .actionbar { flex: none; display: flex; flex-wrap: wrap; gap: 10px;
+  padding: 8px max(12px, env(safe-area-inset-right)) calc(8px + env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left));
+  background: var(--bgc-chrome-bg, var(--shell-bg, var(--bgc-surface)));
+  backdrop-filter: var(--bgc-chrome-blur, none); -webkit-backdrop-filter: var(--bgc-chrome-blur, none);
+  box-shadow: var(--bgc-chrome-highlight, none);
+  border-top: 1px solid var(--bgc-chrome-border, var(--shell-line, var(--bgc-line)));
+  user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
 .table > .actionbar > button { flex: 1 1 auto; padding: 0 14px; }
 .table > .actionbar > button.primary { flex: 2 1 auto; }
 .table > .actionbar > .undo-btn { flex: 0 0 auto; min-width: 92px; padding: 0 16px; }
@@ -364,10 +428,12 @@ html.immersive .side .invite .url { color: var(--shell-ink-soft); }
 
 /* Tabletop Flip / shared ballot dialog */
 .ballot-dialog {
-  width: min(26rem, calc(100% - 1.5rem)); max-height: 90dvh; overflow: auto; padding: var(--bgc-space-4);
-  background: var(--shell-surface, var(--bgc-surface)); color: var(--shell-ink, var(--bgc-ink));
+  width: min(26rem, calc(100% - 1.5rem)); max-height: 90dvh; overflow: auto; touch-action: pan-y; overscroll-behavior: contain; padding: var(--bgc-space-4);
+  background: var(--bgc-sheet-bg, var(--shell-surface, var(--bgc-surface)));
+  backdrop-filter: var(--bgc-sheet-blur, none); -webkit-backdrop-filter: var(--bgc-sheet-blur, none);
+  color: var(--shell-ink, var(--bgc-ink));
   border: 1.5px solid var(--shell-accent, var(--bgc-line)); border-radius: var(--bgc-radius);
-  box-shadow: 0 20px 56px rgb(0 0 0 / 0.65);
+  box-shadow: var(--bgc-chrome-highlight, none), 0 20px 56px rgb(0 0 0 / 0.65);
 }
 .ballot-dialog::backdrop { background: rgb(0 0 0 / .72); }
 .ballot-head {

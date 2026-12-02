@@ -3,7 +3,7 @@
 // The table fills the viewport and never scrolls (ADR 0005 (b)5); seats, moves and invite live in a drawer.
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { INIT, SEAT_SHAPES, legalIndex, type ClientMessage, type Frame, type GameEvent, type Json, type ServerMessage, type ToFrame, type ToShell } from '@boardgamecommons/core';
+import { INIT, SEAT_SHAPES, legalIndex, type ClientMessage, type Frame, type GameEvent, type HudInfo, type Json, type Platform, type ServerMessage, type ToFrame, type ToShell } from '@boardgamecommons/core';
 import { api, settings, startTable, wsUrl } from './store.ts';
 
 const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
@@ -114,12 +114,20 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
   const [shownSeq, setShownSeq] = useState<number | null>(null); // the seq the game frame last drew
   const [drawer, setDrawer] = useState<boolean | null>(null); // null: open while seats are empty or the game is over
   const [content, setContent] = useState(0); // the game document's height, as the frame reports it
+  const [hudInfo, setHudInfo] = useState<HudInfo | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
   const port = useRef<MessagePort | null>(null);
   useEffect(() => {
     (window as any).__bgcToken = token;
     return () => { delete (window as any).__bgcToken; };
   }, [token]);
   useEffect(() => () => port.current?.close(), []);
+  useEffect(() => {
+    const syncPanel = () => setSettingsOpen(Boolean(document.querySelector('details.settings[open], dialog[open]')));
+    syncPanel();
+    window.addEventListener('bgc:panel', syncPanel);
+    return () => window.removeEventListener('bgc:panel', syncPanel);
+  }, []);
 
   useEffect(() => {
     // Refetched as the game moves on, so nicknames appear as people take seats.
@@ -131,7 +139,8 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
   // grows to its content and the page scrolls, so nothing is ever cut off.
   const frameEl = useRef<HTMLIFrameElement>(null);
   const [flow, setFlow] = useState(false);
-  const actionsUp = useMedia('(min-width: 768px), (max-height: 500px)');
+  // ADR 0007 window classes: compact (<600 px portrait) puts Confirm/Undo in the thumb bar; medium (600+) and landscape merge them into one top row.
+  const actionsUp = useMedia('(min-width: 600px), (max-height: 500px)');
   const roomy = useMedia('(min-width: 1024px) and (min-height: 600px)');
   const fits = !flow;
   useEffect(() => {
@@ -142,33 +151,54 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
   useEffect(() => setSlot(document.getElementById('top-slot')), []);
 
   const pending = picked && frame && picked.seq === frame.seq ? picked.move : null;
-  const latest = useRef({ frame, pending });
-  latest.current = { frame, pending };
+  const openSeats = info?.seats.filter((x) => !x.bot && x.nickname === null).length ?? 0;
+  // At the end the game shows its own result: open the drawer only where it leaves the table in view.
+  const drawerOpen = drawer ?? (!shared && (openSeats > 0 || (!!frame?.outcome && roomy)));
+  const shellPanelOpen = drawerOpen || settingsOpen;
+  const latest = useRef({ frame, pending, busy, shellPanelOpen });
+  latest.current = { frame, pending, busy, shellPanelOpen };
   const post = () => latest.current.frame && port.current?.postMessage({ t: 'frame', frame: latest.current.frame, pending: latest.current.pending });
   useEffect(() => void post(), [frame, pending]);
-  // The frame applies the player's settings itself (sdk.ts connectToShell); a change reaches an open table live.
+  // The frame applies the player's settings and platform tokens itself (sdk.ts connectToShell); changes reach an open table live.
   const postSettings = () => port.current?.postMessage({ t: 'settings', settings: settings() } satisfies ToFrame);
+  const postPlatform = () => port.current?.postMessage({ t: 'platform', platform: (document.documentElement.dataset.platform as Platform) ?? 'other' } satisfies ToFrame);
+  const postPanelOpen = (open: boolean) => port.current?.postMessage({ t: 'panel-open', open } satisfies ToFrame);
   useEffect(() => {
     addEventListener('bgc:settings', postSettings);
     return () => removeEventListener('bgc:settings', postSettings);
   }, []);
+  useEffect(() => {
+    postPanelOpen(shellPanelOpen);
+  }, [shellPanelOpen]);
 
   const onFrameLoad = (e: SyntheticEvent<HTMLIFrameElement>) => {
     port.current?.close();
     setShownSeq(null);
+    setHudInfo(null);
     const ch = new MessageChannel();
     port.current = ch.port1;
     ch.port1.onmessage = (m: MessageEvent<ToShell>) => {
       const msg = m.data;
-      const f = latest.current.frame;
+      const { frame: f, pending: p, busy: b } = latest.current;
       // Grow only: a frame that shrinks and regrows between turns moves the cards under a player's finger.
       if (msg?.t === 'size') {
         // A game laid out for the viewport is never taller than its frame; one that is gets the flow layout for good.
         if (frameEl.current && msg.height > frameEl.current.clientHeight + 1) setFlow(true);
         return setContent((h) => Math.max(h, Math.min(msg.height, 10_000)));
       }
-      if (msg?.t === 'ready') return (postSettings(), post());
+      if (msg?.t === 'ready') return (postPlatform(), postSettings(), postPanelOpen(latest.current.shellPanelOpen), post());
       if (msg?.t === 'shown') return setShownSeq(msg.seq);
+      if (msg?.t === 'hud') return setHudInfo(msg.hud ?? null);
+      if (msg?.t === 'cancel') return setPicked(null);
+      if (msg?.t === 'confirm') {
+        if (p === null || b || !f || f.outcome || f.seat === null || !f.activeSeats.includes(f.seat)) return;
+        setPicked(null);
+        return send({ t: 'move', move: p, clientMoveId: newId() });
+      }
+      if (msg?.t === 'undo') {
+        if (!f?.canUndo || b || token === null) return;
+        return send({ t: 'undo' });
+      }
       if (msg?.t !== 'propose' || !f || token === null) return;
       setMessage('');
       // A legal move waits for the player's confirm; anything else goes to the server, whose refusal explains it.
@@ -198,14 +228,15 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
   const banner = revoked ? `Withdrawn: ${revoked}`
     : !frame ? 'Connecting…'
     : frame.outcome ? `Game over · ${frame.outcome.winners.length ? `Winner: ${frame.outcome.winners.map(name).join(', ')}` : 'No winner'}`
+    : hudInfo?.status ? hudInfo.status
     : yourTurn ? (pending ? 'Your turn · confirm move' : 'Your turn')
     : `Waiting for ${waitingLabel()}`;
 
-  const confirm = () => {
+  const confirm = useCallback(() => {
     if (pending === null) return;
     setPicked(null);
     send({ t: 'move', move: pending, clientMoveId: newId() });
-  };
+  }, [pending, send]);
   const rematch = async () => {
     if (!frame || !info) return;
     const bots = frame.bots.map(b => frame.seats.indexOf(b));
@@ -216,9 +247,6 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
     else setMessage(r.error);
   };
 
-  const openSeats = info?.seats.filter((x) => !x.bot && x.nickname === null).length ?? 0;
-  // At the end the game shows its own result: open the drawer only where it leaves the table in view.
-  const drawerOpen = drawer ?? (!shared && (openSeats > 0 || (!!frame?.outcome && roomy)));
   useEffect(() => {
     if (drawerOpen) {
       if (drawer === true) drawerCloseRef.current?.focus();
@@ -243,6 +271,29 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
   const showBottomBar = (!actionsUp && (token !== null || !!frame?.outcome)) || Boolean(sharedBar);
 
   const confirmReady = pending !== null && !busy && yourTurn;
+  const isMac = document.documentElement.dataset.platform === 'macos';
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (shellPanelOpen || document.querySelector('details.settings[open], dialog[open]')) return;
+      const target = e.target as HTMLElement | null;
+      if (target && target.matches('input, textarea, select, [contenteditable=""], [contenteditable="true"]')) return;
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z') {
+        if (frame?.canUndo && !busy && token !== null) {
+          e.preventDefault();
+          send({ t: 'undo' });
+        }
+        return;
+      }
+      if (e.key === 'Enter' && !e.metaKey && !e.ctrlKey && !e.altKey && confirmReady) {
+        if (target && target.closest('button, a, summary, input, select, textarea')) return;
+        e.preventDefault();
+        confirm();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [shellPanelOpen, frame?.canUndo, busy, token, confirmReady, send, confirm]);
+
   const turnButtons = (token !== null || frame?.outcome) && (
     <>
       {frame?.outcome ? (
@@ -263,6 +314,7 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
             </svg>
           )}
           <span>Confirm move</span>
+          {confirmReady && <kbd className="kbd-badge" aria-hidden="true">↵</kbd>}
         </button>
       )}
       {token !== null && !frame?.outcome && (
@@ -279,6 +331,7 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
             <path d="M7.5 4L4.5 6.5 7.5 9" />
           </svg>
           <span>Undo</span>
+          {frame?.canUndo && <kbd className="kbd-badge" aria-hidden="true">{isMac ? '⌘Z' : 'Ctrl+Z'}</kbd>}
         </button>
       )}
     </>
@@ -287,6 +340,9 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
     <>
       <h1 className={`banner${yourTurn ? ' mine' : ''}${confirmReady ? ' ready' : ''}`} data-testid="seated" aria-live="polite">
         <span className="banner-dot" aria-hidden="true" />
+        {hudInfo?.badge && !revoked && frame && !frame.outcome && (
+          <span className="banner-badge">{hudInfo.badge}</span>
+        )}
         <span className="banner-text">
           {banner}
           {!online && !revoked && <span className="sub"> Reconnecting…</span>}
