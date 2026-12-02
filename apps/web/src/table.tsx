@@ -292,7 +292,7 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
   };
   const banner = revoked ? `Withdrawn: ${revoked}`
     : !frame ? 'Connecting…'
-    : frame.outcome ? `Game over · ${frame.outcome.winners.length ? `Winner: ${frame.outcome.winners.map(name).join(', ')}` : 'No winner'}`
+    : frame.outcome ? (hudInfo?.status ? hudInfo.status : `Game over · ${frame.outcome.winners.length ? `Winner: ${frame.outcome.winners.map(name).join(', ')}` : 'No winner'}`)
     : hudInfo?.status ? hudInfo.status
     : yourTurn ? (pending ? 'Your turn · confirm move' : 'Your turn')
     : `Waiting for ${waitingLabel()}`;
