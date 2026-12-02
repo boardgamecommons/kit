@@ -502,7 +502,7 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
               >
                 <ToolIcon icon={tool.icon} />
                 <span className="tool-label">{visible}</span>
-                {tool.badge && <span className="tool-badge" aria-hidden="true">{tool.badge}</span>}
+                {tool.badge && <> <span className="tool-badge" aria-hidden="true">{tool.badge}</span></>}
               </button>
             );
           })}
@@ -540,7 +540,7 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
                   >
                     <ToolIcon icon={tool.icon} />
                     <span className="tool-label">{tool.label}</span>
-                    {tool.badge && <span className="tool-badge" aria-hidden="true">{tool.badge}</span>}
+                    {tool.badge && <> <span className="tool-badge" aria-hidden="true">{tool.badge}</span></>}
                   </button>
                 );
               })}
@@ -569,8 +569,8 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
           </svg>
         )}
         <span className="icon-btn-label">{drawerOpen ? 'Close' : canRate ? 'Rate' : 'Table'}</span>
-        {!drawerOpen && canRate && <span className="toggle-pill" aria-hidden="true">Rate</span>}
-        {!drawerOpen && !canRate && openSeats > 0 && <span className="toggle-badge" aria-hidden="true">{openSeats}</span>}
+        {!drawerOpen && canRate && <> <span className="toggle-pill" aria-hidden="true">Rate</span></>}
+        {!drawerOpen && !canRate && openSeats > 0 && <> <span className="toggle-badge" aria-hidden="true">{openSeats}</span></>}
       </button>
     </>
   );
