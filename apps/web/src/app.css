@@ -97,16 +97,19 @@ button[aria-busy="true"]::before {
 
 .btn-icon { flex: none; display: block; }
 
-/* Icon buttons with CSS tooltip on hover/focus when compact */
+/* Icon buttons with CSS tooltip on hover/focus when compact (fine pointers only) */
 .icon-btn { position: relative; padding: 0 var(--bgc-space-3); }
-.icon-btn[data-tooltip]:hover::after,
-.icon-btn[data-tooltip]:focus-visible::after {
-  content: attr(data-tooltip);
-  position: absolute; top: calc(100% + 6px); right: 0; z-index: 30;
-  padding: 4px 8px; border-radius: 6px; white-space: nowrap; pointer-events: none;
-  background: var(--shell-surface, var(--bgc-ink)); color: var(--shell-ink, var(--bgc-surface));
-  border: 1px solid var(--shell-line, var(--bgc-line));
-  font-size: 0.78rem; font-weight: 600; box-shadow: 0 6px 18px rgb(0 0 0 / 0.35);
+@media (hover: hover) and (pointer: fine) {
+  .icon-btn[data-tooltip]:not([data-tooltip-suppressed]):hover::after,
+  .icon-btn[data-tooltip]:not([data-tooltip-suppressed]):focus-visible::after {
+    content: attr(data-tooltip);
+    position: absolute; top: calc(100% + 6px); right: 0; z-index: 30;
+    padding: 4px 8px; border-radius: 6px; white-space: nowrap; pointer-events: none;
+    background: var(--shell-surface, var(--bgc-ink)); color: var(--shell-ink, var(--bgc-surface));
+    border: 1px solid var(--shell-line, var(--bgc-line));
+    font-size: 0.78rem; font-weight: 600; box-shadow: 0 6px 18px rgb(0 0 0 / 0.35);
+  }
+  details[open] > .icon-btn[data-tooltip]::after { display: none; }
 }
 
 input:not([type="radio"]):not([type="checkbox"]), select, textarea {
@@ -117,6 +120,7 @@ textarea { font: inherit; min-height: var(--bgc-target); padding: var(--bgc-spac
 label { font-weight: 600; }
 
 .top {
+  position: relative; z-index: 20;
   display: flex; flex-wrap: wrap; align-items: center; gap: var(--bgc-space-2);
   padding: max(var(--bgc-space-2), env(safe-area-inset-top)) max(var(--bgc-space-3), env(safe-area-inset-right)) var(--bgc-space-2) max(var(--bgc-space-3), env(safe-area-inset-left));
   background: var(--bgc-surface); border-bottom: 1px solid var(--bgc-line);
@@ -129,7 +133,7 @@ label { font-weight: 600; }
 }
 .top > .nav { flex: none; font-size: var(--bgc-text-sm); font-weight: 600; text-decoration: none; }
 .top > .nav:hover { background: var(--bgc-btn-quiet-hover); }
-.settings { position: relative; flex: none; }
+.settings { flex: none; }
 .settings summary {
   display: inline-flex; align-items: center; justify-content: center; gap: var(--bgc-space-2);
   padding: 0 var(--bgc-space-3); cursor: pointer; list-style: none; font-size: var(--bgc-text-sm); font-weight: var(--bgc-btn-weight);
@@ -144,8 +148,8 @@ label { font-weight: 600; }
   .settings summary { width: var(--bgc-target); padding: 0; }
 }
 .settings-body {
-  /* fixed to the viewport's right edge: once the header wraps, a panel anchored to the toggle runs off the left */
-  position: fixed; right: max(var(--bgc-space-2), env(safe-area-inset-right)); z-index: 20; display: grid; gap: var(--bgc-space-3); padding: var(--bgc-space-4); width: max-content; max-width: calc(100vw - 16px);
+  /* Anchored to .top's bottom-right so it sits above <main> even when .top has backdrop-filter and never runs off the left. */
+  position: absolute; top: calc(100% + 6px); right: max(var(--bgc-space-2), env(safe-area-inset-right)); z-index: 25; display: grid; gap: var(--bgc-space-3); padding: var(--bgc-space-4); width: max-content; max-width: calc(100vw - 16px);
   max-height: calc(100dvh - 64px); overflow-y: auto; touch-action: pan-y; overscroll-behavior: contain;
   background: var(--bgc-surface); color: var(--bgc-ink); border: 1.5px solid var(--bgc-line); border-radius: var(--bgc-radius); box-shadow: 0 12px 32px rgb(0 0 0 / .4);
 }
@@ -296,6 +300,7 @@ html.immersive #root { flex: 1; min-height: 0; display: flex; flex-direction: co
 html.immersive main { flex: 1; min-height: 0; max-width: none; width: 100%; margin: 0; padding: 0; }
 html.immersive .brand, html.immersive .top > .nav { display: none; }
 html.immersive .top {
+  position: relative; z-index: 20;
   flex-wrap: nowrap; min-height: 48px; gap: 6px;
   padding-top: max(2px, env(safe-area-inset-top));
   padding-bottom: 2px;

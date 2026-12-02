@@ -286,6 +286,7 @@ function Settings() {
       if (e.key === 'Escape' && detailsRef.current?.open) {
         e.preventDefault();
         detailsRef.current.open = false;
+        summaryRef.current?.setAttribute('data-tooltip-suppressed', 'true');
         summaryRef.current?.focus();
       }
     };
@@ -301,10 +302,18 @@ function Settings() {
       window.removeEventListener('pointerdown', onDown);
     };
   }, []);
+  const clearTooltipSuppression = () => summaryRef.current?.removeAttribute('data-tooltip-suppressed');
   const notifyPanel = () => window.dispatchEvent(new Event('bgc:panel'));
   return (
     <details ref={detailsRef} className="settings" onToggle={notifyPanel}>
-      <summary ref={summaryRef} className="icon-btn" aria-label="Settings" data-tooltip="Settings">
+      <summary
+        ref={summaryRef}
+        className="icon-btn"
+        aria-label="Settings"
+        data-tooltip="Settings"
+        onBlur={clearTooltipSuppression}
+        onPointerEnter={clearTooltipSuppression}
+      >
         <svg className="icon" viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <path d="M3.5 5.5h13M3.5 10h13M3.5 14.5h13" />
           <circle cx="7.5" cy="5.5" r="2" fill="currentColor" />
