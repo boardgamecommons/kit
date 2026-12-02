@@ -4,6 +4,16 @@ import type { Frame, Json } from './types.ts';
 
 /** Host OS family used only to tune HUD material tokens; layouts follow window width and input type (ADR 0007). */
 export type Platform = 'ios' | 'macos' | 'windows' | 'android' | 'other';
+/** Secondary game tool promoted into the shell's single top chrome row (e.g. Dossier, Ledger, Display). */
+export type HudTool = {
+  id: string;
+  label: string;
+  /** Concise label for inline top-row buttons; defaults to `label`. */
+  shortLabel?: string;
+  icon?: 'dossier' | 'report' | 'ledger' | 'display';
+  badge?: string;
+  emphasis?: 'accent' | 'default';
+};
 /** Optional single-row status metadata a game frame sends to merge into the shell's top bar. */
 export type HudInfo = {
   status?: string;
@@ -12,6 +22,8 @@ export type HudInfo = {
   actions?: 'header' | 'header-with-frame-confirm';
   /** Action-specific label for the shell confirm button (e.g. "Cast Ja", "Play 7♠"), replacing generic "Confirm move". */
   confirmLabel?: string;
+  /** Game tools rendered in the shell's single top chrome row (inline on wide viewports, disclosure menu on compact). */
+  tools?: HudTool[];
 };
 /** Shell to game frame. `pending` is a chosen legal move awaiting the player's confirm. */
 export type ToGame = { t: 'frame'; frame: Frame; pending: Json | null };
@@ -22,7 +34,8 @@ export type ToFrame =
   | ToGame
   | { t: 'settings'; settings: Settings }
   | { t: 'platform'; platform: Platform }
-  | { t: 'panel-open'; open: boolean };
+  | { t: 'panel-open'; open: boolean }
+  | { t: 'tool'; id: string };
 /** Game frame to shell. The shell checks `move` against the frame's legal moves; anything else goes to the
  * server, whose refusal carries the rules' own plain-text reason (T-4). */
 /** `shown` acknowledges that the UI has drawn frame `seq`, so the shell offers the turn only on a board the player sees. */
@@ -32,6 +45,7 @@ export type ToShell =
   | { t: 'confirm' }
   | { t: 'undo' }
   | { t: 'hud'; hud: HudInfo }
+  | { t: 'tool-closed'; id: string }
   | { t: 'ready' }
   | { t: 'shown'; seq: number }
   | { t: 'size'; height: number; viewport: number };
@@ -44,6 +58,8 @@ export type ShellBridge = {
   confirm(): void;
   undo(): void;
   hud(hud: HudInfo): void;
+  toolClosed(id: string): void;
+  onTool(handler: (id: string) => void): () => void;
 };
 
 /** Call from the game UI bundle. Resolves once the shell hands over its MessagePort. */
@@ -54,6 +70,7 @@ export function connectToShell(onFrame: (msg: ToGame) => void): Promise<ShellBri
       removeEventListener('message', init);
       const port = e.ports[0];
       const send = (msg: ToShell) => port.postMessage(msg);
+      const toolListeners = new Set<(id: string) => void>();
       // A full-height body keeps its box when its content spills past it, so overflow counts too, measured after each frame and settings change.
       const body = document.body;
       const report = () => send({ t: 'size', viewport: innerHeight, height: Math.max(document.documentElement.scrollHeight, Math.ceil(body.getBoundingClientRect().bottom + parseFloat(getComputedStyle(body).marginBottom))) });
@@ -62,7 +79,9 @@ export function connectToShell(onFrame: (msg: ToGame) => void): Promise<ShellBri
         if (msg?.t === 'settings') applySettings(msg.settings);
         else if (msg?.t === 'platform') document.documentElement.dataset.platform = msg.platform;
         else if (msg?.t === 'panel-open') document.documentElement.dataset.shellPanelOpen = msg.open ? 'true' : 'false';
-        else {
+        else if (msg?.t === 'tool') {
+          for (const listener of toolListeners) listener(msg.id);
+        } else {
           onFrame(msg); // a game UI draws synchronously here
           if (msg?.t === 'frame') send({ t: 'shown', seq: msg.frame.seq });
         }
@@ -77,6 +96,11 @@ export function connectToShell(onFrame: (msg: ToGame) => void): Promise<ShellBri
         confirm: () => send({ t: 'confirm' }),
         undo: () => send({ t: 'undo' }),
         hud: (hud) => send({ t: 'hud', hud }),
+        toolClosed: (id) => send({ t: 'tool-closed', id }),
+        onTool: (handler) => {
+          toolListeners.add(handler);
+          return () => toolListeners.delete(handler);
+        },
       });
     });
   });

@@ -3,7 +3,7 @@
 // The table fills the viewport and never scrolls (ADR 0005 (b)5); seats, moves and invite live in a drawer.
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { INIT, SEAT_SHAPES, legalIndex, type ClientMessage, type Frame, type GameEvent, type HudInfo, type Json, type Platform, type ServerMessage, type ToFrame, type ToShell } from '@boardgamecommons/core';
+import { INIT, SEAT_SHAPES, legalIndex, type ClientMessage, type Frame, type GameEvent, type HudInfo, type HudTool, type Json, type Platform, type ServerMessage, type ToFrame, type ToShell } from '@boardgamecommons/core';
 import { api, settings, startTable, wsUrl } from './store.ts';
 
 const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
@@ -105,6 +105,40 @@ const describe = (e: GameEvent, mover: string, name: (seat: string) => string) =
     ),
   ].join(' ');
 
+function ToolIcon({ icon }: { icon?: HudTool['icon'] }) {
+  switch (icon) {
+    case 'dossier':
+      return (
+        <svg className="btn-icon" viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <rect x="2.5" y="4.5" width="15" height="11" rx="2" />
+          <path d="M3 5.5l7 5 7-5" />
+        </svg>
+      );
+    case 'report':
+      return (
+        <svg className="btn-icon" viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M10 2.5l6 2.5v4.3c0 3.7-2.5 6.8-6 8-3.5-1.2-6-4.3-6-8V5l6-2.5z" />
+        </svg>
+      );
+    case 'ledger':
+      return (
+        <svg className="btn-icon" viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <rect x="4" y="3" width="12" height="14" rx="2" />
+          <path d="M7.5 7.5h5M7.5 10.5h5M7.5 13.5h3" />
+        </svg>
+      );
+    case 'display':
+      return (
+        <svg className="btn-icon" viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <rect x="2.5" y="3.5" width="15" height="10.5" rx="2" />
+          <path d="M7 17h6M10 14v3" />
+        </svg>
+      );
+    default:
+      return null;
+  }
+}
+
 export function Table({ tableId, token, nickname, sharedAction, shared }: {
   tableId: string; token: string | null; nickname: string; sharedAction?: (frame: Frame | null) => ReactNode; shared?: boolean;
 }) {
@@ -116,6 +150,11 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
   const [content, setContent] = useState(0); // the game document's height, as the frame reports it
   const [hudInfo, setHudInfo] = useState<HudInfo | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const [textPct, setTextPct] = useState(() => settings().text);
+  const toolsTriggerRef = useRef<HTMLButtonElement>(null);
+  const toolsMenuRef = useRef<HTMLDivElement>(null);
+  const inlineToolRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const port = useRef<MessagePort | null>(null);
   useEffect(() => {
     (window as any).__bgcToken = token;
@@ -145,6 +184,8 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
   const headerActions = hudInfo?.actions === 'header' || frameConfirm;
   const actionsUp = wideActions || headerActions;
   const roomy = useMedia('(min-width: 1024px) and (min-height: 600px)');
+  const wideTools = useMedia('(min-width: 840px)');
+  const inlineTools = wideTools && textPct <= 100;
   const fits = !flow;
   useEffect(() => {
     document.documentElement.classList.toggle('immersive', fits);
@@ -157,13 +198,17 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
   const openSeats = info?.seats.filter((x) => !x.bot && x.nickname === null).length ?? 0;
   // At the end the game shows its own result: open the drawer only where it leaves the table in view.
   const drawerOpen = drawer ?? (!shared && (openSeats > 0 || (!!frame?.outcome && roomy)));
-  const shellPanelOpen = drawerOpen || settingsOpen;
+  const shellPanelOpen = drawerOpen || settingsOpen || toolsOpen;
   const latest = useRef({ frame, pending, busy, shellPanelOpen });
   latest.current = { frame, pending, busy, shellPanelOpen };
   const post = () => latest.current.frame && port.current?.postMessage({ t: 'frame', frame: latest.current.frame, pending: latest.current.pending });
   useEffect(() => void post(), [frame, pending]);
   // The frame applies the player's settings and platform tokens itself (sdk.ts connectToShell); changes reach an open table live.
-  const postSettings = () => port.current?.postMessage({ t: 'settings', settings: settings() } satisfies ToFrame);
+  const postSettings = () => {
+    const s = settings();
+    setTextPct(s.text);
+    port.current?.postMessage({ t: 'settings', settings: s } satisfies ToFrame);
+  };
   const postPlatform = () => port.current?.postMessage({ t: 'platform', platform: (document.documentElement.dataset.platform as Platform) ?? 'other' } satisfies ToFrame);
   const postPanelOpen = (open: boolean) => port.current?.postMessage({ t: 'panel-open', open } satisfies ToFrame);
   useEffect(() => {
@@ -193,6 +238,12 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
       if (msg?.t === 'ready') return (postPlatform(), postSettings(), postPanelOpen(latest.current.shellPanelOpen), post());
       if (msg?.t === 'shown') return setShownSeq(msg.seq);
       if (msg?.t === 'hud') return setHudInfo(msg.hud ?? null);
+      if (msg?.t === 'tool-closed') {
+        const btn = inlineToolRefs.current[msg.id];
+        if (btn && btn.offsetParent !== null) btn.focus();
+        else toolsTriggerRef.current?.focus();
+        return;
+      }
       if (msg?.t === 'cancel') return setPicked(null);
       if (msg?.t === 'confirm') {
         if (p === null || b || !f || f.outcome || f.seat === null || !f.activeSeats.includes(f.seat)) return;
@@ -345,6 +396,36 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
       )}
     </>
   );
+  useEffect(() => {
+    if (!toolsOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setToolsOpen(false);
+        toolsTriggerRef.current?.setAttribute('data-tooltip-suppressed', 'true');
+        toolsTriggerRef.current?.focus();
+      }
+    };
+    const onDown = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (!toolsMenuRef.current?.contains(target) && !toolsTriggerRef.current?.contains(target)) {
+        setToolsOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('pointerdown', onDown);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('pointerdown', onDown);
+    };
+  }, [toolsOpen]);
+
+  const openGameTool = (id: string) => {
+    setToolsOpen(false);
+    port.current?.postMessage({ t: 'tool', id } satisfies ToFrame);
+  };
+  const gameTools = hudInfo?.tools ?? [];
+
   const bar = (
     <>
       <h1 className={`banner${yourTurn ? ' mine' : ''}${confirmReady ? ' ready' : ''}`} data-testid="seated" data-header-actions={headerActions || undefined} aria-live="polite">
@@ -357,6 +438,69 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
           {!online && !revoked && <span className="sub"> Reconnecting…</span>}
         </span>
       </h1>
+      {gameTools.length > 0 && (inlineTools ? (
+        <div className="game-tools" role="group" aria-label="Game tools">
+          {gameTools.map((tool) => {
+            const visible = tool.shortLabel ?? tool.label;
+            const aria = tool.badge ? `${visible} ${tool.badge}` : tool.label;
+            return (
+              <button
+                key={tool.id}
+                ref={(el) => { inlineToolRefs.current[tool.id] = el; }}
+                type="button"
+                className={`${tool.emphasis === 'accent' ? 'secondary tool-accent' : 'quiet'} tool-btn`}
+                data-tool-id={tool.id}
+                aria-label={aria}
+                onClick={() => openGameTool(tool.id)}
+              >
+                <ToolIcon icon={tool.icon} />
+                <span className="tool-label">{visible}</span>
+                {tool.badge && <span className="tool-badge" aria-hidden="true">{tool.badge}</span>}
+              </button>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="tools-wrap">
+          <button
+            ref={toolsTriggerRef}
+            type="button"
+            className="icon-btn quiet tools-toggle"
+            aria-expanded={toolsOpen}
+            aria-controls="game-tools-menu"
+            aria-label="Table tools"
+            data-tooltip="Table tools"
+            onBlur={() => toolsTriggerRef.current?.removeAttribute('data-tooltip-suppressed')}
+            onPointerEnter={() => toolsTriggerRef.current?.removeAttribute('data-tooltip-suppressed')}
+            onClick={() => setToolsOpen((o) => !o)}
+          >
+            <svg className="icon" viewBox="0 0 20 20" width="18" height="18" fill="currentColor" aria-hidden="true">
+              <circle cx="4" cy="10" r="1.6" /><circle cx="10" cy="10" r="1.6" /><circle cx="16" cy="10" r="1.6" />
+            </svg>
+          </button>
+          {toolsOpen && (
+            <div id="game-tools-menu" ref={toolsMenuRef} className="tools-menu" role="group" aria-label="Table tools">
+              {gameTools.map((tool) => {
+                const aria = tool.badge ? `${tool.label} ${tool.badge}` : tool.label;
+                return (
+                  <button
+                    key={tool.id}
+                    type="button"
+                    className={`quiet tools-item${tool.emphasis === 'accent' ? ' tool-accent' : ''}`}
+                    data-tool-id={tool.id}
+                    aria-label={aria}
+                    onClick={() => openGameTool(tool.id)}
+                  >
+                    <ToolIcon icon={tool.icon} />
+                    <span className="tool-label">{tool.label}</span>
+                    {tool.badge && <span className="tool-badge" aria-hidden="true">{tool.badge}</span>}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      ))}
       {actionsUp && turnButtons && <div className="actionbar" data-compact-actions={headerActions || undefined} role="toolbar" aria-label="Turn actions">{turnButtons}</div>}
       <button
         ref={drawerToggleRef}

@@ -234,6 +234,27 @@ main { max-width: 1200px; margin: 0 auto; padding: var(--bgc-space-4); }
 }
 .toggle-pill { font-size: var(--bgc-text-sm); font-weight: 700; }
 .slot .actionbar { display: flex; align-items: center; gap: 8px; flex: none; }
+.slot .game-tools { display: flex; align-items: center; gap: 4px; flex: none; }
+.tool-btn { padding: 0 10px; gap: 6px; white-space: nowrap; }
+.tool-accent { border-color: var(--shell-accent, var(--bgc-accent)); color: var(--shell-accent, var(--bgc-accent)); }
+.tool-badge {
+  min-width: 19px; height: 19px; padding: 0 5px; border-radius: 999px; font-size: 0.72rem; font-weight: 700;
+  font-variant-numeric: tabular-nums; display: inline-flex; align-items: center; justify-content: center;
+  background: var(--shell-surface-hover, var(--bgc-surface)); border: 1px solid var(--shell-accent, var(--bgc-accent));
+  color: var(--shell-accent, var(--bgc-accent));
+}
+.tools-wrap { flex: none; }
+.tools-toggle { width: var(--bgc-target); padding: 0; }
+.tools-menu {
+  position: absolute; top: calc(100% + 6px); right: max(var(--bgc-space-2), env(safe-area-inset-right)); z-index: 25;
+  display: flex; flex-direction: column; gap: 4px; padding: 6px; min-width: 11.5rem; max-width: calc(100vw - 16px);
+  max-height: calc(100dvh - 64px); overflow-y: auto; touch-action: pan-y; overscroll-behavior: contain;
+  background: var(--bgc-sheet-bg, var(--shell-surface, var(--bgc-surface)));
+  backdrop-filter: var(--bgc-sheet-blur, none); -webkit-backdrop-filter: var(--bgc-sheet-blur, none);
+  color: var(--shell-ink, var(--bgc-ink)); border: 1.5px solid var(--bgc-chrome-border, var(--shell-line, var(--bgc-line)));
+  border-radius: var(--bgc-radius); box-shadow: var(--bgc-chrome-highlight, none), 0 12px 32px rgb(0 0 0 / 0.48);
+}
+.tools-item { justify-content: flex-start; width: 100%; padding: 0 12px; gap: 8px; }
 
 /* Dark theater palette shared by immersive tables AND shared-device handoff covers (no blinding light flash between turns) */
 html.immersive, html.shared-cover {
@@ -326,7 +347,10 @@ html.immersive .top details,
 html.immersive .top input,
 html.immersive .top select,
 html.immersive .top .banner,
-html.immersive .top .actionbar {
+html.immersive .top .actionbar,
+html.immersive .top .game-tools,
+html.immersive .top .tools-wrap,
+html.immersive .top .tools-menu {
   -webkit-app-region: no-drag;
 }
 html.immersive .top button, html.immersive .top .btn {
