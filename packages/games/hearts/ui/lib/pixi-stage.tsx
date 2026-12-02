@@ -2,11 +2,15 @@
 // connect-src, so nothing uses the Assets loader (it fetches): images load as <img> and become Texture.from(img).
 // Read node_modules/pixi.js/skills/pixijs/SKILL.md before changing PixiJS code.
 import 'pixi.js/unsafe-eval';
-import { Application, Container, Graphics, Sprite, Texture, UPDATE_PRIORITY } from 'pixi.js';
+import 'pixi.js/accessibility';
+import { AccessibilitySystem, Application, Container, Graphics, Sprite, Texture, UPDATE_PRIORITY, extensions } from 'pixi.js';
 import { useEffect, useRef } from 'react';
 import { DPR, frameWatch, type Tier } from './quality.ts';
 import type { Drag } from './mirror.tsx';
 import type { Scene } from './scene.ts';
+
+// The DOM mirror owns accessible input, including on touch devices.
+extensions.remove(AccessibilitySystem);
 
 export interface DrawContext {
   tier: Exclude<Tier, 'compatibility'>;
