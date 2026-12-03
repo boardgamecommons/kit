@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { HOST_PROTOCOL_VERSIONS, INIT, SEAT_SHAPES, agreeProtocol, legalIndex, type Init, type ClientMessage, type Frame, type GameEvent, type HudInfo, type HudTool, type Json, type Platform, type ServerMessage, type ToFrame, type ToShell } from '@boardgamecommons/core';
-import { api, saveSettings, settings, startTable, wsUrl } from './store.ts';
+import { api, apiUrl, saveSettings, settings, startTable, wsUrl } from './store.ts';
 
 const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
@@ -701,7 +701,7 @@ export function Invite({ tableId }: { tableId: string }) {
   return (
     <section className="card invite">
       <h2>Invite players</h2>
-      <img data-testid="invite-qr" src={`/api/v1/qr?data=${encodeURIComponent(url)}`} width={168} height={168} alt="QR code of the invite link" />
+      <img data-testid="invite-qr" src={apiUrl(`/qr?data=${encodeURIComponent(url)}`)} width={168} height={168} alt="QR code of the invite link" />
       <p className="url">{url}</p>
       <button onClick={() => navigator.clipboard?.writeText(url).then(() => setCopied(true))}>{copied ? 'Copied' : 'Copy link'}</button>
     </section>

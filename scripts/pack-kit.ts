@@ -1,6 +1,7 @@
 // Packs the published Kit packages as npm tarballs (ADR 0006 (g)): compiled to JS, because Node won't strip types
 // under node_modules, with .d.ts types, exact pins between Kit packages, and the built shell in runtime.
-// `presentation` ships as source: only esbuild reads it, when bgc bundles a game's frame, and it imports CSS and audio.
+// `presentation` and `shell` ship as source: bundlers read them (bgc for a game's frame, the Platform for /play), and
+// they import CSS and audio. `shell` is apps/web, with its built stylesheet.
 // Usage: node scripts/pack-kit.ts [out dir, default .pack] [--version <v>]   prints the version and tarball paths as JSON
 // With --version (CI only) the tarballs carry that version, and the script refuses one already on npm: a published
 // number is never reused (ticket 61). Without it, a local build is stamped <package version>-local.<commit>.
@@ -15,16 +16,17 @@ const flag = args.indexOf('--version');
 const release = flag >= 0 ? args.splice(flag, 2)[1] : undefined;
 if (flag >= 0 && !release) throw new Error('--version needs a version.');
 const out = resolve(args[0] ?? join(root, '.pack'));
-const KIT = ['core', 'tabletop', 'sandbox', 'runtime', 'cli', 'presentation'] as const;
+const KIT = ['core', 'tabletop', 'sandbox', 'runtime', 'cli', 'presentation', 'shell'] as const;
+const dirOf = (k: (typeof KIT)[number]) => join(root, k === 'shell' ? 'apps/web' : `packages/${k}`);
 // Entry points per package (src-relative); each becomes dist/<name>.js. An empty list ships src/ as it is.
 const ENTRIES: Record<(typeof KIT)[number], string[]> = {
-  core: ['index.ts'], tabletop: ['index.ts'], sandbox: ['index.ts', 'worker.ts'], runtime: ['stack.ts'], cli: ['main.ts'], presentation: [],
+  core: ['index.ts'], tabletop: ['index.ts'], sandbox: ['index.ts', 'worker.ts'], runtime: ['stack.ts'], cli: ['main.ts'], presentation: [], shell: [],
 };
 // Folders copied as-is beside dist/: what the code reads by path at run time.
 const EXTRA: Partial<Record<(typeof KIT)[number], string[]>> = { cli: ['skills', 'templates', 'schemas'], runtime: ['src'] };
 
 const json = (p: string) => JSON.parse(readFileSync(p, 'utf8'));
-const pkgs = Object.fromEntries(KIT.map((k) => [k, json(join(root, 'packages', k, 'package.json'))]));
+const pkgs = Object.fromEntries(KIT.map((k) => [k, json(join(dirOf(k), 'package.json'))]));
 for (const k of KIT) if (pkgs[k].version !== pkgs.core.version) throw new Error(`Kit packages share one version: ${k} is ${pkgs[k].version}, core is ${pkgs.core.version}.`);
 const commit = () => execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
 const version: string = release ?? `${pkgs.core.version}-local.${commit()}`;
@@ -47,13 +49,14 @@ execFileSync(process.execPath, [join(root, 'node_modules/typescript/bin/tsc'), '
 const walk = (d: string): string[] => readdirSync(d).flatMap((f) => (statSync(join(d, f)).isDirectory() ? walk(join(d, f)) : [join(d, f)]));
 const tarballs: string[] = [];
 for (const k of KIT) {
-  const src = join(root, 'packages', k);
+  const src = dirOf(k);
   const stage = join(out, k);
   if (!ENTRIES[k].length) {
     cpSync(join(src, 'src'), join(stage, 'src'), { recursive: true });
+    if (k === 'shell') cpSync(join(src, 'dist/app.css'), join(stage, 'dist/app.css'));
     const p = pkgs[k];
     const deps = Object.fromEntries(Object.keys(p.dependencies ?? {}).map((d) => [d, d.startsWith('@boardgamecommons/') ? version : `^${installed(d)}`]));
-    const manifest = { name: p.name, version, type: 'module', repository: { type: 'git', url: 'git+https://github.com/boardgamecommons/kit.git', directory: `packages/${k}` }, exports: p.exports, dependencies: deps, peerDependencies: p.peerDependencies };
+    const manifest = { name: p.name, version, type: 'module', repository: { type: 'git', url: 'git+https://github.com/boardgamecommons/kit.git', directory: dirOf(k).slice(root.length + 1) }, exports: p.exports, dependencies: deps, peerDependencies: p.peerDependencies };
     writeFileSync(join(stage, 'package.json'), `${JSON.stringify(manifest, null, 2)}\n`);
     tarballs.push(join(out, execFileSync('npm', ['pack', stage, '--pack-destination', out, '--silent'], { encoding: 'utf8' }).trim().split('\n').at(-1)!));
     continue;

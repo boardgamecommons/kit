@@ -26,7 +26,15 @@ const HC_DARK = `--bgc-bg: #000000; --bgc-surface: #000000; --bgc-ink: #ffffff; 
   --bgc-btn-quiet-bg: transparent; --bgc-btn-quiet-hover: #222222; --bgc-btn-quiet-fg: #ffffff; --bgc-btn-quiet-border: #ffffff;
   --bgc-btn-disabled-bg: #141414; --bgc-btn-disabled-fg: #d6d6d6; --bgc-btn-disabled-border: #8a8a8a;
   --bgc-btn-selected-ring: #ffd400;`;
-const highContrast = (root: string) => `${root} { ${HC_LIGHT} } @media (prefers-color-scheme: dark) { ${root} { ${HC_DARK} } }`;
+const HC_CHROME = `--bgc-chrome-bg: var(--bgc-bg); --bgc-chrome-blur: none; --bgc-chrome-highlight: none; --bgc-chrome-border: var(--bgc-line); --bgc-sheet-bg: var(--bgc-surface); --bgc-sheet-blur: none;`;
+// The Kit's High Contrast values always win over a host's theme (ticket 70): they are !important, and they are set
+// again on the shell's root ([data-bgc-shell]), so a theme a host sets on :root or on an ancestor of the shell can't
+// replace them.
+const important = (css: string) => css.replace(/;/g, ' !important;');
+const highContrast = (root: string) => {
+  const at = `${root}, ${root} [data-bgc-shell]`;
+  return `${at} { ${important(HC_LIGHT + HC_CHROME)} } @media (prefers-color-scheme: dark) { ${at} { ${important(HC_DARK)} } }`;
+};
 
 export const TOKENS_CSS = `:root {
   color-scheme: light dark;
@@ -94,10 +102,8 @@ export const TOKENS_CSS = `:root {
   --bgc-btn-selected-ring: #f0a35e;
 } }
 ${highContrast(':root[data-contrast="more"]')}
-:root[data-contrast="more"] { --bgc-chrome-bg: var(--bgc-bg); --bgc-chrome-blur: none; --bgc-chrome-highlight: none; --bgc-chrome-border: var(--bgc-line); --bgc-sheet-bg: var(--bgc-surface); --bgc-sheet-blur: none; }
 @media (prefers-contrast: more) {
   ${highContrast(':root:not([data-contrast="standard"])')}
-  :root:not([data-contrast="standard"]) { --bgc-chrome-bg: var(--bgc-bg); --bgc-chrome-blur: none; --bgc-chrome-highlight: none; --bgc-chrome-border: var(--bgc-line); --bgc-sheet-bg: var(--bgc-surface); --bgc-sheet-blur: none; }
 }
 @media (prefers-reduced-motion: reduce) { :root { --bgc-motion: 0ms; } }
 :root[data-motion="2x"] { --bgc-motion: 75ms; }
