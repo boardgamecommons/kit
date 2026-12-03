@@ -1,0 +1,14 @@
+{
+  "name": "@boardgamecommons/host",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./api": "./src/api.ts",
+    "./frames": "./src/frames.ts"
+  },
+  "dependencies": {
+    "@boardgamecommons/core": "*",
+    "@boardgamecommons/runtime": "*"
+  }
+}

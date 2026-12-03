@@ -53,8 +53,13 @@ _Avoid_: sample, demo
 
 **Reference host**:
 The **Kit**'s local copy of the runtime, where a **Designer** plays and checks a **Game** before pushing it.
-The **Platform**'s hosted runtime builds on it.
+It shares its API handlers, match rooms and catalogue with the **hosted host**.
 _Avoid_: dev-host, local platform
+
+**Hosted host**:
+The **Kit** package `host`: the runtime as Cloudflare Workers, which the **Platform** deploys. It holds the catalogue,
+the match rooms and the published bundles, and serves game frames from a hostname of its own.
+_Avoid_: hosted runtime, platform backend
 
 ## Building
 

@@ -1,0 +1,24 @@
+// The hosted host's API Worker. Nothing here deploys it: deploys run from the Platform repo (ticket 72).
+// Build the shell first (node apps/web/build.ts).
+{
+  "name": "bgc-host-api",
+  "main": "src/api.ts",
+  "compatibility_date": "2026-07-01",
+  "compatibility_flags": ["nodejs_compat"],
+  "assets": { "directory": "../../apps/web/dist", "binding": "ASSETS", "not_found_handling": "single-page-application", "run_worker_first": ["/api/*"] },
+  "durable_objects": {
+    "bindings": [
+      { "name": "CATALOG", "class_name": "Catalog" },
+      { "name": "ROOMS", "class_name": "MatchRoom" }
+    ]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Catalog", "MatchRoom"] }],
+  "r2_buckets": [{ "binding": "BUNDLES", "bucket_name": "bgc-bundles" }],
+  "services": [
+    // The hosted rules sandbox is spike S-1; until it lands, this names the Worker that will run it.
+    { "binding": "SANDBOX", "service": "bgc-host-sandbox" },
+    // MatchRoom reports each commit here; the API Worker routes http://telemetry/commit to the Catalog.
+    { "binding": "TELEMETRY", "service": "bgc-host-api" }
+  ],
+  "vars": { "SHELL_URL": "https://play.example", "FRAMES_URL": "https://frames.example" }
+}

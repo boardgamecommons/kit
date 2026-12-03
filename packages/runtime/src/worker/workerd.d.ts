@@ -2,6 +2,7 @@
 declare module 'cloudflare:workers' {
   interface SqlCursor {
     toArray(): Record<string, unknown>[];
+    readonly rowsWritten: number;
   }
   export interface DurableObjectState {
     storage: {
@@ -9,6 +10,7 @@ declare module 'cloudflare:workers' {
       setAlarm(at: number): Promise<void>;
       deleteAlarm(): Promise<void>;
       getAlarm(): Promise<number | null>;
+      transactionSync<T>(fn: () => T): T;
     };
     acceptWebSocket(ws: WebSocket): void;
     getWebSockets(): WebSocket[];

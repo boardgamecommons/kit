@@ -1,0 +1,48 @@
+// The hosted host's frame Worker (ticket 58): a game version's ui/ and assets/ from R2, on a hostname of its own.
+// The CSP lets the frame talk only to its parent shell, and CORS headers let a game load its own art into WebGL,
+// so games need no data: URIs. A game with no UI of its own gets the shell's generic game UI from this Worker's assets.
+type Fetcher = { fetch(input: string | Request, init?: RequestInit): Promise<Response> };
+interface Env {
+  CATALOG: { idFromName(name: string): unknown; get(id: unknown): Fetcher };
+  BUNDLES: { get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer> } | null> };
+  ASSETS: Fetcher;
+  SHELL_URL: string;
+  FRAMES_URL: string;
+}
+
+const TYPES: Record<string, string> = {
+  html: 'text/html; charset=utf-8', js: 'text/javascript; charset=utf-8', css: 'text/css; charset=utf-8', json: 'application/json',
+  svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif',
+  mp3: 'audio/mpeg', ogg: 'audio/ogg', wav: 'audio/wav', woff2: 'font/woff2', woff: 'font/woff', txt: 'text/plain; charset=utf-8',
+};
+const typeOf = (path: string) => TYPES[path.split('.').at(-1)!.toLowerCase()] ?? 'application/octet-stream';
+
+export default {
+  async fetch(req: Request, env: Env): Promise<Response> {
+    const self = env.FRAMES_URL;
+    const headers = {
+      'content-security-policy': `default-src 'none'; script-src ${self}; style-src ${self} 'unsafe-inline'; img-src ${self} data:; media-src ${self}; connect-src 'none'; frame-ancestors ${env.SHELL_URL}`,
+      'x-content-type-options': 'nosniff',
+      'access-control-allow-origin': '*',
+    };
+    const text = (status: number, body: string) => new Response(body, { status, headers: { ...headers, 'content-type': 'text/plain; charset=utf-8' } });
+    const m = new URL(req.url).pathname.match(/^\/bundle\/([^/]+)\/((?:ui|assets)\/.+)$/);
+    if (!m || req.method !== 'GET') return text(404, 'Not found');
+    const versionId = decodeURIComponent(m[1]);
+    const rel = decodeURIComponent(m[2]);
+    if (rel.split('/').includes('..')) return text(404, 'Not found');
+    const catalog = env.CATALOG.get(env.CATALOG.idFromName('catalog'));
+    const v = (await (await catalog.fetch(`http://catalog/internal/version?${new URLSearchParams({ id: versionId })}`)).json()) as { ui: string | null; revoked: string | null } | null;
+    if (!v) return text(404, 'Not found');
+    if (v.revoked) return text(410, 'This game version was withdrawn.');
+    if (!v.ui && rel.startsWith('ui/')) {
+      // The generic UI changes with the shell, so it is not cached for good.
+      const generic = await env.ASSETS.fetch(new Request(new URL(`/generic-game/${rel.slice(3)}`, req.url)));
+      if (!generic.ok) return text(404, 'Not found');
+      return new Response(generic.body, { headers: { ...headers, 'content-type': typeOf(rel), 'cache-control': 'no-cache' } });
+    }
+    const o = await env.BUNDLES.get(`bundle/${versionId}/${rel}`);
+    if (!o) return text(404, 'Not found');
+    return new Response(await o.arrayBuffer(), { headers: { ...headers, 'content-type': typeOf(rel), 'cache-control': 'public, max-age=31536000, immutable' } });
+  },
+};
