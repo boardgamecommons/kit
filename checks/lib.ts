@@ -10,6 +10,7 @@ import { spawn, spawnSync } from 'node:child_process';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join as pathJoin, resolve } from 'node:path';
+import type { Page } from 'playwright-core';
 import type { ClientMessage, Frame, Game, ServerMessage } from '../packages/core/src/types.ts';
 
 export const root = resolve(import.meta.dirname, '..');
@@ -182,5 +183,42 @@ export async function browser(args: string[] = []) {
     return chromium.launch({ headless: true, args });
   });
 }
+
+/** What a seated page shows: the seq, whose turn, the banner and any refusal. A stalled browser row prints it. */
+async function tableShows(page: Page) {
+  return page.evaluate(() => {
+    const view = document.querySelector('[data-testid=seat-view]');
+    const text = (id: string) => document.querySelector(`[data-testid=${id}]`)?.textContent?.trim() ?? '(none)';
+    return `seq ${view?.getAttribute('data-seq') ?? '(not shown)'}, your turn ${view?.getAttribute('data-your-turn')}, banner "${text('seated')}", message "${text('message')}"`;
+  }).catch((err: Error) => `unreadable: ${err.message}`);
+}
+
+async function explained<T>(page: Page, what: string, wait: Promise<T>): Promise<T> {
+  try {
+    return await wait;
+  } catch (e) {
+    throw new Error(`${what}: ${(e as Error).message.split('\n')[0]}; the table showed ${await tableShows(page)}`);
+  }
+}
+
+/** Waits until the seat view shows a seq from `min` to `max`. */
+export const waitSeq = (page: Page, min: number, max = min) =>
+  explained(page, `waiting for seq ${min}${max === min ? '' : ` to ${max}`}`, page.waitForFunction(([lo, hi]) => {
+    const seq = Number(document.querySelector('[data-testid=seat-view]')?.getAttribute('data-seq') ?? NaN);
+    return seq >= lo && seq <= hi;
+  }, [min, max]));
+
+/** Confirms the chosen move once the shell offers it. The click goes to the button itself, not to screen coordinates:
+ * CI caught a confirm that never registered while the table still offered it (seq 9, "Your turn: confirm your move"),
+ * and a pointer click can miss a button that the banner's new text has just moved. */
+export async function confirmMove(page: Page) {
+  const button = page.locator('[data-testid=confirm-move]:enabled');
+  await explained(page, 'waiting for the confirm button', button.waitFor());
+  await button.dispatchEvent('click');
+}
+
+/** Waits until the seat view offers this seat the turn. */
+export const waitYourTurn = (page: Page) =>
+  explained(page, 'waiting for your turn', page.locator('[data-testid=seat-view][data-your-turn=true]').waitFor());
 
 export const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)];
