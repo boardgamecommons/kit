@@ -1,12 +1,18 @@
-# A v<version> tag publishes the five Kit packages with npm trusted publishing (OIDC) and provenance (ADR 0006 (g)).
+# Publishes the five Kit packages with npm trusted publishing (OIDC) and provenance (ADR 0006 (g), ticket 61):
+# - every push to main publishes <next minor>-next.<run number> to the `next` dist-tag;
+# - a v<version> tag publishes that version to `latest`.
 # npm matches this file name exactly; scripts/npm-bootstrap.sh links each package to it.
 name: publish
 on:
   push:
+    branches: [main]
     tags: ['v*']
 permissions:
   contents: read
   id-token: write
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
 jobs:
   publish:
     runs-on: ubuntu-latest
@@ -23,8 +29,16 @@ jobs:
       - run: npm run typecheck
       - run: npm run check -- --verbose
       - name: Publish
+        env:
+          RUN: ${{ github.run_number }}
         run: |
-          out=$(node scripts/pack-kit.ts | tail -1)
-          version=$(jq -r .version <<<"$out")
-          [ "v$version" = "$GITHUB_REF_NAME" ] || { echo "Tag $GITHUB_REF_NAME doesn't match package version $version."; exit 1; }
-          for t in $(jq -r '.tarballs[]' <<<"$out"); do npm publish "$t" --access public; done
+          current=$(jq -r .version packages/core/package.json)
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            [ "v$current" = "$GITHUB_REF_NAME" ] || { echo "Tag $GITHUB_REF_NAME doesn't match package version $current."; exit 1; }
+            version=$current tag=latest
+          else
+            # The next minor: 0.1.0 publishes 0.2.0-next.<run>.
+            version=$(awk -F. -v run="$RUN" '{ print $1 "." $2 + 1 ".0-next." run }' <<<"$current") tag=next
+          fi
+          out=$(node scripts/pack-kit.ts --version "$version" | tail -1)
+          for t in $(jq -r '.tarballs[]' <<<"$out"); do npm publish "$t" --access public --tag "$tag"; done
