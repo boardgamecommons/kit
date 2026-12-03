@@ -1,7 +1,7 @@
 // The control plane's HTTP API (docs/mvp-interfaces.md, "HTTP API"). Rooms are reached through `room()`,
-// bundle bytes through `bucket`; everything else is the catalog.
+// bundle bytes through `bucket`; everything else is the catalog. The handlers take a fetch `Request` and return a
+// `Response`, so the Reference host (Node) and the hosted host (Workers) share them (ticket 58).
 import { createHash, randomBytes } from 'node:crypto';
-import type { IncomingMessage, ServerResponse } from 'node:http';
 import { manifestProblem } from '@boardgamecommons/core';
 import QRCode from 'qrcode';
 import { versionAnalytics } from './analytics.ts';
@@ -35,13 +35,18 @@ const SEMVER = /^\d+\.\d+\.\d+$/;
 // Only these paths make up a version; anything else in a push is refused rather than served.
 const PATH = /^(rules\.js|bgc\.json|(ui|assets)\/[A-Za-z0-9._\-/ ]+)$/;
 
-async function readJson(req: IncomingMessage, limit: number): Promise<any> {
-  const chunks: Buffer[] = [];
+async function readJson(req: Request, limit: number): Promise<any> {
+  const chunks: Uint8Array[] = [];
   let size = 0;
-  for await (const c of req) {
-    size += c.length;
-    if (size > limit) throw new HttpError(413, `The request is over the ${limit} byte limit.`);
-    chunks.push(c);
+  // Read as a stream, so an oversized body is refused before it is all in memory.
+  const reader = req.body?.getReader();
+  for (let r = await reader?.read(); r && !r.done; r = await reader!.read()) {
+    size += r.value.length;
+    if (size > limit) {
+      await reader!.cancel();
+      throw new HttpError(413, `The request is over the ${limit} byte limit.`);
+    }
+    chunks.push(r.value);
   }
   try {
     return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
@@ -57,13 +62,11 @@ export function digestOf(files: Record<string, Uint8Array>): string {
   return h.digest('hex');
 }
 
-export async function handleApi(req: IncomingMessage, res: ServerResponse, ctx: ApiCtx): Promise<void> {
-  const send = (status: number, body: unknown) => {
-    res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
-    res.end(JSON.stringify(body));
-  };
+export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
+  const send = (status: number, body: unknown) =>
+    new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
   try {
-    const url = new URL(req.url!, ctx.shellUrl);
+    const url = new URL(req.url);
     const parts = url.pathname.replace(/^\/api\/v1\//, '').split('/').map(decodeURIComponent);
     const route = `${req.method} ${parts[0]}${parts.length > 1 ? '/:id' : ''}${parts.slice(2).map((p) => `/${p}`).join('')}`;
     const { catalog } = ctx;
@@ -225,7 +228,7 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, ctx: 
       }
       case 'GET games/:id/analytics': {
         // The private link is the creator's credential in Phase 1 (ADR 0003 (c)); anything else looks like no game.
-        const bearer = /^Bearer (\S+)$/.exec(req.headers.authorization ?? '')?.[1];
+        const bearer = /^Bearer (\S+)$/.exec(req.headers.get('authorization') ?? '')?.[1];
         const game = bearer ? catalog.gameByLink(bearer) : undefined;
         if (!game || game.game_id !== parts[1]) throw new HttpError(404, 'No such game.');
         const now = Date.now();
@@ -235,8 +238,7 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, ctx: 
       case 'GET qr': {
         const data = url.searchParams.get('data') ?? '';
         if (!data || data.length > 2000) throw new HttpError(400, 'Give ?data=<text>, at most 2000 characters.');
-        res.writeHead(200, { 'content-type': 'image/svg+xml', 'cache-control': 'no-store' });
-        return void res.end(await QRCode.toString(data, { type: 'svg', margin: 1 }));
+        return new Response(await QRCode.toString(data, { type: 'svg', margin: 1 }), { headers: { 'content-type': 'image/svg+xml', 'cache-control': 'no-store' } });
       }
       default:
         // Includes GET games: Phase 1 has no public index, so unlisted links stay unlisted.
@@ -245,6 +247,6 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, ctx: 
   } catch (e) {
     if (e instanceof HttpError) return send(e.status, { error: e.message });
     console.error(e);
-    send(500, { error: 'The runtime hit an internal error.' });
+    return send(500, { error: 'The runtime hit an internal error.' });
   }
 }
