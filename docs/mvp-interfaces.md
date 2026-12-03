@@ -66,6 +66,7 @@ All commands take `--json` and then print one JSON line last.
 | `GET /api/v1/versions/:versionId` | `{versionId, ...}` |
 | `POST /api/v1/versions/:versionId/revoke` | stops live tables on it (`{t: 'revoked'}` then close) within 10 s; later joins and tables get 410 |
 | Hosted host only (ticket 63): `POST /api/v1/designers` `{name}` with the admin secret as `Authorization: Bearer` | 201 `{designerId, token}`; the token is shown once and only its hash is kept. `POST /api/v1/designers/:id/withdraw` withdraws it. On the hosted host, publish and revoke need `Authorization: Bearer <Designer token>` (401 without, 403 for another Designer's game; the admin may revoke anything), and publish refuses `licence` or `assetLicences` outside ADR 0006 (c) with 400. Both hosts refuse a `hostProtocol` they don't speak with 400 |
+| Hosted host only (ticket 72), admin: `GET /api/v1/status`; `POST /api/v1/limits` `{monthlyTables}` | `{protocols: {spoken, live, missing}, monthlyTables: {limit, started}}`: a deploy must not go ahead while `missing` is non-empty. New tables past the month's limit (500 until set) get 429 |
 | `POST /api/v1/tables` `{linkToken, seats, bots: [seatIndex], turnSeconds?}` | `{tableId, joinUrl}`; uses the link's latest version; 400 outside the game's seat range; 429 past `maxRooms` |
 | `GET /api/v1/links/:linkToken` | `{name, versionId, minSeats, maxSeats}` for the game landing page; 404 for an unknown link |
 | `GET /api/v1/tables/:id` | `{tableId, versionId, ranked: false, seats}` |
@@ -74,7 +75,7 @@ All commands take `--json` and then print one JSON line last.
 | `GET /api/v1/tables/:id/public-frame` | Spectator frame. Games may expose public `tableBallot` choices during a simultaneous vote. |
 | `POST /api/v1/tables/:id/ballot` `{key, votes: [{token, choice}]}` | `{seq}`. `key` is the `tableBallot.key` from the public frame; spectator frames carry only the ballot title and choice labels. Submit a zero-based choice per eligible human seat in one commit. Every remaining human seat needs a token from this table. An incomplete or invalid batch changes nothing. A ballot whose key no longer matches the table, including after an undo, returns 409. |
 | `GET /api/v1/tables/:id/log` | `{log: [{seq, seat, events, clientMoveId}]}`, public events only |
-| `GET /api/v1/tables/:id/replay` | finished tables only: `{version, seats, bots, seed, log, finalHash}` |
+| `GET /api/v1/tables/:id/replay` | finished tables only: `{version, seats, bots, seed, log, finalHash}`; 410 once its version is revoked (on the hosted host the admin still gets it) |
 | `GET /api/v1/games` | 404: there is no public index in Phase 1 |
 
 Seats are `s0`, `s1`, … in join order (bots take their listed indices). A turn clock that runs out logs

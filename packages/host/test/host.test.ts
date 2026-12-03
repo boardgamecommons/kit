@@ -103,7 +103,15 @@ test('the hosted host publishes, seats and plays a table, and serves frames with
     assert.equal((await next()).frame.seq, 0);
     ws.send(JSON.stringify({ t: 'move', move: { kind: 'ok' }, clientMoveId: 'm1' }));
     assert.equal((await next()).frame.seq, 1);
-    ws.close();
+
+    // Operations (ticket 72): the admin's monthly table limit refuses new tables, and status reports it.
+    assert.equal((await call('POST', '/api/v1/limits', { monthlyTables: 1 })).status, 403);
+    assert.equal((await call('POST', '/api/v1/limits', { monthlyTables: 1 }, 'admin-secret')).status, 200);
+    const capped = await call('POST', '/api/v1/tables', { linkToken: pub.body.linkToken, seats: 2 });
+    assert.equal(capped.status, 429, JSON.stringify(capped.body));
+    const status = (await call('GET', '/api/v1/status', undefined, 'admin-secret')).body;
+    assert.deepEqual(status.protocols, { spoken: [1], live: [1], missing: [] }, 'the host speaks every protocol its live bundles declare');
+    assert.deepEqual(status.monthlyTables, { limit: 1, started: 1 });
     const refused = await mf.dispatchFetch(new URL(`/api/v1/tables/${table.tableId}/ws?token=nope`, url), { headers: { upgrade: 'websocket' } });
     assert.equal(refused.status, 403, 'a token that holds no seat is refused');
 
@@ -128,8 +136,15 @@ test('the hosted host publishes, seats and plays a table, and serves frames with
     assert.equal((await frames.fetch(`${base}/assets/a.svg`)).headers.get('content-type'), 'image/svg+xml');
     assert.equal((await frames.fetch(`${base}/rules.js`)).status, 404, 'rules are not served to browsers');
 
+    // R-5: a revoke reaches a live table's socket in under 10 s.
+    const started = Date.now();
     const revoke = await call('POST', `/api/v1/versions/${encodeURIComponent(pub.body.versionId)}/revoke`, { reason: 'test' }, 'admin-secret');
     assert.equal(revoke.status, 200, 'the admin can revoke any version');
+    assert.equal((await next()).t, 'revoked');
+    assert.ok(Date.now() - started < 10_000, `the revoke took ${Date.now() - started} ms to reach the table`);
+    // Ticket 66: a revoked version's replay is admin-only (this match is unfinished, so the room itself answers 409).
+    assert.equal((await call('GET', `/api/v1/tables/${table.tableId}/replay`)).status, 410);
+    assert.equal((await call('GET', `/api/v1/tables/${table.tableId}/replay`, undefined, 'admin-secret')).status, 409);
     assert.equal((await frames.fetch(`${base}/ui/index.html`)).status, 410, 'a revoked version is gone from the frame Worker too');
   } finally {
     await mf.dispose();

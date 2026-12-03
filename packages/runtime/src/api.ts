@@ -34,6 +34,9 @@ class HttpError extends Error {
 
 const token = () => randomBytes(16).toString('hex');
 const sha256 = (s: string) => createHash('sha256').update(s).digest();
+/** The hosted host's monthly table limit until the admin sets one (ticket 72). */
+const MONTHLY_TABLES = 500;
+const monthStart = (now = new Date()) => Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1);
 const ID = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const SEMVER = /^\d+\.\d+\.\d+$/;
 // Only these paths make up a version; anything else in a push is refused rather than served.
@@ -91,6 +94,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
       if (!bearer) throw new HttpError(401, 'The hosted host needs your Designer token: set BGC_TOKEN and push again.');
       return catalog.designerByHash(sha256(bearer).toString('hex')) ?? (() => { throw new HttpError(403, 'That Designer token is not valid here.'); })();
     };
+    const monthlyTableLimit = () => Number(catalog.setting('monthly_table_limit') ?? MONTHLY_TABLES);
     const admin = () => {
       if (!hosted) throw new HttpError(404, 'No such API route.');
       if (!isAdmin) throw new HttpError(403, 'Only the host admin can do that.');
@@ -139,7 +143,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         // Bytes first: a catalog row never points at a bundle that is not in R2.
         for (const [p, b] of Object.entries(files)) await ctx.bucket.put(`bundle/${versionId}/${p}`, b);
         const ui = typeof manifest.ui === 'string' ? `ui/${manifest.ui.split('/').at(-1)}` : null;
-        catalog.addVersion({ version_id: versionId, game_id: manifest.id, semver: manifest.version, name: manifest.name, digest, ui: ui && files[ui] ? ui : null, min_seats: manifest.minSeats, max_seats: manifest.maxSeats, ai: JSON.stringify(manifest.ai) }, token(), owner);
+        catalog.addVersion({ version_id: versionId, game_id: manifest.id, semver: manifest.version, name: manifest.name, digest, ui: ui && files[ui] ? ui : null, min_seats: manifest.minSeats, max_seats: manifest.maxSeats, ai: JSON.stringify(manifest.ai), host_protocol: protocol }, token(), owner);
         const linkToken = catalog.game(manifest.id)!.link_token;
         return send(200, { versionId, link: linkOf(linkToken), linkToken, admission: { matches: admission.matches, moves: admission.moves } });
       }
@@ -170,6 +174,11 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
           throw new HttpError(400, 'turnSeconds must be a positive number of seconds, at most 30 days.');
         if (catalog.tableCount() >= ctx.budget.maxRooms)
           throw new HttpError(429, `The local budget guard caps this runtime at ${ctx.budget.maxRooms} rooms, so no new table can start.`);
+        // The hosted host's spend cap (ticket 72): Workers Paid has no hard cap, so new tables stop at a monthly limit.
+        if (hosted) {
+          const limit = monthlyTableLimit();
+          if (catalog.tablesSince(monthStart()) >= limit) throw new HttpError(429, `This host has started its ${limit} tables for the month, so no new table can start until the 1st.`);
+        }
         const tableId = token();
         const seatIds = Array.from({ length: seats }, (_, i) => `s${i}`);
         catalog.addTable({ table_id: tableId, version_id: v.version_id, link_token: linkToken, seats, bots: JSON.stringify(bots), turn_seconds: turnSeconds ?? null });
@@ -234,7 +243,11 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
       }
       case 'GET tables/:id/log':
       case 'GET tables/:id/replay': {
-        const r = await ctx.room(table(parts[1]).table_id, parts[2]);
+        const t = table(parts[1]);
+        // A revoked version's replays stop being served; its bundle is kept, and only the admin reaches them (ticket 66).
+        const revoked = parts[2] === 'replay' && catalog.version(t.version_id)?.revoked;
+        if (revoked && !isAdmin) throw new HttpError(410, `This game version was withdrawn: ${revoked}`);
+        const r = await ctx.room(t.table_id, parts[2]);
         return send(r.status, r.body);
       }
       case 'POST tables/:id/feedback': {
@@ -259,6 +272,19 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         const secret = randomBytes(32).toString('hex');
         catalog.addDesigner(designerId, name.trim().slice(0, 100), sha256(secret).toString('hex'));
         return send(201, { designerId, token: secret });
+      }
+      case 'GET status': {
+        // For a deploy to check: the host must speak every protocol its unrevoked bundles declare (ticket 66).
+        admin();
+        const live = catalog.liveProtocols();
+        return send(200, { protocols: { spoken: HOST_PROTOCOL_VERSIONS, live, missing: live.filter((p) => !HOST_PROTOCOL_VERSIONS.includes(p)) }, monthlyTables: { limit: monthlyTableLimit(), started: catalog.tablesSince(monthStart()) } });
+      }
+      case 'POST limits': {
+        admin();
+        const { monthlyTables } = await readJson(req, 10_000);
+        if (!Number.isSafeInteger(monthlyTables) || monthlyTables < 0) throw new HttpError(400, 'monthlyTables must be a whole number, 0 or more.');
+        catalog.setSetting('monthly_table_limit', String(monthlyTables));
+        return send(200, { monthlyTables });
       }
       case 'POST designers/:id/withdraw': {
         admin();
