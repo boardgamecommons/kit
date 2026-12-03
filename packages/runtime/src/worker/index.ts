@@ -174,6 +174,7 @@ export class MatchRoom extends DurableObject<Env> {
       }
       if (!rec) return Response.json({ error: 'No such table.' }, { status: 404 });
       const host = this.host(rec.version);
+      if (op === 'spectate') return Response.json(await frameFor(host, rec, null));
       if (op === 'log') {
         const visible = (events: GameEvent[]) => events.filter((e) => !e.visibleTo);
         return Response.json({ log: rec.log.map((e) => ({ seq: e.seq, seat: e.seat, events: visible(e.events), clientMoveId: e.clientMoveId })) });

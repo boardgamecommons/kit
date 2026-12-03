@@ -183,6 +183,12 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, ctx: 
         catalog.addSeat({ token: seatToken, table_id: t.table_id, seat: `s${free}`, nickname: name, link_token: t.link_token });
         return send(200, { seat: `s${free}`, token: seatToken });
       }
+      case 'GET tables/:id/public-frame': {
+        const t = table(parts[1]);
+        liveVersion(t.version_id);
+        const r = await ctx.room(t.table_id, 'spectate');
+        return send(r.status, r.body);
+      }
       case 'GET tables/:id/log':
       case 'GET tables/:id/replay': {
         const r = await ctx.room(table(parts[1]).table_id, parts[2]);

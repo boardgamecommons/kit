@@ -66,8 +66,8 @@ export const wsUrl = (tableId: string, token: string) =>
   `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/v1/tables/${tableId}/ws?token=${encodeURIComponent(token)}`;
 
 /** Starts a table on a private link with bots in `bots`, seats this browser, and returns the table id. */
-export async function startTable(linkToken: string, seatCount: number, bots: number[], nickname: string) {
-  const t = await api('POST', '/tables', { linkToken, seats: seatCount, bots });
+export async function startTable(linkToken: string, seatCount: number, bots: number[], nickname: string, turnSeconds?: number) {
+  const t = await api('POST', '/tables', { linkToken, seats: seatCount, bots, turnSeconds });
   if (t.error) return t as { error: string };
   const j = await api('POST', `/tables/${t.tableId}/join`, { nickname });
   if (j.error) return j as { error: string };
