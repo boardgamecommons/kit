@@ -8,6 +8,7 @@ import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { connect, type AddressInfo, type Socket } from 'node:net';
 import { extname, join, normalize, resolve, sep } from 'node:path';
+import { Readable } from 'node:stream';
 import { Miniflare, Response as MfResponse } from 'miniflare';
 import { admit, type GameHost } from '@boardgamecommons/core';
 import { createSandboxPool, SandboxError, type SandboxPool } from '@boardgamecommons/sandbox';
@@ -77,7 +78,7 @@ export async function startStack(opts: StackOptions) {
 
   async function boot() {
     const key = randomBytes(16).toString('hex');
-    const catalog: Catalog = openCatalog(join(dataDir, 'catalog.sqlite'));
+    const catalog = openCatalog(join(dataDir, 'catalog.sqlite'));
     const pool: SandboxPool = createSandboxPool({ size: POOL_SIZE });
     // A slot's first call runs on cold WASM (about 30 ms measured against the 25 ms move cap), so warm them all.
     const warm = 'var s=0;for(var i=0;i<20000;i++)s+=JSON.stringify([i]).length;globalThis.__bgc=function(){return String(s)}';
@@ -155,7 +156,10 @@ export async function startStack(opts: StackOptions) {
 
     const sockets = new Set<Socket>();
     const shell = createServer((req, res) => {
-      if (req.url!.startsWith('/api/v1/')) return void handleApi(req, res, { catalog, bucket, room, admit: admitRules, budget, analyticsStaleMs, ...urls });
+      if (req.url!.startsWith('/api/v1/'))
+        return void handleApi(toRequest(req, urls.shellUrl), { catalog, bucket, room, admit: admitRules, budget, analyticsStaleMs, ...urls })
+          .then((r) => writeResponse(res, r))
+          .catch((e) => (console.error(e), res.destroy()));
       serveShell(req, res, catalog);
     });
     shell.on('upgrade', (req: IncomingMessage, socket: Socket, head: Buffer) => {
@@ -222,6 +226,19 @@ export async function startStack(opts: StackOptions) {
       running = null;
     },
   };
+}
+
+/** A Node request as a fetch Request, its body streamed, for the handlers both hosts share. */
+function toRequest(req: IncomingMessage, base: string): Request {
+  const headers = new Headers();
+  for (let i = 0; i < req.rawHeaders.length; i += 2) headers.append(req.rawHeaders[i], req.rawHeaders[i + 1]);
+  const body = req.method === 'GET' || req.method === 'HEAD' ? undefined : (Readable.toWeb(req) as ReadableStream);
+  return new Request(new URL(req.url!, base), { method: req.method, headers, body, duplex: 'half' } as RequestInit);
+}
+
+async function writeResponse(res: ServerResponse, r: Response) {
+  res.writeHead(r.status, Object.fromEntries(r.headers));
+  res.end(Buffer.from(await r.arrayBuffer()));
 }
 
 /** The web shell from apps/web/dist, with SPA routes; a private link that does not exist is a 404. */

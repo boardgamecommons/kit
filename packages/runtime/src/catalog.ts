@@ -1,14 +1,56 @@
-// The control plane's catalog (ADR 0001 (e)): node:sqlite standing in for Postgres. Versions, the one private
-// link per game, tables, the seats testers took, and revocations. Bundle bytes live in R2, not here.
+// The control plane's catalog: versions, the one private link per game, tables, the seats testers took, and
+// revocations. Bundle bytes live in R2, not here. The SQL runs on a `Db`: node:sqlite in the Reference host, a
+// Catalog Durable Object's SQLite in the hosted host (ticket 58). Both are synchronous.
 import { DatabaseSync } from 'node:sqlite';
+
+type Arg = string | number | null;
+/** The synchronous SQL a catalogue needs. */
+export type Db = {
+  exec(sql: string): void;
+  one<T>(sql: string, ...args: Arg[]): T | undefined;
+  all<T>(sql: string, ...args: Arg[]): T[];
+  /** `changes` counts the rows the statement wrote. */
+  run(sql: string, ...args: Arg[]): { changes: number };
+  /** Runs `fn` atomically: all of its writes or none. */
+  transaction<T>(fn: () => T): T;
+};
+
+/** A `Db` on a node:sqlite file. */
+export function nodeDb(file: string): Db & { close(): void } {
+  const db = new DatabaseSync(file);
+  return {
+    close: () => db.close(),
+    exec: (sql) => db.exec(sql),
+    one: <T>(sql: string, ...args: Arg[]) => db.prepare(sql).get(...args) as T | undefined,
+    all: <T>(sql: string, ...args: Arg[]) => db.prepare(sql).all(...args) as T[],
+    run: (sql, ...args) => ({ changes: Number(db.prepare(sql).run(...args).changes) }),
+    transaction(fn) {
+      db.exec('BEGIN');
+      try {
+        const r = fn();
+        db.exec('COMMIT');
+        return r;
+      } catch (e) {
+        db.exec('ROLLBACK');
+        throw e;
+      }
+    },
+  };
+}
 
 export type Version = { version_id: string; game_id: string; semver: string; name: string; digest: string; ui: string | null; min_seats: number; max_seats: number; ai: string | null; revoked: string | null; created: number };
 export type Table = { table_id: string; version_id: string; link_token: string; seats: number; bots: string; turn_seconds: number | null; created: number;
   /** Playtest results (R-6, ADR 0003): the room reports each commit; `ended` and `winners` (JSON) once it has an outcome. */
   moves: number; last_move: number | null; ended: number | null; winners: string | null };
 
+/** The Reference host's catalogue, on a node:sqlite file. */
 export function openCatalog(file: string) {
-  const db = new DatabaseSync(file);
+  const db = nodeDb(file);
+  return { ...catalogOn(db), close: () => db.close() };
+}
+
+/** The catalogue's queries on any `Db`, creating and migrating its tables first. */
+export function catalogOn(db: Db) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS versions (version_id TEXT PRIMARY KEY, game_id TEXT NOT NULL, semver TEXT NOT NULL, name TEXT NOT NULL,
       digest TEXT NOT NULL, ui TEXT, min_seats INTEGER NOT NULL, max_seats INTEGER NOT NULL, revoked TEXT, created INTEGER NOT NULL, UNIQUE (game_id, semver));
@@ -20,32 +62,24 @@ export function openCatalog(file: string) {
     CREATE TABLE IF NOT EXISTS feedback (table_id TEXT NOT NULL, seat TEXT NOT NULL, rating INTEGER NOT NULL, comment TEXT, submitted INTEGER NOT NULL,
       PRIMARY KEY (table_id, seat));
   `);
-  if (!(db.prepare('PRAGMA table_info(versions)').all() as { name: string }[]).some((c) => c.name === 'ai'))
+  if (!db.all<{ name: string }>('PRAGMA table_info(versions)').some((c) => c.name === 'ai'))
     db.exec('ALTER TABLE versions ADD COLUMN ai TEXT;');
   // PRD R-6 added playtest results to tables.
-  if (!(db.prepare('PRAGMA table_info(tables)').all() as { name: string }[]).some((c) => c.name === 'moves'))
+  if (!db.all<{ name: string }>('PRAGMA table_info(tables)').some((c) => c.name === 'moves'))
     db.exec('ALTER TABLE tables ADD COLUMN moves INTEGER NOT NULL DEFAULT 0; ALTER TABLE tables ADD COLUMN last_move INTEGER; ALTER TABLE tables ADD COLUMN ended INTEGER; ALTER TABLE tables ADD COLUMN winners TEXT;');
-  const one = <T>(sql: string, ...args: (string | number | null)[]) => db.prepare(sql).get(...args) as T | undefined;
-  const all = <T>(sql: string, ...args: (string | number | null)[]) => db.prepare(sql).all(...args) as T[];
-  const run = (sql: string, ...args: (string | number | null)[]) => db.prepare(sql).run(...args);
+  const { one, all, run } = db;
 
   return {
-    close: () => db.close(),
     version: (id: string) => one<Version>('SELECT * FROM versions WHERE version_id = ?', id),
     versionBySemver: (gameId: string, semver: string) => one<Version>('SELECT * FROM versions WHERE game_id = ? AND semver = ?', gameId, semver),
     game: (gameId: string) => one<{ game_id: string; link_token: string; latest: string }>('SELECT * FROM games WHERE game_id = ?', gameId),
     gameByLink: (token: string) => one<{ game_id: string; link_token: string; latest: string }>('SELECT * FROM games WHERE link_token = ?', token),
     /** Adds a version and moves the game's link to it, creating the link on a first publish. */
     addVersion(v: Omit<Version, 'revoked' | 'created'>, newLinkToken: string) {
-      db.exec('BEGIN');
-      try {
+      db.transaction(() => {
         run('INSERT INTO versions (version_id, game_id, semver, name, digest, ui, min_seats, max_seats, ai, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', v.version_id, v.game_id, v.semver, v.name, v.digest, v.ui, v.min_seats, v.max_seats, v.ai, Date.now());
         run('INSERT INTO games (game_id, link_token, latest) VALUES (?, ?, ?) ON CONFLICT (game_id) DO UPDATE SET latest = excluded.latest', v.game_id, newLinkToken, v.version_id);
-        db.exec('COMMIT');
-      } catch (e) {
-        db.exec('ROLLBACK');
-        throw e;
-      }
+      });
     },
     revoke: (versionId: string, reason: string) => run('UPDATE versions SET revoked = ? WHERE version_id = ? AND revoked IS NULL', reason, versionId),
     tableCount: () => one<{ n: number }>('SELECT COUNT(*) AS n FROM tables')!.n,
@@ -73,4 +107,4 @@ export function openCatalog(file: string) {
   };
 }
 
-export type Catalog = ReturnType<typeof openCatalog>;
+export type Catalog = ReturnType<typeof catalogOn>;
