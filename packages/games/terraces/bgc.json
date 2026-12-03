@@ -9,5 +9,10 @@
     "audio": "none",
     "text": "none",
     "code": "none"
-  }
+  },
+  "licence": "Apache-2.0",
+  "assetLicences": [
+    "CC-BY-4.0"
+  ],
+  "hostProtocol": 1
 }

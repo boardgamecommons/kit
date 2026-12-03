@@ -59,6 +59,6 @@ export async function init(name: string | undefined, template = 'cards', csv?: s
   const stack = JSON.parse(readFileSync(join(src, 'package.json'), 'utf8'));
   const deps = { ...Object.fromEntries(['cli', 'core', 'tabletop', 'presentation'].map((p) => [`@boardgamecommons/${p}`, kit])), ...stack.dependencies };
   writeFileSync(join(dest, 'package.json'), `${JSON.stringify({ name, private: true, type: 'module', dependencies: deps, devDependencies: stack.devDependencies }, null, 2)}\n`);
-  writeFileSync(join(dest, 'bgc.json'), `${JSON.stringify({ id: name, name: title, version: '1.0.0', rules: 'src/index.ts', ui: 'ui/index.html', ai: { art: 'none', audio: 'none', text: 'none', code: 'none' } }, null, 2)}\n`);
+  writeFileSync(join(dest, 'bgc.json'), `${JSON.stringify({ id: name, name: title, version: '1.0.0', rules: 'src/index.ts', ui: 'ui/index.html', ai: { art: 'none', audio: 'none', text: 'none', code: 'none' }, licence: 'MIT', assetLicences: ['CC0-1.0'], hostProtocol: 1 }, null, 2)}\n`);
   return { dir: dest, cards: cards.length };
 }
