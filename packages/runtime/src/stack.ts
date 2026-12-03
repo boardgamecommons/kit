@@ -138,6 +138,7 @@ export async function startStack(opts: StackOptions) {
         status: (state) => call('status', { state }),
         bot: (state, seat, rngSeed) => call('bot', { state, seat, rngSeed }),
         abandon: (state, seat) => call('abandon', { state, seat }),
+        secretAudiences: (state) => call('secretAudiences', { state }),
         secrets: (state, seat) => call('secrets', { state, seat }),
       };
       return admit(host, seats);
