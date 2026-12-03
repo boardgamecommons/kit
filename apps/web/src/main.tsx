@@ -5,6 +5,7 @@ import { createRoot } from 'react-dom/client';
 import { applySettings, type Frame, type ServerMessage, type Settings } from '@boardgamecommons/core';
 import { api, lastNickname, saveSeat, saveSettings, seats, settings, startTable, wsUrl } from './store.ts';
 import { Dashboard } from './dashboard.tsx';
+import { SharedBallot } from './shared-ballot.tsx';
 import { Invite, Table } from './table.tsx';
 
 function App() {
@@ -53,7 +54,7 @@ function NicknameField({ value, onChange }: { value: string; onChange(v: string)
   );
 }
 
-type LocalSeat = { token: string; nickname: string };
+type LocalSeat = { token: string; nickname: string; id?: string };
 
 function Join({ tableId, onSeated, shared = false }: { tableId: string; onSeated(s: LocalSeat): void; shared?: boolean }) {
   const [nickname, setNickname] = useState(() => shared ? '' : lastNickname());
@@ -66,7 +67,7 @@ function Join({ tableId, onSeated, shared = false }: { tableId: string; onSeated
     const r = await api('POST', `/tables/${tableId}/join`, { nickname: nickname.trim() });
     setBusy(false);
     if (r.error) setError(r.error);
-    else onSeated(shared ? { token: r.token, nickname: nickname.trim() } : saveSeat(tableId, r.token, nickname.trim()));
+    else onSeated(shared ? { token: r.token, nickname: nickname.trim(), id: r.seat } : saveSeat(tableId, r.token, nickname.trim()));
   };
   return (
     <div className="join">
@@ -129,10 +130,13 @@ function SharedTablePage({ tableId }: { tableId: string }) {
   return <Table
     key={current?.token ?? 'public'} tableId={tableId} token={current?.token ?? null}
     nickname={current?.nickname ?? ''} shared
-    sharedAction={current ? (
+    sharedAction={frame => current ? (
       <button onClick={showPublic}>Seal &amp; show public table</button>
     ) : (
-      <button onClick={() => setMode({ kind: 'choose' })}>Choose private seat</button>
+      <>
+        <button onClick={() => setMode({ kind: 'choose' })}>Choose private seat</button>
+        {frame?.tableBallot && <SharedBallot key={frame.tableBallot.key} tableId={tableId} frame={frame} seats={localSeats} />}
+      </>
     )}
   />;
 }

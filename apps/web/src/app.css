@@ -127,3 +127,9 @@ html.immersive .brand { flex: 0 1 auto; min-width: 0; overflow: hidden; white-sp
 .comments li { padding: var(--bgc-space-2) var(--bgc-space-3); border-left: 4px solid var(--bgc-line); overflow-wrap: anywhere; }
 
 }
+
+.ballot-dialog { max-width: min(28rem, calc(100% - 2rem)); max-height: 90dvh; overflow: auto; }
+.ballot-dialog::backdrop { background: rgb(0 0 0 / .55); }
+.ballot-dialog fieldset { min-width: 0; border: 1px solid var(--bgc-border); }
+.ballot-choices { display: flex; flex-wrap: wrap; gap: var(--bgc-space-2); }
+.ballot-choices label { display: inline-flex; align-items: center; gap: .4rem; min-height: 44px; padding-inline: .4rem; }

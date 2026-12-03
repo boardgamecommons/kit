@@ -36,6 +36,14 @@ export interface Outcome {
   scores?: Record<SeatId, number>;
 }
 
+export type TableBallot<M extends Json = Json> = {
+  title: string;
+  choices: { label: string; move: M }[];
+};
+
+/** What a spectator frame shows of a TableBallot. Moves stay on the host; `key` names the exact public table it was offered on. */
+export type PublicBallot = { key: string; title: string; choices: { label: string }[] };
+
 export interface Game<S extends Json = Json, M extends Json = Json, V extends Json = Json> {
   id: string;
   name: string;
@@ -43,6 +51,8 @@ export interface Game<S extends Json = Json, M extends Json = Json, V extends Js
   maxSeats: number;
   /** Set false when the seed or action log must stay private after the match ends. */
   publicReplay?: boolean;
+  /** Public choices for a simultaneous ballot, or null outside the voting phase. */
+  tableBallot?(state: S): TableBallot<M> | null;
   setup(ctx: SetupCtx): S;
   /** Seats that may move now. Empty when the game is over. */
   activeSeats(state: S): SeatId[];
@@ -95,6 +105,7 @@ export interface Frame {
   activeSeats: SeatId[];
   view: Json;
   legalMoves: Json[];
+  tableBallot?: PublicBallot;
   log: { seq: number; seat: SeatId; events: GameEvent[] }[];
   canUndo: boolean;
   outcome: Outcome | null;

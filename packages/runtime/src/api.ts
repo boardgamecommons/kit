@@ -183,6 +183,22 @@ export async function handleApi(req: IncomingMessage, res: ServerResponse, ctx: 
         catalog.addSeat({ token: seatToken, table_id: t.table_id, seat: `s${free}`, nickname: name, link_token: t.link_token });
         return send(200, { seat: `s${free}`, token: seatToken });
       }
+      case 'POST tables/:id/ballot': {
+        const t = table(parts[1]);
+        liveVersion(t.version_id);
+        const { key, votes } = await readJson(req, 10_000);
+        if (typeof key !== 'string' || !Array.isArray(votes) || !votes.length || votes.length > t.seats)
+          throw new HttpError(400, 'Send the current ballot key and one choice per voting seat.');
+        const entries = votes.map(v => {
+          if (!v || typeof v.token !== 'string' || !Number.isSafeInteger(v.choice) || v.choice < 0)
+            throw new HttpError(400, 'Each ballot needs a seat token and a choice.');
+          const seat = catalog.seatFor(t.table_id, v.token);
+          if (!seat) throw new HttpError(403, 'A ballot seat is not authorised at this table.');
+          return { seat, choice: v.choice as number };
+        });
+        const r = await ctx.room(t.table_id, 'ballot', { key, entries });
+        return send(r.status, r.body);
+      }
       case 'GET tables/:id/public-frame': {
         const t = table(parts[1]);
         liveVersion(t.version_id);

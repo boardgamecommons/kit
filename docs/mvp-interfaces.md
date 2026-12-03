@@ -70,6 +70,8 @@ All commands take `--json` and then print one JSON line last.
 | `GET /api/v1/tables/:id` | `{tableId, versionId, ranked: false, seats}` |
 | `POST /api/v1/tables/:id/join` `{nickname}` | `{seat, token}`; 403 once the link has 50 testers; 410 if revoked |
 | `GET /api/v1/tables/:id/ws?token=` | WebSocket: `ClientMessage` in, `ServerMessage` out; a `frame` on connect |
+| `GET /api/v1/tables/:id/public-frame` | Spectator frame. Games may expose public `tableBallot` choices during a simultaneous vote. |
+| `POST /api/v1/tables/:id/ballot` `{key, votes: [{token, choice}]}` | `{seq}`. `key` is the `tableBallot.key` from the public frame; spectator frames carry only the ballot title and choice labels. Submit a zero-based choice per eligible human seat in one commit. Every remaining human seat needs a token from this table. An incomplete or invalid batch changes nothing. A ballot whose key no longer matches the table, including after an undo, returns 409. |
 | `GET /api/v1/tables/:id/log` | `{log: [{seq, seat, events, clientMoveId}]}`, public events only |
 | `GET /api/v1/tables/:id/replay` | finished tables only: `{version, seats, bots, seed, log, finalHash}` |
 | `GET /api/v1/games` | 404: there is no public index in Phase 1 |
