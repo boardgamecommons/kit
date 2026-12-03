@@ -30,7 +30,7 @@ test('the hosted host publishes, seats and plays a table, and serves frames with
         compatibilityFlags: ['nodejs_compat'],
         durableObjects: { CATALOG: { className: 'Catalog', useSQLite: true }, ROOMS: { className: 'MatchRoom', useSQLite: true } },
         r2Buckets: ['BUNDLES'],
-        bindings: { SHELL_URL, FRAMES_URL },
+        bindings: { SHELL_URL, FRAMES_URL, ADMIN_SECRET: 'admin-secret' },
         serviceBindings: {
           TELEMETRY: 'bgc-host-api',
           ASSETS: async () => new MfResponse('shell'),
@@ -60,17 +60,34 @@ test('the hosted host publishes, seats and plays a table, and serves frames with
   try {
     const url = await mf.ready;
     bucket = await mf.getR2Bucket('BUNDLES');
-    const call = async (method: string, path: string, body?: unknown) => {
-      const res = await fetch(new URL(path, url), { method, body: body === undefined ? undefined : JSON.stringify(body) });
+    const call = async (method: string, path: string, body?: unknown, bearer?: string) => {
+      const headers: Record<string, string> = bearer ? { authorization: `Bearer ${bearer}` } : {};
+      const res = await fetch(new URL(path, url), { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
       return { status: res.status, body: (await res.json()) as any };
     };
 
     const bundled = await bundleGame(join(root, 'checks/fixtures/hostile'));
     const files = Object.fromEntries(Object.entries(bundled.files).map(([p, b]) => [p, Buffer.from(b).toString('base64')]));
-    const pub = await call('POST', '/api/v1/publish', {
-      manifest: { ...bundled.manifest, minSeats: 2, maxSeats: 2, ui: 'ui/index.html' },
+    const manifest = { ...bundled.manifest, minSeats: 2, maxSeats: 2, ui: 'ui/index.html', licence: 'MIT', assetLicences: ['CC0-1.0'], hostProtocol: 1 };
+    const publish = (m: object, bearer?: string) => call('POST', '/api/v1/publish', {
+      manifest: m,
       files: { ...files, 'ui/index.html': Buffer.from('<p>hi</p>').toString('base64'), 'assets/a.svg': Buffer.from('<svg/>').toString('base64') },
-    });
+    }, bearer);
+
+    // Trust (ticket 63): only the admin issues Designer tokens, and publish needs one.
+    assert.equal((await call('POST', '/api/v1/designers', { name: 'Ada' })).status, 403);
+    assert.equal((await call('POST', '/api/v1/designers', { name: 'Ada' }, 'wrong')).status, 403);
+    const ada = (await call('POST', '/api/v1/designers', { name: 'Ada' }, 'admin-secret')).body;
+    const bea = (await call('POST', '/api/v1/designers', { name: 'Bea' }, 'admin-secret')).body;
+    assert.match(ada.token, /^[0-9a-f]{64}$/);
+    assert.equal((await publish(manifest)).status, 401, 'no token, no publish');
+    assert.equal((await publish(manifest, 'not-a-token')).status, 403);
+    // Licences inside ADR 0006 (c), and a Host protocol this host speaks (tickets 59, 64).
+    assert.equal((await publish({ ...manifest, licence: 'GPL-3.0-only' }, ada.token)).status, 400);
+    assert.equal((await publish({ ...manifest, assetLicences: ['LicenseRef-proprietary'] }, ada.token)).status, 400);
+    assert.equal((await publish({ ...manifest, hostProtocol: 2 }, ada.token)).status, 400);
+
+    const pub = await publish(manifest, ada.token);
     assert.equal(pub.status, 200, JSON.stringify(pub.body));
     assert.equal(pub.body.link, `${SHELL_URL}/g/${pub.body.linkToken}`);
 
@@ -90,6 +107,17 @@ test('the hosted host publishes, seats and plays a table, and serves frames with
     const refused = await mf.dispatchFetch(new URL(`/api/v1/tables/${table.tableId}/ws?token=nope`, url), { headers: { upgrade: 'websocket' } });
     assert.equal(refused.status, 403, 'a token that holds no seat is refused');
 
+    assert.equal((await publish({ ...manifest, version: '1.0.1' }, bea.token)).status, 403, 'the game id is bound to its first publisher');
+    const v2 = await publish({ ...manifest, version: '1.0.1' }, ada.token);
+    assert.equal(v2.status, 200);
+    const revokeV2 = (bearer?: string) => call('POST', `/api/v1/versions/${encodeURIComponent(v2.body.versionId)}/revoke`, { reason: 'test' }, bearer);
+    assert.equal((await revokeV2(bea.token)).status, 403, "another Designer's revoke is refused");
+    assert.equal((await revokeV2()).status, 401);
+    assert.equal((await revokeV2(ada.token)).status, 200);
+    // A withdrawn token publishes nothing more.
+    assert.equal((await call('POST', `/api/v1/designers/${bea.designerId}/withdraw`, {}, 'admin-secret')).status, 200);
+    assert.equal((await publish({ ...manifest, id: 'bea-game' }, bea.token)).status, 403);
+
     const frames = (await mf.getWorker('bgc-host-frames')) as unknown as { fetch(url: string): Promise<Response> };
     const base = `${FRAMES_URL}/bundle/${encodeURIComponent(pub.body.versionId)}`;
     const page = await frames.fetch(`${base}/ui/index.html`);
@@ -100,8 +128,8 @@ test('the hosted host publishes, seats and plays a table, and serves frames with
     assert.equal((await frames.fetch(`${base}/assets/a.svg`)).headers.get('content-type'), 'image/svg+xml');
     assert.equal((await frames.fetch(`${base}/rules.js`)).status, 404, 'rules are not served to browsers');
 
-    const revoke = await call('POST', `/api/v1/versions/${encodeURIComponent(pub.body.versionId)}/revoke`, { reason: 'test' });
-    assert.equal(revoke.status, 200);
+    const revoke = await call('POST', `/api/v1/versions/${encodeURIComponent(pub.body.versionId)}/revoke`, { reason: 'test' }, 'admin-secret');
+    assert.equal(revoke.status, 200, 'the admin can revoke any version');
     assert.equal((await frames.fetch(`${base}/ui/index.html`)).status, 410, 'a revoked version is gone from the frame Worker too');
   } finally {
     await mf.dispose();

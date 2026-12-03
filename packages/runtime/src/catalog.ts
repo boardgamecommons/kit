@@ -59,6 +59,8 @@ export function catalogOn(db: Db) {
       bots TEXT NOT NULL, turn_seconds INTEGER, created INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS seats (token TEXT PRIMARY KEY, table_id TEXT NOT NULL, seat TEXT NOT NULL, nickname TEXT NOT NULL, link_token TEXT NOT NULL,
       joined INTEGER NOT NULL, UNIQUE (table_id, seat));
+    CREATE TABLE IF NOT EXISTS designers (designer_id TEXT PRIMARY KEY, name TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, created INTEGER NOT NULL,
+      withdrawn INTEGER);
     CREATE TABLE IF NOT EXISTS feedback (table_id TEXT NOT NULL, seat TEXT NOT NULL, rating INTEGER NOT NULL, comment TEXT, submitted INTEGER NOT NULL,
       PRIMARY KEY (table_id, seat));
   `);
@@ -67,20 +69,27 @@ export function catalogOn(db: Db) {
   // PRD R-6 added playtest results to tables.
   if (!db.all<{ name: string }>('PRAGMA table_info(tables)').some((c) => c.name === 'moves'))
     db.exec('ALTER TABLE tables ADD COLUMN moves INTEGER NOT NULL DEFAULT 0; ALTER TABLE tables ADD COLUMN last_move INTEGER; ALTER TABLE tables ADD COLUMN ended INTEGER; ALTER TABLE tables ADD COLUMN winners TEXT;');
+  // Ticket 63: on the hosted host the first publish of a game id binds it to that Designer.
+  if (!db.all<{ name: string }>('PRAGMA table_info(games)').some((c) => c.name === 'owner'))
+    db.exec('ALTER TABLE games ADD COLUMN owner TEXT;');
   const { one, all, run } = db;
 
   return {
     version: (id: string) => one<Version>('SELECT * FROM versions WHERE version_id = ?', id),
     versionBySemver: (gameId: string, semver: string) => one<Version>('SELECT * FROM versions WHERE game_id = ? AND semver = ?', gameId, semver),
-    game: (gameId: string) => one<{ game_id: string; link_token: string; latest: string }>('SELECT * FROM games WHERE game_id = ?', gameId),
+    game: (gameId: string) => one<{ game_id: string; link_token: string; latest: string; owner: string | null }>('SELECT * FROM games WHERE game_id = ?', gameId),
     gameByLink: (token: string) => one<{ game_id: string; link_token: string; latest: string }>('SELECT * FROM games WHERE link_token = ?', token),
     /** Adds a version and moves the game's link to it, creating the link on a first publish. */
-    addVersion(v: Omit<Version, 'revoked' | 'created'>, newLinkToken: string) {
+    addVersion(v: Omit<Version, 'revoked' | 'created'>, newLinkToken: string, owner: string | null = null) {
       db.transaction(() => {
         run('INSERT INTO versions (version_id, game_id, semver, name, digest, ui, min_seats, max_seats, ai, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', v.version_id, v.game_id, v.semver, v.name, v.digest, v.ui, v.min_seats, v.max_seats, v.ai, Date.now());
-        run('INSERT INTO games (game_id, link_token, latest) VALUES (?, ?, ?) ON CONFLICT (game_id) DO UPDATE SET latest = excluded.latest', v.game_id, newLinkToken, v.version_id);
+        run('INSERT INTO games (game_id, link_token, latest, owner) VALUES (?, ?, ?, ?) ON CONFLICT (game_id) DO UPDATE SET latest = excluded.latest', v.game_id, newLinkToken, v.version_id, owner);
       });
     },
+    /** Designers hold hand-issued publish tokens; only their SHA-256 hashes are stored (ticket 63). */
+    addDesigner: (id: string, name: string, tokenHash: string) => run('INSERT INTO designers (designer_id, name, token_hash, created) VALUES (?, ?, ?, ?)', id, name, tokenHash, Date.now()),
+    designerByHash: (tokenHash: string) => one<{ designer_id: string; name: string }>('SELECT designer_id, name FROM designers WHERE token_hash = ? AND withdrawn IS NULL', tokenHash),
+    withdrawDesigner: (id: string) => run('UPDATE designers SET withdrawn = ? WHERE designer_id = ? AND withdrawn IS NULL', Date.now(), id).changes === 1,
     revoke: (versionId: string, reason: string) => run('UPDATE versions SET revoked = ? WHERE version_id = ? AND revoked IS NULL', reason, versionId),
     tableCount: () => one<{ n: number }>('SELECT COUNT(*) AS n FROM tables')!.n,
     addTable: (t: Omit<Table, 'created' | 'moves' | 'last_move' | 'ended' | 'winners'>) =>

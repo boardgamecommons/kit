@@ -1,8 +1,8 @@
 // The control plane's HTTP API (docs/mvp-interfaces.md, "HTTP API"). Rooms are reached through `room()`,
 // bundle bytes through `bucket`; everything else is the catalog. The handlers take a fetch `Request` and return a
 // `Response`, so the Reference host (Node) and the hosted host (Workers) share them (ticket 58).
-import { createHash, randomBytes } from 'node:crypto';
-import { manifestProblem } from '@boardgamecommons/core';
+import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { HOST_PROTOCOL_VERSIONS, licenceProblem, manifestProblem } from '@boardgamecommons/core';
 import QRCode from 'qrcode';
 import { versionAnalytics } from './analytics.ts';
 import type { Catalog } from './catalog.ts';
@@ -19,6 +19,9 @@ export type ApiCtx = {
   budget: Budget;
   /** An unfinished table with no move for this long counts as abandoned in the analytics (R-6). */
   analyticsStaleMs: number;
+  /** Set on the hosted host (ticket 63): publish and revoke need a Designer's token, publish needs licences inside
+   * ADR 0006 (c), and the admin secret issues tokens and revokes anything. The Reference host leaves it unset. */
+  hosted?: { adminSecret: string };
 };
 
 class HttpError extends Error {
@@ -30,6 +33,7 @@ class HttpError extends Error {
 }
 
 const token = () => randomBytes(16).toString('hex');
+const sha256 = (s: string) => createHash('sha256').update(s).digest();
 const ID = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const SEMVER = /^\d+\.\d+\.\d+$/;
 // Only these paths make up a version; anything else in a push is refused rather than served.
@@ -79,9 +83,22 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
       return v;
     };
     const table = (id: string) => catalog.table(id) ?? (() => { throw new HttpError(404, 'No such table.'); })();
+    const bearer = /^Bearer (\S+)$/.exec(req.headers.get('authorization') ?? '')?.[1];
+    const hosted = ctx.hosted;
+    const isAdmin = !!hosted?.adminSecret && !!bearer && timingSafeEqual(sha256(bearer), sha256(hosted.adminSecret));
+    /** On the hosted host, the Designer whose token this request carries; the Reference host asks for none. */
+    const designer = () => {
+      if (!bearer) throw new HttpError(401, 'The hosted host needs your Designer token: set BGC_TOKEN and push again.');
+      return catalog.designerByHash(sha256(bearer).toString('hex')) ?? (() => { throw new HttpError(403, 'That Designer token is not valid here.'); })();
+    };
+    const admin = () => {
+      if (!hosted) throw new HttpError(404, 'No such API route.');
+      if (!isAdmin) throw new HttpError(403, 'Only the host admin can do that.');
+    };
 
     switch (route) {
       case 'POST publish': {
+        const owner = hosted ? designer().designer_id : null;
         const body = await readJson(req, Math.ceil(ctx.budget.maxBundleBytes * 1.4) + 1_000_000);
         const { manifest, files: encoded } = body ?? {};
         if (!encoded || typeof encoded !== 'object') throw new HttpError(400, 'Send {manifest, files: {path: base64}}.');
@@ -98,8 +115,14 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         const seatCount = (n: unknown) => Number.isInteger(n) && (n as number) >= 1 && (n as number) <= 16;
         if (!seatCount(manifest.minSeats) || !seatCount(manifest.maxSeats) || manifest.minSeats > manifest.maxSeats)
           throw new HttpError(400, 'The manifest needs minSeats and maxSeats, whole numbers from 1 to 16 (bgc push adds them from the game).');
-        const problem = manifestProblem(manifest);
+        const problem = manifestProblem(manifest) ?? (hosted ? licenceProblem(manifest) : null);
         if (problem) throw new HttpError(400, problem);
+        // A bgc.json from before Host protocol v1 names no version and speaks v1 (ticket 59).
+        const protocol = manifest.hostProtocol ?? 1;
+        if (!HOST_PROTOCOL_VERSIONS.includes(protocol))
+          throw new HttpError(400, `bgc.json: "hostProtocol" is ${JSON.stringify(protocol)}, and this host speaks ${HOST_PROTOCOL_VERSIONS.join(', ')}. Update the Kit the game is built with.`);
+        const held = catalog.game(manifest.id)?.owner;
+        if (hosted && held && held !== owner) throw new HttpError(403, `The game id "${manifest.id}" belongs to another Designer.`);
         for (const p of Object.keys(files)) if (!PATH.test(p) || p.split('/').includes('..')) throw new HttpError(400, `${p} is not a path a game version may hold.`);
         if (!files['rules.js']) throw new HttpError(400, 'A game version needs rules.js.');
         const digest = digestOf(files);
@@ -116,7 +139,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         // Bytes first: a catalog row never points at a bundle that is not in R2.
         for (const [p, b] of Object.entries(files)) await ctx.bucket.put(`bundle/${versionId}/${p}`, b);
         const ui = typeof manifest.ui === 'string' ? `ui/${manifest.ui.split('/').at(-1)}` : null;
-        catalog.addVersion({ version_id: versionId, game_id: manifest.id, semver: manifest.version, name: manifest.name, digest, ui: ui && files[ui] ? ui : null, min_seats: manifest.minSeats, max_seats: manifest.maxSeats, ai: JSON.stringify(manifest.ai) }, token());
+        catalog.addVersion({ version_id: versionId, game_id: manifest.id, semver: manifest.version, name: manifest.name, digest, ui: ui && files[ui] ? ui : null, min_seats: manifest.minSeats, max_seats: manifest.maxSeats, ai: JSON.stringify(manifest.ai) }, token(), owner);
         const linkToken = catalog.game(manifest.id)!.link_token;
         return send(200, { versionId, link: linkOf(linkToken), linkToken, admission: { matches: admission.matches, moves: admission.moves } });
       }
@@ -126,6 +149,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
       }
       case 'POST versions/:id/revoke': {
         const v = catalog.version(parts[1]) ?? (() => { throw new HttpError(404, 'No such game version.'); })();
+        if (hosted && !isAdmin && catalog.game(v.game_id)?.owner !== designer().designer_id) throw new HttpError(403, 'Only the Designer who published this game can withdraw it.');
         const { reason } = await readJson(req, 10_000);
         const why = typeof reason === 'string' && reason.trim() ? reason.trim().slice(0, 500) : 'The creator withdrew this version.';
         catalog.revoke(v.version_id, why);
@@ -226,9 +250,23 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         if (!catalog.addFeedback({ table_id: t.table_id, seat, rating, comment: text || null })) throw new HttpError(409, 'You have already rated this match.');
         return send(201, { seat, rating });
       }
+      case 'POST designers': {
+        // The host admin issues a Designer's publish token by hand (ticket 63). The token is shown once; only its hash is kept.
+        admin();
+        const { name } = await readJson(req, 10_000);
+        if (typeof name !== 'string' || !name.trim()) throw new HttpError(400, 'Give the Designer a name.');
+        const designerId = token();
+        const secret = randomBytes(32).toString('hex');
+        catalog.addDesigner(designerId, name.trim().slice(0, 100), sha256(secret).toString('hex'));
+        return send(201, { designerId, token: secret });
+      }
+      case 'POST designers/:id/withdraw': {
+        admin();
+        if (!catalog.withdrawDesigner(parts[1])) throw new HttpError(404, 'No such Designer, or their token is already withdrawn.');
+        return send(200, { designerId: parts[1], withdrawn: true });
+      }
       case 'GET games/:id/analytics': {
         // The private link is the creator's credential in Phase 1 (ADR 0003 (c)); anything else looks like no game.
-        const bearer = /^Bearer (\S+)$/.exec(req.headers.get('authorization') ?? '')?.[1];
         const game = bearer ? catalog.gameByLink(bearer) : undefined;
         if (!game || game.game_id !== parts[1]) throw new HttpError(404, 'No such game.');
         const now = Date.now();
