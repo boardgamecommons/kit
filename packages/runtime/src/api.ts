@@ -7,13 +7,16 @@ import QRCode from 'qrcode';
 import { versionAnalytics } from './analytics.ts';
 import type { Catalog } from './catalog.ts';
 
+/** An admission problem; the seed and move are missing when the sandbox itself failed. */
+type Problem = { kind: string; message: string; seed?: number; seq?: number };
+
 export type Budget = { maxRooms: number; maxBundleBytes: number };
 export type ApiCtx = {
   catalog: Catalog;
   bucket: { put(key: string, value: Uint8Array): Promise<unknown> };
   room(tableId: string, op: string, body?: unknown): Promise<{ status: number; body: any }>;
   /** Plays the rules through admission (R-7) in the sandbox; any problem refuses the version. */
-  admit(rules: string, seats: string[]): Promise<{ problems: { kind: string; message: string }[]; moves: number; matches: number }>;
+  admit(rules: string, seats: string[]): Promise<{ problems: Problem[]; moves: number; matches: number }>;
   shellUrl: string;
   sandboxUrl: string;
   budget: Budget;
@@ -137,9 +140,9 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
           throw new HttpError(409, `${manifest.id}@${manifest.version} already exists, and versions are immutable. Raise "version" in bgc.json and push again.`);
         // Admission before storage, so a refused version holds no bytes and no semver.
         const seats = Array.from({ length: manifest.maxSeats }, (_, i) => `s${i}`);
-        const admission = await ctx.admit(Buffer.from(files['rules.js']).toString('utf8'), seats).catch((e: Error) => ({ problems: [{ kind: 'stuck', message: e.message }], moves: 0, matches: 0 }));
+        const admission = await ctx.admit(Buffer.from(files['rules.js']).toString('utf8'), seats).catch((e: Error) => ({ problems: [{ kind: 'stuck', message: e.message }] as Problem[], moves: 0, matches: 0 }));
         if (admission.problems.length)
-          throw new HttpError(422, `This version did not pass admission (${admission.problems.length} problem${admission.problems.length === 1 ? '' : 's'}): ${admission.problems.slice(0, 3).map((p) => p.message).join('; ')}.`);
+          throw new HttpError(422, `This version did not pass admission (${admission.problems.length} problem${admission.problems.length === 1 ? '' : 's'}): ${admission.problems.map((p) => (p.seed === undefined ? p.message : `seed ${p.seed}, move ${p.seq}: ${p.message}`)).join('; ')}. Run bgc fuzz with --seed to play a seed again.`);
         // Bytes first: a catalog row never points at a bundle that is not in R2.
         for (const [p, b] of Object.entries(files)) await ctx.bucket.put(`bundle/${versionId}/${p}`, b);
         const ui = typeof manifest.ui === 'string' ? `ui/${manifest.ui.split('/').at(-1)}` : null;

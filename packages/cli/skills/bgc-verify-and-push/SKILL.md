@@ -17,7 +17,8 @@ bgc push <game folder> --registry <url> --json
 
 Every command exits non-zero on failure. `push` runs `rules check` itself and refuses an unlocked, changed or
 undecided `rules.json`. Never edit `lockedSha256` by hand to get past it: ask the designer, then
-`bgc rules lock`. `--registry` defaults to `BGC_REGISTRY_URL`. A hosted host also needs the Designer token its admin issued you, in `BGC_TOKEN`.
+`bgc rules lock`. `--registry` defaults to `BGC_REGISTRY_URL`. If a table on the host misbehaves after a change,
+`bgc replay <game folder> <table link>` replays its finished log on your rules and names the move where they part. A hosted host also needs the Designer token its admin issued you, in `BGC_TOKEN`.
 
 `push` prints `{"versionId","link","linkToken"}`. The link is private: only people given it can open it.
 To ship a change, raise `version` in `bgc.json` and push again; running tables stay on their version.

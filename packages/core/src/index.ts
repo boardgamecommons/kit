@@ -9,7 +9,7 @@ export { canonicalJson, createRng, sha256Hex, stateHash } from './rng.ts';
 export { mcts, type MctsOptions } from './mcts.ts';
 export * from './sdk.ts';
 export * from './frame-kit.ts';
-export { admit, type Problem } from './admission.ts';
+export { admit, describeProblem, type Problem } from './admission.ts';
 export { manifestProblem, licenceProblem, licenceAllowed, AI_KINDS, AI_LEVELS } from './manifest.ts';
 
 export interface Status {
@@ -207,7 +207,7 @@ export async function replay(host: GameHost, init: MatchInit, log: LogEntry[]): 
   let state = await host.setup(init.seats, setupSeed(init.seed), init.options);
   for (const e of log) {
     const res = await host.apply(state, e.seat, e.move, moveSeed(init.seed, e.seq));
-    if (!res.ok) throw new Error(`replay diverged at seq ${e.seq}: ${res.error}`);
+    if (!res.ok) throw Object.assign(new Error(`replay diverged at seq ${e.seq}: ${res.error}`), { seq: e.seq });
     state = res.state;
   }
   return { state, hash: stateHash(state) };

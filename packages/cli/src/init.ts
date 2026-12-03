@@ -40,6 +40,7 @@ export async function init(name: string | undefined, template = 'cards', csv?: s
   mkdirSync(join(dest, 'assets'));
   copyFileSync(join(src, 'src/index.ts'), join(dest, 'src/index.ts'));
   cpSync(join(src, 'ui'), join(dest, 'ui'), { recursive: true });
+  cpSync(join(src, 'test'), join(dest, 'test'), { recursive: true });
   for (const c of components) copyFileSync(c.image, join(dest, 'assets', basename(c.image)));
 
   const title = name.split('-').map((w) => w[0].toUpperCase() + w.slice(1)).join(' ');
@@ -58,7 +59,7 @@ export async function init(name: string | undefined, template = 'cards', csv?: s
   // The presentation stack's versions come from the template's own package.json.
   const stack = JSON.parse(readFileSync(join(src, 'package.json'), 'utf8'));
   const deps = { ...Object.fromEntries(['cli', 'core', 'tabletop', 'presentation'].map((p) => [`@boardgamecommons/${p}`, kit])), ...stack.dependencies };
-  writeFileSync(join(dest, 'package.json'), `${JSON.stringify({ name, private: true, type: 'module', dependencies: deps, devDependencies: stack.devDependencies }, null, 2)}\n`);
+  writeFileSync(join(dest, 'package.json'), `${JSON.stringify({ name, private: true, type: 'module', scripts: { test: 'node --test' }, dependencies: deps, devDependencies: stack.devDependencies }, null, 2)}\n`);
   writeFileSync(join(dest, 'bgc.json'), `${JSON.stringify({ id: name, name: title, version: '1.0.0', rules: 'src/index.ts', ui: 'ui/index.html', ai: { art: 'none', audio: 'none', text: 'none', code: 'none' }, licence: 'MIT', assetLicences: ['CC0-1.0'], hostProtocol: 1 }, null, 2)}\n`);
   return { dir: dest, cards: cards.length };
 }

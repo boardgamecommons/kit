@@ -10,12 +10,12 @@ and in the checks in the same commit, and say why in the commit message.
 | Path | Exports |
 | ---- | ------- |
 | `packages/core/src/types.ts` | `Game`, `MatchRecord`, `Frame`, `LogEntry`, `Action`, wire messages |
-| `packages/core/src/index.ts` | the types, plus `createRng(seed)`, `stateHash(json)` (SHA-256 of canonical JSON), `hostOf(game)`, `startMatch(host, {version, seats, bots, seed})`, `act(host, rec, seat, action)` → `{ok: true, rec}` or `{ok: false, error}`, `frameFor(host, rec, seat \| null)`, `playBots(host, rec)` (bot seats move until a human must act or the game ends), `replay(host, {version, seats, bots, seed}, log)` → `{state, hash}` |
+| `packages/core/src/index.ts` | the types, plus `createRng(seed)`, `stateHash(json)` (SHA-256 of canonical JSON), `hostOf(game)`, `startMatch(host, {version, seats, bots, seed})`, `act(host, rec, seat, action)` → `{ok: true, rec}` or `{ok: false, error}`, `frameFor(host, rec, seat \| null)`, `playBots(host, rec)` (bot seats move until a human must act or the game ends), `replay(host, {version, seats, bots, seed}, log)` → `{state, hash}` (a move that no longer applies throws, with its `seq`), `admit(host, seats, {matches, moves, first})` → `{problems}`, each `{kind, message, seed, seq}`, and `describeProblem(p)`. A game made by `bgc init` has `test/game.test.ts`, an example `node:test` file using these |
 | `packages/tabletop/src/index.ts` | `deck`, `hand`, `zones`, `counters`, `squareGrid`, `hexGrid`, `graphMap`, `importComponents({csv, images})` → `{components: [{id, image, fields}]}`; tests in `packages/tabletop/test/` |
 | `packages/games/<hearts\|hex\|terraces>/src/index.ts` | default export: a `Game` |
 | `packages/runtime/src/stack.ts` | `startStack({dataDir, budget?: {maxRooms, maxBundleBytes}})` → `{apiUrl, shellUrl, sandboxUrl, dataDir, restart(), stop()}`; `restart()` keeps ports and storage |
 | `packages/runtime/src/worker/` | all code that runs inside workerd (rooms); no `setTimeout`/`setInterval` |
-| `packages/cli/src/main.ts` | `sim`, `bots`, `fuzz`, `push`, `init` (below) |
+| `packages/cli/src/main.ts` | `sim`, `bots`, `fuzz`, `replay`, `push`, `init` (below) |
 
 `hostOf` adapts a `Game` to the async host the kernel calls, so the same kernel runs in-process (CLI,
 tests) and against the sandbox (rooms). The kernel validates the actor and seat before calling the game,
@@ -57,7 +57,8 @@ All commands take `--json` and then print one JSON line last.
 | ------- | ------ |
 | `sim <game\|dir> --seed <s>` | `{outcome, hash, moves}`; same seed, same output |
 | `bots <game\|dir> --matches <n> [--bot random\|mcts]` | `{matches, completed, deadlocks, ms}` |
-| `fuzz <game\|dir> --seeds <n>` | `{leaks, nondeterministic}`; the runtime's admission rules (ADR 0004) over `n` whole games; exits non-zero if either is above 0 |
+| `fuzz <game\|dir> --seeds <n>` | `{leaks, nondeterministic}`; the runtime's admission rules (ADR 0004) over `n` whole games; exits non-zero if either is above 0. Each problem prints as `seed <n>, move <seq>: …`, and `--seed <n>` plays that one match again |
+| `replay <dir> <table link> [--registry <apiUrl>]` | `{version, moves, hash, matches, divergedAt, error}`: a finished table's log replayed on the local rules; `divergedAt` is the first move that no longer applies, or `final` when every move applies but the final state differs; exits 1 unless `matches` |
 | `push <dir> --registry <apiUrl>` | `{versionId, link, linkToken}`; refuses to overwrite an existing version; when `<dir>/rules.json` exists, runs `rules check` first and exits 1 on any problem (C-6) |
 | `init <name> [--template cards] [--csv <file>]` | creates a pushable game from a template and a CSV (images from `images/` beside it), with the template's table in `ui/` and the presentation stack in its `package.json`; copies the agent skills to `.agents/skills/` and `.claude/skills/`, writes `AGENTS.md` naming the upstream PixiJS skill, and writes a `rules.json` locked for `<name>` (C-6) |
 | `rules lock <dir>` | validates `rules.json` against `packages/cli/schemas/rules.schema.json`, refuses unresolved `[NEEDS DECISION]` cards, writes `status: "locked"` and `lockedSha256`; prints `{ok, locked, unresolvedDecisions, lockedSha256, problems}` |
@@ -67,7 +68,7 @@ All commands take `--json` and then print one JSON line last.
 
 | Route | Result |
 | ----- | ------ |
-| `POST /api/v1/publish` `{manifest, files: {path: base64}}` (the manifest carries the game's `minSeats` and `maxSeats`, which `push` reads from the rules) | `{versionId, link, linkToken, admission: {matches, moves}}`; 409 if that `id@semver` already exists (versions are immutable; esbuild strips comments, so content alone cannot tell a re-push apart); 413 over `maxBundleBytes`; 422 `This version did not pass admission (n problems): …` when the rules leak, are nondeterministic or get stuck in admission (R-7, ADR 0004), and nothing is stored |
+| `POST /api/v1/publish` `{manifest, files: {path: base64}}` (the manifest carries the game's `minSeats` and `maxSeats`, which `push` reads from the rules) | `{versionId, link, linkToken, admission: {matches, moves}}`; 409 if that `id@semver` already exists (versions are immutable; esbuild strips comments, so content alone cannot tell a re-push apart); 413 over `maxBundleBytes`; 422 `This version did not pass admission (n problems): …`, listing every problem with its seed and move when the rules leak, are nondeterministic or get stuck in admission (R-7, ADR 0004), and nothing is stored |
 | `GET /api/v1/versions/:versionId` | `{versionId, ...}` |
 | `POST /api/v1/versions/:versionId/revoke` | stops live tables on it (`{t: 'revoked'}` then close) within 10 s; later joins and tables get 410 |
 | Hosted host only (ticket 63): `POST /api/v1/designers` `{name}` with the admin secret as `Authorization: Bearer` | 201 `{designerId, token}`; the token is shown once and only its hash is kept. `POST /api/v1/designers/:id/withdraw` withdraws it. On the hosted host, publish and revoke need `Authorization: Bearer <Designer token>` (401 without, 403 for another Designer's game; the admin may revoke anything), and publish refuses `licence` or `assetLicences` outside ADR 0006 (c) with 400. Both hosts refuse a `hostProtocol` they don't speak with 400 |
