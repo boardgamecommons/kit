@@ -5,7 +5,11 @@ import { act, frameFor, replay, startMatch, type GameHost } from './index.ts';
 import { createRng, sha256Hex, stateHash } from './rng.ts';
 import type { GameEvent, Json, MatchRecord, SeatId } from './types.ts';
 
-export type Problem = { kind: 'leak' | 'nondeterministic' | 'stuck'; message: string };
+/** `seed` is the admission match number: `bgc fuzz --seed <seed>` plays that match again. `seq` is the move it showed at. */
+export type Problem = { kind: 'leak' | 'nondeterministic' | 'stuck'; message: string; seed: number; seq: number };
+
+/** One line per problem, for a Designer to act on. */
+export const describeProblem = (p: Problem) => `seed ${p.seed}, move ${p.seq}: ${p.message}`;
 
 /** Every string leaf of a JSON value, keyed by its path. */
 function leaves(v: unknown, path = '', out = new Map<string, string>()) {
@@ -94,7 +98,7 @@ async function play(host: GameHost, seats: SeatId[], i: number, moves: number, c
   let logSeen = 0;
   for (let n = 0; ; n++) {
     hashes.push(stateHash(rec.state));
-    if (check) for (const message of await leaksAfterMove(host, rec, alt, before, logSeen)) problems.push({ kind: 'leak', message });
+    if (check) for (const message of await leaksAfterMove(host, rec, alt, before, logSeen)) problems.push({ kind: 'leak', message, seed: i, seq: rec.seq });
     logSeen = rec.log.length;
     const { activeSeats, outcome } = await host.status(rec.state);
     if (outcome || n >= moves) break;
@@ -104,7 +108,7 @@ async function play(host: GameHost, seats: SeatId[], i: number, moves: number, c
       if (legal.length) ready.push({ seat, legal });
     }
     if (!ready.length) {
-      problems.push({ kind: 'stuck', message: `no active seat has a legal move at move ${rec.seq}, and the game is not over` });
+      problems.push({ kind: 'stuck', message: `no active seat has a legal move at move ${rec.seq}, and the game is not over`, seed: i, seq: rec.seq });
       break;
     }
     const { seat, legal } = ready[pick.int(ready.length)];
@@ -113,7 +117,7 @@ async function play(host: GameHost, seats: SeatId[], i: number, moves: number, c
     alt = other?.ok ? other.events : null;
     const res = await act(host, rec, seat, { kind: 'move', move });
     if (!res.ok) {
-      problems.push({ kind: 'stuck', message: `a legal move by ${seat} was refused at move ${rec.seq + 1}: ${res.error}` });
+      problems.push({ kind: 'stuck', message: `a legal move by ${seat} was refused at move ${rec.seq + 1}: ${res.error}`, seed: i, seq: rec.seq + 1 });
       break;
     }
     rec = res.rec;
@@ -121,19 +125,22 @@ async function play(host: GameHost, seats: SeatId[], i: number, moves: number, c
   return { rec, hashes, problems };
 }
 
-/** Runs `matches` seeded matches of up to `moves` moves each and returns every problem found, deduplicated. */
-export async function admit(host: GameHost, seats: SeatId[], { matches = 2, moves = 100 } = {}) {
+/** Runs `matches` seeded matches, numbered from `first`, of up to `moves` moves each, and returns every problem found. */
+export async function admit(host: GameHost, seats: SeatId[], { matches = 2, moves = 100, first: from = 0 } = {}) {
   const problems: Problem[] = [];
   let played = 0;
-  for (let i = 0; i < matches; i++) {
+  for (let i = from; i < from + matches; i++) {
     const first = await play(host, seats, i, moves, true);
     problems.push(...first.problems);
     played += first.rec.log.length;
     const second = await play(host, seats, i, moves, false);
     const at = first.hashes.findIndex((h, k) => second.hashes[k] !== h);
-    if (at >= 0 || second.hashes.length !== first.hashes.length) problems.push({ kind: 'nondeterministic', message: `match ${i}: a second run of the same seed and moves reached a different state at move ${at >= 0 ? at : Math.min(first.hashes.length, second.hashes.length)}` });
+    if (at >= 0 || second.hashes.length !== first.hashes.length) {
+      const seq = at >= 0 ? at : Math.min(first.hashes.length, second.hashes.length);
+      problems.push({ kind: 'nondeterministic', message: `a second run of the same seed and moves reached a different state at move ${seq}`, seed: i, seq });
+    }
     const again = await replay(host, { version: first.rec.version, seats, bots: [], seed: first.rec.seed }, first.rec.log).catch((e: Error) => ({ hash: `error: ${e.message}` }));
-    if (again.hash !== stateHash(first.rec.state)) problems.push({ kind: 'nondeterministic', message: `match ${i}: replaying the log did not reach the same final state` });
+    if (again.hash !== stateHash(first.rec.state)) problems.push({ kind: 'nondeterministic', message: 'replaying the log did not reach the same final state', seed: i, seq: first.rec.seq });
   }
   return { problems, moves: played, matches };
 }

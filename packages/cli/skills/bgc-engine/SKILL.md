@@ -34,4 +34,6 @@ bgc fuzz <game folder> --seeds 20 --json
 
 ## Done when
 
-`fuzz` prints `{"leaks":0,"nondeterministic":0}` and `sim` finishes with an outcome. Next: `bgc-bots`.
+`fuzz` prints `{"leaks":0,"nondeterministic":0}`, `npm test` passes, and `sim` finishes with an outcome. Each fuzz problem
+names a seed and a move: `bgc fuzz <game folder> --seed <n>` plays that match again while you fix it. Add a test to
+`test/game.test.ts` for each rule you write. Next: `bgc-bots`.

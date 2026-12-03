@@ -1,5 +1,5 @@
 // sim, bots and fuzz: headless matches through the same kernel the rooms run.
-import { act, admit, botMove, createRng, hostOf, mcts, sha256Hex, startMatch, stateHash } from '@boardgamecommons/core';
+import { act, admit, botMove, createRng, describeProblem, hostOf, mcts, replay, sha256Hex, startMatch, stateHash } from '@boardgamecommons/core';
 import type { Game, GameHost, Json, MatchRecord, Outcome, SeatId } from '@boardgamecommons/core';
 
 const MOVE_CAP = 20_000;
@@ -58,11 +58,34 @@ export async function bots(game: Game, matches: number, bot: 'random' | 'mcts' |
 }
 
 /** The runtime's admission checks (R-7, ADR 0004), run locally over whole games: `seeds` matches to the end. */
-export async function fuzz(game: Game, seeds: number, seatCount?: number) {
-  const { problems } = await admit(hostOf(game), seatsFor(game, seatCount), { matches: seeds, moves: MOVE_CAP });
+/** Admission's seeded matches; `first` with one seed plays a single match again, as a problem's seed names it. */
+export async function fuzz(game: Game, seeds: number, seatCount?: number, first = 0) {
+  const { problems } = await admit(hostOf(game), seatsFor(game, seatCount), { matches: seeds, moves: MOVE_CAP, first });
   const stuck = problems.find((p) => p.kind === 'stuck');
-  if (stuck) throw new Error(`The game is stuck: ${stuck.message}.`);
+  if (stuck) throw new Error(`The game is stuck at ${describeProblem(stuck)}.`);
   const leaks = problems.filter((p) => p.kind === 'leak').length;
   const nondeterministic = problems.filter((p) => p.kind === 'nondeterministic').length;
-  return { result: { leaks, nondeterministic }, notes: problems.map((p) => p.message) };
+  return { result: { leaks, nondeterministic }, notes: problems.map(describeProblem) };
+}
+
+/** Fetches a finished table's seed and log from its host and replays them on this folder's rules (ticket 73). */
+export async function replayTable(game: Game, tableUrl: string, registry?: string, token?: string) {
+  let url: URL;
+  try {
+    url = new URL(tableUrl);
+  } catch {
+    throw new Error(`"${tableUrl}" is not a table link. Copy it from the table, such as https://host/t/<table id>.`);
+  }
+  const id = url.pathname.match(/\/t\/([0-9a-f]{32})/)?.[1] ?? (() => { throw new Error('That link names no table. A table link ends in /t/<table id>.'); })();
+  const res = await fetch(`${registry ?? url.origin}/api/v1/tables/${id}/replay`, { headers: token ? { authorization: `Bearer ${token}` } : {} });
+  const body = (await res.json().catch(() => ({}))) as { error?: string; version: string; seats: SeatId[]; bots: SeatId[]; seed: string; log: MatchRecord['log']; finalHash: string };
+  if (!res.ok) throw new Error(body.error ?? `The host answered ${res.status}.`);
+  const moves = body.log.length;
+  const table = { version: body.version, moves, hash: body.finalHash };
+  try {
+    const { hash } = await replay(hostOf(game), body, body.log);
+    return { ...table, matches: hash === body.finalHash, divergedAt: hash === body.finalHash ? null : 'final' as const, error: null };
+  } catch (e) {
+    return { ...table, matches: false, divergedAt: (e as { seq?: number }).seq ?? null, error: (e as Error).message };
+  }
 }

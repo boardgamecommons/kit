@@ -70,6 +70,8 @@ test('a bgc init game installed from packed tarballs checks, simulates and plays
     assert.ok(existsSync(join(app, 'my-game/ui/main.ts')), 'bgc init writes the table UI');
 
     assert.equal(lastJson(run(bgc, ['rules', 'check', 'my-game', '--json'], app)).ok, true);
+    // The example rules test bgc init writes runs against the installed Kit (ticket 73).
+    run('npm', ['test', '--silent'], join(app, 'my-game'));
     assert.ok(lastJson(run(bgc, ['sim', 'my-game', '--json'], app)).outcome, 'the simulated match finishes');
     // An installed CLI has no packages/games, so its errors must not send a Designer there.
     const missing = spawnSync(bgc, ['sim', 'no-such-game'], { cwd: app, encoding: 'utf8' });

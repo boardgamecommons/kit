@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { admit, frameFor, hostOf, type Game, type MatchRecord } from '../src/index.ts';
+import { admit, describeProblem, frameFor, hostOf, type Game, type MatchRecord } from '../src/index.ts';
 
 const token = 'private-team-clue';
 const seats = ['ally-a', 'ally-b', 'other'];
@@ -35,6 +35,15 @@ test('admission accepts a clue shared with its declared team', async () => {
 test('admission rejects the same clue in an unauthorised seat view', async () => {
   const { problems } = await admit(hostOf(teamGame('other')), seats);
   assert.ok(problems.some(problem => problem.kind === 'leak' && problem.message.includes('reached other')));
+});
+
+test('each problem names its seed and move, and that seed alone plays it again (ticket 73)', async () => {
+  const host = hostOf(teamGame('other'));
+  const [problem] = (await admit(host, seats, { matches: 3 })).problems;
+  assert.ok(Number.isInteger(problem.seed) && Number.isInteger(problem.seq), JSON.stringify(problem));
+  const again = await admit(host, seats, { matches: 1, first: problem.seed });
+  assert.ok(again.problems.some((p) => p.seed === problem.seed && p.seq === problem.seq && p.message === problem.message));
+  assert.match(describeProblem(problem), new RegExp(`^seed ${problem.seed}, move ${problem.seq}: `));
 });
 
 test('an irreversible move cannot put a still-private token in its public event', async () => {

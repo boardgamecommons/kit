@@ -1,12 +1,12 @@
 #!/usr/bin/env node
-// bgc: the creator CLI. Commands: sim, bots, fuzz, push, init, rules.
+// bgc: the creator CLI. Commands: sim, bots, fuzz, replay, push, init, rules.
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { bundleGame } from './bundle.ts';
 import { init } from './init.ts';
 import { loadGame } from './load.ts';
-import { bots, fuzz, sim } from './play.ts';
+import { bots, fuzz, replayTable, sim } from './play.ts';
 import { checkRules, lockRules } from './rules.ts';
 
 const [command, ...rest] = process.argv.slice(2);
@@ -79,10 +79,21 @@ async function botsCommand() {
 }
 
 async function fuzzCommand() {
-  const { result, notes } = await fuzz(await loadGame(positionals[0]), count('seeds', 20)!, count('seats'));
-  for (const n of notes.slice(0, 10)) console.error(n);
+  if (values.seed !== undefined && !/^\d+$/.test(values.seed)) fail(`--seed must be a problem's seed number, such as 3, not "${values.seed}".`);
+  const one = values.seed !== undefined;
+  const { result, notes } = await fuzz(await loadGame(positionals[0]), one ? 1 : count('seeds', 20)!, count('seats'), one ? Number(values.seed) : 0);
+  for (const n of notes) console.error(n);
   out(result, `${result.leaks} leaks, ${result.nondeterministic} nondeterministic runs`);
   if (result.leaks || result.nondeterministic) process.exitCode = 1;
+}
+
+async function replayCommand() {
+  const [dir, link] = positionals;
+  if (!dir || !link) fail('Usage: bgc replay <game folder> <table link> [--registry <url>]');
+  const result = await replayTable(await loadGame(dir), link, values.registry, process.env.BGC_TOKEN);
+  const where = result.divergedAt === 'final' ? 'every move applied, but the final state differs' : `move ${result.divergedAt} no longer applies: ${result.error}`;
+  out(result, result.matches ? `${result.moves} moves of ${result.version} replay to the same final state.` : `The replay of ${result.version} diverged: ${where}.`);
+  if (!result.matches) process.exitCode = 1;
 }
 
 async function initCommand() {
@@ -99,14 +110,15 @@ async function rulesCommand() {
   if (!result.ok) process.exitCode = 1;
 }
 
-const commands: Record<string, () => Promise<void>> = { sim: simCommand, bots: botsCommand, fuzz: fuzzCommand, push, init: initCommand, rules: rulesCommand };
+const commands: Record<string, () => Promise<void>> = { sim: simCommand, bots: botsCommand, fuzz: fuzzCommand, replay: replayCommand, push, init: initCommand, rules: rulesCommand };
 const USAGE = `Usage: bgc <command> <game folder> [options]
 
   init <name> [--template cards] [--csv <file>]   make a new game folder
   rules <lock|check> <folder> [--json]           lock or check rules.json
   sim <folder> [--seed s] [--seats n]            play one seeded match with bots
   bots <folder> [--matches n] [--bot random|mcts] [--seats n]
-  fuzz <folder> [--seeds n] [--seats n]          search for hidden-information leaks
+  fuzz <folder> [--seeds n | --seed n] [--seats n]   search for leaks; --seed plays one problem's match again
+  replay <folder> <table link> [--registry <url>] replay a finished table on these rules, to find where it diverged
   push <folder> --registry <url>                 publish to a host (BGC_TOKEN: a hosted host's Designer token)`;
 if (command === 'help' || command === '--help' || command === '-h') {
   console.log(USAGE);
