@@ -1,0 +1,12 @@
+{
+  "id": "relay",
+  "name": "Relay fixture",
+  "version": "1.0.0",
+  "rules": "src/index.ts",
+  "ai": {
+    "art": "none",
+    "audio": "none",
+    "text": "none",
+    "code": "none"
+  }
+}
