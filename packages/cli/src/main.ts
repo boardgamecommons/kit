@@ -57,7 +57,9 @@ async function push() {
   const { manifest, files } = await bundleGame(dir);
   const game = await loadGame(dir);
   const body = { manifest: { ...manifest, minSeats: game.minSeats, maxSeats: game.maxSeats }, files: Object.fromEntries(Object.entries(files).map(([p, b]) => [p, Buffer.from(b).toString('base64')])) };
-  const res = await fetch(`${registry}/api/v1/publish`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  // A hosted host needs the Designer's publish token (ticket 63); the Reference host needs none.
+  const auth: Record<string, string> = process.env.BGC_TOKEN ? { authorization: `Bearer ${process.env.BGC_TOKEN}` } : {};
+  const res = await fetch(`${registry}/api/v1/publish`, { method: 'POST', headers: { 'content-type': 'application/json', ...auth }, body: JSON.stringify(body) });
   const reply = await res.json().catch(() => ({ error: `The registry answered ${res.status}.` }));
   if (!res.ok) fail(reply.error ?? `Push failed with ${res.status}.`);
   out(reply, `Published ${reply.versionId}\nShare this private link with your testers: ${reply.link}`);
@@ -105,7 +107,7 @@ const USAGE = `Usage: bgc <command> <game folder> [options]
   sim <folder> [--seed s] [--seats n]            play one seeded match with bots
   bots <folder> [--matches n] [--bot random|mcts] [--seats n]
   fuzz <folder> [--seeds n] [--seats n]          search for hidden-information leaks
-  push <folder> --registry <url>                 publish to a Reference host`;
+  push <folder> --registry <url>                 publish to a host (BGC_TOKEN: a hosted host's Designer token)`;
 if (command === 'help' || command === '--help' || command === '-h') {
   console.log(USAGE);
   process.exit(0);

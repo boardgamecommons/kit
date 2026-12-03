@@ -71,3 +71,12 @@ test('Host protocol v1: the newest common version is agreed, and a side naming n
   assert.equal(agreeProtocol([1, 2], [1, 2]), 2);
   assert.equal(agreeProtocol([1], [2]), null, 'no common version: the shell shows "needs an update"');
 });
+
+test('licenceProblem allows ADR 0006 (c) licences and names the first one outside it', async () => {
+  const { licenceProblem } = await import('../src/index.ts');
+  assert.equal(licenceProblem({ licence: 'MIT', assetLicences: ['CC0-1.0', 'CC-BY-NC-SA-4.0', 'OFL-1.1', 'LicenseRef-public-domain'] }), null);
+  assert.match(licenceProblem({ assetLicences: ['CC0-1.0'] })!, /"licence"/);
+  assert.match(licenceProblem({ licence: 'MIT' })!, /"assetLicences"/);
+  assert.match(licenceProblem({ licence: 'MIT', assetLicences: ['CC0-1.0', 'All rights reserved'] })!, /"All rights reserved"/);
+  assert.match(licenceProblem({ licence: 'MIT OR GPL-3.0-only', assetLicences: ['CC0-1.0'] })!, /"licence"/);
+});

@@ -23,6 +23,8 @@ export interface Env {
   FRAMES_URL: string;
   /** Most tables this host keeps. */
   MAX_ROOMS?: string;
+  /** A Worker secret: issues and withdraws Designer tokens and revokes any version (ticket 63). */
+  ADMIN_SECRET?: string;
 }
 
 const DAY = 86_400_000;
@@ -65,6 +67,8 @@ export class Catalog extends DurableObject<Env> {
       sandboxUrl: env.FRAMES_URL,
       budget: { maxRooms: Number(env.MAX_ROOMS ?? 10_000), maxBundleBytes: 20 * 1024 * 1024 },
       analyticsStaleMs: 7 * DAY,
+      // With no ADMIN_SECRET set, nobody is admin: the checks still hold.
+      hosted: { adminSecret: env.ADMIN_SECRET ?? '' },
     });
   }
 }
