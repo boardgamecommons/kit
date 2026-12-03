@@ -1,7 +1,7 @@
 // T-5: reconnect and refresh restore the exact seat view. Acceptance: zero lost moves across 100 forced disconnects.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Seat, browser, createTable, join, push, root, withStack } from './lib.ts';
+import { Seat, browser, createTable, join, push, root, waitSeq, waitYourTurn, withStack } from './lib.ts';
 
 test('100 moves, each followed at once by a dropped socket: every move lands exactly once and views match', async () => {
   await withStack(async (stack) => {
@@ -67,9 +67,8 @@ test('refreshing the page restores the same seat view', async () => {
       await page.locator('[data-testid=seated]').waitFor();
       for (let i = 0; i < 3; i++) {
         // Wait until the bots are done and the table waits on this seat, so nothing moves during the reload.
-        const view = page.locator('[data-testid=seat-view][data-your-turn=true]');
-        await view.waitFor();
-        const seq = await view.getAttribute('data-seq');
+        await waitYourTurn(page);
+        const seq = await page.locator('[data-testid=seat-view]').getAttribute('data-seq');
         const board = await page.frameLocator('iframe[data-testid=game-frame]').locator('body').innerText();
         await page.reload();
         await page.locator(`[data-testid=seat-view][data-seq="${seq}"]`).waitFor();
@@ -77,7 +76,7 @@ test('refreshing the page restores the same seat view', async () => {
         // Move on, so the next refresh restores a different state.
         await page.frameLocator('iframe[data-testid=game-frame]').locator('[data-move-index]').first().click();
         await page.locator('[data-testid=confirm-move]').click();
-        await page.waitForFunction((s) => Number(document.querySelector('[data-testid=seat-view]')?.getAttribute('data-seq')) > Number(s), seq);
+        await waitSeq(page, Number(seq) + 1, Infinity);
       }
     } finally {
       await b.close();
@@ -101,7 +100,7 @@ test('the browser client loses its connection right after 20 confirmed moves and
       const seqNow = async () => Number(await page.locator('[data-testid=seat-view]').getAttribute('data-seq'));
       const confirmed = 20;
       for (let i = 0; i < confirmed; i++) {
-        await page.locator('[data-testid=seat-view][data-your-turn=true]').waitFor({ timeout: 30_000 });
+        await waitYourTurn(page);
         const before = await seqNow();
         await page.frameLocator('iframe[data-testid=game-frame]').locator('[data-move-index]').first().click();
         await page.locator('[data-testid=confirm-move]').click();
@@ -113,7 +112,7 @@ test('the browser client loses its connection right after 20 confirmed moves and
         } else {
           await stack.restart();
         }
-        await page.waitForFunction((s) => Number(document.querySelector('[data-testid=seat-view]')?.getAttribute('data-seq')) > s, before, { timeout: 30_000 });
+        await waitSeq(page, before + 1, Infinity);
       }
       const { log } = await fetch(`${stack.apiUrl}/api/v1/tables/${tableId}/log`).then((r) => r.json());
       const mine = (log as any[]).filter((e) => e.seat === 's0');
