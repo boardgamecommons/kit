@@ -3,7 +3,7 @@
 // The table fills the viewport and never scrolls (ADR 0005 (b)5); seats, moves and invite live in a drawer.
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { INIT, SEAT_SHAPES, legalIndex, type ClientMessage, type Frame, type GameEvent, type HudInfo, type HudTool, type Json, type Platform, type ServerMessage, type ToFrame, type ToShell } from '@boardgamecommons/core';
+import { HOST_PROTOCOL_VERSIONS, INIT, SEAT_SHAPES, agreeProtocol, legalIndex, type Init, type ClientMessage, type Frame, type GameEvent, type HudInfo, type HudTool, type Json, type Platform, type ServerMessage, type ToFrame, type ToShell } from '@boardgamecommons/core';
 import { api, saveSettings, settings, startTable, wsUrl } from './store.ts';
 
 const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
@@ -152,6 +152,7 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
   const [info, setInfo] = useState<Info | null>(null);
   const [picked, setPicked] = useState<{ seq: number; move: Json } | null>(null);
   const [shownSeq, setShownSeq] = useState<number | null>(null); // the seq the game frame last drew
+  const [outdated, setOutdated] = useState(false); // the game speaks no Host protocol version this shell does
   const [drawer, setDrawer] = useState<boolean | null>(null); // null: open while seats are empty or the game is over
   const [content, setContent] = useState(0); // the game document's height, as the frame reports it
   const [hudInfo, setHudInfo] = useState<HudInfo | null>(null);
@@ -255,10 +256,16 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
       if (msg?.t === 'size') {
         // A game laid out for the viewport is never taller than its frame; one that is gets the flow layout for good.
         // Both heights come from the same frame layout: a bar that grows a line mid-report must not flip a fitting game to flow.
-        if (msg.height > msg.viewport + 1) setFlow(true);
+        // A game on an older Kit sends no viewport: its frame's own height stands in.
+        if (msg.height > (msg.viewport ?? frameEl.current?.clientHeight ?? Infinity) + 1) setFlow(true);
         return setContent((h) => Math.max(h, Math.min(msg.height, 10_000)));
       }
-      if (msg?.t === 'ready') return (postPlatform(), postSettings(), postPanelOpen(latest.current.shellPanelOpen), post());
+      if (msg?.t === 'ready') {
+        // A ready with no v is a v1 game (Harbour Watch on 0.1.0). With no version in common the banner asks for an update.
+        const speaks = agreeProtocol(HOST_PROTOCOL_VERSIONS, [msg.v ?? 1]) !== null;
+        setOutdated(!speaks);
+        return speaks && (postPlatform(), postSettings(), postPanelOpen(latest.current.shellPanelOpen), post());
+      }
       if (msg?.t === 'shown') return setShownSeq(msg.seq);
       if (msg?.t === 'hud') return setHudInfo(msg.hud ?? null);
       if (msg?.t === 'tool-closed') {
@@ -300,7 +307,7 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
       else send({ t: 'move', move: msg.move, clientMoveId: newId() });
     };
     // The sandboxed frame's origin is opaque, so '*' is the only target that reaches it; the port is private.
-    e.currentTarget.contentWindow?.postMessage({ t: INIT }, '*', [ch.port2]);
+    e.currentTarget.contentWindow?.postMessage({ t: INIT, versions: [...HOST_PROTOCOL_VERSIONS] } satisfies Init, '*', [ch.port2]);
   };
 
   const drawerToggleRef = useRef<HTMLButtonElement>(null);
@@ -327,6 +334,7 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
     return names.join(', ');
   };
   const banner = revoked ? `Withdrawn: ${revoked}`
+    : outdated ? 'This game needs an update to play on this table.'
     : !frame ? 'Connecting…'
     : frame.outcome ? (hudInfo?.status ? hudInfo.status : `Game over · ${frame.outcome.winners.length ? `Winner: ${frame.outcome.winners.map(name).join(', ')}` : 'No winner'}`)
     : hudInfo?.status ? hudInfo.status

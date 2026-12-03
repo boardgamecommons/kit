@@ -58,11 +58,22 @@ export type ToShell =
   | { t: 'tool-closed'; id: string }
   | { t: 'contrast'; contrast: 'more' | 'standard' }
   | { t: 'audio'; audio: AudioSettings }
-  | { t: 'ready' }
+  | { t: 'ready'; v?: number }
   | { t: 'shown'; seq: number }
-  | { t: 'size'; height: number; viewport: number };
+  | { t: 'size'; height: number; viewport?: number };
 
+/** Host protocol v1 (ticket 59): the shell's `bgc-init` names the versions it speaks and the game answers `ready { v }`.
+ * Every message type added since the first six is optional, and each side ignores a type it doesn't know. A breaking
+ * change adds a version number. A game that sends `ready` with no `v` speaks v1. */
 export const INIT = 'bgc-init';
+export const HOST_PROTOCOL_VERSIONS: readonly number[] = [1];
+export type Init = { t: typeof INIT; versions?: number[] };
+
+/** The newest version both sides speak, or null. A side that names no versions speaks v1. */
+export function agreeProtocol(ours: readonly number[], theirs: readonly number[] | undefined): number | null {
+  const common = ours.filter((v) => (theirs ?? [1]).includes(v));
+  return common.length ? Math.max(...common) : null;
+}
 
 export type ShellBridge = {
   propose(move: Json): void;
@@ -97,13 +108,14 @@ export function connectToShell(onFrame: (msg: ToGame) => void): Promise<ShellBri
         else if (msg?.t === 'panel-open') document.documentElement.dataset.shellPanelOpen = msg.open ? 'true' : 'false';
         else if (msg?.t === 'tool') {
           for (const listener of toolListeners) listener(msg.id);
-        } else {
+        } else if (msg?.t === 'frame') {
           onFrame(msg); // a game UI draws synchronously here
-          if (msg?.t === 'frame') send({ t: 'shown', seq: msg.frame.seq });
-        }
+          send({ t: 'shown', seq: msg.frame.seq });
+        } // a newer shell's message type this game doesn't know is ignored
         requestAnimationFrame(report);
       };
-      send({ t: 'ready' });
+      // With no version in common, the game names its own newest, and the shell says the game needs an update.
+      send({ t: 'ready', v: agreeProtocol(HOST_PROTOCOL_VERSIONS, (e.data as Init).versions) ?? Math.max(...HOST_PROTOCOL_VERSIONS) });
       // A game laid out for its viewport reports its frame height and keeps the full-viewport table (ADR 0005 (b)5); one whose content is taller gets the flow layout, sized to the content.
       new ResizeObserver(report).observe(document.body);
       resolve({

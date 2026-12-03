@@ -63,3 +63,11 @@ test('bots play to the end and replay reproduces the final hash', async () => {
   assert.equal((await replay(host, rec, rec.log)).hash, stateHash(rec.state));
   assert.equal((await act(host, rec, 's0', { kind: 'move', move: { kind: 'step' } })).ok, false);
 });
+
+test('Host protocol v1: the newest common version is agreed, and a side naming none speaks v1', async () => {
+  const { agreeProtocol } = await import('../src/index.ts');
+  assert.equal(agreeProtocol([1], undefined), 1, 'a shell from before the handshake sends no versions');
+  assert.equal(agreeProtocol([1], [1, 2]), 1);
+  assert.equal(agreeProtocol([1, 2], [1, 2]), 2);
+  assert.equal(agreeProtocol([1], [2]), null, 'no common version: the shell shows "needs an update"');
+});
