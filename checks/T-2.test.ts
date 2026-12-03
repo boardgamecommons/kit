@@ -3,7 +3,7 @@
 // Proxy: three "days" are three full stack restarts (every room evicted and woken from storage); no real days pass.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Seat, browser, createTable, join, push, root, withStack } from './lib.ts';
+import { Seat, browser, confirmMove, createTable, join, push, root, withStack } from './lib.ts';
 
 test('a tester works through a Your-turn queue on 3 async Hex tables across 3 restarts, then rematches', async () => {
   await withStack(async (stack) => {
@@ -42,7 +42,7 @@ test('a tester works through a Your-turn queue on 3 async Hex tables across 3 re
           await view.waitFor();
           const before = Number(await view.getAttribute('data-seq'));
           await page.frameLocator('iframe[data-testid=game-frame]').locator('[data-move-index]').first().click();
-          await page.locator('[data-testid=confirm-move]').click();
+          await confirmMove(page);
           await page.waitForFunction((s) => Number(document.querySelector('[data-testid=seat-view]')?.getAttribute('data-seq')) > s, before);
           movesByTable.set(tableId, movesByTable.get(tableId)! + 1);
         }
@@ -73,7 +73,7 @@ test('a tester works through a Your-turn queue on 3 async Hex tables across 3 re
           opp.send({ t: 'move', move: f.legalMoves[0], clientMoveId: `fin-${i}` });
         } else {
           await page.frameLocator('iframe[data-testid=game-frame]').locator('[data-move-index]').first().click();
-          await page.locator('[data-testid=confirm-move]').click();
+          await confirmMove(page);
         }
         f = ((await opp.next((m) => m.t === 'frame' && m.frame.seq > f.seq)) as any).frame;
       }
