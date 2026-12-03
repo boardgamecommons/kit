@@ -38,7 +38,7 @@ export function nodeDb(file: string): Db & { close(): void } {
   };
 }
 
-export type Version = { version_id: string; game_id: string; semver: string; name: string; digest: string; ui: string | null; min_seats: number; max_seats: number; ai: string | null; revoked: string | null; created: number };
+export type Version = { version_id: string; game_id: string; semver: string; name: string; digest: string; ui: string | null; min_seats: number; max_seats: number; ai: string | null; host_protocol: number; revoked: string | null; created: number };
 export type Table = { table_id: string; version_id: string; link_token: string; seats: number; bots: string; turn_seconds: number | null; created: number;
   /** Playtest results (R-6, ADR 0003): the room reports each commit; `ended` and `winners` (JSON) once it has an outcome. */
   moves: number; last_move: number | null; ended: number | null; winners: string | null };
@@ -61,6 +61,7 @@ export function catalogOn(db: Db) {
       joined INTEGER NOT NULL, UNIQUE (table_id, seat));
     CREATE TABLE IF NOT EXISTS designers (designer_id TEXT PRIMARY KEY, name TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, created INTEGER NOT NULL,
       withdrawn INTEGER);
+    CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS feedback (table_id TEXT NOT NULL, seat TEXT NOT NULL, rating INTEGER NOT NULL, comment TEXT, submitted INTEGER NOT NULL,
       PRIMARY KEY (table_id, seat));
   `);
@@ -72,6 +73,9 @@ export function catalogOn(db: Db) {
   // Ticket 63: on the hosted host the first publish of a game id binds it to that Designer.
   if (!db.all<{ name: string }>('PRAGMA table_info(games)').some((c) => c.name === 'owner'))
     db.exec('ALTER TABLE games ADD COLUMN owner TEXT;');
+  // Ticket 66: the Host protocol each version declares, so a host can tell which ones its live bundles need.
+  if (!db.all<{ name: string }>('PRAGMA table_info(versions)').some((c) => c.name === 'host_protocol'))
+    db.exec('ALTER TABLE versions ADD COLUMN host_protocol INTEGER NOT NULL DEFAULT 1;');
   const { one, all, run } = db;
 
   return {
@@ -80,9 +84,9 @@ export function catalogOn(db: Db) {
     game: (gameId: string) => one<{ game_id: string; link_token: string; latest: string; owner: string | null }>('SELECT * FROM games WHERE game_id = ?', gameId),
     gameByLink: (token: string) => one<{ game_id: string; link_token: string; latest: string }>('SELECT * FROM games WHERE link_token = ?', token),
     /** Adds a version and moves the game's link to it, creating the link on a first publish. */
-    addVersion(v: Omit<Version, 'revoked' | 'created'>, newLinkToken: string, owner: string | null = null) {
+    addVersion(v: Omit<Version, 'revoked' | 'created' | 'host_protocol'> & { host_protocol?: number }, newLinkToken: string, owner: string | null = null) {
       db.transaction(() => {
-        run('INSERT INTO versions (version_id, game_id, semver, name, digest, ui, min_seats, max_seats, ai, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', v.version_id, v.game_id, v.semver, v.name, v.digest, v.ui, v.min_seats, v.max_seats, v.ai, Date.now());
+        run('INSERT INTO versions (version_id, game_id, semver, name, digest, ui, min_seats, max_seats, ai, host_protocol, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', v.version_id, v.game_id, v.semver, v.name, v.digest, v.ui, v.min_seats, v.max_seats, v.ai, v.host_protocol ?? 1, Date.now());
         run('INSERT INTO games (game_id, link_token, latest, owner) VALUES (?, ?, ?, ?) ON CONFLICT (game_id) DO UPDATE SET latest = excluded.latest', v.game_id, newLinkToken, v.version_id, owner);
       });
     },
@@ -92,6 +96,11 @@ export function catalogOn(db: Db) {
     withdrawDesigner: (id: string) => run('UPDATE designers SET withdrawn = ? WHERE designer_id = ? AND withdrawn IS NULL', Date.now(), id).changes === 1,
     revoke: (versionId: string, reason: string) => run('UPDATE versions SET revoked = ? WHERE version_id = ? AND revoked IS NULL', reason, versionId),
     tableCount: () => one<{ n: number }>('SELECT COUNT(*) AS n FROM tables')!.n,
+    tablesSince: (since: number) => one<{ n: number }>('SELECT COUNT(*) AS n FROM tables WHERE created >= ?', since)!.n,
+    /** Host protocol versions that unrevoked bundles declare: a host must keep speaking every one (ticket 66). */
+    liveProtocols: () => all<{ p: number }>('SELECT DISTINCT host_protocol AS p FROM versions WHERE revoked IS NULL ORDER BY p').map((r) => r.p),
+    setting: (k: string) => one<{ v: string }>('SELECT v FROM settings WHERE k = ?', k)?.v,
+    setSetting: (k: string, v: string) => run('INSERT INTO settings (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v', k, v),
     addTable: (t: Omit<Table, 'created' | 'moves' | 'last_move' | 'ended' | 'winners'>) =>
       run('INSERT INTO tables (table_id, version_id, link_token, seats, bots, turn_seconds, created) VALUES (?, ?, ?, ?, ?, ?, ?)', t.table_id, t.version_id, t.link_token, t.seats, t.bots, t.turn_seconds, Date.now()),
     dropTable: (id: string) => run('DELETE FROM tables WHERE table_id = ?', id),
