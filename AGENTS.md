@@ -11,6 +11,7 @@ agent skills, a sandbox, and the Reference host for local play. Names are in `GL
 | `packages/tabletop` | Components: decks, hands, grids, counters, CSV import |
 | `packages/sandbox` | QuickJS-Wasm worker pool that runs a game's rules with no I/O |
 | `packages/runtime` | The Reference host: Miniflare Durable Objects, the HTTP API, the built shell |
+| `packages/host` | The hosted host: the same API handlers, `MatchRoom` and catalogue as Cloudflare Workers (an API Worker with a Catalog Durable Object, and a frame Worker). Not published; the Platform deploys it |
 | `packages/cli` | `bgc`: init, rules lock and check, sim, bots, fuzz, push; the agent skills and templates |
 | `packages/games/` | Reference games: Hearts, Hex, Terraces (not published) |
 | `apps/web` | The reference shell the Reference host serves |

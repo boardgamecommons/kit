@@ -4,7 +4,10 @@
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/stack.ts"
+    ".": "./src/stack.ts",
+    "./api": "./src/api.ts",
+    "./catalog": "./src/catalog.ts",
+    "./room": "./src/worker/index.ts"
   },
   "dependencies": {
     "@boardgamecommons/core": "*",
