@@ -3,7 +3,7 @@
 // Terraces turns are "place a tile" (no reveal) then "draw a tile" (reveals the drawn tile to its owner).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Seat, browser, core, createTable, join, loadGame, push, root, waitSeq, waitYourTurn, withStack } from './lib.ts';
+import { Seat, browser, core, createTable, join, loadGame, push, root, confirmMove, waitSeq, waitYourTurn, withStack } from './lib.ts';
 
 test('kernel: undo restores the exact state before a draw, and is refused after one', async () => {
   const game = await loadGame('terraces');
@@ -88,17 +88,17 @@ test('table: a player confirms a placement, undoes it with the Undo button, and 
       // Turn confirm: choosing a square does nothing until the player confirms.
       await game.locator('[data-move-index]').first().click();
       assert.equal(await seq(), start, 'nothing is sent before confirm');
-      await page.locator('[data-testid=confirm-move]').click();
+      await confirmMove(page);
       await waitSeq(page, start + 1);
       assert.equal(await undo.isEnabled(), true, 'undo is offered before the draw');
       await undo.click();
       await waitSeq(page, start);
       // Place again, then draw: the draw reveals a tile, so undo is no longer offered.
       await game.locator('[data-move-index]').first().click();
-      await page.locator('[data-testid=confirm-move]').click();
+      await confirmMove(page);
       await waitSeq(page, start + 1);
       await game.locator('[data-move-index]').first().click();
-      await page.locator('[data-testid=confirm-move]').click();
+      await confirmMove(page);
       await waitSeq(page, start + 2);
       assert.equal(await undo.isEnabled(), false, 'undo is refused after the draw');
     } finally {

@@ -208,6 +208,15 @@ export const waitSeq = (page: Page, min: number, max = min) =>
     return seq >= lo && seq <= hi;
   }, [min, max]));
 
+/** Confirms the chosen move once the shell offers it. The click goes to the button itself, not to screen coordinates:
+ * CI caught a confirm that never registered while the table still offered it (seq 9, "Your turn: confirm your move"),
+ * and a pointer click can miss a button that the banner's new text has just moved. */
+export async function confirmMove(page: Page) {
+  const button = page.locator('[data-testid=confirm-move]:enabled');
+  await explained(page, 'waiting for the confirm button', button.waitFor());
+  await button.dispatchEvent('click');
+}
+
 /** Waits until the seat view offers this seat the turn. */
 export const waitYourTurn = (page: Page) =>
   explained(page, 'waiting for your turn', page.locator('[data-testid=seat-view][data-your-turn=true]').waitFor());

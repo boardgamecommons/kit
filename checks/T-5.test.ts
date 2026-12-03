@@ -1,7 +1,7 @@
 // T-5: reconnect and refresh restore the exact seat view. Acceptance: zero lost moves across 100 forced disconnects.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Seat, browser, createTable, join, push, root, waitSeq, waitYourTurn, withStack } from './lib.ts';
+import { Seat, browser, createTable, join, push, root, confirmMove, waitSeq, waitYourTurn, withStack } from './lib.ts';
 
 test('100 moves, each followed at once by a dropped socket: every move lands exactly once and views match', async () => {
   await withStack(async (stack) => {
@@ -75,7 +75,7 @@ test('refreshing the page restores the same seat view', async () => {
         assert.equal(await page.frameLocator('iframe[data-testid=game-frame]').locator('body').innerText(), board);
         // Move on, so the next refresh restores a different state.
         await page.frameLocator('iframe[data-testid=game-frame]').locator('[data-move-index]').first().click();
-        await page.locator('[data-testid=confirm-move]').click();
+        await confirmMove(page);
         await waitSeq(page, Number(seq) + 1, Infinity);
       }
     } finally {
@@ -103,7 +103,7 @@ test('the browser client loses its connection right after 20 confirmed moves and
         await waitYourTurn(page);
         const before = await seqNow();
         await page.frameLocator('iframe[data-testid=game-frame]').locator('[data-move-index]').first().click();
-        await page.locator('[data-testid=confirm-move]').click();
+        await confirmMove(page);
         // Cut the line at once: half the time the browser goes offline, half the time the whole runtime restarts.
         if (i % 2 === 0) {
           await cdp.send('Network.emulateNetworkConditions', { offline: true, latency: 0, downloadThroughput: -1, uploadThroughput: -1 });
