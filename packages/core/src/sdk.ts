@@ -2,51 +2,146 @@
 // it only ever sees Frames (already projected for its seat) and can only propose moves.
 import type { Frame, Json } from './types.ts';
 
+/** Host OS family used only to tune HUD material tokens; layouts follow window width and input type (ADR 0007). */
+export type Platform = 'ios' | 'macos' | 'windows' | 'android' | 'other';
+/** Secondary game tool promoted into the shell's single top chrome row (e.g. Dossier, Ledger, Display). */
+export type HudTool = {
+  id: string;
+  label: string;
+  /** Concise label for inline top-row buttons; defaults to `label`. */
+  shortLabel?: string;
+  icon?: 'dossier' | 'report' | 'ledger' | 'display';
+  badge?: string;
+  emphasis?: 'accent' | 'default';
+};
+/** Optional single-row status metadata a game frame sends to merge into the shell's top bar. */
+export type HudInfo = {
+  status?: string;
+  badge?: string;
+  /** Opt into header turn actions at every width. A frame-owned confirm replaces the shell's confirm. */
+  actions?: 'header' | 'header-with-frame-confirm';
+  /** Action-specific label for the shell confirm button (e.g. "Cast Ja", "Play 7♠"), replacing generic "Confirm move". */
+  confirmLabel?: string;
+  /** Game tools rendered in the shell's single top chrome row (inline on wide viewports, disclosure menu on compact). */
+  tools?: HudTool[];
+  /** Optional in-world display names per seat id for the shell's table drawer and move log. */
+  seatNames?: Record<string, string>;
+};
 /** Shell to game frame. `pending` is a chosen legal move awaiting the player's confirm. */
 export type ToGame = { t: 'frame'; frame: Frame; pending: Json | null };
-/** The player's display settings (PRD T-8): root text size in percent, and animation speed. */
-export type Settings = { text: number; motion: '1x' | '2x' | 'off' };
-/** Everything the shell sends on the port. connectToShell applies `settings` itself; the game UI sees only ToGame. */
-export type ToFrame = ToGame | { t: 'settings'; settings: Settings };
+/** The player's display & audio settings (PRD T-8): root text size in percent, animation speed, and optional audio preferences. */
+export type Settings = {
+  text: number;
+  motion: '1x' | '2x' | 'off';
+  contrast?: 'auto' | 'more' | 'standard';
+  muted?: boolean;
+  ambient?: boolean;
+  volume?: number;
+};
+export type AudioSettings = Pick<Settings, 'muted' | 'ambient' | 'volume'>;
+/** Everything the shell sends on the port. connectToShell applies `settings`, `platform` and `panel-open` itself; the game UI sees only ToGame. */
+export type ToFrame =
+  | ToGame
+  | { t: 'settings'; settings: Settings }
+  | { t: 'platform'; platform: Platform }
+  | { t: 'panel-open'; open: boolean }
+  | { t: 'tool'; id: string };
 /** Game frame to shell. The shell checks `move` against the frame's legal moves; anything else goes to the
  * server, whose refusal carries the rules' own plain-text reason (T-4). */
 /** `shown` acknowledges that the UI has drawn frame `seq`, so the shell offers the turn only on a board the player sees. */
-export type ToShell = { t: 'propose'; move: Json } | { t: 'ready' } | { t: 'shown'; seq: number } | { t: 'size'; height: number };
+export type ToShell =
+  | { t: 'propose'; move: Json }
+  | { t: 'cancel' }
+  | { t: 'confirm' }
+  | { t: 'undo' }
+  | { t: 'hud'; hud: HudInfo }
+  | { t: 'tool-closed'; id: string }
+  | { t: 'contrast'; contrast: 'more' | 'standard' }
+  | { t: 'audio'; audio: AudioSettings }
+  | { t: 'ready'; v?: number }
+  | { t: 'shown'; seq: number }
+  | { t: 'size'; height: number; viewport?: number };
 
+/** Host protocol v1 (ticket 59): the shell's `bgc-init` names the versions it speaks and the game answers `ready { v }`.
+ * Every message type added since the first six is optional, and each side ignores a type it doesn't know. A breaking
+ * change adds a version number. A game that sends `ready` with no `v` speaks v1. */
 export const INIT = 'bgc-init';
+export const HOST_PROTOCOL_VERSIONS: readonly number[] = [1];
+export type Init = { t: typeof INIT; versions?: number[] };
+
+/** The newest version both sides speak, or null. A side that names no versions speaks v1. */
+export function agreeProtocol(ours: readonly number[], theirs: readonly number[] | undefined): number | null {
+  const common = ours.filter((v) => (theirs ?? [1]).includes(v));
+  return common.length ? Math.max(...common) : null;
+}
+
+export type ShellBridge = {
+  propose(move: Json): void;
+  cancel(): void;
+  confirm(): void;
+  undo(): void;
+  hud(hud: HudInfo): void;
+  toolClosed(id: string): void;
+  onTool(handler: (id: string) => void): () => void;
+  setContrast(contrast: 'more' | 'standard'): void;
+  saveAudio(audio: AudioSettings): void;
+};
 
 /** Call from the game UI bundle. Resolves once the shell hands over its MessagePort. */
-export function connectToShell(onFrame: (msg: ToGame) => void): Promise<{ propose(move: Json): void }> {
+export function connectToShell(onFrame: (msg: ToGame) => void): Promise<ShellBridge> {
   return new Promise((resolve) => {
     addEventListener('message', function init(e: MessageEvent) {
       if (e.source !== parent || e.data?.t !== INIT || !e.ports[0]) return;
       removeEventListener('message', init);
       const port = e.ports[0];
       const send = (msg: ToShell) => port.postMessage(msg);
+      const toolListeners = new Set<(id: string) => void>();
       // A full-height body keeps its box when its content spills past it, so overflow counts too, measured after each frame and settings change.
       const body = document.body;
-      const report = () => send({ t: 'size', height: Math.max(document.documentElement.scrollHeight, Math.ceil(body.getBoundingClientRect().bottom + parseFloat(getComputedStyle(body).marginBottom))) });
+      const report = () => send({ t: 'size', viewport: innerHeight, height: Math.max(document.documentElement.scrollHeight, Math.ceil(body.getBoundingClientRect().bottom + parseFloat(getComputedStyle(body).marginBottom))) });
       port.onmessage = (m) => {
         const msg = m.data as ToFrame;
-        if (msg?.t === 'settings') applySettings(msg.settings);
-        else {
+        if (msg?.t === 'settings') {
+          applySettings(msg.settings);
+          window.dispatchEvent(new CustomEvent('bgc:settings', { detail: msg.settings }));
+        } else if (msg?.t === 'platform') document.documentElement.dataset.platform = msg.platform;
+        else if (msg?.t === 'panel-open') document.documentElement.dataset.shellPanelOpen = msg.open ? 'true' : 'false';
+        else if (msg?.t === 'tool') {
+          for (const listener of toolListeners) listener(msg.id);
+        } else if (msg?.t === 'frame') {
           onFrame(msg); // a game UI draws synchronously here
-          if (msg?.t === 'frame') send({ t: 'shown', seq: msg.frame.seq });
-        }
+          send({ t: 'shown', seq: msg.frame.seq });
+        } // a newer shell's message type this game doesn't know is ignored
         requestAnimationFrame(report);
       };
-      send({ t: 'ready' });
+      // With no version in common, the game names its own newest, and the shell says the game needs an update.
+      send({ t: 'ready', v: agreeProtocol(HOST_PROTOCOL_VERSIONS, (e.data as Init).versions) ?? Math.max(...HOST_PROTOCOL_VERSIONS) });
       // A game laid out for its viewport reports its frame height and keeps the full-viewport table (ADR 0005 (b)5); one whose content is taller gets the flow layout, sized to the content.
       new ResizeObserver(report).observe(document.body);
-      resolve({ propose: (move) => send({ t: 'propose', move }) });
+      resolve({
+        propose: (move) => send({ t: 'propose', move }),
+        cancel: () => send({ t: 'cancel' }),
+        confirm: () => send({ t: 'confirm' }),
+        undo: () => send({ t: 'undo' }),
+        hud: (hud) => send({ t: 'hud', hud }),
+        toolClosed: (id) => send({ t: 'tool-closed', id }),
+        onTool: (handler) => {
+          toolListeners.add(handler);
+          return () => toolListeners.delete(handler);
+        },
+        setContrast: (contrast) => send({ t: 'contrast', contrast }),
+        saveAudio: (audio) => send({ t: 'audio', audio }),
+      });
     });
   });
 }
 
-/** Applies settings to a document: root font size, and data-motion, which TOKENS_CSS maps to --bgc-motion. */
-export function applySettings({ text, motion }: Settings, doc: Document = document): void {
+/** Applies settings to a document: root font size, data-motion, and optional data-contrast override. */
+export function applySettings({ text, motion, contrast }: Settings, doc: Document = document): void {
   doc.documentElement.style.fontSize = `${Number(text)}%`;
   doc.documentElement.dataset.motion = motion;
+  if (contrast === 'more' || contrast === 'standard') doc.documentElement.dataset.contrast = contrast;
+  else if (contrast === 'auto') delete doc.documentElement.dataset.contrast;
 }
 
 /** Index of `move` in the frame's legal moves, or -1. */

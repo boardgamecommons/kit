@@ -2,11 +2,15 @@
 // connect-src, so nothing uses the Assets loader (it fetches): images load as <img> and become Texture.from(img).
 // Read node_modules/pixi.js/skills/pixijs/SKILL.md before changing PixiJS code.
 import 'pixi.js/unsafe-eval';
-import { Application, Container, Graphics, Sprite, Texture, UPDATE_PRIORITY } from 'pixi.js';
+import 'pixi.js/accessibility';
+import { AccessibilitySystem, Application, Container, Graphics, Sprite, Texture, UPDATE_PRIORITY, extensions } from 'pixi.js';
 import { useEffect, useRef } from 'react';
 import { DPR, frameWatch, type Tier } from './quality.ts';
 import type { Drag } from './mirror.tsx';
 import type { Scene } from './scene.ts';
+
+// The DOM mirror owns accessible input, including on touch devices.
+extensions.remove(AccessibilitySystem);
 
 export interface DrawContext {
   tier: Exclude<Tier, 'compatibility'>;
@@ -53,7 +57,10 @@ function ambient(app: Application, tier: DrawContext['tier'], width: () => numbe
     layer.addChild(s);
     return { s, vx: (Math.random() - 0.5) * 0.15, vy: -0.08 - Math.random() * 0.15 };
   });
+  const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
   app.ticker.add((t) => {
+    layer.visible = !reducedMotion.matches && document.documentElement.dataset.motion !== 'off';
+    if (!layer.visible) return;
     for (const m of motes) {
       m.s.x = (m.s.x + m.vx * t.deltaTime + width()) % width();
       m.s.y = m.s.y + m.vy * t.deltaTime;

@@ -47,9 +47,8 @@ test('a bgc init game draws PixiJS with assets/ textures, falls back to Compatib
         const audited = await seat(soft, stack, linkToken, 3, true);
         assert.equal(await audited.frame.locator('.stage').getAttribute('data-renderer'), 'compat', 'software WebGL starts on Compatibility');
         assert.ok((await audited.frame.locator('[data-move-index]').count()) > 0, 'the mirror offers the legal moves');
-        // axe reads colours as drawn: wait for the status line's entrance fade to finish, or it measures a half-faded line.
-        await audited.frame.locator('.status').evaluate((el: Element) => Promise.all(el.getAnimations().map((a: Animation) => a.finished)));
-        await audited.frame.waitForFunction(() => getComputedStyle(document.querySelector('.status')!).opacity === '1', null, { timeout: 5000 });
+        // The frame's status line now rides in the shell's banner, over the hud bridge.
+        await audited.page.locator('[data-testid=seated] .banner-text').filter({ hasNotText: /^(Connecting|Your turn$|Waiting for)/ }).waitFor();
         await audited.frame.evaluate(axeSource);
         const axe = await audited.frame.evaluate(async () => (window as any).axe.run(document, { resultTypes: ['violations'] }));
         assert.deepEqual(axe.violations.filter((v: any) => v.impact === 'critical' || v.impact === 'serious').map((v: any) => v.id), [], 'axe on the Compatibility table');

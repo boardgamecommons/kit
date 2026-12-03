@@ -12,14 +12,18 @@ export function SharedBallot({ tableId, frame, seats }: {
   const enrolled = seats.filter(seat => seat.id && due.includes(seat.id));
   const complete = due.length > 0 && enrolled.length === due.length;
   const dialog = useRef<HTMLDialogElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
   const heading = useId();
   const [choices, setChoices] = useState<Record<string, number>>({});
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
+  const allSame = (choice: number) => complete && enrolled.every(seat => choices[seat.id!] === choice);
+  const ready = complete && !busy && enrolled.every(seat => choices[seat.id!] !== undefined);
+
   const submit = async (event: FormEvent) => {
     event.preventDefault();
-    if (!complete || busy || enrolled.some(seat => choices[seat.id!] === undefined)) return;
+    if (!ready) return;
     setBusy(true);
     setError('');
     const reply = await api('POST', `/tables/${tableId}/ballot`, {
@@ -31,39 +35,53 @@ export function SharedBallot({ tableId, frame, seats }: {
   };
 
   return <>
-    <button type="button" onClick={() => dialog.current?.showModal()}>{ballot.title}</button>
+    <button ref={trigger} type="button" className="primary" onClick={() => { dialog.current?.showModal(); window.dispatchEvent(new Event('bgc:panel')); }}>{ballot.title}</button>
     <dialog ref={dialog} className="card ballot-dialog" aria-labelledby={heading}
-      onClose={() => { setChoices({}); setError(''); }}>
-      <h2 id={heading}>{ballot.title}</h2>
-      <p>{complete ? 'Record the physical choices together, then reveal the result.' : 'Enroll every delegate who still needs to vote on this device, or let them vote from their own seats.'}</p>
-      <form className="form" onSubmit={submit}>
+      onClose={() => { setChoices({}); setError(''); window.dispatchEvent(new Event('bgc:panel')); trigger.current?.focus(); }}>
+      <div className="ballot-head">
+        <h2 id={heading}>{ballot.title}</h2>
+        <button type="button" className="quiet ballot-close" disabled={busy} onClick={() => dialog.current?.close()}>Close</button>
+      </div>
+      <p className="ballot-intro">{complete ? 'Record the physical choices together, then reveal the result.' : 'Enrol every player who still needs to vote on this device, or let them vote from their own seats.'}</p>
+      <form className="form ballot-form" onSubmit={submit}>
         {complete && <>
-          <div className="ballot-choices">
+          <div className="ballot-bulk" role="group" aria-label="Quick fill all seats">
             {ballot.choices.map(({ label }, choice) => (
-              <button key={choice} type="button" disabled={busy}
-                onClick={() => setChoices(Object.fromEntries(enrolled.map(seat => [seat.id!, choice])))}>
+              <button
+                key={choice}
+                type="button"
+                className="secondary ballot-bulk-btn"
+                aria-pressed={allSame(choice)}
+                disabled={busy}
+                onClick={() => setChoices(Object.fromEntries(enrolled.map(seat => [seat.id!, choice])))}
+              >
                 All {label}
               </button>
             ))}
           </div>
-          {enrolled.map(seat => (
-            <fieldset key={seat.id} disabled={busy}>
-              <legend>{seat.nickname}</legend>
-              <div className="ballot-choices">
-                {ballot.choices.map(({ label }, choice) => (
-                  <label key={choice}>
-                    <input type="radio" required name={seat.id} checked={choices[seat.id!] === choice}
-                      onChange={() => setChoices(previous => ({ ...previous, [seat.id!]: choice }))} />
-                    {label}
-                  </label>
-                ))}
-              </div>
-            </fieldset>
-          ))}
-          <button className="primary" disabled={busy || enrolled.some(seat => choices[seat.id!] === undefined)}>Flip &amp; tally</button>
+          <div className="ballot-seats">
+            {enrolled.map(seat => (
+              <fieldset key={seat.id} className="ballot-seat" disabled={busy}>
+                <legend>{seat.nickname}</legend>
+                <div className="ballot-choices">
+                  {ballot.choices.map(({ label }, choice) => (
+                    <label key={choice} className="ballot-option" data-checked={choices[seat.id!] === choice || undefined}>
+                      <input type="radio" required name={seat.id} checked={choices[seat.id!] === choice}
+                        onChange={() => setChoices(previous => ({ ...previous, [seat.id!]: choice }))} />
+                      <span>{label}</span>
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+            ))}
+          </div>
+          <div className="ballot-actions">
+            <button type="submit" className="primary" aria-busy={busy || undefined} disabled={!ready}>
+              {busy ? 'Tallying…' : 'Flip & tally'}
+            </button>
+          </div>
         </>}
-        {error && <p role="alert">{error}</p>}
-        <button type="button" disabled={busy} onClick={() => dialog.current?.close()}>Close</button>
+        {error && <p className="msg" role="alert">{error}</p>}
       </form>
     </dialog>
   </>;

@@ -3,8 +3,8 @@
 // The table fills the viewport and never scrolls (ADR 0005 (b)5); seats, moves and invite live in a drawer.
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { INIT, SEAT_SHAPES, legalIndex, type ClientMessage, type Frame, type GameEvent, type Json, type ServerMessage, type ToFrame, type ToShell } from '@boardgamecommons/core';
-import { api, settings, startTable, wsUrl } from './store.ts';
+import { HOST_PROTOCOL_VERSIONS, INIT, SEAT_SHAPES, agreeProtocol, legalIndex, type Init, type ClientMessage, type Frame, type GameEvent, type HudInfo, type HudTool, type Json, type Platform, type ServerMessage, type ToFrame, type ToShell } from '@boardgamecommons/core';
+import { api, saveSettings, settings, startTable, wsUrl } from './store.ts';
 
 const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
@@ -96,14 +96,54 @@ function useSeat(tableId: string, token: string | null) {
 
 type Info = { versionId: string; linkToken: string; frameUrl: string; turnSeconds: number | null; seats: { seat: string; bot: boolean; nickname: string | null }[] };
 
+const EXTENDED_SHAPES = [...SEAT_SHAPES, '★', '✦', '✚', '⬟', '⬢', '▼'] as const;
+
 /** Plain text for a structured event: "hearts.play-card" {card: "QS"} reads "play card QS". The mover is shown already. */
 const describe = (e: GameEvent, mover: string, name: (seat: string) => string) =>
-  [
+  (typeof e.summary === 'string' && e.summary) || [
     e.type.split('.').at(-1)!.replace(/[-_]/g, ' '),
     ...Object.entries(e).flatMap(([k, v]) =>
-      k === 'type' || k === 'visibleTo' || v === null || typeof v === 'object' || (k === 'seat' && v === mover) ? [] : k === 'seat' ? [name(String(v))] : [String(v)],
+      k === 'type' || k === 'summary' || k === 'visibleTo' || k === 'round' || v === null || typeof v === 'object' || typeof v === 'boolean' || (k === 'seat' && v === mover)
+        ? []
+        : k === 'seat' || k === 'target'
+          ? [name(String(v))]
+          : [String(v).replace(/[-_]/g, ' ')],
     ),
   ].join(' ');
+
+function ToolIcon({ icon }: { icon?: HudTool['icon'] }) {
+  switch (icon) {
+    case 'dossier':
+      return (
+        <svg className="btn-icon" viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <rect x="2.5" y="4.5" width="15" height="11" rx="2" />
+          <path d="M3 5.5l7 5 7-5" />
+        </svg>
+      );
+    case 'report':
+      return (
+        <svg className="btn-icon" viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M10 2.5l6 2.5v4.3c0 3.7-2.5 6.8-6 8-3.5-1.2-6-4.3-6-8V5l6-2.5z" />
+        </svg>
+      );
+    case 'ledger':
+      return (
+        <svg className="btn-icon" viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <rect x="4" y="3" width="12" height="14" rx="2" />
+          <path d="M7.5 7.5h5M7.5 10.5h5M7.5 13.5h3" />
+        </svg>
+      );
+    case 'display':
+      return (
+        <svg className="btn-icon" viewBox="0 0 20 20" width="17" height="17" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <rect x="2.5" y="3.5" width="15" height="10.5" rx="2" />
+          <path d="M7 17h6M10 14v3" />
+        </svg>
+      );
+    default:
+      return null;
+  }
+}
 
 export function Table({ tableId, token, nickname, sharedAction, shared }: {
   tableId: string; token: string | null; nickname: string; sharedAction?: (frame: Frame | null) => ReactNode; shared?: boolean;
@@ -112,18 +152,48 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
   const [info, setInfo] = useState<Info | null>(null);
   const [picked, setPicked] = useState<{ seq: number; move: Json } | null>(null);
   const [shownSeq, setShownSeq] = useState<number | null>(null); // the seq the game frame last drew
+  const [outdated, setOutdated] = useState(false); // the game speaks no Host protocol version this shell does
   const [drawer, setDrawer] = useState<boolean | null>(null); // null: open while seats are empty or the game is over
   const [content, setContent] = useState(0); // the game document's height, as the frame reports it
+  const [hudInfo, setHudInfo] = useState<HudInfo | null>(null);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [toolsOpen, setToolsOpen] = useState(false);
+  const [textPct, setTextPct] = useState(() => settings().text);
+  const toolsTriggerRef = useRef<HTMLButtonElement>(null);
+  const toolsMenuRef = useRef<HTMLDivElement>(null);
+  const inlineToolRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const port = useRef<MessagePort | null>(null);
   useEffect(() => {
     (window as any).__bgcToken = token;
     return () => { delete (window as any).__bgcToken; };
   }, [token]);
   useEffect(() => () => port.current?.close(), []);
+  useEffect(() => {
+    const syncPanel = () => setSettingsOpen(Boolean(document.querySelector('details.settings[open], dialog[open]')));
+    syncPanel();
+    window.addEventListener('bgc:panel', syncPanel);
+    return () => window.removeEventListener('bgc:panel', syncPanel);
+  }, []);
 
   useEffect(() => {
-    // Refetched as the game moves on, so nicknames appear as people take seats.
-    api('GET', `/tables/${tableId}`).then((r) => (r.error ? setMessage(r.error) : setInfo(r)));
+    // Refetched on each move AND polled while open seats exist so nicknames & open-seat badges stay live before Move 1.
+    let stopped = false;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const fetchInfo = async () => {
+      const r = await api('GET', `/tables/${tableId}`);
+      if (stopped) return;
+      if (r.error) setMessage(r.error);
+      else {
+        setInfo(r);
+        const open = (r.seats ?? []).filter((x: { bot: boolean; nickname: string | null }) => !x.bot && x.nickname === null).length;
+        if (open > 0) timer = setTimeout(fetchInfo, 2000);
+      }
+    };
+    void fetchInfo();
+    return () => {
+      stopped = true;
+      if (timer) clearTimeout(timer);
+    };
   }, [tableId, frame?.seq, setMessage]);
 
   // Full viewport (ADR 0005 (b)5): the game frame fills the play area and the page never scrolls. A game whose
@@ -131,8 +201,15 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
   // grows to its content and the page scrolls, so nothing is ever cut off.
   const frameEl = useRef<HTMLIFrameElement>(null);
   const [flow, setFlow] = useState(false);
-  const actionsUp = useMedia('(min-width: 768px), (max-height: 500px)');
+  // Frames can adopt the header on compact screens as well as in the roomier layouts.
+  const wideActions = useMedia('(min-width: 600px), (max-height: 500px)');
+  const frameConfirm = hudInfo?.actions === 'header-with-frame-confirm';
+  const headerActions = hudInfo?.actions === 'header' || frameConfirm;
+  // Game over drops the frame's header actions, so Rematch goes back to the thumb bar on compact portrait.
+  const actionsUp = wideActions || (headerActions && !frame?.outcome);
   const roomy = useMedia('(min-width: 1024px) and (min-height: 600px)');
+  const wideTools = useMedia('(min-width: 960px) and (min-height: 500px)');
+  const inlineTools = wideTools && textPct <= 100;
   const fits = !flow;
   useEffect(() => {
     document.documentElement.classList.toggle('immersive', fits);
@@ -142,33 +219,87 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
   useEffect(() => setSlot(document.getElementById('top-slot')), []);
 
   const pending = picked && frame && picked.seq === frame.seq ? picked.move : null;
-  const latest = useRef({ frame, pending });
-  latest.current = { frame, pending };
+  const openSeats = info?.seats.filter((x) => !x.bot && x.nickname === null).length ?? 0;
+  // At the end the game shows its own result: open the drawer only where it leaves the table in view.
+  const drawerOpen = drawer ?? (!shared && (openSeats > 0 || (!!frame?.outcome && roomy)));
+  const shellPanelOpen = drawerOpen || settingsOpen || toolsOpen;
+  const latest = useRef({ frame, pending, busy, shellPanelOpen });
+  latest.current = { frame, pending, busy, shellPanelOpen };
   const post = () => latest.current.frame && port.current?.postMessage({ t: 'frame', frame: latest.current.frame, pending: latest.current.pending });
   useEffect(() => void post(), [frame, pending]);
-  // The frame applies the player's settings itself (sdk.ts connectToShell); a change reaches an open table live.
-  const postSettings = () => port.current?.postMessage({ t: 'settings', settings: settings() } satisfies ToFrame);
+  // The frame applies the player's settings and platform tokens itself (sdk.ts connectToShell); changes reach an open table live.
+  const postSettings = () => {
+    const s = settings();
+    setTextPct(s.text);
+    port.current?.postMessage({ t: 'settings', settings: s } satisfies ToFrame);
+  };
+  const postPlatform = () => port.current?.postMessage({ t: 'platform', platform: (document.documentElement.dataset.platform as Platform) ?? 'other' } satisfies ToFrame);
+  const postPanelOpen = (open: boolean) => port.current?.postMessage({ t: 'panel-open', open } satisfies ToFrame);
   useEffect(() => {
     addEventListener('bgc:settings', postSettings);
     return () => removeEventListener('bgc:settings', postSettings);
   }, []);
+  useEffect(() => {
+    postPanelOpen(shellPanelOpen);
+  }, [shellPanelOpen]);
 
   const onFrameLoad = (e: SyntheticEvent<HTMLIFrameElement>) => {
     port.current?.close();
     setShownSeq(null);
+    setHudInfo(null);
     const ch = new MessageChannel();
     port.current = ch.port1;
     ch.port1.onmessage = (m: MessageEvent<ToShell>) => {
       const msg = m.data;
-      const f = latest.current.frame;
+      const { frame: f, pending: p, busy: b } = latest.current;
       // Grow only: a frame that shrinks and regrows between turns moves the cards under a player's finger.
       if (msg?.t === 'size') {
         // A game laid out for the viewport is never taller than its frame; one that is gets the flow layout for good.
-        if (frameEl.current && msg.height > frameEl.current.clientHeight + 1) setFlow(true);
+        // Both heights come from the same frame layout: a bar that grows a line mid-report must not flip a fitting game to flow.
+        // A game on an older Kit sends no viewport: its frame's own height stands in.
+        if (msg.height > (msg.viewport ?? frameEl.current?.clientHeight ?? Infinity) + 1) setFlow(true);
         return setContent((h) => Math.max(h, Math.min(msg.height, 10_000)));
       }
-      if (msg?.t === 'ready') return (postSettings(), post());
+      if (msg?.t === 'ready') {
+        // A ready with no v is a v1 game (Harbour Watch on 0.1.0). With no version in common the banner asks for an update.
+        const speaks = agreeProtocol(HOST_PROTOCOL_VERSIONS, [msg.v ?? 1]) !== null;
+        setOutdated(!speaks);
+        return speaks && (postPlatform(), postSettings(), postPanelOpen(latest.current.shellPanelOpen), post());
+      }
       if (msg?.t === 'shown') return setShownSeq(msg.seq);
+      if (msg?.t === 'hud') return setHudInfo(msg.hud ?? null);
+      if (msg?.t === 'tool-closed') {
+        const btn = inlineToolRefs.current[msg.id];
+        if (btn && btn.offsetParent !== null) btn.focus();
+        else toolsTriggerRef.current?.focus();
+        return;
+      }
+      if (msg?.t === 'contrast') {
+        const next = msg.contrast === 'more' ? 'more' : 'standard';
+        document.documentElement.dataset.contrast = next;
+        saveSettings({ ...settings(), contrast: next });
+        return;
+      }
+      if (msg?.t === 'audio') {
+        const cur = settings();
+        saveSettings({
+          ...cur,
+          ...(typeof msg.audio?.muted === 'boolean' ? { muted: msg.audio.muted } : {}),
+          ...(typeof msg.audio?.ambient === 'boolean' ? { ambient: msg.audio.ambient } : {}),
+          ...(typeof msg.audio?.volume === 'number' && Number.isFinite(msg.audio.volume) ? { volume: Math.max(0, Math.min(1, msg.audio.volume)) } : {}),
+        });
+        return;
+      }
+      if (msg?.t === 'cancel') return setPicked(null);
+      if (msg?.t === 'confirm') {
+        if (p === null || b || !f || f.outcome || f.seat === null || !f.activeSeats.includes(f.seat)) return;
+        setPicked(null);
+        return send({ t: 'move', move: p, clientMoveId: newId() });
+      }
+      if (msg?.t === 'undo') {
+        if (!f?.canUndo || b || token === null) return;
+        return send({ t: 'undo' });
+      }
       if (msg?.t !== 'propose' || !f || token === null) return;
       setMessage('');
       // A legal move waits for the player's confirm; anything else goes to the server, whose refusal explains it.
@@ -176,27 +307,45 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
       else send({ t: 'move', move: msg.move, clientMoveId: newId() });
     };
     // The sandboxed frame's origin is opaque, so '*' is the only target that reaches it; the port is private.
-    e.currentTarget.contentWindow?.postMessage({ t: INIT }, '*', [ch.port2]);
+    e.currentTarget.contentWindow?.postMessage({ t: INIT, versions: [...HOST_PROTOCOL_VERSIONS] } satisfies Init, '*', [ch.port2]);
   };
 
+  const drawerToggleRef = useRef<HTMLButtonElement>(null);
+  const drawerCloseRef = useRef<HTMLButtonElement>(null);
+  const drawerRef = useRef<HTMLElement>(null);
+  const drawerWasOpen = useRef(false);
+  const botNumber = (seat: string) => {
+    const idx = frame?.bots.indexOf(seat) ?? -1;
+    return idx >= 0 ? idx + 1 : Number(seat.slice(1)) || 1;
+  };
   const name = (seat: string) => {
-    if (frame?.bots.includes(seat)) return `Bot ${seat.slice(1)}`;
     if (seat === frame?.seat) return 'You';
-    return info?.seats.find((x) => x.seat === seat)?.nickname ?? 'Open seat';
+    const custom = hudInfo?.seatNames?.[seat];
+    if (frame?.bots.includes(seat)) return custom ? `${custom} (Bot)` : `Bot ${botNumber(seat)}`;
+    const place = info?.seats.find((x) => x.seat === seat);
+    return place ? (place.nickname ?? 'Open seat') : (custom ?? 'Open seat');
   };
   const shown = frame && shownSeq === frame.seq ? frame : null; // seq and turn show once the game frame has drawn this frame (T-5)
   const yourTurn = !!shown && !shown.outcome && shown.seat !== null && shown.activeSeats.includes(shown.seat);
-  const banner = revoked ? `This game was withdrawn: ${revoked}`
-    : !frame ? 'Connecting to the table…'
-    : frame.outcome ? `Game over. ${frame.outcome.winners.length ? `Winner: ${frame.outcome.winners.map(name).join(', ')}.` : 'No winner.'}`
-    : yourTurn ? (pending ? 'Your turn: confirm your move' : 'Your turn: choose a move')
-    : `Waiting for ${frame.activeSeats.map(name).join(', ') || 'the table'}`;
+  const waitingLabel = () => {
+    if (!frame || !frame.activeSeats.length) return 'the table';
+    const names = frame.activeSeats.map(name);
+    if (names.every((n) => n === 'Open seat')) return names.length === 1 ? 'an open seat' : `${names.length} open seats`;
+    return names.join(', ');
+  };
+  const banner = revoked ? `Withdrawn: ${revoked}`
+    : outdated ? 'This game needs an update to play on this table.'
+    : !frame ? 'Connecting…'
+    : frame.outcome ? (hudInfo?.status ? hudInfo.status : `Game over · ${frame.outcome.winners.length ? `Winner: ${frame.outcome.winners.map(name).join(', ')}` : 'No winner'}`)
+    : hudInfo?.status ? hudInfo.status
+    : yourTurn ? (pending ? 'Your turn · confirm move' : 'Your turn')
+    : `Waiting for ${waitingLabel()}`;
 
-  const confirm = () => {
+  const confirm = useCallback(() => {
     if (pending === null) return;
     setPicked(null);
     send({ t: 'move', move: pending, clientMoveId: newId() });
-  };
+  }, [pending, send]);
   const rematch = async () => {
     if (!frame || !info) return;
     const bots = frame.bots.map(b => frame.seats.indexOf(b));
@@ -207,31 +356,238 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
     else setMessage(r.error);
   };
 
-  const openSeats = info?.seats.filter((x) => !x.bot && x.nickname === null).length ?? 0;
-  // At the end the game shows its own result: open the drawer only where it leaves the table in view.
-  const drawerOpen = drawer ?? (!shared && (openSeats > 0 || (!!frame?.outcome && roomy)));
+  useEffect(() => {
+    if (drawerOpen) {
+      if (drawer === true) {
+        if (drawerCloseRef.current && drawerCloseRef.current.offsetParent !== null) drawerCloseRef.current.focus();
+        else drawerRef.current?.focus();
+      }
+      const onKey = (e: KeyboardEvent) => {
+        if (e.key === 'Escape') {
+          e.preventDefault();
+          setDrawer(false);
+        }
+      };
+      window.addEventListener('keydown', onKey);
+      drawerWasOpen.current = true;
+      return () => window.removeEventListener('keydown', onKey);
+    }
+    if (drawerWasOpen.current && drawer === false) {
+      drawerWasOpen.current = false;
+      drawerToggleRef.current?.focus();
+    }
+  }, [drawerOpen, drawer]);
+  const canRate = !!frame?.outcome && !revoked && token !== null;
+  const drawerLabel = drawerOpen ? 'Close table menu' : canRate ? 'Rate this game' : openSeats ? `Table ${openSeats} open` : 'Table menu';
+  const sharedBar = sharedAction?.(shown);
+  const showBottomBar = (!actionsUp && (token !== null || !!frame?.outcome)) || Boolean(sharedBar);
 
-  const actions = (token !== null || frame?.outcome) && (
-    <div className="actionbar" role="toolbar" aria-label="Turn actions">
+  const confirmReady = pending !== null && !busy && yourTurn;
+  const isMac = document.documentElement.dataset.platform === 'macos';
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (shellPanelOpen || document.querySelector('details.settings[open], dialog[open]')) return;
+      const target = e.target as HTMLElement | null;
+      if (target && target.matches('input, textarea, select, [contenteditable=""], [contenteditable="true"]')) return;
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z') {
+        if (frame?.canUndo && !busy && token !== null) {
+          e.preventDefault();
+          send({ t: 'undo' });
+        }
+        return;
+      }
+      if (!frameConfirm && e.key === 'Enter' && !e.metaKey && !e.ctrlKey && !e.altKey && confirmReady) {
+        if (target && target.closest('button, a, summary, input, select, textarea')) return;
+        e.preventDefault();
+        confirm();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [shellPanelOpen, frameConfirm, frame?.canUndo, busy, token, confirmReady, send, confirm]);
+
+  const confirmLabel = hudInfo?.confirmLabel?.trim() || 'Confirm move';
+  const hasCustomConfirmLabel = Boolean(hudInfo?.confirmLabel?.trim());
+  const turnButtons = (token !== null || frame?.outcome) && (
+    <>
       {frame?.outcome ? (
-        <button className="primary" data-testid="rematch" onClick={rematch}>Rematch</button>
-      ) : (
-        <button className="primary" data-testid="confirm-move" disabled={pending === null || busy || !yourTurn} onClick={confirm}>Confirm move</button>
+        <button type="button" className="primary" data-testid="rematch" onClick={rematch}>Rematch</button>
+      ) : !frameConfirm && (
+        <button
+          type="button"
+          className="primary confirm-btn"
+          data-testid="confirm-move"
+          data-ready={confirmReady || undefined}
+          data-custom-label={hasCustomConfirmLabel || undefined}
+          aria-label={confirmLabel}
+          data-tooltip={confirmLabel}
+          aria-busy={busy || undefined}
+          disabled={!confirmReady}
+          onClick={confirm}
+        >
+          <svg className="btn-icon" viewBox="0 0 18 18" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M3.5 9.5l3.5 3.5 7.5-8" />
+          </svg>
+          <span className="turn-action-label">{confirmLabel}</span>
+          {confirmReady && <kbd className="kbd-badge" aria-hidden="true">↵</kbd>}
+        </button>
       )}
-      {token !== null && <button data-testid="undo" disabled={!frame?.canUndo || busy} onClick={() => send({ t: 'undo' })}>Undo</button>}
-    </div>
+      {token !== null && !frame?.outcome && (
+        <button
+          type="button"
+          className="secondary undo-btn"
+          data-testid="undo"
+          aria-label="Undo"
+          data-tooltip="Undo"
+          aria-busy={busy || undefined}
+          disabled={!frame?.canUndo || busy}
+          onClick={() => send({ t: 'undo' })}
+        >
+          <svg className="btn-icon" viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d="M5.5 6.5H12a3.5 3.5 0 0 1 0 7H9" />
+            <path d="M7.5 4L4.5 6.5 7.5 9" />
+          </svg>
+          <span className="turn-action-label">Undo</span>
+          {frame?.canUndo && <kbd className="kbd-badge" aria-hidden="true">{isMac ? '⌘Z' : 'Ctrl+Z'}</kbd>}
+        </button>
+      )}
+    </>
   );
+  useEffect(() => {
+    if (!toolsOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setToolsOpen(false);
+        toolsTriggerRef.current?.setAttribute('data-tooltip-suppressed', 'true');
+        toolsTriggerRef.current?.focus();
+      }
+    };
+    const onDown = (e: PointerEvent) => {
+      const target = e.target as Node;
+      if (!toolsMenuRef.current?.contains(target) && !toolsTriggerRef.current?.contains(target)) {
+        setToolsOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('pointerdown', onDown);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('pointerdown', onDown);
+    };
+  }, [toolsOpen]);
+
+  const openGameTool = (id: string) => {
+    setToolsOpen(false);
+    port.current?.postMessage({ t: 'tool', id } satisfies ToFrame);
+  };
+  const gameTools = hudInfo?.tools ?? [];
+
   const bar = (
     <>
-      <h1 className={`banner${yourTurn ? ' mine' : ''}`} data-testid="seated" aria-live="polite">
-        {banner}
-        {!online && !revoked && <span className="sub"> Reconnecting…</span>}
+      <h1
+        className={`banner${yourTurn ? ' mine' : ''}${confirmReady ? ' ready' : ''}`}
+        data-testid="seated"
+        data-header-actions={headerActions || undefined}
+        data-large-text={textPct >= 200 || undefined}
+        aria-live="polite"
+      >
+        <span className="banner-dot" aria-hidden="true" />
+        {hudInfo?.badge && !revoked && frame && !frame.outcome && (
+          <span className="banner-badge">{hudInfo.badge}</span>
+        )}
+        <span className="banner-text">
+          {banner}
+          {!online && !revoked && <span className="sub"> Reconnecting…</span>}
+        </span>
       </h1>
-      <button className="drawer-toggle" aria-expanded={drawerOpen} aria-controls="table-drawer" onClick={() => setDrawer(!drawerOpen)}>
-        {drawerOpen ? 'Close' : frame?.outcome && !revoked && token !== null ? 'Rate this game' : `Table${openSeats ? ` · ${openSeats} open` : ''}`}
+      {gameTools.length > 0 && (inlineTools ? (
+        <div className="game-tools" role="group" aria-label="Game tools">
+          {gameTools.map((tool) => {
+            const visible = tool.shortLabel ?? tool.label;
+            const aria = tool.badge ? `${visible} ${tool.badge}` : tool.label;
+            return (
+              <button
+                key={tool.id}
+                ref={(el) => { inlineToolRefs.current[tool.id] = el; }}
+                type="button"
+                className={`${tool.emphasis === 'accent' ? 'secondary tool-accent' : 'quiet'} tool-btn`}
+                data-tool-id={tool.id}
+                aria-label={aria}
+                onClick={() => openGameTool(tool.id)}
+              >
+                <ToolIcon icon={tool.icon} />
+                <span className="tool-label">{visible}</span>
+                {tool.badge && <> <span className="tool-badge" aria-hidden="true">{tool.badge}</span></>}
+              </button>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="tools-wrap">
+          <button
+            ref={toolsTriggerRef}
+            type="button"
+            className="icon-btn quiet tools-toggle"
+            aria-expanded={toolsOpen}
+            aria-controls="game-tools-menu"
+            aria-label="Table tools"
+            data-tooltip="Table tools"
+            onBlur={() => toolsTriggerRef.current?.removeAttribute('data-tooltip-suppressed')}
+            onPointerEnter={() => toolsTriggerRef.current?.removeAttribute('data-tooltip-suppressed')}
+            onClick={() => setToolsOpen((o) => !o)}
+          >
+            <svg className="icon" viewBox="0 0 20 20" width="18" height="18" fill="currentColor" aria-hidden="true">
+              <circle cx="4" cy="10" r="1.6" /><circle cx="10" cy="10" r="1.6" /><circle cx="16" cy="10" r="1.6" />
+            </svg>
+          </button>
+          {toolsOpen && (
+            <div id="game-tools-menu" ref={toolsMenuRef} className="tools-menu" role="group" aria-label="Table tools">
+              {gameTools.map((tool) => {
+                const aria = tool.badge ? `${tool.label} ${tool.badge}` : tool.label;
+                return (
+                  <button
+                    key={tool.id}
+                    type="button"
+                    className={`quiet tools-item${tool.emphasis === 'accent' ? ' tool-accent' : ''}`}
+                    data-tool-id={tool.id}
+                    aria-label={aria}
+                    onClick={() => openGameTool(tool.id)}
+                  >
+                    <ToolIcon icon={tool.icon} />
+                    <span className="tool-label">{tool.label}</span>
+                    {tool.badge && <> <span className="tool-badge" aria-hidden="true">{tool.badge}</span></>}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      ))}
+      {actionsUp && turnButtons && <div className="actionbar" data-compact-actions={headerActions || undefined} role="toolbar" aria-label="Turn actions">{turnButtons}</div>}
+      <button
+        ref={drawerToggleRef}
+        type="button"
+        className="icon-btn drawer-toggle"
+        aria-expanded={drawerOpen}
+        aria-controls="table-drawer"
+        aria-label={drawerLabel}
+        data-tooltip={drawerOpen ? 'Close' : canRate ? 'Rate game' : 'Table menu'}
+        onClick={() => setDrawer(!drawerOpen)}
+      >
+        {drawerOpen ? (
+          <svg className="icon" viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+            <path d="M5 5l10 10M15 5L5 15" />
+          </svg>
+        ) : (
+          <svg className="icon" viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" aria-hidden="true">
+            <path d="M3.5 5.5h13M3.5 10h13M3.5 14.5h13" />
+          </svg>
+        )}
+        <span className="icon-btn-label">{drawerOpen ? 'Close' : canRate ? 'Rate' : 'Table'}</span>
+        {!drawerOpen && canRate && <> <span className="toggle-pill" aria-hidden="true">Rate</span></>}
+        {!drawerOpen && !canRate && openSeats > 0 && <> <span className="toggle-badge" aria-hidden="true">{openSeats}</span></>}
       </button>
-      {sharedAction?.(shown)}
-      {actionsUp && actions}
     </>
   );
 
@@ -244,17 +600,28 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
             style={fits ? undefined : { height: content }} />
         )}
         <div className="live" aria-live="assertive">{message && <p className="msg" data-testid="message" role="alert">{message}</p>}</div>
-        <aside id="table-drawer" className="side" data-open={String(drawerOpen)} aria-label="Table" hidden={!drawerOpen}>
+        <aside ref={drawerRef} tabIndex={-1} id="table-drawer" className="side" data-open={String(drawerOpen)} aria-label="Table" hidden={!drawerOpen}>
+          <div className="side-head">
+            <h2>Table</h2>
+            <a className="btn quiet side-queue" href="/queue" title="Leave this table and open your queue">Your turn queue</a>
+            <button ref={drawerCloseRef} type="button" className="secondary side-close" onClick={() => setDrawer(false)}>Close</button>
+          </div>
           {frame?.outcome && !revoked && token !== null && <Feedback tableId={tableId} token={token} />}
           <section className="seats" aria-label="Seats">
             <h2>Seats</h2>
             <ul>
               {(frame?.seats ?? []).map((seat, i) => {
                 const bot = frame!.bots.includes(seat);
+                const custom = hudInfo?.seatNames?.[seat];
+                const seatLabel = bot
+                  ? (custom ? `${custom} (Bot)` : `Bot ${botNumber(seat)}`)
+                  : seat === frame!.seat
+                    ? `${nickname} (you)`
+                    : name(seat);
                 return (
                   <li key={seat} data-testid="seat" data-bot={String(bot)} style={{ '--seat': `var(--bgc-seat-${i % 4})` } as CSSProperties}>
-                    <span className="shape" aria-hidden="true">{SEAT_SHAPES[i % 4]}</span>
-                    <span className="who">{bot ? 'Bot' : seat === frame!.seat ? `${nickname} (you)` : name(seat)}</span>
+                    <span className="shape" aria-hidden="true">{EXTENDED_SHAPES[i % EXTENDED_SHAPES.length]}</span>
+                    <span className="who">{seatLabel}</span>
                     {frame!.activeSeats.includes(seat) && !frame!.outcome && <span className="tag">to move</span>}
                   </li>
                 );
@@ -263,18 +630,27 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
           </section>
           <section className="log" aria-label="Moves so far">
             <h2>Moves</h2>
-            <ol tabIndex={0} aria-label="Move log, newest first">
-              {[...(frame?.log ?? [])].reverse().slice(0, 50).map((e) => (
-                <li key={e.seq}>
-                  <b>{name(e.seat)}</b> {e.events.map((ev) => describe(ev, e.seat, name)).join('; ') || 'moved'}
-                </li>
-              ))}
-            </ol>
+            {(frame?.log?.length ?? 0) === 0 ? (
+              <p className="log-empty">No moves yet.</p>
+            ) : (
+              <ol tabIndex={0} aria-label="Move log, newest first">
+                {[...(frame?.log ?? [])].reverse().slice(0, 50).map((e) => (
+                  <li key={e.seq}>
+                    <b>{name(e.seat)}</b> {e.events.map((ev) => describe(ev, e.seat, name)).join('; ') || 'acted'}
+                  </li>
+                ))}
+              </ol>
+            )}
           </section>
           <Invite tableId={tableId} />
         </aside>
       </div>
-      {!actionsUp && actions}
+      {showBottomBar && (
+        <div className="actionbar" role="toolbar" aria-label="Turn actions">
+          {sharedBar}
+          {!actionsUp && turnButtons}
+        </div>
+      )}
     </div>
   );
 }
