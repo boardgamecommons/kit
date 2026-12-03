@@ -1,7 +1,7 @@
 // Terraces' game frame: ADR 0005's stack, with one model (model.ts) for the PixiJS stage, the Compatibility
 // renderer and the accessibility mirror.
-import { mount } from './lib/table.tsx';
-import { play } from './lib/sound.ts';
+import { mount } from '@boardgamecommons/presentation';
+import { play } from '@boardgamecommons/presentation';
 import { Compat } from './compat.tsx';
 import { Hud, Tray } from './hud.tsx';
 import { model } from './model.ts';

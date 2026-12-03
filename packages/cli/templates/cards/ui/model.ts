@@ -3,7 +3,7 @@
 // Change the game here first; the renderers only draw what the model says.
 import type { Frame, ToGame } from '@boardgamecommons/core';
 import { CARDS } from '../src/cards.ts';
-import { indexOf, type Item, type Scene } from './lib/scene.ts';
+import { indexOf, type Item, type Scene } from '@boardgamecommons/presentation';
 
 type View = { hand: string[]; handSizes: Record<string, number>; deckSize: number; last: string | null; scores: Record<string, number> };
 export type CardData = { id: string; image: string; name: string; suit: string; value: string; text: string };

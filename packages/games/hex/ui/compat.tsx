@@ -1,5 +1,5 @@
 // Hex's Compatibility renderer: the same Scene as draw.ts, as SVG. Draws only.
-import { HC_MARK } from './lib/scene.ts';
+import { HC_MARK } from '@boardgamecommons/presentation';
 import { centre, COLS, R, seatColour, type HexScene } from './model.ts';
 
 const points = (cx: number, cy: number, radius: number) =>

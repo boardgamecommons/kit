@@ -1,7 +1,7 @@
 // Hearts on the PixiJS stage: a dark baize table, seat plates round its edge and paper cards with soft shadows.
 import { BlurFilter, Container, FillGradient, Graphics, Text } from 'pixi.js';
-import { HC_MARK, token } from './lib/scene.ts';
-import type { DrawContext } from './lib/pixi-stage.tsx';
+import { HC_MARK, token } from '@boardgamecommons/presentation';
+import type { DrawContext } from '@boardgamecommons/presentation';
 import { ink, rank, suit, SUIT_SYM, type HeartsScene, type Thing } from './model.ts';
 
 const text = (s: string, size: number, fill: string, ctx: DrawContext, bold = true) =>

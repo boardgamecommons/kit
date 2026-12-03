@@ -1,4 +1,4 @@
-/* The shared game-frame shell (ui/lib/table.tsx): a full-frame table with a HUD bar on top, the stage fitted to
+/* The shared game-frame shell (table.tsx): a full-frame table with a HUD bar on top, the stage fitted to
    the space left at any aspect, and the mirror's buttons over the stage. No page scroll at any size. */
 * { box-sizing: border-box; }
 html, body, #app { height: 100%; margin: 0; }

@@ -2,7 +2,7 @@
 // (draw.ts), the Compatibility renderer (compat.tsx) and the mirror. Every cell is a target, legal or not, so a
 // tap on a taken cell is explained by the shell.
 import type { Frame, Json, ToGame } from '@boardgamecommons/core';
-import { indexOf, token, type Item, type Scene } from './lib/scene.ts';
+import { indexOf, token, type Item, type Scene } from '@boardgamecommons/presentation';
 
 export interface HexView {
   board: { n: number; cells: (string | null)[] };

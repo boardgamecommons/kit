@@ -1,17 +1,17 @@
 // A bgc init game's UI is ADR 0005's stack, not a plain page: on the Reference host it draws a PixiJS stage with
 // card art uploaded from assets/ inside the sandboxed frame, falls back to the Compatibility renderer without
-// WebGL, and its accessibility mirror passes axe with 44 px targets. So do the Reference games, which carry the
-// template's ui/lib/ unchanged.
+// WebGL, and its accessibility mirror passes axe with 44 px targets. So do the Reference games. All of them import
+// the shared table UI from @boardgamecommons/presentation.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { browser, cli, createTable, GAMES, push, root, withStack } from '../../../checks/lib.ts';
 import { bundleGame } from '../src/bundle.ts';
 
 const axeSource = readFileSync(join(root, 'node_modules/axe-core/axe.min.js'), 'utf8');
-const lib = join(root, 'packages/cli/templates/cards/ui/lib');
+const ui = join(root, 'packages/cli/templates/cards/ui');
 
 /** Seats one player at a new table and returns the game frame once it shows its stage. */
 async function seat(b: any, stack: any, linkToken: string, seats: number, bypassCSP = false) {
@@ -138,9 +138,9 @@ test('each Reference game draws PixiJS on request and Compatibility without WebG
   });
 });
 
-test('every Reference game carries the template ui/lib/ unchanged', () => {
-  for (const game of GAMES) {
-    const theirs = join(root, 'packages/games', game, 'ui/lib');
-    for (const f of readdirSync(lib)) assert.ok(readFileSync(join(theirs, f)).equals(readFileSync(join(lib, f))), `packages/games/${game}/ui/lib/${f} differs from the template's; change the template and copy it`);
-  }
+test('the template imports the shared table UI from @boardgamecommons/presentation and carries no copy of it', () => {
+  // Ticket 60: a new game gets the package, at the Kit's version. A Designer who forks a file copies it in by hand.
+  assert.ok(!existsSync(join(ui, 'lib')), 'packages/cli/templates/cards/ui/lib/ is back: change packages/presentation instead');
+  assert.match(readFileSync(join(ui, 'main.ts'), 'utf8'), /from '@boardgamecommons\/presentation'/);
+  assert.match(readFileSync(join(ui, 'index.html'), 'utf8'), /href="\.\/main\.css"/, 'index.html links the shared styles esbuild emits as main.css');
 });

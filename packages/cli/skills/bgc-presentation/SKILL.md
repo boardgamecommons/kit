@@ -24,7 +24,7 @@ it routes you to. Don't copy it here.
 | `ui/compat.tsx` | Compatibility renderer: the same `Scene` as SVG. Draws only. |
 | `ui/hud.tsx` | Text the player reads (scores, seats), as DOM in `rem`. |
 | `ui/main.ts` | Wires them into `mount()` (`stage: () => import('./draw.ts')`), and plays sounds in `onFrame`. |
-| `ui/lib/` | Shared shell, mirror, Pixi stage, Adaptive Quality, sound. The same in every game; change it only in the Kit. |
+| `@boardgamecommons/presentation` | Shared shell, mirror, Pixi stage, Adaptive Quality, sound, imported by every game at the Kit's version. To change a file for one game, copy it into `ui/` and import the copy. |
 
 ## Rules
 
@@ -34,7 +34,7 @@ it routes you to. Don't copy it here.
   small targets would otherwise shrink below 44 px on a phone.
 - Every drag has a tap: set `draggable` and `dropTarget`, never make drag the only way.
 - The game frame's CSP has no `unsafe-eval`, no `connect-src` and no `media-src`:
-  - import PixiJS through `pixi.js/unsafe-eval` (`ui/lib/pixi-stage.tsx` does);
+  - import PixiJS through `pixi.js/unsafe-eval` (`@boardgamecommons/presentation`'s stage does);
   - never use `Assets.load`, which fetches: get textures with `ctx.texture(src)`, which loads an `<img>` with
     `crossOrigin = 'anonymous'` and calls `Texture.from(img)`. The frame's origin is opaque, so its own `assets/` are
     cross-origin; without `crossOrigin` WebGL refuses them ("contains cross-origin data");

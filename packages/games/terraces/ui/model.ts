@@ -2,7 +2,7 @@
 // The PixiJS stage (draw.ts), the Compatibility renderer (compat.tsx) and the mirror read it. Which tile you are
 // about to place is a local choice (`local`), not a move, until you tap a square.
 import type { Frame, ToGame } from '@boardgamecommons/core';
-import { indexOf, type Item, type Scene } from './lib/scene.ts';
+import { indexOf, type Item, type Scene } from '@boardgamecommons/presentation';
 
 export type TileKind = 'herb' | 'bloom' | 'vine' | 'pond';
 export const KIND_LABEL: Record<TileKind, string> = { herb: 'Herb', bloom: 'Bloom', vine: 'Vine', pond: 'Pond' };

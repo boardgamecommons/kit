@@ -12,6 +12,8 @@ import type { Draw, StageProps } from './pixi-stage.tsx';
 import { detectTier, TIERS, type Tier } from './quality.ts';
 import type { Item, Scene } from './scene.ts';
 import { isMuted, setMuted } from './sound.ts';
+// The frame's shared styles; esbuild emits them as ui/main.css, which the game's index.html links first.
+import './table.css';
 
 export interface GameUi<S extends Scene> {
   /** The semantic presentation model. `narrow` is true on a phone held upright; `local` is the last `select` tapped. */

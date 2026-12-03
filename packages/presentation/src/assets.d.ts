@@ -11,3 +11,6 @@ declare module '*.ogg' {
   const src: string;
   export default src;
 }
+
+// esbuild emits imported CSS as its own file (ui/main.css).
+declare module '*.css';

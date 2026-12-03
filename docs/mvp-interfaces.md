@@ -35,7 +35,7 @@ Game UIs use ADR 0005's stack (React 19, Base UI, Motion, `@dnd-kit/core`, Howle
 `packages/cli/templates/cards/ui/` does: a semantic presentation model that a PixiJS stage, a Compatibility
 (SVG) renderer and an accessibility mirror of real buttons all read. The mirror's buttons carry the hooks the
 checks use (`data-move-index`, and per game `data-cell` and the like); `.stage[data-renderer=pixi|compat]` says
-which renderer drew. `ui/lib/` is the same file set in the template and every Reference game.
+which renderer drew. The template and every Reference game import the shared table UI from `@boardgamecommons/presentation`.
 
 Move shapes the checks rely on: Hearts cards are strings like `"QS"`, `"10H"`; Hearts passes one card per
 move (`{kind: 'pass', card}`), plays are `{kind: 'play', card}`, and played cards appear in log events.
