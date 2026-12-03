@@ -44,6 +44,11 @@ owner only). Hex is two seats, 11×11, with the swap rule.
 
 AI disclosure (C-7): `bgc.json` must carry `"ai": {"art", "audio", "text", "code"}`, each `none`, `assisted` or `generated`. `bgc push` refuses a missing or bad field before upload, and `POST /api/v1/publish` answers 400 with the same `bgc.json: …` message; `GET /api/v1/versions/:id` returns `ai`.
 
+Optional `bgc.json` fields (new fields are always optional, so a newer `bgc` reads an older file; ticket 66):
+`hostProtocol` (the Host protocol the frame speaks; a published bundle without it declares the Kit's, now 1),
+`licence` (the game's SPDX id) and `assetLicences` (an SPDX id for each asset licence). `bgc init` writes `MIT`, `["CC0-1.0"]` and `1`.
+A hosted host refuses licences outside ADR 0006 (c).
+
 ## CLI
 
 All commands take `--json` and then print one JSON line last.

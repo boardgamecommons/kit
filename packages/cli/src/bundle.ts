@@ -3,7 +3,7 @@
 //   ui/**        the game-frame UI: ui/main.ts (and the .tsx and audio it imports) bundled to ui/main.js (and its lazy chunks), other files copied
 //   assets/**    copied as-is (card images and the like)
 //   bgc.json
-import { manifestProblem } from '@boardgamecommons/core';
+import { HOST_PROTOCOL_VERSIONS, manifestProblem } from '@boardgamecommons/core';
 import { build } from 'esbuild';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
@@ -22,6 +22,12 @@ export interface Manifest {
   rules: string;
   ui?: string;
   ai: { art: string; audio: string; text: string; code: string };
+  // Fields added since Kit 0.1.0 are optional with defaults, so a newer bgc reads an older bgc.json (ticket 66).
+  /** The Host protocol the game's frame speaks (ticket 59); bundling fills in the Kit's when it is left out. */
+  hostProtocol?: number;
+  /** The game's SPDX licence and its assets' (ticket 64); a hosted host refuses ones outside ADR 0006 (c). */
+  licence?: string;
+  assetLicences?: string[];
 }
 
 export function readManifest(dir: string): Manifest {
@@ -34,6 +40,10 @@ export function readManifest(dir: string): Manifest {
   if (typeof m.name !== 'string' || !m.name.trim()) throw new Error('bgc.json: "name" is required.');
   const problem = manifestProblem(m);
   if (problem) throw new Error(problem);
+  if (m.hostProtocol !== undefined && !(Number.isInteger(m.hostProtocol) && m.hostProtocol > 0)) throw new Error('bgc.json: "hostProtocol" must be a whole number, such as 1.');
+  if (m.licence !== undefined && typeof m.licence !== 'string') throw new Error('bgc.json: "licence" must be an SPDX id, such as "MIT".');
+  if (m.assetLicences !== undefined && !(Array.isArray(m.assetLicences) && m.assetLicences.every((l: unknown) => typeof l === 'string')))
+    throw new Error('bgc.json: "assetLicences" must list SPDX ids, such as ["CC0-1.0"].');
   return m;
 }
 
@@ -45,8 +55,10 @@ const walk = (dir: string): string[] =>
 
 export async function bundleGame(dir: string): Promise<{ manifest: Manifest; files: Record<string, Uint8Array> }> {
   dir = resolve(dir);
-  const manifest = readManifest(dir);
-  const files: Record<string, Uint8Array> = { 'bgc.json': readFileSync(join(dir, 'bgc.json')) };
+  // A bgc.json that names no Host protocol is published with the newest this Kit's frame code speaks (ticket 59).
+  const manifest = { ...readManifest(dir) };
+  manifest.hostProtocol ??= Math.max(...HOST_PROTOCOL_VERSIONS);
+  const files: Record<string, Uint8Array> = { 'bgc.json': new TextEncoder().encode(`${JSON.stringify(manifest, null, 2)}\n`) };
   const rules = await build({
     stdin: {
       contents: `import game from ${JSON.stringify(join(dir, manifest.rules).replaceAll('\\', '/'))};

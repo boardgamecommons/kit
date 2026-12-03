@@ -1,0 +1,12 @@
+{
+  "id": "old-game",
+  "name": "A game from Kit 0.1.0",
+  "version": "1.0.0",
+  "rules": "../../../../../checks/fixtures/hostile/src/index.ts",
+  "ai": {
+    "art": "none",
+    "audio": "none",
+    "text": "none",
+    "code": "none"
+  }
+}
