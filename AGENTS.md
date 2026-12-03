@@ -15,7 +15,7 @@ agent skills, a sandbox, and the Reference host for local play. Names are in `GL
 | `packages/host` | The hosted host: the same API handlers, `MatchRoom` and catalogue as Cloudflare Workers (an API Worker with a Catalog Durable Object, and a frame Worker). Not published; the Platform deploys it |
 | `packages/cli` | `bgc`: init, rules lock and check, sim, bots, fuzz, push; the agent skills and templates |
 | `packages/games/` | Reference games: Hearts, Hex, Terraces (not published) |
-| `apps/web` | The reference shell the Reference host serves |
+| `apps/web` | `@boardgamecommons/shell`: the table shell as a `<Shell apiBase>` component (ticket 62), and the standalone page the Reference host serves |
 | `checks/`, `scripts/mvp-check` | One acceptance check per requirement row; `K-1` proves the packed Kit works installed |
 | `docs/mvp-interfaces.md` | The surfaces the checks use |
 

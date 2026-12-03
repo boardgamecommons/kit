@@ -1,14 +1,17 @@
 {
-  "name": "@boardgamecommons/web",
-  "version": "0.0.0",
+  "name": "@boardgamecommons/shell",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./shell.css": "./dist/app.css"
   },
   "dependencies": {
-    "@boardgamecommons/core": "*",
-    "react": "*",
-    "react-dom": "*"
+    "@boardgamecommons/core": "*"
+  },
+  "peerDependencies": {
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
   }
 }

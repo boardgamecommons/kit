@@ -50,7 +50,7 @@ export function saveSettings(s: Settings) {
 /** JSON from the runtime API, or `{error}` with a sentence a player can read. */
 export async function api(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<any> {
   try {
-    const res = await fetch(`/api/v1${path}`, {
+    const res = await fetch(`${base}/api/v1${path}`, {
       method,
       headers: body === undefined ? headers : { ...headers, 'content-type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -62,8 +62,18 @@ export async function api(method: string, path: string, body?: unknown, headers:
   }
 }
 
-export const wsUrl = (tableId: string, token: string) =>
-  `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/api/v1/tables/${tableId}/ws?token=${encodeURIComponent(token)}`;
+/** Where the API lives: '' (this origin, the default) or another origin's URL (ticket 62). */
+let base = '';
+export function setApiBase(apiBase: string) {
+  base = apiBase.replace(/\/+$/, '');
+}
+export const apiUrl = (path: string) => `${base}/api/v1${path}`;
+
+export const wsUrl = (tableId: string, token: string) => {
+  const at = new URL(apiUrl(`/tables/${tableId}/ws?token=${encodeURIComponent(token)}`), location.href);
+  at.protocol = at.protocol === 'https:' ? 'wss:' : 'ws:';
+  return at.href;
+};
 
 /** Starts a table on a private link with bots in `bots`, seats this browser, and returns the table id. */
 export async function startTable(linkToken: string, seatCount: number, bots: number[], nickname: string, turnSeconds?: number) {
