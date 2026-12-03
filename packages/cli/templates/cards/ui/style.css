@@ -1,4 +1,4 @@
-/* Suit Streak's own styles. The shared frame shell is ui/lib/table.css. */
+/* Suit Streak's own styles. The shared frame shell comes from @boardgamecommons/presentation, as ui/main.css. */
 .stage { background: #123526; }
 .scores { display: flex; flex-wrap: wrap; gap: var(--bgc-space-1) var(--bgc-space-3); margin: 0; padding: 0; list-style: none; font-size: var(--bgc-text-sm); flex: none; }
 .scores li { color: var(--bgc-ink-soft); }

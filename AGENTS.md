@@ -10,6 +10,7 @@ agent skills, a sandbox, and the Reference host for local play. Names are in `GL
 | `packages/core` | Rules kernel: the `Game` contract, seeded RNG, projection, replay, bots (MCTS), manifest checks |
 | `packages/tabletop` | Components: decks, hands, grids, counters, CSV import |
 | `packages/sandbox` | QuickJS-Wasm worker pool that runs a game's rules with no I/O |
+| `packages/presentation` | The shared table UI every game frame imports: `mount`, the mirror, the PixiJS stage, Adaptive Quality, sound |
 | `packages/runtime` | The Reference host: Miniflare Durable Objects, the HTTP API, the built shell |
 | `packages/host` | The hosted host: the same API handlers, `MatchRoom` and catalogue as Cloudflare Workers (an API Worker with a Catalog Durable Object, and a frame Worker). Not published; the Platform deploys it |
 | `packages/cli` | `bgc`: init, rules lock and check, sim, bots, fuzz, push; the agent skills and templates |
@@ -23,7 +24,7 @@ agent skills, a sandbox, and the Reference host for local play. Names are in `GL
 - `npm run check` must pass: the name check, `scripts/check-boundaries.ts`, every package and reference game's own tests, then
   `scripts/mvp-check`.
 - Import another Kit package by name, through its `exports`, never by relative path.
-- `scripts/pack-kit.ts` builds the npm tarballs. The five published packages share one version. A local pack is
+- `scripts/pack-kit.ts` builds the npm tarballs. The published Kit packages share one version. A local pack is
   stamped `<version>-local.<commit>`; only `publish.yml` passes `--version`, and pack-kit refuses a version already
   on npm. Every merge to `main` publishes `<next minor>-next.<run>` to the `next` dist-tag; a `v*` tag publishes
   `latest` (ticket 61).
@@ -32,6 +33,6 @@ agent skills, a sandbox, and the Reference host for local play. Names are in `GL
 - Game UIs (the `cards` template and every Reference game) use ADR 0005's stack: React 19, Base UI, Motion,
   `@dnd-kit`, Howler.js and PixiJS v8, with one semantic presentation model read by the PixiJS stage, the
   Compatibility renderer and the accessibility mirror. Never a plain HTML/CSS game UI. Shared UI code lives in
-  `packages/cli/templates/cards/ui/lib/`, copied unchanged into each game (`packages/cli/test/ui-stage.test.ts`
-  fails on a drifted copy); there is no `presentation` package yet (ADR 0006 (b)).
+  `packages/presentation`, which the template and the Reference games import (ticket 60); never copy it back into a
+  game.
 - Australian English.

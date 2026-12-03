@@ -1,8 +1,8 @@
 // Terraces on the PixiJS stage: sunlit stone terraces, planted tiles with their motif, and lit legal squares
 // that show what a placement would score.
 import { BlurFilter, Container, FillGradient, Graphics, Text } from 'pixi.js';
-import type { DrawContext } from './lib/pixi-stage.tsx';
-import { HC_MARK } from './lib/scene.ts';
+import type { DrawContext } from '@boardgamecommons/presentation';
+import { HC_MARK } from '@boardgamecommons/presentation';
 import { KIND_COLOUR, type GardenScene, type Thing, type TileKind } from './model.ts';
 
 /** The kind's motif, drawn into a w-by-h box at (x, y). */

@@ -1,3 +1,3 @@
-/* Hearts' own styles. The shared frame shell is ui/lib/table.css. */
+/* Hearts' own styles. The shared frame shell comes from @boardgamecommons/presentation, as ui/main.css. */
 .stage { background: #1d4a35; }
 .facts { display: flex; flex-wrap: wrap; gap: var(--bgc-space-1) var(--bgc-space-3); margin: 0; padding: 0; list-style: none; font-size: var(--bgc-text-sm); color: var(--bgc-ink-soft); flex: none; }

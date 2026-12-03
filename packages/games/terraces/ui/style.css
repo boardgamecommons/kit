@@ -1,4 +1,4 @@
-/* Terraces' own styles. The shared frame shell is ui/lib/table.css. */
+/* Terraces' own styles. The shared frame shell comes from @boardgamecommons/presentation, as ui/main.css. */
 .stage { background: #e7dcc0; }
 .scores { display: flex; flex-wrap: wrap; gap: var(--bgc-space-1) var(--bgc-space-3); margin: 0; padding: 0; list-style: none; font-size: var(--bgc-text-sm); color: var(--bgc-ink-soft); flex: none; }
 .scores .is-active { color: var(--bgc-ink); font-weight: 650; }

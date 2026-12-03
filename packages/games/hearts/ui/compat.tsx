@@ -1,5 +1,5 @@
 // Hearts' Compatibility renderer: the same Scene as draw.ts, as SVG. Draws only.
-import { HC_MARK, token } from './lib/scene.ts';
+import { HC_MARK, token } from '@boardgamecommons/presentation';
 import { ink, rank, suit, SUIT_SYM, type HeartsScene, type Thing } from './model.ts';
 
 function Face({ card, w, h }: { card: string; w: number; h: number }) {

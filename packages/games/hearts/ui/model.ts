@@ -1,7 +1,7 @@
 // Hearts' semantic presentation model: four seats round the table, the trick or the pass in the middle, and
 // your hand. The PixiJS stage (draw.ts), the Compatibility renderer (compat.tsx) and the mirror read it.
 import type { Frame, ToGame } from '@boardgamecommons/core';
-import { indexOf, type Item, type Scene } from './lib/scene.ts';
+import { indexOf, type Item, type Scene } from '@boardgamecommons/presentation';
 
 interface View {
   seats: string[];

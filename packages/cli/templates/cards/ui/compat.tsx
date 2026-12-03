@@ -1,7 +1,7 @@
 // Suit Streak's Compatibility renderer: the same Scene as draw.ts, as SVG, for devices without usable WebGL.
 // It draws; it never decides. Anything the game shows is decided in model.ts.
-import { HC_MARK, token } from './lib/scene.ts';
-import type { Drag } from './lib/mirror.tsx';
+import { HC_MARK, token } from '@boardgamecommons/presentation';
+import type { Drag } from '@boardgamecommons/presentation';
 import { suitOf, type CardData, type TableScene, type Thing } from './model.ts';
 
 function Face({ c, w, h }: { c: CardData; w: number; h: number }) {

@@ -1,5 +1,5 @@
 // Terraces' Compatibility renderer: the same Scene as draw.ts, as SVG. Draws only.
-import { HC_MARK } from './lib/scene.ts';
+import { HC_MARK } from '@boardgamecommons/presentation';
 import { KIND_COLOUR, type GardenScene, type Thing, type TileKind } from './model.ts';
 
 function Motif({ kind, x, y, w }: { kind: TileKind; x: number; y: number; w: number }) {

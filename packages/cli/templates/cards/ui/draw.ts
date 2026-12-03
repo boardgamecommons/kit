@@ -1,7 +1,7 @@
 // Suit Streak on the PixiJS stage. Draws only what model.ts put in the Scene.
 import { BlurFilter, Container, FillGradient, Graphics, Sprite, Text } from 'pixi.js';
-import { HC_MARK, token } from './lib/scene.ts';
-import type { DrawContext } from './lib/pixi-stage.tsx';
+import { HC_MARK, token } from '@boardgamecommons/presentation';
+import type { DrawContext } from '@boardgamecommons/presentation';
 import { suitOf, type CardData, type TableScene, type Thing } from './model.ts';
 
 

@@ -7,7 +7,7 @@
 # too, so the script can't see which links exist, and `npm trust github` stops with E409 on one that does.
 set -euo pipefail
 npm whoami >/dev/null
-for k in ${@:-core tabletop sandbox runtime cli}; do
+for k in ${@:-core tabletop sandbox runtime cli presentation}; do
   n="@boardgamecommons/$k"
   if ! npm view "$n" version >/dev/null 2>&1; then
     d=$(mktemp -d)

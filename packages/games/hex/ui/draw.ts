@@ -1,7 +1,7 @@
 // Hex on the PixiJS stage: a slate board with glowing edge rails, glass stones and a lift on the chosen cell.
 import { BlurFilter, Container, FillGradient, Graphics, Text } from 'pixi.js';
-import { HC_MARK, token } from './lib/scene.ts';
-import type { DrawContext } from './lib/pixi-stage.tsx';
+import { HC_MARK, token } from '@boardgamecommons/presentation';
+import type { DrawContext } from '@boardgamecommons/presentation';
 import { centre, COLS, R, seatColour, type HexScene } from './model.ts';
 
 const hex = (g: Graphics, cx: number, cy: number, radius: number) =>

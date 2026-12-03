@@ -1,11 +1,11 @@
 // The game frame's entry: bgc bundles this file, and the .tsx it imports, into ui/main.js.
 // The stack is ADR 0005's: React 19, Base UI, Motion, @dnd-kit, Howler.js and PixiJS v8. Plain DOM is only the
 // Compatibility renderer, and it reads the same model as the PixiJS stage.
-import { mount } from './lib/table.tsx';
+import { mount } from '@boardgamecommons/presentation';
 import { Compat } from './compat.tsx';
 import { Hud } from './hud.tsx';
 import { model } from './model.ts';
-import { play } from './lib/sound.ts';
+import { play } from '@boardgamecommons/presentation';
 import { CARDS } from '../src/cards.ts';
 
 const suit = (id: string) => CARDS.find((c) => c.id === id)?.fields.suit;
