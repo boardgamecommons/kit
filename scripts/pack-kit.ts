@@ -1,13 +1,19 @@
 // Packs the five published Kit packages as npm tarballs (ADR 0006 (g)): compiled to JS, because Node won't
 // strip types under node_modules, with .d.ts types, exact pins between Kit packages, and the built shell in runtime.
-// Usage: node scripts/pack-kit.ts [out dir, default .pack]   prints the tarball paths as JSON
+// Usage: node scripts/pack-kit.ts [out dir, default .pack] [--version <v>]   prints the version and tarball paths as JSON
+// With --version (CI only) the tarballs carry that version, and the script refuses one already on npm: a published
+// number is never reused (ticket 61). Without it, a local build is stamped <package version>-local.<commit>.
 import { build } from 'esbuild';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { cpSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 const root = resolve(import.meta.dirname, '..');
-const out = resolve(process.argv[2] ?? join(root, '.pack'));
+const args = process.argv.slice(2);
+const flag = args.indexOf('--version');
+const release = flag >= 0 ? args.splice(flag, 2)[1] : undefined;
+if (flag >= 0 && !release) throw new Error('--version needs a version.');
+const out = resolve(args[0] ?? join(root, '.pack'));
 const KIT = ['core', 'tabletop', 'sandbox', 'runtime', 'cli'] as const;
 // Entry points per package (src-relative); each becomes dist/<name>.js.
 const ENTRIES: Record<(typeof KIT)[number], string[]> = {
@@ -18,8 +24,17 @@ const EXTRA: Partial<Record<(typeof KIT)[number], string[]>> = { cli: ['skills',
 
 const json = (p: string) => JSON.parse(readFileSync(p, 'utf8'));
 const pkgs = Object.fromEntries(KIT.map((k) => [k, json(join(root, 'packages', k, 'package.json'))]));
-const version: string = pkgs.core.version;
-for (const k of KIT) if (pkgs[k].version !== version) throw new Error(`Kit packages share one version: ${k} is ${pkgs[k].version}, core is ${version}.`);
+for (const k of KIT) if (pkgs[k].version !== pkgs.core.version) throw new Error(`Kit packages share one version: ${k} is ${pkgs[k].version}, core is ${pkgs.core.version}.`);
+const commit = () => execFileSync('git', ['rev-parse', '--short', 'HEAD'], { cwd: root, encoding: 'utf8' }).trim();
+const version: string = release ?? `${pkgs.core.version}-local.${commit()}`;
+if (release) {
+  // Fails closed: a registry that can't be read is not proof that a version is free.
+  for (const k of KIT) {
+    const res = await fetch(`https://registry.npmjs.org/${pkgs[k].name.replace('/', '%2f')}/${version}`);
+    if (res.status === 200) throw new Error(`${pkgs[k].name}@${version} is already on npm, so it can't be packed again. Pick a new version.`);
+    if (res.status !== 404) throw new Error(`npm answered ${res.status} for ${pkgs[k].name}@${version}, so pack-kit can't tell whether that version is free.`);
+  }
+}
 const installed = (dep: string) => json(join(root, 'node_modules', dep, 'package.json')).version as string;
 
 rmSync(out, { recursive: true, force: true });

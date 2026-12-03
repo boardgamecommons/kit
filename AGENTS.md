@@ -22,7 +22,10 @@ agent skills, a sandbox, and the Reference host for local play. Names are in `GL
 - `npm run check` must pass: the name check, `scripts/check-boundaries.ts`, every package and reference game's own tests, then
   `scripts/mvp-check`.
 - Import another Kit package by name, through its `exports`, never by relative path.
-- `scripts/pack-kit.ts` builds the npm tarballs. The five published packages share one version.
+- `scripts/pack-kit.ts` builds the npm tarballs. The five published packages share one version. A local pack is
+  stamped `<version>-local.<commit>`; only `publish.yml` passes `--version`, and pack-kit refuses a version already
+  on npm. Every merge to `main` publishes `<next minor>-next.<run>` to the `next` dist-tag; a `v*` tag publishes
+  `latest` (ticket 61).
 - The project was called Boardfolk until 2026-11-28. Only `GLOSSARY.md` and `scripts/check-names.ts` keep
   the old name; the check fails on it anywhere else.
 - Game UIs (the `cards` template and every Reference game) use ADR 0005's stack: React 19, Base UI, Motion,

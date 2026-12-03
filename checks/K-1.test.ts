@@ -50,7 +50,8 @@ try {
 test('a bgc init game installed from packed tarballs checks, simulates and plays on the installed Reference host', { timeout: 600_000 }, () => {
   const dir = mkdtempSync(join(tmpdir(), 'bgc-k1-'));
   try {
-    const { tarballs } = lastJson(run(process.execPath, [join(root, 'scripts/pack-kit.ts'), join(dir, 'pack')], root));
+    const { version, tarballs } = lastJson(run(process.execPath, [join(root, 'scripts/pack-kit.ts'), join(dir, 'pack')], root));
+    assert.match(version, /^\d+\.\d+\.\d+-local\.[0-9a-f]+$/, 'a local pack is stamped -local.<commit>, never a number npm could hold');
     const app = join(dir, 'app');
     run('mkdir', [app], dir);
     writeFileSync(join(app, 'package.json'), '{"name":"k1","private":true,"type":"module"}\n');
@@ -64,7 +65,6 @@ test('a bgc init game installed from packed tarballs checks, simulates and plays
 
     run(bgc, ['init', 'my-game', '--template', 'cards'], app);
     const pkg = JSON.parse(readFileSync(join(app, 'my-game/package.json'), 'utf8'));
-    const version = JSON.parse(readFileSync(join(root, 'packages/cli/package.json'), 'utf8')).version;
     assert.equal(pkg.dependencies['@boardgamecommons/cli'], version, 'bgc init pins the exact Kit version');
     assert.equal(pkg.dependencies['pixi.js'], template.dependencies['pixi.js'], 'bgc init names the presentation stack');
     assert.ok(existsSync(join(app, 'my-game/ui/main.ts')), 'bgc init writes the table UI');
