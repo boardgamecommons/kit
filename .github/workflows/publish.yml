@@ -1,12 +1,14 @@
 # Publishes the Kit packages with npm trusted publishing (OIDC) and provenance (ADR 0006 (g), ticket 61):
 # - every push to main publishes <next minor>-next.<run number> to the `next` dist-tag;
-# - a v<version> tag publishes that version to `latest`.
+# - a v<version> tag publishes that version to `latest`;
+# - a manual run on main publishes the next `next` version, for when GitHub drops a push event.
 # npm matches this file name exactly; scripts/npm-bootstrap.sh links each package to it.
 name: publish
 on:
   push:
     branches: [main]
     tags: ['v*']
+  workflow_dispatch:
 permissions:
   contents: read
   id-token: write
@@ -15,6 +17,8 @@ concurrency:
   cancel-in-progress: false
 jobs:
   publish:
+    # A manual run from a branch would publish unmerged code to `next`.
+    if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
