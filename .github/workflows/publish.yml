@@ -1,4 +1,4 @@
-# Publishes the five Kit packages with npm trusted publishing (OIDC) and provenance (ADR 0006 (g), ticket 61):
+# Publishes the Kit packages with npm trusted publishing (OIDC) and provenance (ADR 0006 (g), ticket 61):
 # - every push to main publishes <next minor>-next.<run number> to the `next` dist-tag;
 # - a v<version> tag publishes that version to `latest`.
 # npm matches this file name exactly; scripts/npm-bootstrap.sh links each package to it.
