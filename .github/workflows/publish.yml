@@ -29,6 +29,8 @@ jobs:
       - run: npm run typecheck
       - run: npm run check -- --verbose
       - name: Publish
+        # bash, not the default `bash -e`, adds pipefail: a failed pack-kit before `| tail -1` must fail the job.
+        shell: bash
         env:
           RUN: ${{ github.run_number }}
         run: |
