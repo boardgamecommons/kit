@@ -1,5 +1,5 @@
 // K-1 (ADR 0006 (f)): the Kit works installed from npm, not only inside this workspace.
-// Packs the five Kit packages, installs the tarballs in an empty folder outside the repo, makes a game with
+// Packs the Kit packages, installs the tarballs in an empty folder outside the repo, makes a game with
 // `bgc init` (with the presentation stack installed beside it), checks its locked rules, simulates it, then starts the installed Reference host, pushes the game,
 // seats a player and plays one move. Green here is the trigger for extracting the `kit` repo.
 import { test } from 'node:test';
@@ -77,6 +77,11 @@ test('a bgc init game installed from packed tarballs checks, simulates and plays
     const missing = spawnSync(bgc, ['sim', 'no-such-game'], { cwd: app, encoding: 'utf8' });
     assert.notEqual(missing.status, 0);
     assert.match(missing.stderr, /There is no game at "no-such-game": that folder has no bgc.json\./);
+
+    // The Platform deploys the hosted host from npm: its source and the runtime subpaths it imports must resolve.
+    const resolved = run(process.execPath, ['--input-type=module', '-e', "for (const s of ['@boardgamecommons/host/api', '@boardgamecommons/host/frames', '@boardgamecommons/runtime/api', '@boardgamecommons/runtime/catalog', '@boardgamecommons/runtime/room']) console.log(import.meta.resolve(s))"], app).trim().split('\n');
+    assert.equal(resolved.length, 5);
+    for (const url of resolved) assert.ok(existsSync(new URL(url)), `installed file exists: ${url}`);
 
     writeFileSync(join(app, 'host.mjs'), HOST);
     const played = lastJson(run(process.execPath, ['host.mjs'], app));
