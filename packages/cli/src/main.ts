@@ -7,7 +7,7 @@ import { parseArgs } from 'node:util';
 import { bundleGame } from './bundle.ts';
 import { init } from './init.ts';
 import { loadGame } from './load.ts';
-import { bots, fuzz, replayTable, sim } from './play.ts';
+import { bots, fuzz, replayTable, seatsFor, sim } from './play.ts';
 import { checkRules, lockRules } from './rules.ts';
 
 const [command, ...rest] = process.argv.slice(2);
@@ -51,7 +51,7 @@ async function publish(dir: string, registry: string) {
   // Games with a rules.json publish only once it is locked and unchanged; P0 games without one still push.
   if (existsSync(join(dir, 'rules.json'))) {
     const rules = checkRules(dir);
-    if (!rules.ok) fail(`Fix rules.json before you push. ${rules.problems.join(' ')}`);
+    if (!rules.ok) throw new Error(`Fix rules.json before you push. ${rules.problems.join(' ')}`);
   }
   const { manifest, files } = await bundleGame(dir);
   const game = await loadGame(dir);
@@ -76,13 +76,13 @@ async function push() {
 async function dev() {
   const dir = positionals[0] ?? fail('Usage: bgc dev <game folder> [--seats n]');
   const game = await loadGame(dir);
-  const seats = count('seats', game.minSeats)!;
+  const seats = seatsFor(game, count('seats', game.minSeats)).length;
   const dataDir = mkdtempSync(join(tmpdir(), 'bgc-dev-'));
+  process.on('exit', () => rmSync(dataDir, { recursive: true, force: true }));
   // Loaded here: miniflare is slow to import and only dev needs it.
   const { startStack } = await import('@boardgamecommons/runtime');
   const stack = await startStack({ dataDir });
   // Miniflare's own SIGINT handler kills the workers and exits 130 (the Ctrl-C code), so SIGINT only needs the folder cleaned up.
-  process.on('exit', () => rmSync(dataDir, { recursive: true, force: true }));
   process.on('SIGTERM', () => void stack.stop().finally(() => process.exit(0)));
   try {
     const { linkToken } = await publish(dir, stack.apiUrl);
@@ -130,7 +130,7 @@ async function replayCommand() {
 
 async function initCommand() {
   const { dir, cards, needs, missing } = await init(positionals[0], values.template, values.csv);
-  if (missing.length) console.error(`${values.csv} lacks the columns ${missing.join(', ')}, which the rules read, so the game will not score. Add them, delete ${positionals[0]} and run init again.`);
+  if (missing.length) console.error(`${values.csv ?? 'cards.csv'} lacks the columns ${missing.join(', ')}, which the rules read, so the game will not score. Add them, delete ${positionals[0]} and run init again.`);
   out({ dir, cards, needs, missing }, `Made ${dir} with ${cards} cards. The rules read the columns ${needs.join(', ')}. Next: cd ${positionals[0]} && npm install, then npx bgc fuzz . and npx bgc push . --registry <url>`);
 }
 

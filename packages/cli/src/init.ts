@@ -70,7 +70,9 @@ export async function init(name: string | undefined, template = 'cards', csv?: s
   cpSync(resolve(import.meta.dirname, '../skills'), join(dest, '.agents/skills'), { recursive: true });
   // Made here, not shipped: npm may drop a symlink from the package.
   mkdirSync(join(dest, '.claude'));
-  symlinkSync('../.agents/skills', join(dest, '.claude/skills'));
+  // A Windows symlink needs admin rights; a junction doesn't, but must be absolute.
+  if (process.platform === 'win32') symlinkSync(join(dest, '.agents/skills'), join(dest, '.claude/skills'), 'junction');
+  else symlinkSync('../.agents/skills', join(dest, '.claude/skills'));
   writeFileSync(join(dest, 'README.md'), readme(title));
   writeFileSync(join(dest, 'AGENTS.md'), AGENTS);
   const rules = lockedFor(JSON.parse(readFileSync(join(src, 'rules.json'), 'utf8')), name);
@@ -84,6 +86,7 @@ export async function init(name: string | undefined, template = 'cards', csv?: s
   writeFileSync(join(dest, 'package.json'), `${JSON.stringify({ name, private: true, type: 'module', scripts: { test: 'node --test' }, dependencies: deps, devDependencies: stack.devDependencies }, null, 2)}\n`);
   writeFileSync(join(dest, 'bgc.json'), `${JSON.stringify({ id: name, name: title, version: '1.0.0', rules: 'src/index.ts', ui: 'ui/index.html', ai: { art: 'none', audio: 'none', text: 'none', code: 'none' }, licence: 'MIT', assetLicences: ['CC0-1.0'], hostProtocol: 1 }, null, 2)}\n`);
   // The columns the template's rules read, taken from the rules themselves so they cannot drift.
+  // shortcut: only matches `fields.<name>`, not `fields['name']` or destructuring; declare the columns if the template ever uses those.
   const needs = [...new Set([...readFileSync(join(src, 'src/index.ts'), 'utf8').matchAll(/fields\.(\w+)/g)].map((m) => m[1]))];
   const have = Object.keys(components[0]?.fields ?? {});
   return { dir: dest, cards: cards.length, needs, missing: needs.filter((c) => !have.includes(c)) };

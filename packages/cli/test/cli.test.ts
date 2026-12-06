@@ -125,3 +125,15 @@ test('init links .claude/skills to .agents/skills and writes a README naming the
     rmSync(cwd, { recursive: true, force: true });
   }
 });
+
+test('dev refuses a seat count the game cannot take before it starts a host', async () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'bgc-dev-'));
+  try {
+    assert.equal((await cli(['init', 'demo'], { cwd })).code, 0);
+    const res = await cli(['dev', 'demo', '--seats', '99'], { cwd });
+    assert.equal(res.code, 1);
+    assert.match(res.stderr, /played by \d+ to \d+ seats, not 99/);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
