@@ -97,8 +97,9 @@ async function replayCommand() {
 }
 
 async function initCommand() {
-  const { dir, cards } = await init(positionals[0], values.template, values.csv);
-  out({ dir, cards }, `Made ${dir} with ${cards} cards. Next: cd ${positionals[0]} && npm install, then npx bgc fuzz . and npx bgc push . --registry <url>`);
+  const { dir, cards, needs, missing } = await init(positionals[0], values.template, values.csv);
+  if (missing.length) console.error(`${values.csv} lacks the columns ${missing.join(', ')}, which the rules read, so the game will not score. Add them, delete ${positionals[0]} and run init again.`);
+  out({ dir, cards, needs, missing }, `Made ${dir} with ${cards} cards. The rules read the columns ${needs.join(', ')}. Next: cd ${positionals[0]} && npm install, then npx bgc fuzz . and npx bgc push . --registry <url>`);
 }
 
 async function rulesCommand() {
