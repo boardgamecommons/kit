@@ -1,9 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { cli, jsonOut } from '../../../checks/lib.ts';
+import { cli, jsonOut, root } from '../../../checks/lib.ts';
 test('init makes a folder that fuzzes clean', async () => {
   const cwd = mkdtempSync(join(tmpdir(), 'bgc-cli-'));
   try {
@@ -54,6 +55,84 @@ test('init without --template uses cards, the one template', async () => {
     const made = await cli(['init', 'plain'], { cwd });
     assert.equal(made.code, 0, made.stderr);
     assert.ok(existsSync(join(cwd, 'plain/assets/card-01.png')));
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test('dev starts a host, pushes the game, seats bots at every seat but one and prints a table that loads', { timeout: 300_000 }, async () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'bgc-dev-'));
+  let child: ChildProcess | undefined;
+  try {
+    assert.equal((await cli(['init', 'demo'], { cwd })).code, 0);
+    // Stands in for the Designer's `npm install`, as in the ui-stage test.
+    symlinkSync(join(root, 'node_modules'), join(cwd, 'demo/node_modules'), 'junction');
+    child = spawn(process.execPath, [join(root, 'packages/cli/src/main.ts'), 'dev', 'demo', '--json'], { cwd });
+    const closed = new Promise<number | null>((done) => child!.on('close', done));
+    const { tableUrl } = await new Promise<{ tableUrl: string }>((done, fail) => {
+      let stdout = '';
+      let stderr = '';
+      child!.stderr!.on('data', (d) => (stderr += d));
+      child!.stdout!.on('data', (d) => stdout.includes('\n') || ((stdout += d), stdout.includes('\n') && done(JSON.parse(stdout))));
+      closed.then((code) => fail(new Error(`bgc dev exited early (${code}): ${stderr}`)));
+    });
+    assert.equal((await fetch(tableUrl)).status, 200);
+    const table = await (await fetch(tableUrl.replace('/t/', '/api/v1/tables/'))).json();
+    assert.deepEqual(table.seats.map((s: { bot: boolean }) => s.bot), table.seats.map((_: unknown, i: number) => i > 0));
+    child.kill('SIGINT');
+    assert.equal(await closed, 130, 'Ctrl-C exits with the interrupt code');
+    await assert.rejects(fetch(tableUrl), 'and the host is down');
+  } finally {
+    child?.kill();
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+// A one-card CSV beside an images/ folder, with the given header and row.
+const csvIn = (dir: string, header: string, row: string) => {
+  mkdirSync(join(dir, 'in/images'), { recursive: true });
+  cpSync(join(import.meta.dirname, '../templates/cards/images/card-01.png'), join(dir, 'in/images/card-01.png'));
+  writeFileSync(join(dir, 'in/cards.csv'), `${header}\n${row}\n`);
+  return join(dir, 'in/cards.csv');
+};
+
+test('init --csv names the columns the rules read and warns when the CSV lacks them', async () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'bgc-cli-'));
+  try {
+    const lacking = await cli(['init', 'bare', '--csv', csvIn(cwd, 'id,name,image', 'a,A,card-01.png')], { cwd });
+    assert.equal(lacking.code, 0, lacking.stderr);
+    for (const column of ['suit', 'value']) assert.match(lacking.stderr, new RegExp(`lacks the columns.*\\b${column}\\b`), column);
+    const having = await cli(['init', 'full', '--csv', csvIn(cwd, 'id,name,suit,value,image', 'a,A,Ember,1,card-01.png')], { cwd });
+    assert.equal(having.code, 0, having.stderr);
+    assert.equal(having.stderr, '');
+    for (const column of ['suit', 'value']) assert.match(having.stdout, new RegExp(`rules read the columns.*\\b${column}\\b`), column);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test('init links .claude/skills to .agents/skills and writes a README naming the commands', async () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'bgc-cli-'));
+  try {
+    assert.equal((await cli(['init', 'demo'], { cwd })).code, 0);
+    assert.equal(readlinkSync(join(cwd, 'demo/.claude/skills')), '../.agents/skills', 'a relative link');
+    assert.equal(realpathSync(join(cwd, 'demo/.claude/skills')), realpathSync(join(cwd, 'demo/.agents/skills')));
+    assert.ok(readdirSync(join(cwd, 'demo/.claude/skills')).includes('bgc-brief'));
+    const readme = readFileSync(join(cwd, 'demo/README.md'), 'utf8');
+    for (const c of ['npm install', 'npx bgc rules check .', 'npx bgc sim .', 'npx bgc fuzz .', 'npx bgc bots .', 'npx bgc push .', 'npx bgc dev .', '.agents/skills']) assert.ok(readme.includes(c), c);
+    assert.ok(readme.trim().split('\n').length <= 20);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test('dev refuses a seat count the game cannot take before it starts a host', async () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'bgc-dev-'));
+  try {
+    assert.equal((await cli(['init', 'demo'], { cwd })).code, 0);
+    const res = await cli(['dev', 'demo', '--seats', '99'], { cwd });
+    assert.equal(res.code, 1);
+    assert.match(res.stderr, /played by \d+ to \d+ seats, not 99/);
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }

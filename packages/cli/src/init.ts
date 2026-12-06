@@ -1,8 +1,8 @@
 // bgc init: a new game folder from the cards template. Rules run in a sandbox with no file access, so the
 // CSV (the template's, or --csv with its images/ folder beside it) is baked into src/cards.ts here and the card
 // images are copied to assets/. The game-frame UI (ui/, on ADR 0005's stack) is copied as it is. The agent skills go to
-// .agents/skills/ and .claude/skills/, AGENTS.md lists the upstream skills, and the worked rules.json is locked for the id.
-import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+// .agents/skills/ (.claude/skills is a relative link to it), AGENTS.md lists the upstream skills, and the worked rules.json is locked for the id.
+import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
 import { importComponents } from '@boardgamecommons/tabletop';
 import { lockedFor } from './rules.ts';
@@ -13,7 +13,7 @@ const templates = resolve(import.meta.dirname, '../templates');
 const AGENTS = `# Agent notes
 
 <!-- bgc:begin (bgc init writes this block; edit outside it) -->
-Kit skills are in \`.agents/skills/\` (and \`.claude/skills/\`). Start with \`bgc-brief\`; lock the rules before the engine.
+Kit skills are in \`.agents/skills/\` (\`.claude/skills\` links to it). Start with \`bgc-brief\`; lock the rules before the engine.
 
 The table is drawn with the Board Game Commons presentation stack (ADR 0005): React 19, Base UI, Motion,
 @dnd-kit, Howler.js and PixiJS v8, in \`ui/\`. Do not replace it with a plain HTML page. Read \`bgc-presentation\`
@@ -22,6 +22,24 @@ before changing \`ui/\`.
 Upstream skills, version-matched by \`npm install\`:
 - PixiJS: \`node_modules/pixi.js/skills/pixijs/SKILL.md\`
 <!-- bgc:end -->
+`;
+
+const readme = (title: string) => `# ${title}
+
+A board game made with the Board Game Commons Kit.
+
+\`\`\`
+npm install
+npx bgc dev .                # play it in your browser
+npx bgc rules check .        # rules.json is locked and unchanged
+npx bgc sim .                # play one seeded match with bots
+npx bgc fuzz .               # search for leaks and nondeterminism
+npx bgc bots .               # many bot matches; deadlocks fail
+npx bgc push . --registry <url>
+\`\`\`
+
+The cards are in \`cards.csv\` (images in \`images/\`); the rules are \`src/index.ts\`, the table is \`ui/\`.
+Agent skills are in \`.agents/skills/\` (Claude Code reads the same folder as \`.claude/skills\`). Start with \`bgc-brief\`.
 `;
 
 export async function init(name: string | undefined, template = 'cards', csv?: string) {
@@ -49,7 +67,13 @@ export async function init(name: string | undefined, template = 'cards', csv?: s
     join(dest, 'src/cards.ts'),
     `// Made by bgc init from cards.csv. The rules cannot read files, so the cards live here as data.\nexport const GAME_ID = ${JSON.stringify(name)};\nexport const GAME_NAME = ${JSON.stringify(title)};\nexport const CARDS: { id: string; image: string; fields: Record<string, string> }[] = ${JSON.stringify(cards, null, 2)};\n`,
   );
-  for (const to of ['.agents/skills', '.claude/skills']) cpSync(resolve(import.meta.dirname, '../skills'), join(dest, to), { recursive: true });
+  cpSync(resolve(import.meta.dirname, '../skills'), join(dest, '.agents/skills'), { recursive: true });
+  // Made here, not shipped: npm may drop a symlink from the package.
+  mkdirSync(join(dest, '.claude'));
+  // A Windows symlink needs admin rights; a junction doesn't, but must be absolute.
+  if (process.platform === 'win32') symlinkSync(join(dest, '.agents/skills'), join(dest, '.claude/skills'), 'junction');
+  else symlinkSync('../.agents/skills', join(dest, '.claude/skills'));
+  writeFileSync(join(dest, 'README.md'), readme(title));
   writeFileSync(join(dest, 'AGENTS.md'), AGENTS);
   const rules = lockedFor(JSON.parse(readFileSync(join(src, 'rules.json'), 'utf8')), name);
   writeFileSync(join(dest, 'rules.json'), `${JSON.stringify(rules, null, 2)}
@@ -61,5 +85,9 @@ export async function init(name: string | undefined, template = 'cards', csv?: s
   const deps = { ...Object.fromEntries(['cli', 'core', 'tabletop', 'presentation'].map((p) => [`@boardgamecommons/${p}`, kit])), ...stack.dependencies };
   writeFileSync(join(dest, 'package.json'), `${JSON.stringify({ name, private: true, type: 'module', scripts: { test: 'node --test' }, dependencies: deps, devDependencies: stack.devDependencies }, null, 2)}\n`);
   writeFileSync(join(dest, 'bgc.json'), `${JSON.stringify({ id: name, name: title, version: '1.0.0', rules: 'src/index.ts', ui: 'ui/index.html', ai: { art: 'none', audio: 'none', text: 'none', code: 'none' }, licence: 'MIT', assetLicences: ['CC0-1.0'], hostProtocol: 1 }, null, 2)}\n`);
-  return { dir: dest, cards: cards.length };
+  // The columns the template's rules read, taken from the rules themselves so they cannot drift.
+  // shortcut: only matches `fields.<name>`, not `fields['name']` or destructuring; declare the columns if the template ever uses those.
+  const needs = [...new Set([...readFileSync(join(src, 'src/index.ts'), 'utf8').matchAll(/fields\.(\w+)/g)].map((m) => m[1]))];
+  const have = Object.keys(components[0]?.fields ?? {});
+  return { dir: dest, cards: cards.length, needs, missing: needs.filter((c) => !have.includes(c)) };
 }
