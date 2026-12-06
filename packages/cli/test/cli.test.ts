@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { cli, jsonOut, root } from '../../../checks/lib.ts';
@@ -84,6 +84,44 @@ test('dev starts a host, pushes the game, seats bots at every seat but one and p
     await assert.rejects(fetch(tableUrl), 'and the host is down');
   } finally {
     child?.kill();
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+// A one-card CSV beside an images/ folder, with the given header and row.
+const csvIn = (dir: string, header: string, row: string) => {
+  mkdirSync(join(dir, 'in/images'), { recursive: true });
+  cpSync(join(import.meta.dirname, '../templates/cards/images/card-01.png'), join(dir, 'in/images/card-01.png'));
+  writeFileSync(join(dir, 'in/cards.csv'), `${header}\n${row}\n`);
+  return join(dir, 'in/cards.csv');
+};
+
+test('init --csv names the columns the rules read and warns when the CSV lacks them', async () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'bgc-cli-'));
+  try {
+    const lacking = await cli(['init', 'bare', '--csv', csvIn(cwd, 'id,name,image', 'a,A,card-01.png')], { cwd });
+    assert.equal(lacking.code, 0, lacking.stderr);
+    for (const column of ['suit', 'value']) assert.match(lacking.stderr, new RegExp(`lacks the columns.*\\b${column}\\b`), column);
+    const having = await cli(['init', 'full', '--csv', csvIn(cwd, 'id,name,suit,value,image', 'a,A,Ember,1,card-01.png')], { cwd });
+    assert.equal(having.code, 0, having.stderr);
+    assert.equal(having.stderr, '');
+    for (const column of ['suit', 'value']) assert.match(having.stdout, new RegExp(`rules read the columns.*\\b${column}\\b`), column);
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test('init links .claude/skills to .agents/skills and writes a README naming the commands', async () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'bgc-cli-'));
+  try {
+    assert.equal((await cli(['init', 'demo'], { cwd })).code, 0);
+    assert.equal(readlinkSync(join(cwd, 'demo/.claude/skills')), '../.agents/skills', 'a relative link');
+    assert.equal(realpathSync(join(cwd, 'demo/.claude/skills')), realpathSync(join(cwd, 'demo/.agents/skills')));
+    assert.ok(readdirSync(join(cwd, 'demo/.claude/skills')).includes('bgc-brief'));
+    const readme = readFileSync(join(cwd, 'demo/README.md'), 'utf8');
+    for (const c of ['npm install', 'npx bgc rules check .', 'npx bgc sim .', 'npx bgc fuzz .', 'npx bgc bots .', 'npx bgc push .', 'npx bgc dev .', '.agents/skills']) assert.ok(readme.includes(c), c);
+    assert.ok(readme.trim().split('\n').length <= 20);
+  } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
 });
