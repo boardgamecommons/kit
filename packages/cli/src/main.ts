@@ -1,6 +1,7 @@
 #!/usr/bin/env node
-// bgc: the creator CLI. Commands: sim, bots, fuzz, replay, push, init, rules.
-import { existsSync } from 'node:fs';
+// bgc: the creator CLI. Commands: sim, bots, fuzz, replay, push, dev, init, rules.
+import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { bundleGame } from './bundle.ts';
@@ -46,9 +47,7 @@ const count = (option: 'seats' | 'matches' | 'seeds', fallback?: number): number
   return Number(raw);
 };
 
-async function push() {
-  const dir = positionals[0] ?? fail('Usage: bgc push <game folder> [--registry <url>]');
-  const registry = values.registry ?? process.env.BGC_REGISTRY_URL ?? fail('Give --registry <url> or set BGC_REGISTRY_URL.');
+async function publish(dir: string, registry: string) {
   // Games with a rules.json publish only once it is locked and unchanged; P0 games without one still push.
   if (existsSync(join(dir, 'rules.json'))) {
     const rules = checkRules(dir);
@@ -61,8 +60,41 @@ async function push() {
   const auth: Record<string, string> = process.env.BGC_TOKEN ? { authorization: `Bearer ${process.env.BGC_TOKEN}` } : {};
   const res = await fetch(`${registry}/api/v1/publish`, { method: 'POST', headers: { 'content-type': 'application/json', ...auth }, body: JSON.stringify(body) });
   const reply = await res.json().catch(() => ({ error: `The registry answered ${res.status}.` }));
-  if (!res.ok) fail(reply.error ?? `Push failed with ${res.status}.`);
+  // Throws, not fail(): dev must stop its host before the process ends.
+  if (!res.ok) throw new Error(reply.error ?? `Push failed with ${res.status}.`);
+  return reply;
+}
+
+async function push() {
+  const dir = positionals[0] ?? fail('Usage: bgc push <game folder> [--registry <url>]');
+  const registry = values.registry ?? process.env.BGC_REGISTRY_URL ?? fail('Give --registry <url> or set BGC_REGISTRY_URL.');
+  const reply = await publish(dir, registry);
   out(reply, `Published ${reply.versionId}\nShare this private link with your testers: ${reply.link}`);
+}
+
+// Reference host, push, a table with bots in every seat but the first, then wait for Ctrl-C.
+async function dev() {
+  const dir = positionals[0] ?? fail('Usage: bgc dev <game folder> [--seats n]');
+  const game = await loadGame(dir);
+  const seats = count('seats', game.minSeats)!;
+  const dataDir = mkdtempSync(join(tmpdir(), 'bgc-dev-'));
+  // Loaded here: miniflare is slow to import and only dev needs it.
+  const { startStack } = await import('@boardgamecommons/runtime');
+  const stack = await startStack({ dataDir });
+  // Miniflare's own SIGINT handler kills the workers and exits 130 (the Ctrl-C code), so SIGINT only needs the folder cleaned up.
+  process.on('exit', () => rmSync(dataDir, { recursive: true, force: true }));
+  process.on('SIGTERM', () => void stack.stop().finally(() => process.exit(0)));
+  try {
+    const { linkToken } = await publish(dir, stack.apiUrl);
+    const res = await fetch(`${stack.apiUrl}/api/v1/tables`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ linkToken, seats, bots: Array.from({ length: seats - 1 }, (_, i) => i + 1) }) });
+    const table = await res.json();
+    if (!res.ok) throw new Error(table.error ?? `The host answered ${res.status}.`);
+    out({ tableUrl: table.joinUrl }, `Table ready, you take the first seat: ${table.joinUrl}\nPress Ctrl-C to stop the host.`);
+  } catch (e) {
+    await stack.stop();
+    throw e;
+  }
+  await new Promise(() => {});
 }
 
 async function simCommand() {
@@ -110,7 +142,7 @@ async function rulesCommand() {
   if (!result.ok) process.exitCode = 1;
 }
 
-const commands: Record<string, () => Promise<void>> = { sim: simCommand, bots: botsCommand, fuzz: fuzzCommand, replay: replayCommand, push, init: initCommand, rules: rulesCommand };
+const commands: Record<string, () => Promise<void>> = { sim: simCommand, bots: botsCommand, fuzz: fuzzCommand, replay: replayCommand, push, dev, init: initCommand, rules: rulesCommand };
 const USAGE = `Usage: bgc <command> <game folder> [options]
 
   init <name> [--template cards] [--csv <file>]   make a new game folder
@@ -119,6 +151,7 @@ const USAGE = `Usage: bgc <command> <game folder> [options]
   bots <folder> [--matches n] [--bot random|mcts] [--seats n]
   fuzz <folder> [--seeds n | --seed n] [--seats n]   search for leaks; --seed plays one problem's match again
   replay <folder> <table link> [--registry <url>] replay a finished table on these rules, to find where it diverged
+  dev <folder> [--seats n]                       start a local host, push the game, seat bots, print a table link
   push <folder> --registry <url>                 publish to a host (BGC_TOKEN: a hosted host's Designer token)`;
 if (command === 'help' || command === '--help' || command === '-h') {
   console.log(USAGE);

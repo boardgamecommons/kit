@@ -1,9 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { spawn, type ChildProcess } from 'node:child_process';
+import { existsSync, mkdtempSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { cli, jsonOut } from '../../../checks/lib.ts';
+import { cli, jsonOut, root } from '../../../checks/lib.ts';
 test('init makes a folder that fuzzes clean', async () => {
   const cwd = mkdtempSync(join(tmpdir(), 'bgc-cli-'));
   try {
@@ -55,6 +56,34 @@ test('init without --template uses cards, the one template', async () => {
     assert.equal(made.code, 0, made.stderr);
     assert.ok(existsSync(join(cwd, 'plain/assets/card-01.png')));
   } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});
+
+test('dev starts a host, pushes the game, seats bots at every seat but one and prints a table that loads', { timeout: 300_000 }, async () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'bgc-dev-'));
+  let child: ChildProcess | undefined;
+  try {
+    assert.equal((await cli(['init', 'demo'], { cwd })).code, 0);
+    // Stands in for the Designer's `npm install`, as in the ui-stage test.
+    symlinkSync(join(root, 'node_modules'), join(cwd, 'demo/node_modules'), 'junction');
+    child = spawn(process.execPath, [join(root, 'packages/cli/src/main.ts'), 'dev', 'demo', '--json'], { cwd });
+    const closed = new Promise<number | null>((done) => child!.on('close', done));
+    const { tableUrl } = await new Promise<{ tableUrl: string }>((done, fail) => {
+      let stdout = '';
+      let stderr = '';
+      child!.stderr!.on('data', (d) => (stderr += d));
+      child!.stdout!.on('data', (d) => stdout.includes('\n') || ((stdout += d), stdout.includes('\n') && done(JSON.parse(stdout))));
+      closed.then((code) => fail(new Error(`bgc dev exited early (${code}): ${stderr}`)));
+    });
+    assert.equal((await fetch(tableUrl)).status, 200);
+    const table = await (await fetch(tableUrl.replace('/t/', '/api/v1/tables/'))).json();
+    assert.deepEqual(table.seats.map((s: { bot: boolean }) => s.bot), table.seats.map((_: unknown, i: number) => i > 0));
+    child.kill('SIGINT');
+    assert.equal(await closed, 130, 'Ctrl-C exits with the interrupt code');
+    await assert.rejects(fetch(tableUrl), 'and the host is down');
+  } finally {
+    child?.kill();
     rmSync(cwd, { recursive: true, force: true });
   }
 });
