@@ -19,7 +19,7 @@ jobs:
   publish:
     # A manual run from a branch would publish unmerged code to `next`.
     if: github.event_name != 'workflow_dispatch' || github.ref == 'refs/heads/main'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04 # playwright-core 1.65 --with-deps has no package list for ubuntu-latest (26.04)
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
