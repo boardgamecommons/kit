@@ -82,6 +82,6 @@ with an ellipsis instead of squashing.
 | Rule | Enforced by |
 | ---- | ----------- |
 | No Critical or Serious axe violations, 44 px targets, no clipping or scroll, contrast | `checks/A-1.test.ts` (mvp-check `A-1`) and `bgc-visual-refine` |
-| Shared UI code identical in every game | `packages/cli/test/ui-stage.test.ts` |
+| Every game imports the shared table UI from `@boardgamecommons/presentation`; none carries a copy | `packages/cli/test/ui-stage.test.ts` |
 | One model for both renderers; every legal move reachable by Tab and Enter | `bgc-visual-refine` cases |
 | Play is played, one chrome row, two layers | Judgment: `bgc-visual-refine` reviews it against this file |
