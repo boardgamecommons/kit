@@ -115,13 +115,38 @@ export interface Frame {
 
 export type Action = { kind: 'move'; move: Json; clientMoveId?: string } | { kind: 'undo' };
 
+export const REACTION_IDS = ['thumbs-up', 'suspicious', 'clap', 'laugh', 'shrug', 'alert'] as const;
+export type ReactionId = (typeof REACTION_IDS)[number];
+
+export const CHAT_MAX_LENGTH = 280;
+export const CHAT_HISTORY_LIMIT = 100;
+
+export interface ChatMessage {
+  id: string;
+  seat: SeatId;
+  text: string;
+  ts: number;
+}
+
+export interface ReactionEvent {
+  id: string;
+  seat: SeatId;
+  reaction: ReactionId;
+  ts: number;
+}
+
 // Wire protocol, JSON over one WebSocket per seat.
 export type ClientMessage =
   | { t: 'move'; move: Json; clientMoveId: string }
   | { t: 'undo' }
-  | { t: 'sync' };
+  | { t: 'sync' }
+  | { t: 'chat'; text: string; clientMessageId: string }
+  | { t: 'reaction'; reaction: ReactionId };
 
 export type ServerMessage =
   | { t: 'frame'; frame: Frame }
-  | { t: 'error'; error: string; clientMoveId?: string }
-  | { t: 'revoked'; reason: string };
+  | { t: 'error'; error: string; clientMoveId?: string; clientMessageId?: string }
+  | { t: 'revoked'; reason: string }
+  | { t: 'chat'; message: ChatMessage }
+  | { t: 'chat-history'; messages: ChatMessage[] }
+  | { t: 'reaction'; event: ReactionEvent };

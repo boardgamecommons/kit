@@ -65,6 +65,7 @@ test('publish, tables, seats, the room, the frame origin and a restart', async (
     };
     const a = open(seat.body.token);
     assert.equal((await a.next()).frame.seq, 0);
+    assert.deepEqual(await a.next(), { t: 'chat-history', messages: [] });
     a.ws.send(JSON.stringify({ t: 'move', move: { kind: 'ok' }, clientMoveId: 'm1' }));
     const moved = (await a.next()).frame;
     assert.equal(moved.seq, 1);

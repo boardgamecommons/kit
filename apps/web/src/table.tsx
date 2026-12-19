@@ -3,23 +3,64 @@
 // The table fills the viewport and never scrolls (ADR 0005 (b)5); seats, moves and invite live in a drawer.
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { HOST_PROTOCOL_VERSIONS, INIT, SEAT_SHAPES, agreeProtocol, legalIndex, type Init, type ClientMessage, type Frame, type GameEvent, type HudInfo, type HudTool, type Json, type Platform, type ServerMessage, type ToFrame, type ToShell } from '@boardgamecommons/core';
+import { CHAT_HISTORY_LIMIT, CHAT_MAX_LENGTH, HOST_PROTOCOL_VERSIONS, INIT, SEAT_SHAPES, agreeProtocol, legalIndex, type ChatMessage, type ClientMessage, type Frame, type GameEvent, type HudInfo, type HudTool, type Init, type Json, type Platform, type ReactionEvent, type ReactionId, type ServerMessage, type ToFrame, type ToShell } from '@boardgamecommons/core';
 import { api, apiUrl, saveSettings, settings, startTable, wsUrl } from './store.ts';
 
 const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+const REACTION_TOAST_MS = 3000;
+const CHAT_MUTE_STORAGE_KEY = 'bgc:chat-muted';
+
+const QUICK_REACTIONS: readonly { id: ReactionId; label: string; phrase: string; tone?: 'warn' }[] = [
+  { id: 'thumbs-up', label: 'Thumbs up', phrase: 'thumbs up' },
+  { id: 'suspicious', label: 'Suspicious eyes', phrase: 'suspicious eyes' },
+  { id: 'clap', label: 'Clap', phrase: 'clap' },
+  { id: 'laugh', label: 'Laugh', phrase: 'laugh' },
+  { id: 'shrug', label: 'Shrug', phrase: 'shrug' },
+  { id: 'alert', label: 'Alert', phrase: 'alert', tone: 'warn' },
+];
+
+const REACTION_BY_ID = Object.fromEntries(QUICK_REACTIONS.map((r) => [r.id, r])) as Record<ReactionId, (typeof QUICK_REACTIONS)[number]>;
+
+function readSessionMute(): boolean {
+  try {
+    return sessionStorage.getItem(CHAT_MUTE_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function writeSessionMute(muted: boolean) {
+  try {
+    sessionStorage.setItem(CHAT_MUTE_STORAGE_KEY, muted ? '1' : '0');
+  } catch {}
+}
+
+function formatChatTime(ts: number): string {
+  return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+}
 
 /** The seat's live frame. A move stays unacknowledged until the log shows it or the server refuses it,
  * and is resent with the same clientMoveId on every reconnect; the room applies an id once (T-5). */
-function useSeat(tableId: string, token: string | null) {
+function useSeat(
+  tableId: string,
+  token: string | null,
+  handlers?: { onChat?: (msg: ChatMessage) => void; onReaction?: (event: ReactionEvent) => void },
+) {
   const [frame, setFrame] = useState<Frame | null>(null);
   const [message, setMessage] = useState('');
+  const [chatError, setChatError] = useState('');
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [revoked, setRevoked] = useState('');
   const [online, setOnline] = useState(true);
   const [busy, setBusy] = useState(false);
+  const handlersRef = useRef(handlers);
+  handlersRef.current = handlers;
   const s = useRef({ ws: null as WebSocket | null, unacked: null as null | { msg: ClientMessage & { t: 'move' }; seq: number }, frame: null as Frame | null });
 
   useEffect(() => {
     let stopped = false;
+    setChatMessages([]);
+    setChatError('');
     if (token === null) {
       let timer: ReturnType<typeof setTimeout>;
       const refresh = async () => {
@@ -59,9 +100,17 @@ function useSeat(tableId: string, token: string | null) {
           if (u && m.frame.log.some((x) => x.seq > u.seq && x.seat === m.frame.seat)) ack();
           st.frame = m.frame;
           setFrame(m.frame);
+        } else if (m.t === 'chat-history') {
+          setChatMessages(m.messages.slice(-CHAT_HISTORY_LIMIT));
+        } else if (m.t === 'chat') {
+          setChatMessages((prev) => (prev.some((x) => x.id === m.message.id) ? prev : [...prev, m.message].slice(-CHAT_HISTORY_LIMIT)));
+          handlersRef.current?.onChat?.(m.message);
+        } else if (m.t === 'reaction') {
+          handlersRef.current?.onReaction?.(m.event);
         } else if (m.t === 'error') {
           if (st.unacked && st.unacked.msg.clientMoveId === m.clientMoveId) ack();
-          setMessage(m.error);
+          if (m.clientMessageId) setChatError(m.error);
+          else setMessage(m.error);
         } else if (m.t === 'revoked') {
           stopped = true;
           setRevoked(m.reason);
@@ -84,14 +133,15 @@ function useSeat(tableId: string, token: string | null) {
 
   const send = useCallback((msg: ClientMessage) => {
     const st = s.current;
-    setMessage('');
+    if (msg.t === 'chat') setChatError('');
+    else setMessage('');
     if (msg.t === 'move') {
       st.unacked = { msg, seq: st.frame?.seq ?? 0 };
       setBusy(true);
     }
     if (st.ws?.readyState === WebSocket.OPEN) st.ws.send(JSON.stringify(msg));
   }, []);
-  return { frame, message, setMessage, revoked, online, busy, send };
+  return { frame, message, setMessage, chatMessages, chatError, setChatError, revoked, online, busy, send };
 }
 
 type Info = { versionId: string; linkToken: string; frameUrl: string; turnSeconds: number | null; seats: { seat: string; bot: boolean; nickname: string | null }[] };
@@ -145,10 +195,93 @@ function ToolIcon({ icon }: { icon?: HudTool['icon'] }) {
   }
 }
 
+function ReactionIcon({ reaction }: { reaction: ReactionId }) {
+  switch (reaction) {
+    case 'thumbs-up':
+      return (
+        <svg className="btn-icon" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M6.5 9.5V16.5H3.5V9.5H6.5Z" />
+          <path d="M6.5 9.5L9.5 3.5C10.8 3.5 11.5 4.4 11.5 5.6V8H15.2C16.3 8 17.1 9 16.9 10.1L16 14.9C15.8 15.8 15 16.5 14 16.5H6.5" />
+        </svg>
+      );
+    case 'suspicious':
+      return (
+        <svg className="btn-icon" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M2.2 10C4.1 6.7 6.8 5 10 5C13.2 5 15.9 6.7 17.8 10C15.9 13.3 13.2 15 10 15C6.8 15 4.1 13.3 2.2 10Z" />
+          <circle cx="10" cy="10" r="2.3" />
+        </svg>
+      );
+    case 'clap':
+      return (
+        <svg className="btn-icon" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M3.5 16.5L7.2 7.2L12.8 12.8L3.5 16.5Z" />
+          <path d="M11 4.5L12 3M14.5 6.5L16.5 5.5M14 10L16 10.5" />
+        </svg>
+      );
+    case 'laugh':
+      return (
+        <svg className="btn-icon" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <circle cx="10" cy="10" r="7.5" />
+          <path d="M7 8.5H7.01M13 8.5H13.01" strokeWidth="2.2" />
+          <path d="M6.8 11.5C7.4 13.3 8.6 14.2 10 14.2C11.4 14.2 12.6 13.3 13.2 11.5H6.8Z" />
+        </svg>
+      );
+    case 'shrug':
+      return (
+        <svg className="btn-icon" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <circle cx="10" cy="10" r="7.5" />
+          <path d="M8.1 7.8C8.3 6.7 9.1 6.1 10.1 6.1C11.2 6.1 12 6.8 12 7.8C12 8.7 11.4 9.1 10.7 9.6C10.2 9.9 10 10.3 10 11" />
+          <circle cx="10" cy="13.7" r="0.6" fill="currentColor" />
+        </svg>
+      );
+    case 'alert':
+      return (
+        <svg className="btn-icon" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M10 3.2L17.4 16H2.6L10 3.2Z" />
+          <path d="M10 8V11.5" />
+          <circle cx="10" cy="13.9" r="0.6" fill="currentColor" />
+        </svg>
+      );
+  }
+}
+
 export function Table({ tableId, token, nickname, sharedAction, shared }: {
   tableId: string; token: string | null; nickname: string; sharedAction?: (frame: Frame | null) => ReactNode; shared?: boolean;
 }) {
-  const { frame, message, setMessage, revoked, online, busy, send } = useSeat(tableId, token);
+  const [drawerTab, setDrawerTab] = useState<'table' | 'chat'>('table');
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [chatMuted, setChatMuted] = useState<boolean>(() => readSessionMute());
+  const [chatDraft, setChatDraft] = useState('');
+  const [reactionToast, setReactionToast] = useState<ReactionEvent | null>(null);
+  const reactionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const chatFeedRef = useRef<HTMLDivElement>(null);
+  const chatViewStateRef = useRef({ drawerOpen: false, drawerTab: 'table' as 'table' | 'chat', chatMuted: false, mySeat: null as string | null });
+
+  const handleIncomingChat = useCallback((msg: ChatMessage) => {
+    const st = chatViewStateRef.current;
+    if (!(st.drawerOpen && st.drawerTab === 'chat') && msg.seat !== st.mySeat) {
+      setUnreadCount((c) => c + 1);
+    }
+  }, []);
+
+  const handleIncomingReaction = useCallback((event: ReactionEvent) => {
+    if (chatViewStateRef.current.chatMuted) return;
+    setReactionToast(event);
+    if (reactionTimerRef.current) clearTimeout(reactionTimerRef.current);
+    reactionTimerRef.current = setTimeout(() => {
+      reactionTimerRef.current = null;
+      setReactionToast(null);
+    }, REACTION_TOAST_MS);
+  }, []);
+
+  useEffect(() => () => {
+    if (reactionTimerRef.current) clearTimeout(reactionTimerRef.current);
+  }, []);
+
+  const { frame, message, setMessage, chatMessages, chatError, setChatError, revoked, online, busy, send } = useSeat(tableId, token, {
+    onChat: handleIncomingChat,
+    onReaction: handleIncomingReaction,
+  });
   const [info, setInfo] = useState<Info | null>(null);
   const [picked, setPicked] = useState<{ seq: number; move: Json } | null>(null);
   const [shownSeq, setShownSeq] = useState<number | null>(null); // the seq the game frame last drew
@@ -222,6 +355,51 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
   const openSeats = info?.seats.filter((x) => !x.bot && x.nickname === null).length ?? 0;
   // At the end the game shows its own result: open the drawer only where it leaves the table in view.
   const drawerOpen = drawer ?? (!shared && (openSeats > 0 || (!!frame?.outcome && roomy)));
+  chatViewStateRef.current = { drawerOpen, drawerTab, chatMuted, mySeat: frame?.seat ?? null };
+  useEffect(() => {
+    if (drawerOpen && drawerTab === 'chat') setUnreadCount(0);
+  }, [drawerOpen, drawerTab]);
+  useEffect(() => {
+    if (drawerOpen && drawerTab === 'chat' && chatFeedRef.current) {
+      chatFeedRef.current.scrollTop = chatFeedRef.current.scrollHeight;
+    }
+  }, [drawerOpen, drawerTab, chatMessages.length]);
+  const toggleChatMute = () => {
+    setChatMuted((prev) => {
+      const next = !prev;
+      writeSessionMute(next);
+      if (next) {
+        if (reactionTimerRef.current) {
+          clearTimeout(reactionTimerRef.current);
+          reactionTimerRef.current = null;
+        }
+        setReactionToast(null);
+      }
+      return next;
+    });
+  };
+  const submitChat = (e: FormEvent) => {
+    e.preventDefault();
+    const text = chatDraft.trim();
+    if (!text || token === null) return;
+    if (text.length > CHAT_MAX_LENGTH) {
+      setChatError(`Chat messages must be ${CHAT_MAX_LENGTH} characters or fewer.`);
+      return;
+    }
+    send({ t: 'chat', text, clientMessageId: newId() });
+    setChatDraft('');
+  };
+  const sendReaction = (reaction: ReactionId) => {
+    if (token === null) return;
+    send({ t: 'reaction', reaction });
+  };
+  const dismissReactionToast = () => {
+    if (reactionTimerRef.current) {
+      clearTimeout(reactionTimerRef.current);
+      reactionTimerRef.current = null;
+    }
+    setReactionToast(null);
+  };
   const shellPanelOpen = drawerOpen || settingsOpen || toolsOpen;
   const latest = useRef({ frame, pending, busy, shellPanelOpen });
   latest.current = { frame, pending, busy, shellPanelOpen };
@@ -378,7 +556,16 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
     }
   }, [drawerOpen, drawer]);
   const canRate = !!frame?.outcome && !revoked && token !== null;
-  const drawerLabel = drawerOpen ? 'Close table menu' : canRate ? 'Rate this game' : openSeats ? `Table ${openSeats} open` : 'Table menu';
+  const visibleUnread = !chatMuted ? unreadCount : 0;
+  const drawerLabel = drawerOpen
+    ? 'Close table menu'
+    : canRate
+      ? 'Rate this game'
+      : visibleUnread > 0
+        ? `Table, ${visibleUnread} unread ${visibleUnread === 1 ? 'message' : 'messages'}`
+        : openSeats
+          ? `Table ${openSeats} open`
+          : 'Table menu';
   const sharedBar = sharedAction?.(shown);
   const showBottomBar = (!actionsUp && (token !== null || !!frame?.outcome)) || Boolean(sharedBar);
 
@@ -586,7 +773,8 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
         )}
         <span className="icon-btn-label">{drawerOpen ? 'Close' : canRate ? 'Rate' : 'Table'}</span>
         {!drawerOpen && canRate && <> <span className="toggle-pill" aria-hidden="true">Rate</span></>}
-        {!drawerOpen && !canRate && openSeats > 0 && <> <span className="toggle-badge" aria-hidden="true">{openSeats}</span></>}
+        {!drawerOpen && !canRate && visibleUnread > 0 && <> <span className="toggle-badge chat-unread-badge" data-testid="chat-unread-badge" aria-hidden="true">{visibleUnread > 99 ? '99+' : visibleUnread}</span></>}
+        {!drawerOpen && !canRate && visibleUnread === 0 && openSeats > 0 && <> <span className="toggle-badge" aria-hidden="true">{openSeats}</span></>}
       </button>
     </>
   );
@@ -600,49 +788,205 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
             style={fits ? undefined : { height: content }} />
         )}
         <div className="live" aria-live="assertive">{message && <p className="msg" data-testid="message" role="alert">{message}</p>}</div>
-        <aside ref={drawerRef} tabIndex={-1} id="table-drawer" className="side" data-open={String(drawerOpen)} aria-label="Table" hidden={!drawerOpen}>
+        {reactionToast && !chatMuted && (
+          <div className="reaction-toast-wrap" id="reaction-toast" data-testid="reaction-toast" role="status" aria-live="polite">
+            <div className="reaction-toast">
+              <span className={`reaction-toast-icon${REACTION_BY_ID[reactionToast.reaction]?.tone === 'warn' ? ' warn' : ''}`} aria-hidden="true">
+                <ReactionIcon reaction={reactionToast.reaction} />
+              </span>
+              <span className="reaction-toast-text">
+                {name(reactionToast.seat)} reacted with {REACTION_BY_ID[reactionToast.reaction]?.phrase ?? reactionToast.reaction}
+              </span>
+              <button type="button" className="quiet reaction-toast-close" aria-label="Dismiss reaction" onClick={dismissReactionToast}>
+                <svg className="btn-icon" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                  <path d="M4 4l8 8M12 4L4 12" />
+                </svg>
+              </button>
+            </div>
+          </div>
+        )}
+        <aside ref={drawerRef} tabIndex={-1} id="table-drawer" className="side" data-open={String(drawerOpen)} data-tab={drawerTab} aria-label="Table" hidden={!drawerOpen}>
           <div className="side-head">
-            <h2>Table</h2>
-            <a className="btn quiet side-queue" href="/queue" title="Leave this table and open your queue">Your turn queue</a>
+            <div className="side-title">
+              <h2>Table</h2>
+              {frame?.seats.length ? <p className="side-subtitle">{frame.seats.length} {frame.seats.length === 1 ? 'Player' : 'Players'}</p> : null}
+            </div>
+            <div className="drawer-tabs" role="tablist" aria-label="Table drawer sections">
+              <button
+                type="button"
+                role="tab"
+                id="tab-table"
+                data-testid="tab-table"
+                className={`quiet drawer-tab${drawerTab === 'table' ? ' active' : ''}`}
+                aria-selected={drawerTab === 'table'}
+                aria-controls="panel-table"
+                onClick={() => setDrawerTab('table')}
+              >
+                <svg className="btn-icon" viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <circle cx="7.5" cy="7" r="2.5" />
+                  <path d="M3 15.5C3.5 13 5.2 11.8 7.5 11.8C9.8 11.8 11.5 13 12 15.5" />
+                  <circle cx="13.5" cy="7.5" r="2" />
+                  <path d="M13.5 11.8C15.2 11.9 16.5 13 17 15" />
+                </svg>
+                <span>Table</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                id="tab-chat"
+                data-testid="tab-chat"
+                className={`quiet drawer-tab${drawerTab === 'chat' ? ' active' : ''}`}
+                aria-selected={drawerTab === 'chat'}
+                aria-controls="panel-chat"
+                onClick={() => setDrawerTab('chat')}
+              >
+                <svg className="btn-icon" viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M3.5 5.5A2 2 0 0 1 5.5 3.5H14.5A2 2 0 0 1 16.5 5.5V12A2 2 0 0 1 14.5 14H8L4.2 16.8C3.8 17.1 3.5 16.9 3.5 16.4V5.5Z" />
+                </svg>
+                <span>Chat</span>
+                {drawerTab !== 'chat' && visibleUnread > 0 && (
+                  <span className="tab-unread-badge" data-testid="tab-unread-badge" aria-hidden="true">{visibleUnread > 99 ? '99+' : visibleUnread}</span>
+                )}
+              </button>
+            </div>
             <button ref={drawerCloseRef} type="button" className="secondary side-close" onClick={() => setDrawer(false)}>Close</button>
           </div>
-          {frame?.outcome && !revoked && token !== null && <Feedback tableId={tableId} token={token} />}
-          <section className="seats" aria-label="Seats">
-            <h2>Seats</h2>
-            <ul>
-              {(frame?.seats ?? []).map((seat, i) => {
-                const bot = frame!.bots.includes(seat);
-                const custom = hudInfo?.seatNames?.[seat];
-                const seatLabel = bot
-                  ? (custom ? `${custom} (Bot)` : `Bot ${botNumber(seat)}`)
-                  : seat === frame!.seat
-                    ? `${nickname} (you)`
-                    : name(seat);
-                return (
-                  <li key={seat} data-testid="seat" data-bot={String(bot)} style={{ '--seat': `var(--bgc-seat-${i % 4})` } as CSSProperties}>
-                    <span className="shape" aria-hidden="true">{EXTENDED_SHAPES[i % EXTENDED_SHAPES.length]}</span>
-                    <span className="who">{seatLabel}</span>
-                    {frame!.activeSeats.includes(seat) && !frame!.outcome && <span className="tag">to move</span>}
-                  </li>
-                );
-              })}
-            </ul>
-          </section>
-          <section className="log" aria-label="Moves so far">
-            <h2>Moves</h2>
-            {(frame?.log?.length ?? 0) === 0 ? (
-              <p className="log-empty">No moves yet.</p>
-            ) : (
-              <ol tabIndex={0} aria-label="Move log, newest first">
-                {[...(frame?.log ?? [])].reverse().slice(0, 50).map((e) => (
-                  <li key={e.seq}>
-                    <b>{name(e.seat)}</b> {e.events.map((ev) => describe(ev, e.seat, name)).join('; ') || 'acted'}
-                  </li>
-                ))}
-              </ol>
-            )}
-          </section>
-          <Invite tableId={tableId} />
+          {drawerTab === 'table' ? (
+            <div id="panel-table" role="tabpanel" aria-labelledby="tab-table" className="drawer-panel drawer-panel-table">
+              {frame?.outcome && !revoked && token !== null && <Feedback tableId={tableId} token={token} />}
+              <section className="seats" aria-label="Seats">
+                <h2>Seats</h2>
+                <ul>
+                  {(frame?.seats ?? []).map((seat, i) => {
+                    const bot = frame!.bots.includes(seat);
+                    const custom = hudInfo?.seatNames?.[seat];
+                    const seatLabel = bot
+                      ? (custom ? `${custom} (Bot)` : `Bot ${botNumber(seat)}`)
+                      : seat === frame!.seat
+                        ? `${nickname} (you)`
+                        : name(seat);
+                    return (
+                      <li key={seat} data-testid="seat" data-bot={String(bot)} style={{ '--seat': `var(--bgc-seat-${i % 4})` } as CSSProperties}>
+                        <span className="shape" aria-hidden="true">{EXTENDED_SHAPES[i % EXTENDED_SHAPES.length]}</span>
+                        <span className="who">{seatLabel}</span>
+                        {frame!.activeSeats.includes(seat) && !frame!.outcome && <span className="tag">to move</span>}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+              <section className="log" aria-label="Moves so far">
+                <h2>Moves</h2>
+                {(frame?.log?.length ?? 0) === 0 ? (
+                  <p className="log-empty">No moves yet.</p>
+                ) : (
+                  <ol tabIndex={0} aria-label="Move log, newest first">
+                    {[...(frame?.log ?? [])].reverse().slice(0, 50).map((e) => (
+                      <li key={e.seq}>
+                        <b>{name(e.seat)}</b> {e.events.map((ev) => describe(ev, e.seat, name)).join('; ') || 'acted'}
+                      </li>
+                    ))}
+                  </ol>
+                )}
+              </section>
+              <Invite tableId={tableId} />
+              <a className="btn quiet side-queue" href="/queue" title="Leave this table and open your queue">Your turn queue</a>
+            </div>
+          ) : (
+            <div id="panel-chat" role="tabpanel" aria-labelledby="tab-chat" className="drawer-panel drawer-panel-chat">
+              <div className="chat-bar">
+                <span className="chat-bar-title">Table Chat</span>
+                <button
+                  type="button"
+                  id="mute-toggle"
+                  data-testid="chat-mute-toggle"
+                  className={`quiet chat-mute-btn${chatMuted ? ' muted' : ''}`}
+                  aria-pressed={chatMuted}
+                  onClick={toggleChatMute}
+                >
+                  <svg className="btn-icon" viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M3.5 8H6.5L10.5 4.8V15.2L6.5 12H3.5V8Z" />
+                    {chatMuted ? (
+                      <path d="M13 8L17 12M17 8L13 12" />
+                    ) : (
+                      <path d="M13.5 7.5C14.7 8.8 14.7 11.2 13.5 12.5M15.8 5.8C17.8 8.1 17.8 11.9 15.8 14.2" />
+                    )}
+                  </svg>
+                  <span>{chatMuted ? 'Table chat muted' : 'Mute table chat'}</span>
+                </button>
+              </div>
+              <div ref={chatFeedRef} id="chat-feed" className="chat-feed" data-testid="chat-feed" role="log" aria-live="polite" aria-label="Table chat messages">
+                {token === null ? (
+                  <p className="chat-empty">Join a seat to use table chat and quick reactions.</p>
+                ) : chatMessages.length === 0 ? (
+                  <p className="chat-empty">No messages yet. Say hello to the table.</p>
+                ) : (
+                  chatMessages.map((m) => {
+                    const seatIndex = Math.max(0, frame?.seats.indexOf(m.seat) ?? 0);
+                    const mine = m.seat === frame?.seat;
+                    return (
+                      <article
+                        key={m.id}
+                        className={`chat-msg${mine ? ' mine' : ''}`}
+                        data-testid="chat-message"
+                        data-seat={m.seat}
+                        style={{ '--seat': `var(--bgc-seat-${seatIndex % 4})` } as CSSProperties}
+                      >
+                        <div className="chat-msg-head">
+                          <span className="chat-msg-author">
+                            <span className="shape" aria-hidden="true">{EXTENDED_SHAPES[seatIndex % EXTENDED_SHAPES.length]}</span>
+                            <span className="chat-msg-name">{name(m.seat)}</span>
+                          </span>
+                          <time className="chat-msg-time" dateTime={new Date(m.ts).toISOString()}>{formatChatTime(m.ts)}</time>
+                        </div>
+                        <p className="chat-msg-text">{m.text}</p>
+                      </article>
+                    );
+                  })
+                )}
+              </div>
+              {chatError && <p className="msg chat-error" data-testid="chat-error" role="alert">{chatError}</p>}
+              <div className="chat-footer">
+                <div className="reaction-strip" role="group" aria-label="Quick reactions">
+                  {QUICK_REACTIONS.map((r) => (
+                    <button
+                      key={r.id}
+                      type="button"
+                      className={`reaction-pill${r.tone === 'warn' ? ' warn' : ''}`}
+                      data-testid={`reaction-${r.id}`}
+                      aria-label={r.label}
+                      title={r.label}
+                      disabled={token === null || !online || Boolean(revoked)}
+                      onClick={() => sendReaction(r.id)}
+                    >
+                      <ReactionIcon reaction={r.id} />
+                    </button>
+                  ))}
+                </div>
+                <form id="chat-form" className="chat-form" data-testid="chat-form" onSubmit={submitChat}>
+                  <input
+                    id="chat-input"
+                    data-testid="chat-input"
+                    type="text"
+                    maxLength={CHAT_MAX_LENGTH}
+                    value={chatDraft}
+                    onChange={(e) => setChatDraft(e.target.value)}
+                    placeholder="Write to the table…"
+                    aria-label="Table chat message"
+                    disabled={token === null || !online || Boolean(revoked)}
+                  />
+                  <button
+                    type="submit"
+                    className="primary chat-send"
+                    data-testid="chat-send"
+                    disabled={token === null || !online || Boolean(revoked) || !chatDraft.trim()}
+                  >
+                    Send
+                  </button>
+                </form>
+              </div>
+            </div>
+          )}
         </aside>
       </div>
       {showBottomBar && (

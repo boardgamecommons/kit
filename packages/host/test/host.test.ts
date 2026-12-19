@@ -101,6 +101,7 @@ test('the hosted host publishes, seats and plays a table, and serves frames with
     ws.addEventListener('message', (e) => (waiting.length ? waiting.shift()!(JSON.parse(String(e.data))) : inbox.push(JSON.parse(String(e.data)))));
     const next = () => new Promise<any>((done) => (inbox.length ? done(inbox.shift()) : waiting.push(done)));
     assert.equal((await next()).frame.seq, 0);
+    assert.deepEqual(await next(), { t: 'chat-history', messages: [] });
     ws.send(JSON.stringify({ t: 'move', move: { kind: 'ok' }, clientMoveId: 'm1' }));
     assert.equal((await next()).frame.seq, 1);
 
