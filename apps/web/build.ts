@@ -9,7 +9,15 @@ import { TOKENS_CSS } from '@boardgamecommons/core';
 const here = import.meta.dirname;
 const src = join(here, 'src');
 const dist = join(here, 'dist');
-const common = { bundle: true, minify: true, target: 'es2022', legalComments: 'none', logLevel: 'warning', define: { 'process.env.NODE_ENV': '"production"' } } as const;
+const testHooks = process.argv.includes('--test-hooks') || process.env.BGC_TEST_HOOKS === '1';
+const common = {
+  bundle: true,
+  minify: true,
+  target: 'es2022',
+  legalComments: 'none',
+  logLevel: 'warning',
+  define: { 'process.env.NODE_ENV': '"production"', __BGC_TEST_HOOKS__: JSON.stringify(testHooks) },
+} as const;
 
 rmSync(dist, { recursive: true, force: true });
 mkdirSync(join(dist, 'generic-game'), { recursive: true });

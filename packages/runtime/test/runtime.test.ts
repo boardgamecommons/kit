@@ -31,8 +31,28 @@ test('publish, tables, seats, the room, the frame origin and a restart', async (
     assert.equal((await call('POST', '/api/v1/publish', b64(manifest))).status, 409, 'a semver is published once');
     assert.equal((await call('POST', '/api/v1/publish', b64({ ...manifest, version: '1.0.1' }, { '../x': 'eA==' }))).status, 400, 'no path escapes');
     assert.equal((await call('GET', '/api/v1/games')).status, 404);
-    assert.equal((await fetch(`${stack.shellUrl}/g/${pub.body.linkToken}`)).status, 200);
-    assert.equal((await fetch(`${stack.shellUrl}/g/nope`)).status, 404);
+    const assertShellHeaders = async (res: Response, path: string) => {
+      await res.body?.cancel();
+      const csp = res.headers.get('content-security-policy');
+      assert.ok(csp, `${path} sets content-security-policy`);
+      assert.ok(csp.includes("frame-ancestors 'none'"), `${path} blocks framing`);
+      assert.ok(csp.includes(`frame-src ${stack.sandboxUrl}`), `${path} allows frames origin`);
+      assert.equal(res.headers.get('x-frame-options'), 'DENY', `${path} sets x-frame-options`);
+      assert.equal(res.headers.get('x-content-type-options'), 'nosniff', `${path} sets x-content-type-options`);
+      assert.equal(res.headers.get('referrer-policy'), 'no-referrer', `${path} sets referrer-policy`);
+    };
+    const rootPage = await fetch(`${stack.shellUrl}/`);
+    assert.equal(rootPage.status, 200);
+    await assertShellHeaders(rootPage, '/');
+    const gamePage = await fetch(`${stack.shellUrl}/g/${pub.body.linkToken}`);
+    assert.equal(gamePage.status, 200);
+    await assertShellHeaders(gamePage, '/g/<linkToken>');
+    const tablePage = await fetch(`${stack.shellUrl}/t/00000000000000000000000000000000`);
+    assert.equal(tablePage.status, 200);
+    await assertShellHeaders(tablePage, '/t/<tableId>');
+    const missingLink = await fetch(`${stack.shellUrl}/g/nope`);
+    assert.equal(missingLink.status, 404);
+    await assertShellHeaders(missingLink, '/g/nope');
 
     // The game frame comes from the other origin, under a CSP that blocks the network and pins the parent.
     const meta = await call('GET', `/api/v1/versions/${encodeURIComponent(pub.body.versionId)}`);

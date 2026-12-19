@@ -6,6 +6,7 @@ import { admit, type GameHost } from '@boardgamecommons/core';
 import { handleApi } from '@boardgamecommons/runtime/api';
 import { catalogOn, type Db } from '@boardgamecommons/runtime/catalog';
 import { MatchRoom } from '@boardgamecommons/runtime/room';
+import { shellSecurityHeaders } from '@boardgamecommons/runtime/security';
 
 export { MatchRoom };
 
@@ -125,6 +126,9 @@ export default {
       return env.ROOMS.get(env.ROOMS.idFromName(ws[1])).fetch(new Request(`http://room/room/${ws[1]}/ws`, { headers }));
     }
     if (url.pathname.startsWith('/api/v1/')) return catalogOf(env).fetch(req);
-    return env.ASSETS.fetch(req);
+    const asset = await env.ASSETS.fetch(req);
+    const headers = new Headers(asset.headers);
+    for (const [k, v] of Object.entries(shellSecurityHeaders(env.FRAMES_URL))) headers.set(k, v);
+    return new Response(asset.body, { status: asset.status, statusText: asset.statusText, headers });
   },
 };

@@ -126,6 +126,18 @@ test('the hosted host publishes, seats and plays a table, and serves frames with
     assert.equal((await call('POST', `/api/v1/designers/${bea.designerId}/withdraw`, {}, 'admin-secret')).status, 200);
     assert.equal((await publish({ ...manifest, id: 'bea-game' }, bea.token)).status, 403);
 
+    for (const path of ['/', `/t/${table.tableId}`, `/g/${pub.body.linkToken}`]) {
+      const res = await fetch(new URL(path, url));
+      assert.equal(res.status, 200, path);
+      const csp = res.headers.get('content-security-policy');
+      assert.ok(csp, `${path} sets content-security-policy`);
+      assert.ok(csp.includes("frame-ancestors 'none'"), `${path} blocks framing`);
+      assert.ok(csp.includes(`frame-src ${FRAMES_URL}`), `${path} allows FRAMES_URL`);
+      assert.equal(res.headers.get('x-frame-options'), 'DENY', `${path} sets x-frame-options`);
+      assert.equal(res.headers.get('x-content-type-options'), 'nosniff', `${path} sets x-content-type-options`);
+      assert.equal(res.headers.get('referrer-policy'), 'no-referrer', `${path} sets referrer-policy`);
+    }
+
     const frames = (await mf.getWorker('bgc-host-frames')) as unknown as { fetch(url: string): Promise<Response> };
     const base = `${FRAMES_URL}/bundle/${encodeURIComponent(pub.body.versionId)}`;
     const page = await frames.fetch(`${base}/ui/index.html`);

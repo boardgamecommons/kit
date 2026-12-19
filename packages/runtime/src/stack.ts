@@ -14,6 +14,9 @@ import { admit, type GameHost } from '@boardgamecommons/core';
 import { createSandboxPool, SandboxError, type SandboxPool } from '@boardgamecommons/sandbox';
 import { handleApi, type Budget } from './api.ts';
 import { openCatalog, type Catalog } from './catalog.ts';
+import { shellSecurityHeaders } from './security.ts';
+
+export { shellSecurityHeaders };
 
 const here = import.meta.dirname;
 // The npm package ships the built shell in shell/; in the workspace it is apps/web/dist.
@@ -160,7 +163,7 @@ export async function startStack(opts: StackOptions) {
         return void handleApi(toRequest(req, urls.shellUrl), { catalog, bucket, room, admit: admitRules, budget, analyticsStaleMs, ...urls })
           .then((r) => writeResponse(res, r))
           .catch((e) => (console.error(e), res.destroy()));
-      serveShell(req, res, catalog);
+      serveShell(req, res, catalog, urls.sandboxUrl);
     });
     shell.on('upgrade', (req: IncomingMessage, socket: Socket, head: Buffer) => {
       sockets.add(socket);
@@ -242,18 +245,19 @@ async function writeResponse(res: ServerResponse, r: Response) {
 }
 
 /** The web shell from apps/web/dist, with SPA routes; a private link that does not exist is a 404. */
-function serveShell(req: IncomingMessage, res: ServerResponse, catalog: Catalog) {
+function serveShell(req: IncomingMessage, res: ServerResponse, catalog: Catalog, framesOrigin: string) {
+  const headers = shellSecurityHeaders(framesOrigin);
   const path = decodeURIComponent(new URL(req.url!, 'http://x').pathname);
   const index = fileIn(webDist, 'index.html');
   const link = path.match(/^\/g\/([^/]+)(?:\/dashboard)?\/?$/);
   const spa = path === '/' || path === '/queue' || /^\/t\/[^/]+\/?$/.test(path) || (link && catalog.gameByLink(link[1]));
-  if (link && !spa) return void res.writeHead(404, { 'content-type': 'text/plain' }).end('That private link does not exist.');
+  if (link && !spa) return void res.writeHead(404, { ...headers, 'content-type': 'text/plain' }).end('That private link does not exist.');
   const file = spa ? index : fileIn(webDist, path.slice(1));
   if (!file) {
-    if (spa) return void res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end('<!doctype html><title>Board Game Commons</title><p>The Board Game Commons shell is not built yet: run the apps/web build.</p>');
-    return void res.writeHead(404, { 'content-type': 'text/plain' }).end('Not found');
+    if (spa) return void res.writeHead(200, { ...headers, 'content-type': 'text/html; charset=utf-8' }).end('<!doctype html><title>Board Game Commons</title><p>The Board Game Commons shell is not built yet: run the apps/web build.</p>');
+    return void res.writeHead(404, { ...headers, 'content-type': 'text/plain' }).end('Not found');
   }
-  res.writeHead(200, { 'content-type': typeOf(file), 'cache-control': 'no-cache' }).end(readFileSync(file));
+  res.writeHead(200, { ...headers, 'content-type': typeOf(file), 'cache-control': 'no-cache' }).end(readFileSync(file));
 }
 
 /** The game-frame origin: a version's ui/ and assets/ from R2, under a CSP that only lets it talk to its parent. */
