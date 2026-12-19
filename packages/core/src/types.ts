@@ -55,6 +55,10 @@ export interface Game<S extends Json = Json, M extends Json = Json, V extends Js
   publicReplay?: boolean;
   /** Public choices for a simultaneous ballot, or null outside the voting phase. */
   tableBallot?(state: S): TableBallot<M> | null;
+  /** Per-phase turn time limit in seconds, or null to pause the clock. Omit to use the table's turnSeconds. */
+  turnSecondsFor?(state: S): number | null;
+  /** Optional phase key for the turn clock; partial simultaneous moves with the same key keep the running deadline. */
+  phaseKey?(state: S): string | null;
   setup(ctx: SetupCtx): S;
   /** Seats that may move now. Empty when the game is over. */
   activeSeats(state: S): SeatId[];

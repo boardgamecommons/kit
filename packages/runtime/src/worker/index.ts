@@ -11,7 +11,7 @@ interface Env {
   TELEMETRY: { fetch(url: string, init: object): Promise<Response> };
   INTERNAL_KEY: string;
 }
-type Meta = { tableId?: string; turnSeconds?: number; revoked?: string };
+type Meta = { tableId?: string; turnSeconds?: number; timerPhase?: string; timerSeconds?: number | null; revoked?: string };
 
 const BOT_CPU_MS = 1000;
 // One room action may chain this many bot moves; a game whose bots never yield stalls instead of hogging the room.
@@ -92,7 +92,8 @@ export class MatchRoom extends DurableObject<Env> {
   /** Persists `next` (new action rows plus a log-free snapshot) in one synchronous block, so it commits atomically,
    * then reports it to the playtest analytics (R-6). Only a commit reports, so an idle room still writes nothing. */
   async commit(host: GameHost, prev: MatchRecord | null, next: MatchRecord) {
-    const { outcome } = await host.status(next.state);
+    const status = await host.status(next.state);
+    const { outcome } = status;
     const over = !!outcome;
     const sql = this.ctx.storage.sql;
     const old = prev?.log ?? [];
@@ -102,9 +103,36 @@ export class MatchRoom extends DurableObject<Env> {
     for (const e of next.log.slice(k)) sql.exec('INSERT INTO actions (seq, kind, body) VALUES (?, ?, ?)', e.seq, 'move', JSON.stringify(e));
     this.put('rec', { ...next, log: [] }); // the log is already in the action rows above
     this.rec = next;
-    if (this.meta!.turnSeconds) {
-      if (over) await this.ctx.storage.deleteAlarm();
-      else await this.ctx.storage.setAlarm(Date.now() + this.meta!.turnSeconds * 1000);
+    const effectiveTurnSeconds = status.turnSeconds !== undefined ? status.turnSeconds : (this.meta!.turnSeconds ?? null);
+    const nextPhase = status.phaseKey;
+    if (over || !effectiveTurnSeconds) {
+      await this.ctx.storage.deleteAlarm();
+      if (this.meta!.timerPhase !== undefined || this.meta!.timerSeconds !== null) {
+        this.meta = { ...this.meta, timerPhase: undefined, timerSeconds: null };
+        this.put('meta', this.meta);
+      }
+    } else {
+      const currentAlarm = await this.ctx.storage.getAlarm();
+      const hasRunningAlarm = currentAlarm !== null && currentAlarm > Date.now();
+      let preserve = false;
+      if (prev && hasRunningAlarm && this.meta!.timerSeconds === effectiveTurnSeconds) {
+        if (nextPhase !== undefined) {
+          preserve = this.meta!.timerPhase === nextPhase;
+        } else if (next.log.length > prev.log.length) {
+          const prevStatus = await host.status(prev.state);
+          preserve =
+            status.activeSeats.length > 0 &&
+            status.activeSeats.length < prevStatus.activeSeats.length &&
+            status.activeSeats.every((s) => prevStatus.activeSeats.includes(s));
+        }
+      }
+      if (!preserve) {
+        await this.ctx.storage.setAlarm(Date.now() + effectiveTurnSeconds * 1000);
+      }
+      if (this.meta!.timerPhase !== nextPhase || this.meta!.timerSeconds !== effectiveTurnSeconds) {
+        this.meta = { ...this.meta, timerPhase: nextPhase, timerSeconds: effectiveTurnSeconds };
+        this.put('meta', this.meta);
+      }
     }
     try {
       const body = JSON.stringify({ tableId: this.meta!.tableId, moves: next.log.length, winners: outcome?.winners ?? null });
@@ -270,15 +298,16 @@ export class MatchRoom extends DurableObject<Env> {
   async alarm() {
     await this.run(async () => {
       const rec = this.load();
-      if (!rec || this.meta!.revoked || !this.meta!.turnSeconds) return;
+      if (!rec || this.meta!.revoked) return;
       // This job may have queued behind a commit that reset the clock; then the turn it fired for is over.
       const due = await this.ctx.storage.getAlarm();
       if (due !== null && due > Date.now()) return;
       const host = this.host(rec.version);
       let next = rec;
-      const { activeSeats, outcome } = await host.status(rec.state);
-      if (outcome) return;
-      for (const seat of activeSeats.filter((s) => !rec.bots.includes(s))) {
+      const status = await host.status(rec.state);
+      const effectiveTurnSeconds = status.turnSeconds !== undefined ? status.turnSeconds : (this.meta!.turnSeconds ?? null);
+      if (status.outcome || !effectiveTurnSeconds) return;
+      for (const seat of status.activeSeats.filter((s) => !rec.bots.includes(s))) {
         if (!(await host.status(next.state)).activeSeats.includes(seat)) continue;
         const timeout: GameEvent = { type: 'turn-timeout', seat };
         const res = await act(host, next, seat, { kind: 'move', move: await botMove(host, next, seat) }, [timeout]);

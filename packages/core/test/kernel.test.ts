@@ -80,3 +80,38 @@ test('licenceProblem allows ADR 0006 (c) licences and names the first one outsid
   assert.match(licenceProblem({ licence: 'MIT', assetLicences: ['CC0-1.0', 'All rights reserved'] })!, /"All rights reserved"/);
   assert.match(licenceProblem({ licence: 'MIT OR GPL-3.0-only', assetLicences: ['CC0-1.0'] })!, /"licence"/);
 });
+
+test('turnSecondsFor and phaseKey surface on Status and omit cleanly when undefined', async () => {
+  const baseRec = await startMatch(host, init);
+  const baseStatus = await host.status(baseRec.state);
+  assert.equal('turnSeconds' in baseStatus, false);
+  assert.equal('phaseKey' in baseStatus, false);
+
+  type PS = { phase: 'vote' | 'discuss' | 'bad'; round: number };
+  const phased: Game<PS, string, PS> = {
+    id: 'phased',
+    name: 'Phased',
+    minSeats: 2,
+    maxSeats: 2,
+    setup: () => ({ phase: 'vote', round: 1 }),
+    activeSeats: () => ['s0', 's1'],
+    getLegalMoves: () => ['ok'],
+    applyMove: (s) => ({ ok: true, state: { ...s, phase: 'discuss' }, events: [] }),
+    projectView: (s) => s,
+    computeBotMove: () => 'ok',
+    handleAbandon: (s) => s,
+    outcome: () => null,
+    turnSecondsFor: (s) => (s.phase === 'vote' ? 15 : s.phase === 'discuss' ? null : -5),
+    phaseKey: (s) => `${s.phase}:${s.round}`,
+  };
+  const phasedHost = hostOf(phased as unknown as Game);
+  const voteStatus = await phasedHost.status({ phase: 'vote', round: 1 });
+  assert.equal(voteStatus.turnSeconds, 15);
+  assert.equal(voteStatus.phaseKey, 'vote:1');
+
+  const discussStatus = await phasedHost.status({ phase: 'discuss', round: 1 });
+  assert.equal(discussStatus.turnSeconds, null);
+  assert.equal(discussStatus.phaseKey, 'discuss:1');
+
+  await assert.rejects(() => phasedHost.status({ phase: 'bad', round: 1 }), /turnSecondsFor/);
+});
