@@ -6,7 +6,8 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { handleApi, type ApiCtx } from '../src/api.ts';
-import { catalogOn, nodeDb } from '../src/catalog.ts';
+import { catalogOn } from '../src/catalog.ts';
+import { nodeDb } from '../src/catalog-node.ts';
 
 test('handleApi answers a fetch Request from a catalogue on any Db', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'bgc-api-'));

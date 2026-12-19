@@ -1,9 +1,8 @@
 // The control plane's catalog: versions, the one private link per game, tables, the seats testers took, and
-// revocations. Bundle bytes live in R2, not here. The SQL runs on a `Db`: node:sqlite in the Reference host, a
-// Catalog Durable Object's SQLite in the hosted host (ticket 58). Both are synchronous.
-import { DatabaseSync } from 'node:sqlite';
+// revocations. Bundle bytes live in R2, not here. The SQL runs on a `Db`: node:sqlite in the Reference host
+// (catalog-node.ts), a Catalog Durable Object's SQLite in the hosted host (ticket 58). Both are synchronous.
 
-type Arg = string | number | null;
+export type Arg = string | number | null;
 /** The synchronous SQL a catalogue needs. */
 export type Db = {
   exec(sql: string): void;
@@ -15,39 +14,10 @@ export type Db = {
   transaction<T>(fn: () => T): T;
 };
 
-/** A `Db` on a node:sqlite file. */
-export function nodeDb(file: string): Db & { close(): void } {
-  const db = new DatabaseSync(file);
-  return {
-    close: () => db.close(),
-    exec: (sql) => db.exec(sql),
-    one: <T>(sql: string, ...args: Arg[]) => db.prepare(sql).get(...args) as T | undefined,
-    all: <T>(sql: string, ...args: Arg[]) => db.prepare(sql).all(...args) as T[],
-    run: (sql, ...args) => ({ changes: Number(db.prepare(sql).run(...args).changes) }),
-    transaction(fn) {
-      db.exec('BEGIN');
-      try {
-        const r = fn();
-        db.exec('COMMIT');
-        return r;
-      } catch (e) {
-        db.exec('ROLLBACK');
-        throw e;
-      }
-    },
-  };
-}
-
 export type Version = { version_id: string; game_id: string; semver: string; name: string; digest: string; ui: string | null; min_seats: number; max_seats: number; ai: string | null; host_protocol: number; revoked: string | null; created: number };
 export type Table = { table_id: string; version_id: string; link_token: string; seats: number; bots: string; turn_seconds: number | null; created: number;
   /** Playtest results (R-6, ADR 0003): the room reports each commit; `ended` and `winners` (JSON) once it has an outcome. */
   moves: number; last_move: number | null; ended: number | null; winners: string | null };
-
-/** The Reference host's catalogue, on a node:sqlite file. */
-export function openCatalog(file: string) {
-  const db = nodeDb(file);
-  return { ...catalogOn(db), close: () => db.close() };
-}
 
 /** The catalogue's queries on any `Db`, creating and migrating its tables first. */
 export function catalogOn(db: Db) {

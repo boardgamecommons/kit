@@ -1,7 +1,6 @@
 // The local runtime (ADR 0001 (a), (b), (e), (f)): Miniflare rooms, the Node control plane that serves the
 // API and the shell, the rules sandbox pool behind env.SANDBOX, and a second origin for game-frame UIs.
 // See packages/runtime/README.md.
-import { build } from 'esbuild';
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
@@ -9,11 +8,11 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { connect, type AddressInfo, type Socket } from 'node:net';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { Readable } from 'node:stream';
-import { Miniflare, Response as MfResponse } from 'miniflare';
 import { admit, type GameHost } from '@boardgamecommons/core';
-import { createSandboxPool, SandboxError, type SandboxPool } from '@boardgamecommons/sandbox';
+import type { SandboxPool } from '@boardgamecommons/sandbox';
 import { handleApi, type Budget } from './api.ts';
-import { openCatalog, type Catalog } from './catalog.ts';
+import type { Catalog } from './catalog.ts';
+import { openCatalog } from './catalog-node.ts';
 
 const here = import.meta.dirname;
 // The npm package ships the built shell in shell/; in the workspace it is apps/web/dist.
@@ -29,8 +28,20 @@ const TYPES: Record<string, string> = {
 };
 const typeOf = (p: string) => TYPES[extname(p).toLowerCase()] ?? 'application/octet-stream';
 
+async function loadLocalDep<T>(pkg: string, load: () => Promise<T>): Promise<T> {
+  try {
+    return await load();
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException)?.code;
+    if (code === 'ERR_MODULE_NOT_FOUND' || code === 'MODULE_NOT_FOUND') {
+      throw new Error(`startStack requires the optional package "${pkg}". Install it (e.g. npm install ${pkg}) to run the local Reference host.`, { cause: e });
+    }
+    throw e;
+  }
+}
+
 let workerScript: Promise<string> | undefined;
-const bundleWorker = () =>
+const bundleWorker = (build: typeof import('esbuild').build) =>
   (workerScript ??= build({
     entryPoints: [resolve(here, '../src/worker/index.ts')], // src/ ships in the npm package too
     bundle: true,
@@ -63,6 +74,9 @@ export interface StackOptions {
 }
 
 export async function startStack(opts: StackOptions) {
+  const { Miniflare, Response: MfResponse } = await loadLocalDep('miniflare', () => import('miniflare'));
+  const { build } = await loadLocalDep('esbuild', () => import('esbuild'));
+  const { createSandboxPool, SandboxError } = await loadLocalDep('@boardgamecommons/sandbox', () => import('@boardgamecommons/sandbox'));
   const dataDir = resolve(opts.dataDir);
   mkdirSync(dataDir, { recursive: true });
   // A fresh checkout has no shell build; make one rather than serve the "not built" page.
@@ -87,7 +101,7 @@ export async function startStack(opts: StackOptions) {
     let bucket: any;
     const mf = new Miniflare({
       modules: true,
-      script: await bundleWorker(),
+      script: await bundleWorker(build),
       compatibilityDate: '2026-07-01',
       host: HOST,
       port: 0,
