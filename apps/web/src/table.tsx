@@ -145,11 +145,16 @@ function ToolIcon({ icon }: { icon?: HudTool['icon'] }) {
   }
 }
 
-export function Table({ tableId, token, nickname, sharedAction, shared }: {
-  tableId: string; token: string | null; nickname: string; sharedAction?: (frame: Frame | null) => ReactNode; shared?: boolean;
+export function Table({ tableId, token, nickname, sharedAction, shared, onGameName }: {
+  tableId: string; token: string | null; nickname: string; sharedAction?: (frame: Frame | null) => ReactNode; shared?: boolean; onGameName?: (name: string) => void;
 }) {
   const { frame, message, setMessage, revoked, online, busy, send } = useSeat(tableId, token);
   const [info, setInfo] = useState<Info | null>(null);
+  useEffect(() => {
+    const raw = (info?.versionId ?? frame?.version)?.split('@')[0]?.trim();
+    if (!raw || !onGameName) return;
+    onGameName(raw.split(/[-_]+/).filter(Boolean).map((p) => p[0].toUpperCase() + p.slice(1)).join(' '));
+  }, [info?.versionId, frame?.version, onGameName]);
   const [picked, setPicked] = useState<{ seq: number; move: Json } | null>(null);
   const [shownSeq, setShownSeq] = useState<number | null>(null); // the seq the game frame last drew
   const [outdated, setOutdated] = useState(false); // the game speaks no Host protocol version this shell does
