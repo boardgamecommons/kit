@@ -285,8 +285,8 @@ function Settings() {
   useEffect(() => {
     applySettings(s);
     const cur = settings();
-    if (cur.text !== s.text || cur.motion !== s.motion || cur.contrast !== s.contrast) {
-      saveSettings({ ...cur, text: s.text, motion: s.motion, contrast: s.contrast });
+    if (cur.text !== s.text || cur.motion !== s.motion || cur.contrast !== s.contrast || Boolean(cur.muted) !== Boolean(s.muted)) {
+      saveSettings({ ...cur, text: s.text, motion: s.motion, contrast: s.contrast, muted: Boolean(s.muted) });
     }
   }, [s]);
   useEffect(() => {
@@ -344,6 +344,11 @@ function Settings() {
         <label>Contrast
           <select value={s.contrast ?? 'auto'} onChange={(e) => setS({ ...s, contrast: e.target.value as Settings['contrast'] })}>
             <option value="auto">Automatic</option><option value="more">High contrast</option><option value="standard">Standard</option>
+          </select>
+        </label>
+        <label>Sound
+          <select value={s.muted ? 'muted' : 'on'} onChange={(e) => setS({ ...s, muted: e.target.value === 'muted' })}>
+            <option value="on">On</option><option value="muted">Muted</option>
           </select>
         </label>
       </div>
