@@ -247,8 +247,8 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
       case 'GET tables/:id/log':
       case 'GET tables/:id/replay': {
         const t = table(parts[1]);
-        // A revoked version's replays stop being served; its bundle is kept, and only the admin reaches them (ticket 66).
-        const revoked = parts[2] === 'replay' && catalog.version(t.version_id)?.revoked;
+        // A revoked version's logs and replays stop being served; its bundle is kept, and only the admin reaches them (ticket 66).
+        const revoked = catalog.version(t.version_id)?.revoked;
         if (revoked && !isAdmin) throw new HttpError(410, `This game version was withdrawn: ${revoked}`);
         const r = await ctx.room(t.table_id, parts[2]);
         return send(r.status, r.body);
