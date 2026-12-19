@@ -32,25 +32,26 @@ keeps these roles and their contrast ratios.
 - **Utility text** uses the host's system face (`system-ui, -apple-system, "Segoe UI", Roboto, sans-serif`) with
   `tabular-nums` for counts and clocks: status, menus, settings, logs and badges. It is what makes chrome feel native.
 - **Scale:** small 0.875 rem, body 1 rem, large 1.25 rem, extra-large 1.5 rem, all in `rem` so the player's text setting
-  reaches them. Weight 600 for labels and primary actions, 700 for the wordmark only.
+  reaches them. Weight 600 for labels, 650 for chrome buttons (`--bgc-btn-weight`), and 700 for primary and danger
+  buttons and the wordmark.
 - **Display faces** belong to the game and only to in-world artefacts: board headers, cards, dossiers. They never
   appear in chrome.
 
 ## 4. Component Stylings
-- **Chrome buttons:** subtly rounded corners (10 px; a Windows platform token tightens this to 6–8 px), at least
-  44 × 44 px, and an inline icon plus a label. There are five roles. Primary is solid Action Blue, one per view.
-  Secondary is a surface with a Soft Ink border. Danger is Danger Red. Quiet is borderless. Icon buttons always
-  carry an accessible name, and a visible label or tooltip. Every button has hover, focus-visible, pressed (scale
-  0.97 over 150 ms), selected, busy (`aria-busy`) and disabled states. Disabled stays legible: it uses a dashed border
-  and keeps the text colour, never only an opacity wash. **Game actions are not chrome buttons** (see the table rules,
-  §1).
+- **Chrome buttons:** subtly rounded corners (8 px via `--bgc-btn-radius`; cards, drawers and dialogs use 10 px via
+  `--bgc-radius`), at least 44 × 44 px, and an inline icon plus a label. There are five roles. Primary is solid Action
+  Blue, one per view. Secondary is a surface with a Soft Ink border. Danger is Danger Red. Quiet is borderless. Icon
+  buttons always carry an accessible name, and a visible label or tooltip. Every button has hover, focus-visible,
+  pressed (`translateY(1px) scale(0.985)` over 150 ms), selected, busy (`aria-busy`) and disabled states. Disabled stays
+  legible: it uses a dashed border and keeps the text colour, never only an opacity wash. **Game actions are not chrome
+  buttons** (see the table rules, §1).
 - **Bars and drawers:** a Card Surface with a hairline bottom or edge, and no shadow at rest. On installed Apple
-  platforms the bar may become a translucent pill: blur 20 px, a tinted fill and a 1 px inner highlight, falling back
-  to solid under `prefers-reduced-transparency`. A drawer slides from the edge and holds the log, seats, invite QR and
-  settings.
-- **Dialogs and sheets:** subtly rounded, with a 55% black backdrop. Focus is trapped and returns when the dialog
+  platforms the bar may become a translucent pill: blur 14 px, a tinted fill and a 1 px inner highlight, falling back
+  to solid under `prefers-reduced-transparency` (Windows uses a tinted translucent surface with blur 10 px). A drawer
+  slides from the edge and holds the log, seats, invite QR and settings.
+- **Dialogs and sheets:** subtly rounded, with a 72% black backdrop. Focus is trapped and returns when the dialog
   closes, and Esc closes it. Sheets anchor to the bottom at compact width.
-- **Inputs:** a 1 px Soft Ink stroke on Card Surface, the same radius and 44 px height as buttons, and a visible label
+- **Inputs:** a 1.5 px Soft Ink stroke on Card Surface, the same radius and 44 px height as buttons, and a visible label
   above each field.
 
 ## 5. Layout Principles

@@ -119,7 +119,8 @@ test('init links .claude/skills to .agents/skills and writes a README naming the
     assert.equal(realpathSync(join(cwd, 'demo/.claude/skills')), realpathSync(join(cwd, 'demo/.agents/skills')));
     assert.ok(readdirSync(join(cwd, 'demo/.claude/skills')).includes('bgc-brief'));
     const readme = readFileSync(join(cwd, 'demo/README.md'), 'utf8');
-    for (const c of ['npm install', 'npx bgc rules check .', 'npx bgc sim .', 'npx bgc fuzz .', 'npx bgc bots .', 'npx bgc push .', 'npx bgc dev .', '.agents/skills']) assert.ok(readme.includes(c), c);
+    for (const c of ['npm install', 'npx bgc rules check .', 'npx bgc sim .', 'npx bgc fuzz .', 'npx bgc bots .', 'npx bgc push .', 'npx bgc dev .', '.agents/skills', 'src/cards.ts', 'assets/']) assert.ok(readme.includes(c), c);
+    assert.ok(!readme.includes('cards.csv') && !readme.includes('images/'), 'generated README points at src/cards.ts and assets/');
     assert.ok(readme.trim().split('\n').length <= 20);
   } finally {
     rmSync(cwd, { recursive: true, force: true });
