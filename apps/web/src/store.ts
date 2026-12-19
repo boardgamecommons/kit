@@ -56,7 +56,7 @@ export async function api(method: string, path: string, body?: unknown, headers:
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const json = await res.json().catch(() => ({}));
-    return res.ok ? json : { error: json.error ?? `The server answered ${res.status}.` };
+    return res.ok ? json : { status: res.status, error: json.error ?? `The server answered ${res.status}.` };
   } catch {
     return { error: 'Board Game Commons could not reach the server. Check your connection and try again.' };
   }
@@ -69,8 +69,9 @@ export function setApiBase(apiBase: string) {
 }
 export const apiUrl = (path: string) => `${base}/api/v1${path}`;
 
-export const wsUrl = (tableId: string, token: string) => {
-  const at = new URL(apiUrl(`/tables/${tableId}/ws?token=${encodeURIComponent(token)}`), location.href);
+export const wsUrl = (tableId: string, token: string | null = null) => {
+  const query = token ? `?token=${encodeURIComponent(token)}` : '';
+  const at = new URL(apiUrl(`/tables/${tableId}/ws${query}`), location.href);
   at.protocol = at.protocol === 'https:' ? 'wss:' : 'ws:';
   return at.href;
 };

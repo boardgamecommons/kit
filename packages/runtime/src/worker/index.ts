@@ -121,9 +121,9 @@ export class MatchRoom extends DurableObject<Env> {
   }
 
   async broadcast(host: GameHost, rec: MatchRecord) {
-    const frames = new Map<SeatId, string>();
+    const frames = new Map<SeatId | null, string>();
     for (const ws of this.ctx.getWebSockets() as WebSocket[]) {
-      const { seat } = (ws as any).deserializeAttachment() as { seat: SeatId };
+      const { seat } = (ws as any).deserializeAttachment() as { seat: SeatId | null };
       if (!frames.has(seat)) frames.set(seat, JSON.stringify({ t: 'frame', frame: await frameFor(host, rec, seat) }));
       try {
         ws.send(frames.get(seat)!);
@@ -139,7 +139,7 @@ export class MatchRoom extends DurableObject<Env> {
     const path = new URL(req.url).pathname.split('/'); // /room/<tableId>/<op>
     const op = path.at(-1);
     if (op === 'ws') {
-      const seat = req.headers.get('x-bgc-seat')!;
+      const seat = req.headers.get('x-bgc-seat') || null;
       const pair = new WebSocketPair();
       const [client, server] = Object.values(pair);
       this.ctx.acceptWebSocket(server);
@@ -228,7 +228,7 @@ export class MatchRoom extends DurableObject<Env> {
   }
 
   async webSocketMessage(ws: WebSocket, data: string | ArrayBuffer) {
-    const { seat } = (ws as any).deserializeAttachment() as { seat: SeatId };
+    const { seat } = (ws as any).deserializeAttachment() as { seat: SeatId | null };
     let msg: ClientMessage;
     try {
       msg = JSON.parse(typeof data === 'string' ? data : new TextDecoder().decode(data));
@@ -242,6 +242,7 @@ export class MatchRoom extends DurableObject<Env> {
       if (this.meta!.revoked) return this.send(ws, this.revokedMessage());
       const host = this.host(rec.version);
       if (msg?.t === 'sync') return this.send(ws, { t: 'frame', frame: await frameFor(host, rec, seat) });
+      if (seat === null) return this.send(ws, { t: 'error', error: 'Spectators cannot make moves or undo.', clientMoveId });
       let action: Action;
       if (msg?.t === 'undo') action = { kind: 'undo' };
       else if (msg?.t === 'move' && 'move' in msg) action = { kind: 'move', move: msg.move as Json, clientMoveId };

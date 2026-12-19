@@ -56,7 +56,13 @@ function Home() {
 
 function TablePage({ tableId }: { tableId: string }) {
   const [seat, setSeat] = useState(() => seats()[tableId]);
-  return seat ? <Table tableId={tableId} token={seat.token} nickname={seat.nickname} /> : <Join tableId={tableId} onSeated={setSeat} />;
+  const [watching, setWatching] = useState(() => {
+    const p = new URLSearchParams(location.search).get('watch');
+    return p === '1' || p === 'true';
+  });
+  if (seat) return <Table tableId={tableId} token={seat.token} nickname={seat.nickname} />;
+  if (watching) return <Table tableId={tableId} token={null} nickname="" onTakeSeat={() => setWatching(false)} />;
+  return <Join tableId={tableId} onSeated={setSeat} onWatch={() => setWatching(true)} />;
 }
 
 function NicknameField({ value, onChange }: { value: string; onChange(v: string): void }) {
@@ -70,30 +76,68 @@ function NicknameField({ value, onChange }: { value: string; onChange(v: string)
 
 type LocalSeat = { token: string; nickname: string; id?: string };
 
-function Join({ tableId, onSeated, shared = false }: { tableId: string; onSeated(s: LocalSeat): void; shared?: boolean }) {
+function Join({ tableId, onSeated, onWatch, shared = false }: { tableId: string; onSeated(s: LocalSeat): void; onWatch?: () => void; shared?: boolean }) {
   const [nickname, setNickname] = useState(() => shared ? '' : lastNickname());
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [full, setFull] = useState(false);
+  useEffect(() => {
+    let stopped = false;
+    void api('GET', `/tables/${tableId}`).then((r) => {
+      if (stopped) return;
+      if (r.error) setError(r.error);
+      else if (r.revoked) setError(`This game version was withdrawn: ${r.revoked}`);
+      else {
+        const open = (r.seats ?? []).filter((x: { bot: boolean; nickname: string | null }) => !x.bot && x.nickname === null).length;
+        setFull(open === 0);
+      }
+    });
+    return () => { stopped = true; };
+  }, [tableId]);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
     setError('');
     const r = await api('POST', `/tables/${tableId}/join`, { nickname: nickname.trim() });
     setBusy(false);
-    if (r.error) setError(r.error);
-    else onSeated(shared ? { token: r.token, nickname: nickname.trim(), id: r.seat } : saveSeat(tableId, r.token, nickname.trim()));
+    if (r.error) {
+      setError(r.error);
+      if (r.status === 409) setFull(true);
+    } else {
+      onSeated(shared ? { token: r.token, nickname: nickname.trim(), id: r.seat } : saveSeat(tableId, r.token, nickname.trim()));
+    }
   };
   return (
     <div className="join">
       <section className="card">
-        <h1>Join this table</h1>
-        <p>Pick a nickname. No account needed.</p>
-        <form onSubmit={submit} className="form">
-          <NicknameField value={nickname} onChange={setNickname} />
-          <button className="primary" data-testid="join" aria-busy={busy || undefined} disabled={busy}>
-            {busy ? 'Taking seat…' : 'Take a seat'}
-          </button>
-        </form>
+        <h1>{full ? 'This table is full' : 'Join this table'}</h1>
+        {full ? (
+          <>
+            <p data-testid="table-full">Every seat at this table is taken. You can still watch the match live.</p>
+            {onWatch && (
+              <div className="join-actions">
+                <button type="button" className="primary" data-testid="watch-live" onClick={onWatch}>Watch live</button>
+              </div>
+            )}
+          </>
+        ) : (
+          <>
+            <p>Pick a nickname. No account needed.</p>
+            <form onSubmit={submit} className="form">
+              <NicknameField value={nickname} onChange={setNickname} />
+              <div className="join-actions">
+                <button className="primary" data-testid="join" aria-busy={busy || undefined} disabled={busy}>
+                  {busy ? 'Taking seat…' : 'Take a seat'}
+                </button>
+                {onWatch && (
+                  <button type="button" className="secondary" data-testid="watch-live" onClick={onWatch}>
+                    Watch live
+                  </button>
+                )}
+              </div>
+            </form>
+          </>
+        )}
         {error && <p className="msg" data-testid="message" role="alert">{error}</p>}
       </section>
       {!shared && <Invite tableId={tableId} />}

@@ -101,8 +101,39 @@ test('the hosted host publishes, seats and plays a table, and serves frames with
     ws.addEventListener('message', (e) => (waiting.length ? waiting.shift()!(JSON.parse(String(e.data))) : inbox.push(JSON.parse(String(e.data)))));
     const next = () => new Promise<any>((done) => (inbox.length ? done(inbox.shift()) : waiting.push(done)));
     assert.equal((await next()).frame.seq, 0);
+
+    // Tokenless spectator socket receives public frames live, allows sync, and rejects move/undo.
+    const specWs = new WebSocket(`${String(url).replace('http', 'ws')}api/v1/tables/${table.tableId}/ws`);
+    const specInbox: any[] = [];
+    const specWaiting: ((m: any) => void)[] = [];
+    let specCloseCode = 0;
+    const specClosed = new Promise<void>((done) => specWs.addEventListener('close', (e) => { specCloseCode = e.code; done(); }));
+    specWs.addEventListener('message', (e) => (specWaiting.length ? specWaiting.shift()!(JSON.parse(String(e.data))) : specInbox.push(JSON.parse(String(e.data)))));
+    const specNext = () => new Promise<any>((done) => (specInbox.length ? done(specInbox.shift()) : specWaiting.push(done)));
+    const specInitial = await specNext();
+    assert.equal(specInitial.frame.seq, 0);
+    assert.equal(specInitial.frame.seat, null);
+    assert.deepEqual(specInitial.frame.legalMoves, []);
+
     ws.send(JSON.stringify({ t: 'move', move: { kind: 'ok' }, clientMoveId: 'm1' }));
     assert.equal((await next()).frame.seq, 1);
+    const specMoved = await specNext();
+    assert.equal(specMoved.frame.seq, 1);
+    assert.equal(specMoved.frame.seat, null);
+
+    specWs.send(JSON.stringify({ t: 'move', move: { kind: 'ok' }, clientMoveId: 'spec-m1' }));
+    const specMoveErr = await specNext();
+    assert.equal(specMoveErr.t, 'error');
+    assert.equal(specMoveErr.clientMoveId, 'spec-m1');
+    specWs.send(JSON.stringify({ t: 'undo' }));
+    assert.equal((await specNext()).t, 'error');
+    specWs.send(JSON.stringify({ t: 'sync' }));
+    const specSynced = await specNext();
+    assert.equal(specSynced.frame.seq, 1, 'spectator move/undo left match state unchanged');
+    assert.equal(specSynced.frame.seat, null);
+
+    const unknownWs = await mf.dispatchFetch(new URL('/api/v1/tables/00000000000000000000000000000000/ws', url), { headers: { upgrade: 'websocket' } });
+    assert.equal(unknownWs.status, 404, 'tokenless WS upgrade for unknown table returns 404');
 
     // Operations (ticket 72): the admin's monthly table limit refuses new tables, and status reports it.
     assert.equal((await call('POST', '/api/v1/limits', { monthlyTables: 1 })).status, 403);
@@ -136,11 +167,16 @@ test('the hosted host publishes, seats and plays a table, and serves frames with
     assert.equal((await frames.fetch(`${base}/assets/a.svg`)).headers.get('content-type'), 'image/svg+xml');
     assert.equal((await frames.fetch(`${base}/rules.js`)).status, 404, 'rules are not served to browsers');
 
-    // R-5: a revoke reaches a live table's socket in under 10 s.
+    // R-5: a revoke reaches a live table's socket (and spectators) in under 10 s.
     const started = Date.now();
     const revoke = await call('POST', `/api/v1/versions/${encodeURIComponent(pub.body.versionId)}/revoke`, { reason: 'test' }, 'admin-secret');
     assert.equal(revoke.status, 200, 'the admin can revoke any version');
     assert.equal((await next()).t, 'revoked');
+    assert.equal((await specNext()).t, 'revoked');
+    await specClosed;
+    assert.equal(specCloseCode, 4410, 'revoked spectator socket closes with 4410');
+    const revokedSpec = await mf.dispatchFetch(new URL(`/api/v1/tables/${table.tableId}/ws`, url), { headers: { upgrade: 'websocket' } });
+    assert.equal(revokedSpec.status, 410, 'tokenless WS upgrade for revoked version returns 410');
     assert.ok(Date.now() - started < 10_000, `the revoke took ${Date.now() - started} ms to reach the table`);
     // Ticket 66: a revoked version's replay is admin-only (this match is unfinished, so the room itself answers 409).
     assert.equal((await call('GET', `/api/v1/tables/${table.tableId}/replay`)).status, 410);

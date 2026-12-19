@@ -20,23 +20,6 @@ function useSeat(tableId: string, token: string | null) {
 
   useEffect(() => {
     let stopped = false;
-    if (token === null) {
-      let timer: ReturnType<typeof setTimeout>;
-      const refresh = async () => {
-        const result = await api('GET', `/tables/${tableId}/public-frame`);
-        if (stopped) return;
-        const ok = Number.isInteger(result.seq);
-        setOnline(ok);
-        setMessage(ok ? '' : result.error);
-        if (ok) setFrame(old => old?.seq === result.seq ? old : result);
-        timer = setTimeout(refresh, 1000);
-      };
-      void refresh();
-      return () => {
-        stopped = true;
-        clearTimeout(timer);
-      };
-    }
     const st = s.current;
     let delay = 250;
     let timer: ReturnType<typeof setTimeout>;
@@ -67,8 +50,8 @@ function useSeat(tableId: string, token: string | null) {
           setRevoked(m.reason);
         }
       };
-      ws.onclose = () => {
-        if (stopped) return;
+      ws.onclose = (e) => {
+        if (stopped || e.code === 4410) return;
         setOnline(false);
         timer = setTimeout(open, delay);
         delay = Math.min(delay * 2, 4000);
@@ -83,6 +66,7 @@ function useSeat(tableId: string, token: string | null) {
   }, [tableId, token]);
 
   const send = useCallback((msg: ClientMessage) => {
+    if (token === null && msg.t !== 'sync') return;
     const st = s.current;
     setMessage('');
     if (msg.t === 'move') {
@@ -90,11 +74,11 @@ function useSeat(tableId: string, token: string | null) {
       setBusy(true);
     }
     if (st.ws?.readyState === WebSocket.OPEN) st.ws.send(JSON.stringify(msg));
-  }, []);
+  }, [token]);
   return { frame, message, setMessage, revoked, online, busy, send };
 }
 
-type Info = { versionId: string; linkToken: string; frameUrl: string; turnSeconds: number | null; seats: { seat: string; bot: boolean; nickname: string | null }[] };
+type Info = { versionId: string; linkToken: string; frameUrl: string; turnSeconds: number | null; revoked?: string | null; seats: { seat: string; bot: boolean; nickname: string | null }[] };
 
 const EXTENDED_SHAPES = [...SEAT_SHAPES, '★', '✦', '✚', '⬟', '⬢', '▼'] as const;
 
@@ -145,8 +129,8 @@ function ToolIcon({ icon }: { icon?: HudTool['icon'] }) {
   }
 }
 
-export function Table({ tableId, token, nickname, sharedAction, shared }: {
-  tableId: string; token: string | null; nickname: string; sharedAction?: (frame: Frame | null) => ReactNode; shared?: boolean;
+export function Table({ tableId, token, nickname, sharedAction, shared, onTakeSeat }: {
+  tableId: string; token: string | null; nickname: string; sharedAction?: (frame: Frame | null) => ReactNode; shared?: boolean; onTakeSeat?: () => void;
 }) {
   const { frame, message, setMessage, revoked, online, busy, send } = useSeat(tableId, token);
   const [info, setInfo] = useState<Info | null>(null);
@@ -333,7 +317,9 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
     if (names.every((n) => n === 'Open seat')) return names.length === 1 ? 'an open seat' : `${names.length} open seats`;
     return names.join(', ');
   };
-  const banner = revoked ? `Withdrawn: ${revoked}`
+  const revokedReason = revoked || info?.revoked || '';
+  const spectating = token === null && !shared;
+  const banner = revokedReason ? `Withdrawn: ${revokedReason}`
     : outdated ? 'This game needs an update to play on this table.'
     : !frame ? 'Connecting…'
     : frame.outcome ? (hudInfo?.status ? hudInfo.status : `Game over · ${frame.outcome.winners.length ? `Winner: ${frame.outcome.winners.map(name).join(', ')}` : 'No winner'}`)
@@ -377,10 +363,12 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
       drawerToggleRef.current?.focus();
     }
   }, [drawerOpen, drawer]);
-  const canRate = !!frame?.outcome && !revoked && token !== null;
+  const canRate = !!frame?.outcome && !revokedReason && token !== null;
+  const canRematch = !!frame?.outcome && (token !== null || Boolean(shared));
+  const showTurnControls = token !== null || canRematch;
   const drawerLabel = drawerOpen ? 'Close table menu' : canRate ? 'Rate this game' : openSeats ? `Table ${openSeats} open` : 'Table menu';
   const sharedBar = sharedAction?.(shown);
-  const showBottomBar = (!actionsUp && (token !== null || !!frame?.outcome)) || Boolean(sharedBar);
+  const showBottomBar = (!actionsUp && showTurnControls) || Boolean(sharedBar);
 
   const confirmReady = pending !== null && !busy && yourTurn;
   const isMac = document.documentElement.dataset.platform === 'macos';
@@ -408,7 +396,7 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
 
   const confirmLabel = hudInfo?.confirmLabel?.trim() || 'Confirm move';
   const hasCustomConfirmLabel = Boolean(hudInfo?.confirmLabel?.trim());
-  const turnButtons = (token !== null || frame?.outcome) && (
+  const turnButtons = showTurnControls && (
     <>
       {frame?.outcome ? (
         <button type="button" className="primary" data-testid="rematch" onClick={rematch}>Rematch</button>
@@ -486,19 +474,25 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
   const bar = (
     <>
       <h1
-        className={`banner${yourTurn ? ' mine' : ''}${confirmReady ? ' ready' : ''}`}
+        className={`banner${yourTurn ? ' mine' : ''}${confirmReady ? ' ready' : ''}${spectating ? ' spectating' : ''}`}
         data-testid="seated"
+        data-spectating={spectating || undefined}
         data-header-actions={headerActions || undefined}
         data-large-text={textPct >= 200 || undefined}
         aria-live="polite"
       >
         <span className="banner-dot" aria-hidden="true" />
-        {hudInfo?.badge && !revoked && frame && !frame.outcome && (
+        {spectating && (
+          <span className="banner-badge spectator-badge" data-testid="spectating-badge">
+            {online && !revokedReason ? 'Spectating · Live' : 'Spectating'}
+          </span>
+        )}
+        {hudInfo?.badge && !revokedReason && frame && !frame.outcome && (
           <span className="banner-badge">{hudInfo.badge}</span>
         )}
         <span className="banner-text">
           {banner}
-          {!online && !revoked && <span className="sub"> Reconnecting…</span>}
+          {!online && !revokedReason && <span className="sub"> Reconnecting…</span>}
         </span>
       </h1>
       {gameTools.length > 0 && (inlineTools ? (
@@ -565,6 +559,11 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
         </div>
       ))}
       {actionsUp && turnButtons && <div className="actionbar" data-compact-actions={headerActions || undefined} role="toolbar" aria-label="Turn actions">{turnButtons}</div>}
+      {spectating && openSeats > 0 && onTakeSeat && !revokedReason && !frame?.outcome && (
+        <button type="button" className="primary take-seat-btn" data-testid="take-seat" onClick={onTakeSeat}>
+          Take a seat
+        </button>
+      )}
       <button
         ref={drawerToggleRef}
         type="button"
@@ -606,7 +605,7 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
             <a className="btn quiet side-queue" href="/queue" title="Leave this table and open your queue">Your turn queue</a>
             <button ref={drawerCloseRef} type="button" className="secondary side-close" onClick={() => setDrawer(false)}>Close</button>
           </div>
-          {frame?.outcome && !revoked && token !== null && <Feedback tableId={tableId} token={token} />}
+          {frame?.outcome && !revokedReason && token !== null && <Feedback tableId={tableId} token={token} />}
           <section className="seats" aria-label="Seats">
             <h2>Seats</h2>
             <ul>
