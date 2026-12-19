@@ -124,4 +124,5 @@ export type ClientMessage =
 export type ServerMessage =
   | { t: 'frame'; frame: Frame }
   | { t: 'error'; error: string; clientMoveId?: string }
-  | { t: 'revoked'; reason: string };
+  | { t: 'revoked'; reason: string }
+  | { t: 'rematch'; tableId: string; initiatedBy: string };

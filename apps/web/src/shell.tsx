@@ -164,6 +164,7 @@ function SharedTablePage({ tableId }: { tableId: string }) {
   const current = mode.kind === 'private' ? mode.seat : null;
   return <Table
     key={current?.token ?? 'public'} tableId={tableId} token={current?.token ?? null}
+    rematchToken={current?.token ?? localSeats[0]?.token ?? null}
     nickname={current?.nickname ?? ''} shared
     sharedAction={frame => current ? (
       <button type="button" className="secondary" onClick={showPublic}>Seal &amp; show public table</button>

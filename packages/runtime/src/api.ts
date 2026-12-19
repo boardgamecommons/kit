@@ -36,6 +36,7 @@ class HttpError extends Error {
 }
 
 const token = () => randomBytes(16).toString('hex');
+const pendingRematches = new Map<string, Promise<void>>();
 const sha256 = (s: string) => createHash('sha256').update(s).digest();
 /** The hosted host's monthly table limit until the admin sets one (ticket 72). */
 const MONTHLY_TABLES = 500;
@@ -204,8 +205,54 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         const bots = new Set<number>(JSON.parse(t.bots));
         const taken = new Map(catalog.seatsAt(t.table_id).map((s) => [s.seat, s.nickname]));
         const seats = Array.from({ length: t.seats }, (_, i) => ({ seat: `s${i}`, bot: bots.has(i), nickname: taken.get(`s${i}`) ?? null }));
-        // linkToken lets the shell start a rematch through POST tables; whoever has the table id was invited already.
-        return send(200, { tableId: t.table_id, versionId: t.version_id, ranked: false, seats, linkToken: t.link_token, turnSeconds: t.turn_seconds, frameUrl: frameUrl(t.version_id), revoked: catalog.version(t.version_id)?.revoked ?? null });
+        return send(200, { tableId: t.table_id, versionId: t.version_id, ranked: false, seats, linkToken: t.link_token, turnSeconds: t.turn_seconds, rematchTableId: t.rematch_table_id ?? null, frameUrl: frameUrl(t.version_id), revoked: catalog.version(t.version_id)?.revoked ?? null });
+      }
+      case 'POST tables/:id/rematch': {
+        const t = table(parts[1]);
+        const { token: seatToken } = await readJson(req, 10_000);
+        const seat = typeof seatToken === 'string' ? catalog.seatInfo(t.table_id, seatToken) : undefined;
+        if (!seat) throw new HttpError(403, 'Only a player seated at this table can start a rematch.');
+        if (t.ended === null) throw new HttpError(409, 'This match has not finished, so a rematch cannot start yet.');
+        const v = liveVersion(t.version_id);
+        const claimed = catalog.claimRematch(t.table_id, token(), () => {
+          if (catalog.tableCount() >= ctx.budget.maxRooms)
+            throw new HttpError(429, `The local budget guard caps this runtime at ${ctx.budget.maxRooms} rooms, so no new table can start.`);
+          if (hosted) {
+            const limit = monthlyTableLimit();
+            if (catalog.tablesSince(monthStart()) >= limit)
+              throw new HttpError(429, `This host has started its ${limit} tables for the month, so no new table can start until the 1st.`);
+          }
+        });
+        if (!claimed) throw new HttpError(404, 'No such table.');
+        const nextTableId = claimed.tableId;
+        if (claimed.created) {
+          const bots: number[] = JSON.parse(t.bots);
+          const seatIds = Array.from({ length: t.seats }, (_, i) => `s${i}`);
+          const initWork = (async () => {
+            const r = await ctx.room(nextTableId, 'init', {
+              version: v.version_id,
+              seats: seatIds,
+              bots: bots.map((b) => seatIds[b]),
+              seed: randomBytes(32).toString('hex'),
+              turnSeconds: t.turn_seconds ?? undefined,
+            });
+            if (r.status !== 200) {
+              catalog.clearRematch(t.table_id, nextTableId);
+              throw new HttpError(r.status === 409 ? 409 : 422, r.body?.error ?? 'The rematch table could not start.');
+            }
+            await ctx.room(t.table_id, 'rematch', { tableId: nextTableId, initiatedBy: seat.nickname });
+          })();
+          pendingRematches.set(t.table_id, initWork);
+          try {
+            await initWork;
+          } finally {
+            if (pendingRematches.get(t.table_id) === initWork) pendingRematches.delete(t.table_id);
+          }
+        } else {
+          const inflight = pendingRematches.get(t.table_id);
+          if (inflight) await inflight;
+        }
+        return send(200, { tableId: nextTableId, joinUrl: `${ctx.shellUrl}/t/${nextTableId}` });
       }
       case 'POST tables/:id/join': {
         const t = table(parts[1]);
