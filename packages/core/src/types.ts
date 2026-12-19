@@ -104,6 +104,8 @@ export interface Frame {
   seat: SeatId | null;
   seats: SeatId[];
   bots: SeatId[];
+  /** Optional display names per seat (nicknames from the room). Never passed to game rules. */
+  seatNames?: Record<SeatId, string>;
   activeSeats: SeatId[];
   view: Json;
   legalMoves: Json[];

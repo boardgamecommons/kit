@@ -3,8 +3,9 @@
 // The table fills the viewport and never scrolls (ADR 0005 (b)5); seats, moves and invite live in a drawer.
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { HOST_PROTOCOL_VERSIONS, INIT, SEAT_SHAPES, agreeProtocol, legalIndex, type Init, type ClientMessage, type Frame, type GameEvent, type HudInfo, type HudTool, type Json, type Platform, type ServerMessage, type ToFrame, type ToShell } from '@boardgamecommons/core';
+import { HOST_PROTOCOL_VERSIONS, INIT, SEAT_SHAPES, agreeProtocol, legalIndex, type Init, type ClientMessage, type Frame, type HudInfo, type HudTool, type Json, type Platform, type ServerMessage, type ToFrame, type ToShell } from '@boardgamecommons/core';
 import { api, apiUrl, saveSettings, settings, startTable, wsUrl } from './store.ts';
+import { describe } from './log.ts';
 
 const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
@@ -28,7 +29,7 @@ function useSeat(tableId: string, token: string | null) {
         const ok = Number.isInteger(result.seq);
         setOnline(ok);
         setMessage(ok ? '' : result.error);
-        if (ok) setFrame(old => old?.seq === result.seq ? old : result);
+        if (ok) setFrame(old => old?.seq === result.seq && JSON.stringify(old?.seatNames) === JSON.stringify(result.seatNames) ? old : result);
         timer = setTimeout(refresh, 1000);
       };
       void refresh();
@@ -97,19 +98,6 @@ function useSeat(tableId: string, token: string | null) {
 type Info = { versionId: string; linkToken: string; frameUrl: string; turnSeconds: number | null; seats: { seat: string; bot: boolean; nickname: string | null }[] };
 
 const EXTENDED_SHAPES = [...SEAT_SHAPES, '★', '✦', '✚', '⬟', '⬢', '▼'] as const;
-
-/** Plain text for a structured event: "hearts.play-card" {card: "QS"} reads "play card QS". The mover is shown already. */
-const describe = (e: GameEvent, mover: string, name: (seat: string) => string) =>
-  (typeof e.summary === 'string' && e.summary) || [
-    e.type.split('.').at(-1)!.replace(/[-_]/g, ' '),
-    ...Object.entries(e).flatMap(([k, v]) =>
-      k === 'type' || k === 'summary' || k === 'visibleTo' || k === 'round' || v === null || typeof v === 'object' || typeof v === 'boolean' || (k === 'seat' && v === mover)
-        ? []
-        : k === 'seat' || k === 'target'
-          ? [name(String(v))]
-          : [String(v).replace(/[-_]/g, ' ')],
-    ),
-  ].join(' ');
 
 function ToolIcon({ icon }: { icon?: HudTool['icon'] }) {
   switch (icon) {
@@ -322,6 +310,8 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
     if (seat === frame?.seat) return 'You';
     const custom = hudInfo?.seatNames?.[seat];
     if (frame?.bots.includes(seat)) return custom ? `${custom} (Bot)` : `Bot ${botNumber(seat)}`;
+    const fromFrame = frame?.seatNames?.[seat]?.trim();
+    if (fromFrame) return fromFrame;
     const place = info?.seats.find((x) => x.seat === seat);
     return place ? (place.nickname ?? 'Open seat') : (custom ?? 'Open seat');
   };
@@ -636,7 +626,10 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
               <ol tabIndex={0} aria-label="Move log, newest first">
                 {[...(frame?.log ?? [])].reverse().slice(0, 50).map((e) => (
                   <li key={e.seq}>
-                    <b>{name(e.seat)}</b> {e.events.map((ev) => describe(ev, e.seat, name)).join('; ') || 'acted'}
+                    <b>{name(e.seat)}</b> {e.events.map((ev, idx) => {
+                      const custom = hudInfo?.logSummaries?.[e.seq]?.[idx];
+                      return typeof custom === 'string' && custom.trim() ? custom : describe(ev, e.seat, name, frame?.seats);
+                    }).join('; ') || 'acted'}
                   </li>
                 ))}
               </ol>

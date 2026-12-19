@@ -220,6 +220,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         if (free === undefined) throw new HttpError(409, 'Every seat at this table is taken.');
         const seatToken = token();
         catalog.addSeat({ token: seatToken, table_id: t.table_id, seat: `s${free}`, nickname: name, link_token: t.link_token });
+        await ctx.room(t.table_id, 'seatname', { seat: `s${free}`, nickname: name });
         return send(200, { seat: `s${free}`, token: seatToken });
       }
       case 'POST tables/:id/ballot': {

@@ -161,7 +161,7 @@ const visible = (events: GameEvent[], seat: SeatId | null) =>
   events.filter((e) => !e.visibleTo || (seat !== null && e.visibleTo.includes(seat)));
 
 /** The only thing a seat or spectator ever receives about a match. */
-export async function frameFor(host: GameHost, rec: MatchRecord, seat: SeatId | null): Promise<Frame> {
+export async function frameFor(host: GameHost, rec: MatchRecord, seat: SeatId | null, seatNames?: Record<SeatId, string>): Promise<Frame> {
   const v = await host.view(rec.state, seat);
   return {
     seq: rec.seq,
@@ -169,6 +169,7 @@ export async function frameFor(host: GameHost, rec: MatchRecord, seat: SeatId | 
     seat,
     seats: rec.seats,
     bots: rec.bots,
+    ...(seatNames && Object.keys(seatNames).length ? { seatNames: { ...seatNames } } : {}),
     activeSeats: v.activeSeats,
     view: v.view,
     legalMoves: v.legalMoves,

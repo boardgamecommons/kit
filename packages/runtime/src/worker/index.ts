@@ -11,7 +11,7 @@ interface Env {
   TELEMETRY: { fetch(url: string, init: object): Promise<Response> };
   INTERNAL_KEY: string;
 }
-type Meta = { tableId?: string; turnSeconds?: number; revoked?: string };
+type Meta = { tableId?: string; turnSeconds?: number; revoked?: string; seatNames?: Record<SeatId, string> };
 
 const BOT_CPU_MS = 1000;
 // One room action may chain this many bot moves; a game whose bots never yield stalls instead of hogging the room.
@@ -124,7 +124,7 @@ export class MatchRoom extends DurableObject<Env> {
     const frames = new Map<SeatId, string>();
     for (const ws of this.ctx.getWebSockets() as WebSocket[]) {
       const { seat } = (ws as any).deserializeAttachment() as { seat: SeatId };
-      if (!frames.has(seat)) frames.set(seat, JSON.stringify({ t: 'frame', frame: await frameFor(host, rec, seat) }));
+      if (!frames.has(seat)) frames.set(seat, JSON.stringify({ t: 'frame', frame: await frameFor(host, rec, seat, this.meta?.seatNames) }));
       try {
         ws.send(frames.get(seat)!);
       } catch {}
@@ -151,7 +151,7 @@ export class MatchRoom extends DurableObject<Env> {
           this.send(server, this.revokedMessage());
           return server.close(4410, 'revoked');
         }
-        this.send(server, { t: 'frame', frame: await frameFor(this.host(rec.version), rec, seat) });
+        this.send(server, { t: 'frame', frame: await frameFor(this.host(rec.version), rec, seat, this.meta?.seatNames) });
       }).catch((e) => this.send(server, { t: 'error', error: (e as Error).message }));
       return new Response(null, { status: 101, webSocket: client } as ResponseInit);
     }
@@ -199,7 +199,17 @@ export class MatchRoom extends DurableObject<Env> {
         await this.broadcast(host, next);
         return Response.json({ seq: next.seq });
       }
-      if (op === 'spectate') return Response.json(await frameFor(host, rec, null));
+      if (op === 'seatname') {
+        const { seat, nickname } = (await req.json()) as { seat?: unknown; nickname?: unknown };
+        const clean = typeof nickname === 'string' ? nickname.trim().slice(0, 40) : '';
+        if (typeof seat !== 'string' || !rec.seats.includes(seat) || !clean)
+          return Response.json({ error: 'Send a valid seat and nickname.' }, { status: 400 });
+        this.meta = { ...this.meta, seatNames: { ...(this.meta?.seatNames ?? {}), [seat]: clean } };
+        this.put('meta', this.meta);
+        await this.broadcast(host, rec);
+        return Response.json({ ok: true });
+      }
+      if (op === 'spectate') return Response.json(await frameFor(host, rec, null, this.meta?.seatNames));
       if (op === 'log') {
         const visible = (events: GameEvent[]) => events.filter((e) => !e.visibleTo);
         return Response.json({ log: rec.log.map((e) => ({ seq: e.seq, seat: e.seat, events: visible(e.events), clientMoveId: e.clientMoveId })) });
@@ -241,7 +251,7 @@ export class MatchRoom extends DurableObject<Env> {
       if (!rec) return;
       if (this.meta!.revoked) return this.send(ws, this.revokedMessage());
       const host = this.host(rec.version);
-      if (msg?.t === 'sync') return this.send(ws, { t: 'frame', frame: await frameFor(host, rec, seat) });
+      if (msg?.t === 'sync') return this.send(ws, { t: 'frame', frame: await frameFor(host, rec, seat, this.meta?.seatNames) });
       let action: Action;
       if (msg?.t === 'undo') action = { kind: 'undo' };
       else if (msg?.t === 'move' && 'move' in msg) action = { kind: 'move', move: msg.move as Json, clientMoveId };
@@ -253,7 +263,7 @@ export class MatchRoom extends DurableObject<Env> {
         return this.send(ws, { t: 'error', error: (e as Error).message, clientMoveId });
       }
       if (!res.ok) return this.send(ws, { t: 'error', error: res.error, clientMoveId });
-      if (res.duplicate) return this.send(ws, { t: 'frame', frame: await frameFor(host, rec, seat) });
+      if (res.duplicate) return this.send(ws, { t: 'frame', frame: await frameFor(host, rec, seat, this.meta?.seatNames) });
       const next = await this.bots(host, res.rec);
       await this.commit(host, rec, next);
       await this.broadcast(host, next);
