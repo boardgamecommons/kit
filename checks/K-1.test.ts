@@ -57,11 +57,36 @@ test('a bgc init game installed from packed tarballs checks, simulates and plays
     writeFileSync(join(app, 'package.json'), '{"name":"k1","private":true,"type":"module"}\n');
     // The game's table imports the presentation stack, at the versions the CLI's template names.
     const template = JSON.parse(readFileSync(join(root, 'packages/cli/templates/cards/package.json'), 'utf8'));
-    const stack = Object.entries(template.dependencies).map(([name, range]) => `${name}@${range}`);
+    const stack = Object.entries({ ...template.dependencies, ...template.devDependencies }).map(([name, range]) => `${name}@${range}`);
     run('npm', ['install', '--no-audit', '--no-fund', '--silent', ...tarballs, ...stack], app);
     const bgc = join(app, 'node_modules/.bin/bgc');
     // The bgc-rules-schema skill sends a Designer's agent to this file.
     assert.ok(existsSync(join(app, 'node_modules/@boardgamecommons/cli/schemas/rules.schema.json')), 'the installed CLI ships the rules schema');
+
+    // Consumers typechecking source-shipped entry points must pass tsc --noEmit without extra ambient includes.
+    writeFileSync(
+      join(app, 'tsconfig.json'),
+      JSON.stringify({
+        compilerOptions: {
+          target: 'es2024',
+          lib: ['es2024', 'dom', 'dom.iterable'],
+          module: 'nodenext',
+          moduleResolution: 'nodenext',
+          strict: true,
+          noEmit: true,
+          allowImportingTsExtensions: true,
+          skipLibCheck: true,
+          jsx: 'react-jsx',
+        },
+        include: ['consumer-check.ts'],
+      }, null, 2) + '\n',
+    );
+    writeFileSync(
+      join(app, 'consumer-check.ts'),
+      "import { mount, play } from '@boardgamecommons/presentation';\nimport { MatchRoom } from '@boardgamecommons/runtime/room';\nvoid mount; void play; void MatchRoom;\n",
+    );
+    const tsc = spawnSync(process.execPath, [join(root, 'node_modules/typescript/bin/tsc'), '--noEmit', '-p', 'tsconfig.json'], { cwd: app, encoding: 'utf8' });
+    assert.equal(tsc.status, 0, `consumer tsc --noEmit failed:\n${tsc.stdout}${tsc.stderr}`);
 
     run(bgc, ['init', 'my-game', '--template', 'cards'], app);
     const pkg = JSON.parse(readFileSync(join(app, 'my-game/package.json'), 'utf8'));
