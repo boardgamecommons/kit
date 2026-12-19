@@ -122,6 +122,6 @@ export type ClientMessage =
   | { t: 'sync' };
 
 export type ServerMessage =
-  | { t: 'frame'; frame: Frame }
+  | { t: 'frame'; frame: Frame; logFromSeq?: number }
   | { t: 'error'; error: string; clientMoveId?: string }
   | { t: 'revoked'; reason: string };

@@ -57,6 +57,35 @@ test('undo works until a reveal, and frames hide other seats events and the seed
   assert.ok(!JSON.stringify(other).includes(init.seed));
 });
 
+test('frameFor logAfterSeq returns only unseen entries while preserving per-seat visibility', async () => {
+  let rec = await startMatch(host, init);
+  rec = ((await act(host, rec, 's0', { kind: 'move', move: { kind: 'step' } })) as any).rec;
+  rec = ((await act(host, rec, 's1', { kind: 'move', move: { kind: 'draw' } })) as any).rec;
+  rec = ((await act(host, rec, 's0', { kind: 'move', move: { kind: 'step' } })) as any).rec;
+
+  const fullS0 = await frameFor(host, rec, 's0');
+  const fullS1 = await frameFor(host, rec, 's1');
+  assert.deepEqual(fullS0.log.map((e) => e.seq), [1, 2, 3]);
+  assert.deepEqual(fullS1.log.map((e) => e.seq), [1, 2, 3]);
+
+  const deltaS1 = await frameFor(host, rec, 's1', { logAfterSeq: 1 });
+  assert.equal(deltaS1.seq, 3);
+  assert.deepEqual(deltaS1.log.map((e) => e.seq), [2, 3]);
+  assert.ok(deltaS1.log[0].events.some((ev) => ev.type === 'drew-value'), 'owner sees private event in delta');
+
+  const deltaS0 = await frameFor(host, rec, 's0', { logAfterSeq: 1 });
+  assert.deepEqual(deltaS0.log.map((e) => e.seq), [2, 3]);
+  assert.ok(!deltaS0.log[0].events.some((ev) => ev.type === 'drew-value'), 'other seat never sees private event in delta');
+
+  const deltaSpectator = await frameFor(host, rec, null, { logAfterSeq: 1 });
+  assert.deepEqual(deltaSpectator.log.map((e) => e.seq), [2, 3]);
+  assert.ok(!deltaSpectator.log[0].events.some((ev) => ev.type === 'drew-value'), 'spectator never sees private event in delta');
+
+  const emptyDelta = await frameFor(host, rec, 's0', { logAfterSeq: 3 });
+  assert.equal(emptyDelta.seq, 3);
+  assert.deepEqual(emptyDelta.log, []);
+});
+
 test('bots play to the end and replay reproduces the final hash', async () => {
   const rec = await playBots(host, await startMatch(host, { ...init, bots: ['s0', 's1'] }));
   assert.ok(race.outcome(rec.state as any));

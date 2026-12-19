@@ -120,11 +120,17 @@ export class MatchRoom extends DurableObject<Env> {
     } catch {} // the socket closed while the room was working
   }
 
-  async broadcast(host: GameHost, rec: MatchRecord) {
+  async broadcast(host: GameHost, prev: MatchRecord, next: MatchRecord) {
+    const delta = next.seq > prev.seq;
     const frames = new Map<SeatId, string>();
     for (const ws of this.ctx.getWebSockets() as WebSocket[]) {
       const { seat } = (ws as any).deserializeAttachment() as { seat: SeatId };
-      if (!frames.has(seat)) frames.set(seat, JSON.stringify({ t: 'frame', frame: await frameFor(host, rec, seat) }));
+      if (!frames.has(seat)) {
+        const msg: ServerMessage = delta
+          ? { t: 'frame', frame: await frameFor(host, next, seat, { logAfterSeq: prev.seq }), logFromSeq: prev.seq }
+          : { t: 'frame', frame: await frameFor(host, next, seat) };
+        frames.set(seat, JSON.stringify(msg));
+      }
       try {
         ws.send(frames.get(seat)!);
       } catch {}
@@ -196,10 +202,15 @@ export class MatchRoom extends DurableObject<Env> {
         }
         next = await this.bots(host, next);
         await this.commit(host, rec, next);
-        await this.broadcast(host, next);
+        await this.broadcast(host, rec, next);
         return Response.json({ seq: next.seq });
       }
-      if (op === 'spectate') return Response.json(await frameFor(host, rec, null));
+      if (op === 'spectate') {
+        const raw = new URL(req.url).searchParams.get('afterSeq');
+        const afterSeq = raw !== null && /^\d+$/.test(raw) ? Number(raw) : undefined;
+        const opts = afterSeq !== undefined && Number.isSafeInteger(afterSeq) && rec.seq >= afterSeq ? { logAfterSeq: afterSeq } : undefined;
+        return Response.json(await frameFor(host, rec, null, opts));
+      }
       if (op === 'log') {
         const visible = (events: GameEvent[]) => events.filter((e) => !e.visibleTo);
         return Response.json({ log: rec.log.map((e) => ({ seq: e.seq, seat: e.seat, events: visible(e.events), clientMoveId: e.clientMoveId })) });
@@ -256,7 +267,7 @@ export class MatchRoom extends DurableObject<Env> {
       if (res.duplicate) return this.send(ws, { t: 'frame', frame: await frameFor(host, rec, seat) });
       const next = await this.bots(host, res.rec);
       await this.commit(host, rec, next);
-      await this.broadcast(host, next);
+      await this.broadcast(host, rec, next);
     }).catch((e) => this.send(ws, { t: 'error', error: (e as Error).message, clientMoveId }));
   }
 
@@ -286,7 +297,7 @@ export class MatchRoom extends DurableObject<Env> {
       }
       next = await this.bots(host, next);
       await this.commit(host, rec, next);
-      await this.broadcast(host, next);
+      await this.broadcast(host, rec, next);
     });
   }
 }
