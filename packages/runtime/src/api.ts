@@ -201,15 +201,16 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
       }
       case 'GET tables/:id': {
         const t = table(parts[1]);
+        const v = catalog.version(t.version_id);
         const bots = new Set<number>(JSON.parse(t.bots));
         const taken = new Map(catalog.seatsAt(t.table_id).map((s) => [s.seat, s.nickname]));
         const seats = Array.from({ length: t.seats }, (_, i) => ({ seat: `s${i}`, bot: bots.has(i), nickname: taken.get(`s${i}`) ?? null }));
         // linkToken lets the shell start a rematch through POST tables; whoever has the table id was invited already.
-        return send(200, { tableId: t.table_id, versionId: t.version_id, ranked: false, seats, linkToken: t.link_token, turnSeconds: t.turn_seconds, frameUrl: frameUrl(t.version_id), revoked: catalog.version(t.version_id)?.revoked ?? null });
+        return send(200, { tableId: t.table_id, versionId: t.version_id, gameName: v?.name ?? null, ended: t.ended !== null, ranked: false, seats, linkToken: t.link_token, turnSeconds: t.turn_seconds, frameUrl: frameUrl(t.version_id), revoked: v?.revoked ?? null });
       }
       case 'POST tables/:id/join': {
         const t = table(parts[1]);
-        liveVersion(t.version_id);
+        const v = liveVersion(t.version_id);
         const { nickname } = await readJson(req, 10_000);
         const name = typeof nickname === 'string' ? nickname.trim().slice(0, 40) : '';
         if (!name) throw new HttpError(400, 'Choose a nickname to join.');
@@ -220,7 +221,28 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         if (free === undefined) throw new HttpError(409, 'Every seat at this table is taken.');
         const seatToken = token();
         catalog.addSeat({ token: seatToken, table_id: t.table_id, seat: `s${free}`, nickname: name, link_token: t.link_token });
-        return send(200, { seat: `s${free}`, token: seatToken });
+        return send(200, { seat: `s${free}`, token: seatToken, gameName: v.name });
+      }
+      case 'POST tables/:id/leave': {
+        const t = table(parts[1]);
+        liveVersion(t.version_id);
+        const { token: seatToken } = await readJson(req, 10_000);
+        const seat = typeof seatToken === 'string' ? catalog.seatFor(t.table_id, seatToken) : undefined;
+        if (!seat) throw new HttpError(403, 'Only a player seated at this table can leave it.');
+        const r = await ctx.room(t.table_id, 'leave', { seat });
+        if (r.status === 200) catalog.addBot(t.table_id, Number(seat.slice(1)));
+        return send(r.status, r.body);
+      }
+      case 'POST tables/:id/expel': {
+        const t = table(parts[1]);
+        liveVersion(t.version_id);
+        const { token: seatToken, seat: targetSeat } = await readJson(req, 10_000);
+        const by = typeof seatToken === 'string' ? catalog.seatFor(t.table_id, seatToken) : undefined;
+        if (!by) throw new HttpError(403, 'Only a player seated at this table can expel a timed-out opponent.');
+        if (typeof targetSeat !== 'string' || !targetSeat) throw new HttpError(400, 'Choose the seat to expel.');
+        const r = await ctx.room(t.table_id, 'expel', { by, seat: targetSeat });
+        if (r.status === 200) catalog.addBot(t.table_id, Number(targetSeat.slice(1)));
+        return send(r.status, r.body);
       }
       case 'POST tables/:id/ballot': {
         const t = table(parts[1]);

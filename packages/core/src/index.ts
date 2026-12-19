@@ -125,6 +125,19 @@ export type ActResult = { ok: true; rec: MatchRecord; duplicate?: boolean } | { 
 export async function act(host: GameHost, rec: MatchRecord, seat: SeatId, action: Action, extraEvents: GameEvent[] = []): Promise<ActResult> {
   if (!rec.seats.includes(seat)) return { ok: false, error: 'You are not seated at this table.' };
   if (action.kind === 'undo') return undo(host, rec, seat);
+  if (action.kind === 'abandon') {
+    const status = await host.status(rec.state);
+    if (status.outcome) return { ok: false, error: 'The game is over, so no more moves can be made.' };
+    if (rec.bots.includes(seat)) return { ok: false, error: 'That seat is already controlled by a bot.' };
+    const seq = rec.seq + 1;
+    const state = await host.abandon(rec.state, seat);
+    const events = extraEvents.length ? extraEvents : [{ type: 'seat-abandoned', seat }];
+    const entry: LogEntry = { seq, seat, kind: 'abandon', move: null, events, reveal: true };
+    return {
+      ok: true,
+      rec: { ...rec, bots: [...rec.bots, seat], seq, state, log: [...rec.log, entry], revealBarrierSeq: seq },
+    };
+  }
   if (action.clientMoveId && rec.log.some((e) => e.clientMoveId === action.clientMoveId)) return { ok: true, rec, duplicate: true };
   const status = await host.status(rec.state);
   if (status.outcome) return { ok: false, error: 'The game is over, so no more moves can be made.' };
@@ -161,7 +174,7 @@ const visible = (events: GameEvent[], seat: SeatId | null) =>
   events.filter((e) => !e.visibleTo || (seat !== null && e.visibleTo.includes(seat)));
 
 /** The only thing a seat or spectator ever receives about a match. */
-export async function frameFor(host: GameHost, rec: MatchRecord, seat: SeatId | null): Promise<Frame> {
+export async function frameFor(host: GameHost, rec: MatchRecord, seat: SeatId | null, timedOutSeats?: SeatId[]): Promise<Frame> {
   const v = await host.view(rec.state, seat);
   return {
     seq: rec.seq,
@@ -170,6 +183,7 @@ export async function frameFor(host: GameHost, rec: MatchRecord, seat: SeatId | 
     seats: rec.seats,
     bots: rec.bots,
     activeSeats: v.activeSeats,
+    ...(timedOutSeats?.length ? { timedOutSeats } : {}),
     view: v.view,
     legalMoves: v.legalMoves,
     // Allowlist the public fields, so nothing else a game puts on its ballot (moves, tallies) reaches the table.
@@ -206,6 +220,10 @@ export async function playBots(host: GameHost, rec: MatchRecord, maxMoves = 100_
 export async function replay(host: GameHost, init: MatchInit, log: LogEntry[]): Promise<{ state: Json; hash: string }> {
   let state = await host.setup(init.seats, setupSeed(init.seed), init.options);
   for (const e of log) {
+    if (e.kind === 'abandon') {
+      state = await host.abandon(state, e.seat);
+      continue;
+    }
     const res = await host.apply(state, e.seat, e.move, moveSeed(init.seed, e.seq));
     if (!res.ok) throw Object.assign(new Error(`replay diverged at seq ${e.seq}: ${res.error}`), { seq: e.seq });
     state = res.state;

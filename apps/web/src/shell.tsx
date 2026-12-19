@@ -3,7 +3,7 @@
 // @boardgamecommons/shell (ticket 62): a host mounts <Shell />; the Reference host's own page is main.tsx.
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { applySettings, type Frame, type Platform, type ServerMessage, type Settings } from '@boardgamecommons/core';
-import { api, lastNickname, saveSeat, saveSettings, seats, setApiBase, settings, startTable, wsUrl } from './store.ts';
+import { api, lastNickname, removeSeat, saveSeat, saveSettings, seats, setApiBase, settings, startTable, updateSeatMeta, wsUrl } from './store.ts';
 import { Dashboard } from './dashboard.tsx';
 import { SharedBallot } from './shared-ballot.tsx';
 import { Invite, Table } from './table.tsx';
@@ -81,7 +81,7 @@ function Join({ tableId, onSeated, shared = false }: { tableId: string; onSeated
     const r = await api('POST', `/tables/${tableId}/join`, { nickname: nickname.trim() });
     setBusy(false);
     if (r.error) setError(r.error);
-    else onSeated(shared ? { token: r.token, nickname: nickname.trim(), id: r.seat } : saveSeat(tableId, r.token, nickname.trim()));
+    else onSeated(shared ? { token: r.token, nickname: nickname.trim(), id: r.seat } : saveSeat(tableId, r.token, nickname.trim(), r.gameName));
   };
   return (
     <div className="join">
@@ -216,10 +216,10 @@ function Landing({ linkToken }: { linkToken: string }) {
   );
 }
 
-type Item = { tableId: string; yourTurn: boolean; game: string; status: string; rank: number };
+type Item = { tableId: string; yourTurn: boolean; game: string; status: string; rank: number; dismissible: boolean };
 
 /** One look at a table: open its socket, read the first frame, close. */
-function peek(tableId: string, token: string): Promise<Item> {
+function peek(tableId: string, token: string, savedGame?: string): Promise<Item> {
   return new Promise((done) => {
     const ws = new WebSocket(wsUrl(tableId, token));
     let finished = false;
@@ -230,17 +230,24 @@ function peek(tableId: string, token: string): Promise<Item> {
       ws.close();
       done({ tableId, ...item });
     };
-    const unknown = { yourTurn: false, game: 'Table', status: 'Could not reach this table', rank: 3 };
+    const fallbackGame = savedGame || 'Table';
+    const unknown = { yourTurn: false, game: fallbackGame, status: 'Could not reach this table', rank: 3, dismissible: true };
     const timer = setTimeout(() => finish(unknown), 10_000);
     ws.onclose = () => finish(unknown);
     ws.onmessage = (e) => {
       const m = JSON.parse(e.data) as ServerMessage;
-      if (m.t === 'revoked') return finish({ ...unknown, status: 'Withdrawn by its creator' });
+      if (m.t === 'revoked') {
+        const status = m.reason || 'Withdrawn by its creator';
+        updateSeatMeta(tableId, { status });
+        return finish({ yourTurn: false, game: fallbackGame, status, rank: 3, dismissible: true });
+      }
       if (m.t !== 'frame') return;
       const f: Frame = m.frame;
-      const game = f.version.split('@')[0];
+      const game = savedGame || f.version.split('@')[0];
       const yours = !f.outcome && f.seat !== null && f.activeSeats.includes(f.seat);
-      finish({ yourTurn: yours, game, status: f.outcome ? 'Finished' : yours ? 'Your turn' : 'Waiting for others', rank: yours ? 0 : f.outcome ? 2 : 1 });
+      const status = f.outcome ? 'Finished' : yours ? 'Your turn' : 'Waiting for others';
+      updateSeatMeta(tableId, { game, status });
+      finish({ yourTurn: yours, game, status, rank: yours ? 0 : f.outcome ? 2 : 1, dismissible: Boolean(f.outcome) });
     };
   });
 }
@@ -248,8 +255,12 @@ function peek(tableId: string, token: string): Promise<Item> {
 function Queue() {
   const [items, setItems] = useState<Item[] | null>(null);
   useEffect(() => {
-    Promise.all(Object.entries(seats()).map(([id, s]) => peek(id, s.token))).then((all) => setItems(all.sort((a, b) => a.rank - b.rank)));
+    Promise.all(Object.entries(seats()).map(([id, s]) => peek(id, s.token, s.game))).then((all) => setItems(all.sort((a, b) => a.rank - b.rank)));
   }, []);
+  const dismiss = (tableId: string) => {
+    removeSeat(tableId);
+    setItems((prev) => prev?.filter((x) => x.tableId !== tableId) ?? null);
+  };
   const waiting = items?.filter((i) => i.yourTurn).length ?? 0;
   return (
     <section className="card">
@@ -259,12 +270,23 @@ function Queue() {
         : <p>{waiting ? `${waiting} ${waiting === 1 ? 'table waits' : 'tables wait'} on you.` : 'Nothing waits on you right now.'}</p>}
       <ul className="queue">
         {items?.map((i) => (
-          <li key={i.tableId}>
+          <li key={i.tableId} className="queue-row">
             <a href={`/t/${i.tableId}`} data-testid="queue-item" data-table-id={i.tableId} data-your-turn={String(i.yourTurn)} className={i.yourTurn ? 'mine' : ''}>
               <span className="game">{i.game}</span>
               <span>Table {i.tableId.slice(0, 6)}</span>
               <span className="status">{i.status}</span>
             </a>
+            {i.dismissible && (
+              <button
+                type="button"
+                className="secondary queue-dismiss"
+                data-testid={`dismiss-${i.tableId}`}
+                aria-label={`Dismiss ${i.game} table ${i.tableId.slice(0, 6)}`}
+                onClick={() => dismiss(i.tableId)}
+              >
+                Dismiss
+              </button>
+            )}
           </li>
         ))}
       </ul>

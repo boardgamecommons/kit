@@ -104,6 +104,16 @@ export function catalogOn(db: Db) {
     addTable: (t: Omit<Table, 'created' | 'moves' | 'last_move' | 'ended' | 'winners'>) =>
       run('INSERT INTO tables (table_id, version_id, link_token, seats, bots, turn_seconds, created) VALUES (?, ?, ?, ?, ?, ?, ?)', t.table_id, t.version_id, t.link_token, t.seats, t.bots, t.turn_seconds, Date.now()),
     dropTable: (id: string) => run('DELETE FROM tables WHERE table_id = ?', id),
+    /** Adds a seat index to the table's bot list when a human seat leaves or is expelled. */
+    addBot(id: string, seatIndex: number) {
+      const t = one<{ bots: string }>('SELECT bots FROM tables WHERE table_id = ?', id);
+      if (!t) return;
+      const bots: number[] = JSON.parse(t.bots);
+      if (!bots.includes(seatIndex)) {
+        bots.push(seatIndex);
+        run('UPDATE tables SET bots = ? WHERE table_id = ?', JSON.stringify(bots), id);
+      }
+    },
     /** A room committed: its log length now, and the winners once the match has an outcome. */
     recordMoves: (id: string, moves: number, winners: string[] | null, now: number) =>
       run('UPDATE tables SET moves = ?, last_move = ?, ended = ?, winners = ? WHERE table_id = ?', moves, now, winners ? now : null, winners && JSON.stringify(winners), id),

@@ -76,6 +76,8 @@ export interface Game<S extends Json = Json, M extends Json = Json, V extends Js
 export interface LogEntry {
   seq: number;
   seat: SeatId;
+  /** Omitted for normal moves; 'abandon' when a seat left or was expelled to a bot. */
+  kind?: 'move' | 'abandon';
   move: Json;
   events: GameEvent[];
   reveal: boolean;
@@ -105,6 +107,8 @@ export interface Frame {
   seats: SeatId[];
   bots: SeatId[];
   activeSeats: SeatId[];
+  /** Human seats that have missed a turn clock and may be expelled into a bot. */
+  timedOutSeats?: SeatId[];
   view: Json;
   legalMoves: Json[];
   tableBallot?: PublicBallot;
@@ -113,12 +117,16 @@ export interface Frame {
   outcome: Outcome | null;
 }
 
-export type Action = { kind: 'move'; move: Json; clientMoveId?: string } | { kind: 'undo' };
+export type Action =
+  | { kind: 'move'; move: Json; clientMoveId?: string }
+  | { kind: 'undo' }
+  | { kind: 'abandon' };
 
 // Wire protocol, JSON over one WebSocket per seat.
 export type ClientMessage =
   | { t: 'move'; move: Json; clientMoveId: string }
   | { t: 'undo' }
+  | { t: 'abandon' }
   | { t: 'sync' };
 
 export type ServerMessage =

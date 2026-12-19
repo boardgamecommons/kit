@@ -80,3 +80,36 @@ test('licenceProblem allows ADR 0006 (c) licences and names the first one outsid
   assert.match(licenceProblem({ licence: 'MIT', assetLicences: ['CC0-1.0', 'All rights reserved'] })!, /"All rights reserved"/);
   assert.match(licenceProblem({ licence: 'MIT OR GPL-3.0-only', assetLicences: ['CC0-1.0'] })!, /"licence"/);
 });
+
+test('abandon records a log entry, raises revealBarrierSeq, adds seat to bots, and replays deterministically', async () => {
+  const withAbandon: Game<S & { abandoned: string[] }, M, any> = {
+    ...race,
+    setup: (ctx) => ({ ...race.setup(ctx), abandoned: [] }),
+    applyMove(s, seat, m, rng) {
+      const r = race.applyMove(s, seat, m, rng);
+      return r.ok ? { ...r, state: { ...r.state, abandoned: s.abandoned } } : r;
+    },
+    handleAbandon: (s, seat) => ({ ...s, abandoned: [...s.abandoned, seat] }),
+  };
+  const h = hostOf(withAbandon as unknown as Game);
+  let rec = await startMatch(h, init);
+  rec = ((await act(h, rec, 's0', { kind: 'move', move: { kind: 'step' } })) as any).rec;
+  const ab = await act(h, rec, 's0', { kind: 'abandon' }, [{ type: 'seat-left', seat: 's0' }]);
+  assert.ok(ab.ok);
+  rec = ab.rec;
+  assert.deepEqual(rec.bots, ['s0']);
+  assert.equal(rec.revealBarrierSeq, rec.seq);
+  assert.equal(rec.log.at(-1)?.kind, 'abandon');
+  assert.deepEqual((rec.state as any).abandoned, ['s0']);
+  // Cannot undo across an abandon event.
+  assert.equal((await act(h, rec, 's0', { kind: 'undo' })).ok, false);
+  // Cannot abandon a seat that is already a bot.
+  assert.equal((await act(h, rec, 's0', { kind: 'abandon' })).ok, false);
+  // Subsequent moves + bot turns still replay deterministically to the same final hash.
+  rec = ((await act(h, rec, 's1', { kind: 'move', move: { kind: 'step' } })) as any).rec;
+  rec = await playBots(h, rec);
+  assert.equal((await replay(h, rec, rec.log)).hash, stateHash(rec.state));
+  // frameFor exposes timedOutSeats when provided.
+  const f = await frameFor(h, rec, 's1', ['s1']);
+  assert.deepEqual(f.timedOutSeats, ['s1']);
+});
