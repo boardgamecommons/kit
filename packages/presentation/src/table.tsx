@@ -7,6 +7,7 @@ import { Menu } from '@base-ui/react/menu';
 import { lazy, Suspense, useEffect, useRef, useState, type ComponentType, type CSSProperties, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
+import { LiveAnnouncerProvider } from './live-announcer.ts';
 import { Mirror, type Drag } from './mirror.tsx';
 import type { Draw, StageProps } from './pixi-stage.tsx';
 import { detectTier, TIERS, type Tier } from './quality.ts';
@@ -130,26 +131,28 @@ function Table<S extends Scene>({ ui, Stage, msg, propose, hud, setShellContrast
   useEffect(() => hud({ status: scene.status }), [scene.status, hud]);
   const pick = (i: Item) => (i.select !== undefined ? setLocal(i.select) : i.move !== undefined && propose(i.move));
   return (
-    <div className="table">
-      <header className="hud">
-        {ui.Hud && <ui.Hud scene={scene} msg={msg} />}
-        <Display choice={choice} tier={detected} onChoice={setChoice} contrast={contrast} onContrast={toggleContrast} />
-      </header>
-      <div className="stage-area" ref={area} data-scroll-x>
-        <div className="stage" data-renderer={tier === 'compatibility' ? 'compat' : 'pixi'} data-tier={tier} style={{ '--aspect': scene.width / scene.height, '--min-width': scene.minWidth && `${scene.minWidth}px` } as CSSProperties}>
-          {tier === 'compatibility' ? (
-            <ui.Compat scene={scene} drag={drag} contrast={contrast} />
-          ) : (
-            // Until PixiJS arrives the same Scene shows as Compatibility, so the table is never blank.
-            <Suspense fallback={<ui.Compat scene={scene} drag={drag} contrast={contrast} />}>
-              <Stage scene={scene} tier={tier} drag={drag} contrast={contrast} onSlower={slower} />
-            </Suspense>
-          )}
-          <Mirror scene={scene} label={ui.board} onPick={pick} onDrag={setDrag} />
+    <LiveAnnouncerProvider>
+      <div className="table">
+        <header className="hud">
+          {ui.Hud && <ui.Hud scene={scene} msg={msg} />}
+          <Display choice={choice} tier={detected} onChoice={setChoice} contrast={contrast} onContrast={toggleContrast} />
+        </header>
+        <div className="stage-area" ref={area} data-scroll-x>
+          <div className="stage" data-renderer={tier === 'compatibility' ? 'compat' : 'pixi'} data-tier={tier} style={{ '--aspect': scene.width / scene.height, '--min-width': scene.minWidth && `${scene.minWidth}px` } as CSSProperties}>
+            {tier === 'compatibility' ? (
+              <ui.Compat scene={scene} drag={drag} contrast={contrast} />
+            ) : (
+              // Until PixiJS arrives the same Scene shows as Compatibility, so the table is never blank.
+              <Suspense fallback={<ui.Compat scene={scene} drag={drag} contrast={contrast} />}>
+                <Stage scene={scene} tier={tier} drag={drag} contrast={contrast} onSlower={slower} />
+              </Suspense>
+            )}
+            <Mirror scene={scene} label={ui.board} onPick={pick} onDrag={setDrag} />
+          </div>
         </div>
+        {ui.Tray && <ui.Tray scene={scene} msg={msg} propose={propose} />}
       </div>
-      {ui.Tray && <ui.Tray scene={scene} msg={msg} propose={propose} />}
-    </div>
+    </LiveAnnouncerProvider>
   );
 }
 
