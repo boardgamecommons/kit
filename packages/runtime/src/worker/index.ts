@@ -130,10 +130,8 @@ export class MatchRoom extends DurableObject<Env> {
 
   makeFrame(host: GameHost, rec: MatchRecord, seat: SeatId | null, serverNowMs = Date.now()) {
     const turnDeadlineMs = this.meta?.turnDeadlineMs;
-    return frameFor(host, rec, seat, {
-      serverNowMs,
-      ...(turnDeadlineMs !== undefined ? { turnDeadlineMs } : {}),
-    });
+    if (turnDeadlineMs === undefined) return frameFor(host, rec, seat);
+    return frameFor(host, rec, seat, { serverNowMs, turnDeadlineMs });
   }
 
   async broadcast(host: GameHost, rec: MatchRecord) {

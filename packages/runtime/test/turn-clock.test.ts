@@ -67,12 +67,12 @@ test('MatchRoom attaches turnDeadlineMs and serverNowMs on timed tables and clea
     assert.ok(next.turnDeadlineMs! >= frame.turnDeadlineMs!, 'turnDeadlineMs advances on new turn');
     seat.close();
 
-    // 2. Untimed table: serverNowMs is attached, turnDeadlineMs is omitted.
+    // 2. Untimed table: serverNowMs and turnDeadlineMs are omitted so untimed frames stay deterministic.
     const untimed = await createTable(stack, linkToken, 2, [1]);
     const uJoin = await join(stack, untimed.tableId, 'bob');
     const uSeat = new Seat(stack, untimed.tableId, uJoin.token);
     const uFrame = await uSeat.connect();
-    assert.equal(typeof uFrame.serverNowMs, 'number');
+    assert.equal(uFrame.serverNowMs, undefined, 'untimed table omits serverNowMs');
     assert.equal(uFrame.turnDeadlineMs, undefined, 'untimed table omits turnDeadlineMs');
     uSeat.close();
   });
