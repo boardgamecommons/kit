@@ -80,3 +80,29 @@ test('licenceProblem allows ADR 0006 (c) licences and names the first one outsid
   assert.match(licenceProblem({ licence: 'MIT', assetLicences: ['CC0-1.0', 'All rights reserved'] })!, /"All rights reserved"/);
   assert.match(licenceProblem({ licence: 'MIT OR GPL-3.0-only', assetLicences: ['CC0-1.0'] })!, /"licence"/);
 });
+
+test('frameFor attaches optional turnDeadlineMs and serverNowMs only when provided', async () => {
+  const { frameFor, hostOf, startMatch } = await import('../src/index.ts');
+  const host = hostOf({
+    id: 'clock-test',
+    name: 'Clock Test',
+    minSeats: 2,
+    maxSeats: 2,
+    setup: () => ({ turn: 0 }),
+    activeSeats: () => ['s0'],
+    getLegalMoves: () => ['pass'],
+    applyMove: (s) => ({ ok: true, state: s, events: [] }),
+    projectView: (s) => s,
+    computeBotMove: () => 'pass',
+    handleAbandon: (s) => s,
+    outcome: () => null,
+  });
+  const rec = await startMatch(host, { version: 'clock-test@1.0.0', seats: ['s0', 's1'], bots: [], seed: '00' });
+  const untimed = await frameFor(host, rec, 's0');
+  assert.equal('turnDeadlineMs' in untimed, false);
+  assert.equal('serverNowMs' in untimed, false);
+
+  const timed = await frameFor(host, rec, 's0', { turnDeadlineMs: 1_700_000_060_000, serverNowMs: 1_700_000_000_000 });
+  assert.equal(timed.turnDeadlineMs, 1_700_000_060_000);
+  assert.equal(timed.serverNowMs, 1_700_000_000_000);
+});

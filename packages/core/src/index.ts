@@ -161,7 +161,12 @@ const visible = (events: GameEvent[], seat: SeatId | null) =>
   events.filter((e) => !e.visibleTo || (seat !== null && e.visibleTo.includes(seat)));
 
 /** The only thing a seat or spectator ever receives about a match. */
-export async function frameFor(host: GameHost, rec: MatchRecord, seat: SeatId | null): Promise<Frame> {
+export async function frameFor(
+  host: GameHost,
+  rec: MatchRecord,
+  seat: SeatId | null,
+  clock?: { turnDeadlineMs?: number; serverNowMs?: number },
+): Promise<Frame> {
   const v = await host.view(rec.state, seat);
   return {
     seq: rec.seq,
@@ -181,6 +186,8 @@ export async function frameFor(host: GameHost, rec: MatchRecord, seat: SeatId | 
     log: rec.log.map((e) => ({ seq: e.seq, seat: e.seat, events: visible(e.events, seat) })),
     canUndo: !v.outcome && undoBlocker(rec, seat) === null,
     outcome: v.outcome,
+    ...(clock?.turnDeadlineMs !== undefined ? { turnDeadlineMs: clock.turnDeadlineMs } : {}),
+    ...(clock?.serverNowMs !== undefined ? { serverNowMs: clock.serverNowMs } : {}),
   };
 }
 

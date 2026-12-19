@@ -11,7 +11,7 @@ interface Env {
   TELEMETRY: { fetch(url: string, init: object): Promise<Response> };
   INTERNAL_KEY: string;
 }
-type Meta = { tableId?: string; turnSeconds?: number; revoked?: string };
+type Meta = { tableId?: string; turnSeconds?: number; turnDeadlineMs?: number; revoked?: string };
 
 const BOT_CPU_MS = 1000;
 // One room action may chain this many bot moves; a game whose bots never yield stalls instead of hogging the room.
@@ -103,8 +103,16 @@ export class MatchRoom extends DurableObject<Env> {
     this.put('rec', { ...next, log: [] }); // the log is already in the action rows above
     this.rec = next;
     if (this.meta!.turnSeconds) {
-      if (over) await this.ctx.storage.deleteAlarm();
-      else await this.ctx.storage.setAlarm(Date.now() + this.meta!.turnSeconds * 1000);
+      if (over) {
+        delete this.meta!.turnDeadlineMs;
+        this.put('meta', this.meta);
+        await this.ctx.storage.deleteAlarm();
+      } else {
+        const deadline = Date.now() + this.meta!.turnSeconds * 1000;
+        this.meta!.turnDeadlineMs = deadline;
+        this.put('meta', this.meta);
+        await this.ctx.storage.setAlarm(deadline);
+      }
     }
     try {
       const body = JSON.stringify({ tableId: this.meta!.tableId, moves: next.log.length, winners: outcome?.winners ?? null });
@@ -120,11 +128,20 @@ export class MatchRoom extends DurableObject<Env> {
     } catch {} // the socket closed while the room was working
   }
 
+  makeFrame(host: GameHost, rec: MatchRecord, seat: SeatId | null, serverNowMs = Date.now()) {
+    const turnDeadlineMs = this.meta?.turnDeadlineMs;
+    return frameFor(host, rec, seat, {
+      serverNowMs,
+      ...(turnDeadlineMs !== undefined ? { turnDeadlineMs } : {}),
+    });
+  }
+
   async broadcast(host: GameHost, rec: MatchRecord) {
     const frames = new Map<SeatId, string>();
+    const serverNowMs = Date.now();
     for (const ws of this.ctx.getWebSockets() as WebSocket[]) {
       const { seat } = (ws as any).deserializeAttachment() as { seat: SeatId };
-      if (!frames.has(seat)) frames.set(seat, JSON.stringify({ t: 'frame', frame: await frameFor(host, rec, seat) }));
+      if (!frames.has(seat)) frames.set(seat, JSON.stringify({ t: 'frame', frame: await this.makeFrame(host, rec, seat, serverNowMs) }));
       try {
         ws.send(frames.get(seat)!);
       } catch {}
@@ -151,7 +168,7 @@ export class MatchRoom extends DurableObject<Env> {
           this.send(server, this.revokedMessage());
           return server.close(4410, 'revoked');
         }
-        this.send(server, { t: 'frame', frame: await frameFor(this.host(rec.version), rec, seat) });
+        this.send(server, { t: 'frame', frame: await this.makeFrame(this.host(rec.version), rec, seat) });
       }).catch((e) => this.send(server, { t: 'error', error: (e as Error).message }));
       return new Response(null, { status: 101, webSocket: client } as ResponseInit);
     }
@@ -199,7 +216,7 @@ export class MatchRoom extends DurableObject<Env> {
         await this.broadcast(host, next);
         return Response.json({ seq: next.seq });
       }
-      if (op === 'spectate') return Response.json(await frameFor(host, rec, null));
+      if (op === 'spectate') return Response.json(await this.makeFrame(host, rec, null));
       if (op === 'log') {
         const visible = (events: GameEvent[]) => events.filter((e) => !e.visibleTo);
         return Response.json({ log: rec.log.map((e) => ({ seq: e.seq, seat: e.seat, events: visible(e.events), clientMoveId: e.clientMoveId })) });
@@ -213,6 +230,7 @@ export class MatchRoom extends DurableObject<Env> {
       if (op === 'revoke') {
         const { reason } = (await req.json()) as { reason: string };
         this.meta = { ...this.meta, revoked: reason };
+        delete this.meta.turnDeadlineMs;
         this.put('meta', this.meta);
         await this.ctx.storage.deleteAlarm();
         for (const ws of this.ctx.getWebSockets() as WebSocket[]) {
@@ -241,7 +259,7 @@ export class MatchRoom extends DurableObject<Env> {
       if (!rec) return;
       if (this.meta!.revoked) return this.send(ws, this.revokedMessage());
       const host = this.host(rec.version);
-      if (msg?.t === 'sync') return this.send(ws, { t: 'frame', frame: await frameFor(host, rec, seat) });
+      if (msg?.t === 'sync') return this.send(ws, { t: 'frame', frame: await this.makeFrame(host, rec, seat) });
       let action: Action;
       if (msg?.t === 'undo') action = { kind: 'undo' };
       else if (msg?.t === 'move' && 'move' in msg) action = { kind: 'move', move: msg.move as Json, clientMoveId };
@@ -253,7 +271,7 @@ export class MatchRoom extends DurableObject<Env> {
         return this.send(ws, { t: 'error', error: (e as Error).message, clientMoveId });
       }
       if (!res.ok) return this.send(ws, { t: 'error', error: res.error, clientMoveId });
-      if (res.duplicate) return this.send(ws, { t: 'frame', frame: await frameFor(host, rec, seat) });
+      if (res.duplicate) return this.send(ws, { t: 'frame', frame: await this.makeFrame(host, rec, seat) });
       const next = await this.bots(host, res.rec);
       await this.commit(host, rec, next);
       await this.broadcast(host, next);

@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties, type Form
 import { createPortal } from 'react-dom';
 import { HOST_PROTOCOL_VERSIONS, INIT, SEAT_SHAPES, agreeProtocol, legalIndex, type Init, type ClientMessage, type Frame, type GameEvent, type HudInfo, type HudTool, type Json, type Platform, type ServerMessage, type ToFrame, type ToShell } from '@boardgamecommons/core';
 import { api, apiUrl, saveSettings, settings, startTable, wsUrl } from './store.ts';
+import { computeSkewMs, formatCountdown, isLowTime, notifyTurn, playTurnChime, remainingTurnMs } from './turn-clock.ts';
 
 const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
@@ -12,6 +13,7 @@ const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).sli
  * and is resent with the same clientMoveId on every reconnect; the room applies an id once (T-5). */
 function useSeat(tableId: string, token: string | null) {
   const [frame, setFrame] = useState<Frame | null>(null);
+  const [skewMs, setSkewMs] = useState(0);
   const [message, setMessage] = useState('');
   const [revoked, setRevoked] = useState('');
   const [online, setOnline] = useState(true);
@@ -28,7 +30,10 @@ function useSeat(tableId: string, token: string | null) {
         const ok = Number.isInteger(result.seq);
         setOnline(ok);
         setMessage(ok ? '' : result.error);
-        if (ok) setFrame(old => old?.seq === result.seq ? old : result);
+        if (ok) {
+          if (typeof result.serverNowMs === 'number') setSkewMs(computeSkewMs(result.serverNowMs));
+          setFrame(old => old?.seq === result.seq && old?.turnDeadlineMs === result.turnDeadlineMs ? old : result);
+        }
         timer = setTimeout(refresh, 1000);
       };
       void refresh();
@@ -57,6 +62,7 @@ function useSeat(tableId: string, token: string | null) {
         if (m.t === 'frame') {
           const u = st.unacked;
           if (u && m.frame.log.some((x) => x.seq > u.seq && x.seat === m.frame.seat)) ack();
+          if (typeof m.frame.serverNowMs === 'number') setSkewMs(computeSkewMs(m.frame.serverNowMs));
           st.frame = m.frame;
           setFrame(m.frame);
         } else if (m.t === 'error') {
@@ -91,7 +97,7 @@ function useSeat(tableId: string, token: string | null) {
     }
     if (st.ws?.readyState === WebSocket.OPEN) st.ws.send(JSON.stringify(msg));
   }, []);
-  return { frame, message, setMessage, revoked, online, busy, send };
+  return { frame, skewMs, message, setMessage, revoked, online, busy, send };
 }
 
 type Info = { versionId: string; linkToken: string; frameUrl: string; turnSeconds: number | null; seats: { seat: string; bot: boolean; nickname: string | null }[] };
@@ -148,7 +154,7 @@ function ToolIcon({ icon }: { icon?: HudTool['icon'] }) {
 export function Table({ tableId, token, nickname, sharedAction, shared }: {
   tableId: string; token: string | null; nickname: string; sharedAction?: (frame: Frame | null) => ReactNode; shared?: boolean;
 }) {
-  const { frame, message, setMessage, revoked, online, busy, send } = useSeat(tableId, token);
+  const { frame, skewMs, message, setMessage, revoked, online, busy, send } = useSeat(tableId, token);
   const [info, setInfo] = useState<Info | null>(null);
   const [picked, setPicked] = useState<{ seq: number; move: Json } | null>(null);
   const [shownSeq, setShownSeq] = useState<number | null>(null); // the seq the game frame last drew
@@ -159,6 +165,12 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
   const [textPct, setTextPct] = useState(() => settings().text);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [timeoutNotice, setTimeoutNotice] = useState('');
+  const defaultTitleRef = useRef(document.title || 'Board Game Commons');
+  const prevYourTurnRef = useRef<boolean | null>(null);
+  const lowWarnedDeadlineRef = useRef<number | null>(null);
+  const lastLogSeqRef = useRef<number | null>(null);
   const toolsTriggerRef = useRef<HTMLButtonElement>(null);
   const toolsMenuRef = useRef<HTMLDivElement>(null);
   const inlineToolRefs = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -327,6 +339,67 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
   };
   const shown = frame && shownSeq === frame.seq ? frame : null; // seq and turn show once the game frame has drawn this frame (T-5)
   const yourTurn = !!shown && !shown.outcome && shown.seat !== null && shown.activeSeats.includes(shown.seat);
+  const hasTimer = Boolean(frame && !frame.outcome && !revoked && typeof frame.turnDeadlineMs === 'number');
+  const remainingMs = hasTimer ? remainingTurnMs(frame!.turnDeadlineMs!, nowMs, skewMs) : null;
+  const lowTime = remainingMs !== null && isLowTime(remainingMs, info?.turnSeconds);
+  const countdownText = remainingMs !== null ? formatCountdown(remainingMs) : '';
+
+  useEffect(() => {
+    if (!hasTimer) return;
+    setNowMs(Date.now());
+    const id = setInterval(() => setNowMs(Date.now()), 250);
+    return () => clearInterval(id);
+  }, [hasTimer, frame?.turnDeadlineMs]);
+
+  useEffect(() => {
+    const baseTitle = defaultTitleRef.current;
+    document.title = yourTurn && !frame?.outcome && !revoked ? 'Your turn · Board Game Commons' : baseTitle;
+    return () => {
+      document.title = baseTitle;
+    };
+  }, [yourTurn, frame?.outcome, revoked]);
+
+  useEffect(() => {
+    if (!shown || revoked) return;
+    if (prevYourTurnRef.current === false && yourTurn) {
+      const s = settings();
+      playTurnChime(s, 'turn');
+      notifyTurn(tableId, shown.version.split('@')[0] ?? '', s);
+    }
+    prevYourTurnRef.current = yourTurn;
+  }, [shown, yourTurn, revoked, tableId]);
+
+  useEffect(() => {
+    if (!yourTurn || !lowTime || !hasTimer || frame?.turnDeadlineMs === undefined) return;
+    if (lowWarnedDeadlineRef.current === frame.turnDeadlineMs) return;
+    lowWarnedDeadlineRef.current = frame.turnDeadlineMs;
+    playTurnChime(settings(), 'low');
+  }, [yourTurn, lowTime, hasTimer, frame?.turnDeadlineMs]);
+
+  useEffect(() => {
+    if (!frame) return;
+    if (lastLogSeqRef.current === null) {
+      lastLogSeqRef.current = frame.seq;
+      return;
+    }
+    if (frame.seq > lastLogSeqRef.current) {
+      const added = frame.log.filter((e) => e.seq > lastLogSeqRef.current!);
+      const timedOut = [...added].reverse().find((e) => e.events.some((ev) => ev.type === 'turn-timeout'));
+      if (timedOut) {
+        setTimeoutNotice(
+          timedOut.seat === frame.seat
+            ? 'Your turn timed out — a bot moved for you.'
+            : `${name(timedOut.seat)} timed out — a bot moved for them.`,
+        );
+      } else {
+        setTimeoutNotice('');
+      }
+      lastLogSeqRef.current = frame.seq;
+    } else if (frame.seq < lastLogSeqRef.current) {
+      lastLogSeqRef.current = frame.seq;
+      setTimeoutNotice('');
+    }
+  }, [frame]);
   const waitingLabel = () => {
     if (!frame || !frame.activeSeats.length) return 'the table';
     const names = frame.activeSeats.map(name);
@@ -344,6 +417,7 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
   const confirm = useCallback(() => {
     if (pending === null) return;
     setPicked(null);
+    setTimeoutNotice('');
     send({ t: 'move', move: pending, clientMoveId: newId() });
   }, [pending, send]);
   const rematch = async () => {
@@ -501,6 +575,29 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
           {!online && !revoked && <span className="sub"> Reconnecting…</span>}
         </span>
       </h1>
+      {hasTimer && (
+        <span
+          className={`turn-timer-badge${lowTime ? ' low' : ''}`}
+          role="timer"
+          data-testid="turn-timer-badge"
+          data-low={lowTime || undefined}
+          aria-label={`${lowTime ? 'Low time remaining' : 'Time remaining'}: ${countdownText}`}
+        >
+          {lowTime ? (
+            <svg className="timer-icon" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M8 2.2L14.2 13H1.8L8 2.2z" />
+              <path d="M8 6.4v2.8" />
+              <circle cx="8" cy="11.2" r="0.6" fill="currentColor" stroke="none" />
+            </svg>
+          ) : (
+            <svg className="timer-icon" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <circle cx="8" cy="8" r="6" />
+              <path d="M8 4.75V8l2.25 1.5" />
+            </svg>
+          )}
+          <span className="timer-value">{countdownText}</span>
+        </span>
+      )}
       {gameTools.length > 0 && (inlineTools ? (
         <div className="game-tools" role="group" aria-label="Game tools">
           {gameTools.map((tool) => {
@@ -599,7 +696,10 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
           <iframe ref={frameEl} className="game" data-testid="game-frame" title="Game board" sandbox="allow-scripts" src={info.frameUrl} onLoad={onFrameLoad}
             style={fits ? undefined : { height: content }} />
         )}
-        <div className="live" aria-live="assertive">{message && <p className="msg" data-testid="message" role="alert">{message}</p>}</div>
+        <div className="live" aria-live="assertive">
+          {message && <p className="msg" data-testid="message" role="alert">{message}</p>}
+          {!message && timeoutNotice && <p className="msg notice" data-testid="timeout-notice" role="alert">{timeoutNotice}</p>}
+        </div>
         <aside ref={drawerRef} tabIndex={-1} id="table-drawer" className="side" data-open={String(drawerOpen)} aria-label="Table" hidden={!drawerOpen}>
           <div className="side-head">
             <h2>Table</h2>

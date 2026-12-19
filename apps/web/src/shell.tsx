@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { applySettings, type Frame, type Platform, type ServerMessage, type Settings } from '@boardgamecommons/core';
 import { api, lastNickname, saveSeat, saveSettings, seats, setApiBase, settings, startTable, wsUrl } from './store.ts';
+import { TURN_TIMER_PRESETS, computeSkewMs, formatCountdown, isLowTime, remainingTurnMs } from './turn-clock.ts';
 import { Dashboard } from './dashboard.tsx';
 import { SharedBallot } from './shared-ballot.tsx';
 import { Invite, Table } from './table.tsx';
@@ -180,6 +181,7 @@ function Landing({ linkToken }: { linkToken: string }) {
   const [nickname, setNickname] = useState(lastNickname);
   const [game, setGame] = useState<{ name: string; minSeats: number; maxSeats: number } | null>(null);
   const [players, setPlayers] = useState(0);
+  const [turnTimer, setTurnTimer] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   useEffect(() => {
@@ -192,7 +194,8 @@ function Landing({ linkToken }: { linkToken: string }) {
     e.preventDefault();
     setBusy(true);
     setError('');
-    const r = await startTable(linkToken, players, Array.from({ length: players - 1 }, (_, i) => i + 1), nickname.trim());
+    const turnSeconds = turnTimer ? Number(turnTimer) : undefined;
+    const r = await startTable(linkToken, players, Array.from({ length: players - 1 }, (_, i) => i + 1), nickname.trim(), turnSeconds);
     if ('tableId' in r) return location.assign(`/t/${r.tableId}`);
     setBusy(false);
     setError(r.error);
@@ -207,6 +210,10 @@ function Landing({ linkToken }: { linkToken: string }) {
         <select id="players" value={players} onChange={(e) => setPlayers(Number(e.target.value))}>
           {game && Array.from({ length: game.maxSeats - game.minSeats + 1 }, (_, i) => game.minSeats + i).map((n) => <option key={n} value={n}>{n}</option>)}
         </select>
+        <label htmlFor="turn-timer">Turn timer</label>
+        <select id="turn-timer" data-testid="turn-timer" value={turnTimer} onChange={(e) => setTurnTimer(e.target.value)}>
+          {TURN_TIMER_PRESETS.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
+        </select>
         <button className="primary" aria-busy={busy || undefined} disabled={busy || !game}>
           {busy ? 'Starting table…' : 'Start table'}
         </button>
@@ -216,7 +223,7 @@ function Landing({ linkToken }: { linkToken: string }) {
   );
 }
 
-type Item = { tableId: string; yourTurn: boolean; game: string; status: string; rank: number };
+type Item = { tableId: string; yourTurn: boolean; game: string; status: string; rank: number; turnDeadlineMs?: number; skewMs?: number };
 
 /** One look at a table: open its socket, read the first frame, close. */
 function peek(tableId: string, token: string): Promise<Item> {
@@ -240,16 +247,32 @@ function peek(tableId: string, token: string): Promise<Item> {
       const f: Frame = m.frame;
       const game = f.version.split('@')[0];
       const yours = !f.outcome && f.seat !== null && f.activeSeats.includes(f.seat);
-      finish({ yourTurn: yours, game, status: f.outcome ? 'Finished' : yours ? 'Your turn' : 'Waiting for others', rank: yours ? 0 : f.outcome ? 2 : 1 });
+      const hasTimer = !f.outcome && typeof f.turnDeadlineMs === 'number';
+      finish({
+        yourTurn: yours,
+        game,
+        status: f.outcome ? 'Finished' : yours ? 'Your turn' : 'Waiting for others',
+        rank: yours ? 0 : f.outcome ? 2 : 1,
+        ...(hasTimer ? { turnDeadlineMs: f.turnDeadlineMs, skewMs: computeSkewMs(f.serverNowMs) } : {}),
+      });
     };
   });
 }
 
 function Queue() {
   const [items, setItems] = useState<Item[] | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   useEffect(() => {
-    Promise.all(Object.entries(seats()).map(([id, s]) => peek(id, s.token))).then((all) => setItems(all.sort((a, b) => a.rank - b.rank)));
+    Promise.all(Object.entries(seats()).map(([id, s]) => peek(id, s.token))).then((all) =>
+      setItems(all.sort((a, b) => a.rank - b.rank || (a.turnDeadlineMs ?? Infinity) - (b.turnDeadlineMs ?? Infinity))),
+    );
   }, []);
+  const hasTimed = Boolean(items?.some((i) => typeof i.turnDeadlineMs === 'number'));
+  useEffect(() => {
+    if (!hasTimed) return;
+    const id = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [hasTimed]);
   const waiting = items?.filter((i) => i.yourTurn).length ?? 0;
   return (
     <section className="card">
@@ -258,23 +281,43 @@ function Queue() {
         : !items.length ? <p>You have no tables on this device yet. Open a game link or an invite to join one.</p>
         : <p>{waiting ? `${waiting} ${waiting === 1 ? 'table waits' : 'tables wait'} on you.` : 'Nothing waits on you right now.'}</p>}
       <ul className="queue">
-        {items?.map((i) => (
-          <li key={i.tableId}>
-            <a href={`/t/${i.tableId}`} data-testid="queue-item" data-table-id={i.tableId} data-your-turn={String(i.yourTurn)} className={i.yourTurn ? 'mine' : ''}>
-              <span className="game">{i.game}</span>
-              <span>Table {i.tableId.slice(0, 6)}</span>
-              <span className="status">{i.status}</span>
-            </a>
-          </li>
-        ))}
+        {items?.map((i) => {
+          const rem = typeof i.turnDeadlineMs === 'number' ? remainingTurnMs(i.turnDeadlineMs, nowMs, i.skewMs ?? 0) : null;
+          const low = rem !== null && isLowTime(rem);
+          const timeText = rem !== null ? formatCountdown(rem) : null;
+          return (
+            <li key={i.tableId}>
+              <a href={`/t/${i.tableId}`} data-testid="queue-item" data-table-id={i.tableId} data-your-turn={String(i.yourTurn)} className={i.yourTurn ? 'mine' : ''}>
+                <span className="game">{i.game}</span>
+                <span>Table {i.tableId.slice(0, 6)}</span>
+                <span className="status">{i.status}</span>
+                {timeText !== null && (
+                  <span
+                    className={`queue-timer${low ? ' low' : ''}`}
+                    data-testid="queue-timer"
+                    data-low={low || undefined}
+                    aria-label={`${low ? 'Low time remaining' : 'Time remaining'}: ${timeText}`}
+                  >
+                    <svg className="timer-icon" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <circle cx="8" cy="8" r="6" />
+                      <path d="M8 4.75V8l2.25 1.5" />
+                    </svg>
+                    <span>{timeText}</span>
+                  </span>
+                )}
+              </a>
+            </li>
+          );
+        })}
       </ul>
     </section>
   );
 }
 
-// AccessibilitySettingsHub, minimal (PRD §9, T-8): text size and animation speed, kept per device.
+// AccessibilitySettingsHub, minimal (PRD §9, T-8): text size, animation speed, contrast and turn alerts, kept per device.
 function Settings() {
   const [s, setS] = useState(settings);
+  const [notifHint, setNotifHint] = useState('');
   const detailsRef = useRef<HTMLDetailsElement>(null);
   const summaryRef = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -285,8 +328,21 @@ function Settings() {
   useEffect(() => {
     applySettings(s);
     const cur = settings();
-    if (cur.text !== s.text || cur.motion !== s.motion || cur.contrast !== s.contrast) {
-      saveSettings({ ...cur, text: s.text, motion: s.motion, contrast: s.contrast });
+    if (
+      cur.text !== s.text ||
+      cur.motion !== s.motion ||
+      cur.contrast !== s.contrast ||
+      cur.turnSound !== s.turnSound ||
+      cur.notifications !== s.notifications
+    ) {
+      saveSettings({
+        ...cur,
+        text: s.text,
+        motion: s.motion,
+        contrast: s.contrast,
+        turnSound: s.turnSound,
+        notifications: s.notifications,
+      });
     }
   }, [s]);
   useEffect(() => {
@@ -312,6 +368,34 @@ function Settings() {
   }, []);
   const clearTooltipSuppression = () => summaryRef.current?.removeAttribute('data-tooltip-suppressed');
   const notifyPanel = () => window.dispatchEvent(new Event('bgc:panel'));
+  const turnSoundOn = s.turnSound !== false;
+  const notificationsOn = Boolean(s.notifications) && (typeof Notification === 'undefined' || Notification.permission === 'granted');
+  const toggleNotifications = async () => {
+    setNotifHint('');
+    if (notificationsOn) {
+      setS((cur) => ({ ...cur, notifications: false }));
+      return;
+    }
+    if (typeof Notification === 'undefined') {
+      setNotifHint('Notifications are not supported in this browser.');
+      return;
+    }
+    if (Notification.permission === 'granted') {
+      setS((cur) => ({ ...cur, notifications: true }));
+      return;
+    }
+    if (Notification.permission === 'denied') {
+      setNotifHint('Notifications are blocked in browser settings.');
+      return;
+    }
+    try {
+      const perm = await Notification.requestPermission();
+      if (perm === 'granted') setS((cur) => ({ ...cur, notifications: true }));
+      else setNotifHint('Browser notification permission was not granted.');
+    } catch {
+      setNotifHint('Could not request notification permission.');
+    }
+  };
   return (
     <details ref={detailsRef} className="settings" onToggle={notifyPanel}>
       <summary
@@ -346,6 +430,46 @@ function Settings() {
             <option value="auto">Automatic</option><option value="more">High contrast</option><option value="standard">Standard</option>
           </select>
         </label>
+        <hr className="settings-divider" />
+        <div className="settings-toggle">
+          <div className="settings-toggle-copy">
+            <span className="settings-toggle-label" id="setting-turn-sound-label">Turn sound</span>
+            <span className="settings-toggle-desc">Short chime on your turn</span>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={turnSoundOn}
+            aria-labelledby="setting-turn-sound-label"
+            className="toggle-switch"
+            data-testid="setting-turn-sound"
+            onClick={() => setS((cur) => ({ ...cur, turnSound: !(cur.turnSound !== false) }))}
+          >
+            <span className="toggle-track" aria-hidden="true">
+              <span className="toggle-thumb" />
+            </span>
+          </button>
+        </div>
+        <div className="settings-toggle">
+          <div className="settings-toggle-copy">
+            <span className="settings-toggle-label" id="setting-notifications-label">Browser notifications</span>
+            <span className="settings-toggle-desc">Alert when tab is in background</span>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={notificationsOn}
+            aria-labelledby="setting-notifications-label"
+            className="toggle-switch"
+            data-testid="setting-notifications"
+            onClick={() => void toggleNotifications()}
+          >
+            <span className="toggle-track" aria-hidden="true">
+              <span className="toggle-thumb" />
+            </span>
+          </button>
+        </div>
+        {notifHint && <p className="settings-hint" role="status">{notifHint}</p>}
       </div>
     </details>
   );

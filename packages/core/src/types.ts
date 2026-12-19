@@ -111,6 +111,8 @@ export interface Frame {
   log: { seq: number; seat: SeatId; events: GameEvent[] }[];
   canUndo: boolean;
   outcome: Outcome | null;
+  turnDeadlineMs?: number;
+  serverNowMs?: number;
 }
 
 export type Action = { kind: 'move'; move: Json; clientMoveId?: string } | { kind: 'undo' };

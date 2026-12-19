@@ -29,11 +29,12 @@ export const lastNickname = () => {
 };
 
 // One browser profile is one player in Phase 1 (no accounts), so settings are kept per profile (T-8).
+const DEFAULT_SETTINGS: Settings = { text: 100, motion: '1x', turnSound: true, notifications: false };
 let current: Settings = (() => {
   try {
-    return { text: 100, motion: '1x', ...JSON.parse(localStorage.getItem('bgc:settings') ?? '{}') };
+    return { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem('bgc:settings') ?? '{}') };
   } catch {
-    return { text: 100, motion: '1x' };
+    return { ...DEFAULT_SETTINGS };
   }
 })();
 export const settings = () => current;
