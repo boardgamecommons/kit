@@ -609,20 +609,27 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
           {frame?.outcome && !revoked && token !== null && <Feedback tableId={tableId} token={token} />}
           <section className="seats" aria-label="Seats">
             <h2>Seats</h2>
+            {openSeats > 0 && !frame?.outcome && (
+              <p className="lobby-status" data-testid="open-seats-banner" role="status">
+                Waiting for {openSeats === 1 ? '1 player' : `${openSeats} players`} to join. Share the invite below.
+              </p>
+            )}
             <ul>
-              {(frame?.seats ?? []).map((seat, i) => {
-                const bot = frame!.bots.includes(seat);
+              {(frame?.seats ?? info?.seats.map((x) => x.seat) ?? []).map((seat, i) => {
+                const place = info?.seats.find((x) => x.seat === seat);
+                const bot = frame ? frame.bots.includes(seat) : Boolean(place?.bot);
+                const isOpen = !bot && place?.nickname === null && seat !== frame?.seat;
                 const custom = hudInfo?.seatNames?.[seat];
                 const seatLabel = bot
                   ? (custom ? `${custom} (Bot)` : `Bot ${botNumber(seat)}`)
-                  : seat === frame!.seat
+                  : seat === frame?.seat
                     ? `${nickname} (you)`
                     : name(seat);
                 return (
-                  <li key={seat} data-testid="seat" data-bot={String(bot)} style={{ '--seat': `var(--bgc-seat-${i % 4})` } as CSSProperties}>
+                  <li key={seat} data-testid="seat" data-bot={String(bot)} data-open={String(isOpen)} style={{ '--seat': `var(--bgc-seat-${i % 4})` } as CSSProperties}>
                     <span className="shape" aria-hidden="true">{EXTENDED_SHAPES[i % EXTENDED_SHAPES.length]}</span>
                     <span className="who">{seatLabel}</span>
-                    {frame!.activeSeats.includes(seat) && !frame!.outcome && <span className="tag">to move</span>}
+                    {frame && frame.activeSeats.includes(seat) && !frame.outcome && <span className="tag">to move</span>}
                   </li>
                 );
               })}
@@ -642,7 +649,14 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
               </ol>
             )}
           </section>
-          <Invite tableId={tableId} />
+          {info && (openSeats > 0 ? (
+            <Invite tableId={tableId} />
+          ) : (
+            <section className="card invite-full" data-testid="table-full">
+              <h2>Table full</h2>
+              <p>All seats at this table are filled.</p>
+            </section>
+          ))}
         </aside>
       </div>
       {showBottomBar && (

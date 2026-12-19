@@ -1,8 +1,8 @@
 // The Board Game Commons platform shell (PRD §9): join, game landing, Your-turn queue, settings. Pages are full loads;
 // the only client state worth keeping across them is the seat tokens in store.ts. Published as
 // @boardgamecommons/shell (ticket 62): a host mounts <Shell />; the Reference host's own page is main.tsx.
-import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { applySettings, type Frame, type Platform, type ServerMessage, type Settings } from '@boardgamecommons/core';
+import { useEffect, useRef, useState, type CSSProperties, type FormEvent } from 'react';
+import { applySettings, SEAT_SHAPES, type Frame, type Platform, type ServerMessage, type Settings } from '@boardgamecommons/core';
 import { api, lastNickname, saveSeat, saveSettings, seats, setApiBase, settings, startTable, wsUrl } from './store.ts';
 import { Dashboard } from './dashboard.tsx';
 import { SharedBallot } from './shared-ballot.tsx';
@@ -69,20 +69,61 @@ function NicknameField({ value, onChange }: { value: string; onChange(v: string)
 }
 
 type LocalSeat = { token: string; nickname: string; id?: string };
+type TableSummary = { linkToken?: string; seats: { seat: string; bot: boolean; nickname: string | null }[] };
+
+const EXTENDED_SHAPES = [...SEAT_SHAPES, '★', '✦', '✚', '⬟', '⬢', '▼'] as const;
 
 function Join({ tableId, onSeated, shared = false }: { tableId: string; onSeated(s: LocalSeat): void; shared?: boolean }) {
   const [nickname, setNickname] = useState(() => shared ? '' : lastNickname());
+  const [tableInfo, setTableInfo] = useState<TableSummary | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    let cancelled = false;
+    api('GET', `/tables/${tableId}`).then((r: any) => {
+      if (cancelled) return;
+      if (r && Array.isArray(r.seats)) setTableInfo(r);
+      else if (r?.error) setError(r.error);
+    });
+    return () => { cancelled = true; };
+  }, [tableId]);
+
+  const openSeats = tableInfo ? tableInfo.seats.filter((s) => !s.bot && s.nickname === null).length : null;
+  const isFull = openSeats === 0;
+
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
     setError('');
     const r = await api('POST', `/tables/${tableId}/join`, { nickname: nickname.trim() });
     setBusy(false);
-    if (r.error) setError(r.error);
-    else onSeated(shared ? { token: r.token, nickname: nickname.trim(), id: r.seat } : saveSeat(tableId, r.token, nickname.trim()));
+    if (r.error) {
+      setError(r.error);
+      const latest = await api('GET', `/tables/${tableId}`);
+      if (latest && Array.isArray(latest.seats)) setTableInfo(latest);
+    } else {
+      onSeated(shared ? { token: r.token, nickname: nickname.trim(), id: r.seat } : saveSeat(tableId, r.token, nickname.trim()));
+    }
   };
+
+  if (isFull) {
+    return (
+      <div className="join">
+        <section className="card" data-testid="table-full">
+          <h1>Table full</h1>
+          <p>All seats at this table are taken.</p>
+          {!shared && (
+            <div className="join-actions">
+              {tableInfo?.linkToken && <a className="btn primary" href={`/g/${tableInfo.linkToken}`}>Start a new table</a>}
+              <a className="btn secondary" href="/queue">Back to your queue</a>
+            </div>
+          )}
+        </section>
+      </div>
+    );
+  }
+
   return (
     <div className="join">
       <section className="card">
@@ -96,7 +137,7 @@ function Join({ tableId, onSeated, shared = false }: { tableId: string; onSeated
         </form>
         {error && <p className="msg" data-testid="message" role="alert">{error}</p>}
       </section>
-      {!shared && <Invite tableId={tableId} />}
+      {!shared && openSeats !== null && openSeats > 0 && <Invite tableId={tableId} />}
     </div>
   );
 }
@@ -180,33 +221,149 @@ function Landing({ linkToken }: { linkToken: string }) {
   const [nickname, setNickname] = useState(lastNickname);
   const [game, setGame] = useState<{ name: string; minSeats: number; maxSeats: number } | null>(null);
   const [players, setPlayers] = useState(0);
+  const [mode, setMode] = useState<'friends' | 'solo'>('friends');
+  const [botSeats, setBotSeats] = useState<number[]>([]);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     api('GET', `/links/${linkToken}`).then((r: any) => {
-      if (r && typeof r.minSeats === 'number') (setGame(r), setPlayers(r.minSeats));
-      else setError(r?.error ?? 'That private link does not exist.');
+      if (r && typeof r.minSeats === 'number') {
+        setGame(r);
+        setPlayers(r.minSeats);
+        setMode('friends');
+        setBotSeats([]);
+      } else {
+        setError(r?.error ?? 'That private link does not exist.');
+      }
     });
   }, [linkToken]);
+
+  const allOtherSeats = (count: number) => Array.from({ length: Math.max(0, count - 1) }, (_, i) => i + 1);
+
+  const selectMode = (next: 'friends' | 'solo') => {
+    setMode(next);
+    setBotSeats(next === 'solo' ? allOtherSeats(players) : []);
+  };
+
+  const changePlayers = (nextPlayers: number) => {
+    setPlayers(nextPlayers);
+    if (mode === 'solo') setBotSeats(allOtherSeats(nextPlayers));
+    else setBotSeats((prev) => prev.filter((i) => i >= 1 && i < nextPlayers));
+  };
+
+  const setSeatRole = (seatIndex: number, role: 'open' | 'bot') => {
+    setBotSeats((prev) => {
+      const nextSet = new Set(prev.filter((i) => i >= 1 && i < players));
+      if (role === 'bot') nextSet.add(seatIndex);
+      else nextSet.delete(seatIndex);
+      const next = [...nextSet].sort((a, b) => a - b);
+      setMode(players > 1 && next.length === players - 1 ? 'solo' : 'friends');
+      return next;
+    });
+  };
+
+  const activeBots = botSeats.filter((i) => i >= 1 && i < players).sort((a, b) => a - b);
+  const openCount = Math.max(0, players - 1 - activeBots.length);
+  const helperText = players <= 1
+    ? 'Start a solo table.'
+    : mode === 'solo'
+      ? 'Bots fill the other seats for a solo game.'
+      : activeBots.length === 0
+        ? 'Leave seats open to invite friends from the table, or switch any seat to a bot.'
+        : `${openCount === 1 ? '1 open seat' : `${openCount} open seats`} for invited friends and ${activeBots.length === 1 ? '1 bot' : `${activeBots.length} bots`}.`;
+
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
     setError('');
-    const r = await startTable(linkToken, players, Array.from({ length: players - 1 }, (_, i) => i + 1), nickname.trim());
+    const r = await startTable(linkToken, players, activeBots, nickname.trim());
     if ('tableId' in r) return location.assign(`/t/${r.tableId}`);
     setBusy(false);
     setError(r.error);
   };
+
+  const hostLabel = `${nickname.trim() || 'You'} (Host)`;
+
   return (
-    <section className="card">
+    <section className="card landing-card">
       <h1>{game ? `Start a table of ${game.name}` : 'Start a table'}</h1>
-      <p>Bots fill the other seats, and you can invite people from the table.</p>
+      <p className="landing-helper" data-testid="landing-helper">{helperText}</p>
       <form onSubmit={submit} className="form">
         <NicknameField value={nickname} onChange={setNickname} />
         <label htmlFor="players">Players</label>
-        <select id="players" value={players} onChange={(e) => setPlayers(Number(e.target.value))}>
+        <select id="players" value={players} onChange={(e) => changePlayers(Number(e.target.value))}>
           {game && Array.from({ length: game.maxSeats - game.minSeats + 1 }, (_, i) => game.minSeats + i).map((n) => <option key={n} value={n}>{n}</option>)}
         </select>
+        {players > 1 && (
+          <>
+            <div className="field-group">
+              <span className="field-label" id="table-mode-label">Table mode</span>
+              <div className="mode-toggle" role="group" aria-labelledby="table-mode-label">
+                <button
+                  type="button"
+                  data-testid="mode-friends"
+                  aria-pressed={mode === 'friends'}
+                  onClick={() => selectMode('friends')}
+                >
+                  Play with friends
+                </button>
+                <button
+                  type="button"
+                  data-testid="mode-solo"
+                  aria-pressed={mode === 'solo'}
+                  onClick={() => selectMode('solo')}
+                >
+                  Solo with bots
+                </button>
+              </div>
+            </div>
+            <div className="field-group">
+              <span className="field-label" id="seat-config-label">Seats</span>
+              <ul className="seat-config" aria-labelledby="seat-config-label">
+                <li className="seat-row" style={{ '--seat': 'var(--bgc-seat-0)' } as CSSProperties}>
+                  <span className="seat-id">
+                    <span className="shape" aria-hidden="true">{EXTENDED_SHAPES[0]}</span>
+                    <span>Seat 1</span>
+                  </span>
+                  <span className="seat-host-badge" data-testid="host-seat-label">{hostLabel}</span>
+                </li>
+                {Array.from({ length: players - 1 }, (_, offset) => {
+                  const seatIndex = offset + 1;
+                  const seatNum = seatIndex + 1;
+                  const isBot = activeBots.includes(seatIndex);
+                  return (
+                    <li key={seatIndex} className="seat-row" data-testid={`seat-config-${seatNum}`} style={{ '--seat': `var(--bgc-seat-${seatIndex % 4})` } as CSSProperties}>
+                      <span className="seat-id">
+                        <span className="shape" aria-hidden="true">{EXTENDED_SHAPES[seatIndex % EXTENDED_SHAPES.length]}</span>
+                        <span>Seat {seatNum}</span>
+                      </span>
+                      <div className="seat-role-toggle" role="group" aria-label={`Seat ${seatNum} role`}>
+                        <button
+                          type="button"
+                          data-role="open"
+                          data-testid={`seat-${seatNum}-open`}
+                          aria-pressed={!isBot}
+                          onClick={() => setSeatRole(seatIndex, 'open')}
+                        >
+                          Open seat
+                        </button>
+                        <button
+                          type="button"
+                          data-role="bot"
+                          data-testid={`seat-${seatNum}-bot`}
+                          aria-pressed={isBot}
+                          onClick={() => setSeatRole(seatIndex, 'bot')}
+                        >
+                          Bot
+                        </button>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          </>
+        )}
         <button className="primary" aria-busy={busy || undefined} disabled={busy || !game}>
           {busy ? 'Starting table…' : 'Start table'}
         </button>
