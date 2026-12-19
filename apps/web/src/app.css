@@ -205,12 +205,18 @@ main { max-width: 1200px; margin: 0 auto; padding: var(--bgc-space-4); }
 .banner:is([data-header-actions], [data-large-text]) .banner-text { display: block; overflow: visible; }
 @media (max-width: 479px), (max-height: 460px) and (orientation: landscape) {
   .slot .banner[data-large-text] {
+    flex-wrap: wrap;
     padding: 4px 10px;
     border-radius: var(--bgc-radius);
     font-size: min(var(--bgc-text-sm), 20px);
     line-height: 1.15;
     /* Floor so the status never collapses to one letter per line (R4-1), capped so 200% text cannot push Settings off-screen (R5-1). */
     min-width: min(7.5rem, 120px);
+  }
+  .slot .banner[data-large-text] .banner-badge {
+    max-width: 100%;
+    white-space: normal;
+    overflow-wrap: break-word;
   }
   /* The button's accessible name still says "Rate this game"; the visible pill would crowd the status out. */
   html.immersive .top:has(.banner[data-large-text]) .drawer-toggle .toggle-pill { display: none; }
@@ -435,7 +441,7 @@ html.immersive .top .drawer-toggle { padding: 0 10px; }
   html.immersive .top [data-compact-actions] .btn-icon { display: block; }
   html.immersive .top [data-compact-actions] button:not([data-custom-label="true"][data-ready="true"]) .turn-action-label,
   html.immersive .top [data-compact-actions] .kbd-badge,
-  html.immersive .top [data-header-actions] .banner-badge { display: none; }
+  html.immersive .top .banner-badge { display: none; }
 }
 html.immersive .top .settings summary {
   width: var(--bgc-target); padding: 0;

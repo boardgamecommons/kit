@@ -29,7 +29,8 @@ export type HudInfo = {
 };
 /** Shell to game frame. `pending` is a chosen legal move awaiting the player's confirm. */
 export type ToGame = { t: 'frame'; frame: Frame; pending: Json | null };
-/** The player's display & audio settings (PRD T-8): root text size in percent, animation speed, and optional audio preferences. */
+export type GraphicsTier = 'auto' | 'ultra' | 'standard' | 'low' | 'compatibility';
+/** The player's display & audio settings (PRD T-8): root text size in percent, animation speed, and optional audio/graphics preferences. */
 export type Settings = {
   text: number;
   motion: '1x' | '2x' | 'off';
@@ -37,6 +38,7 @@ export type Settings = {
   muted?: boolean;
   ambient?: boolean;
   volume?: number;
+  graphics?: GraphicsTier;
 };
 export type AudioSettings = Pick<Settings, 'muted' | 'ambient' | 'volume'>;
 /** Everything the shell sends on the port. connectToShell applies `settings`, `platform` and `panel-open` itself; the game UI sees only ToGame. */
@@ -58,6 +60,7 @@ export type ToShell =
   | { t: 'tool-closed'; id: string }
   | { t: 'contrast'; contrast: 'more' | 'standard' }
   | { t: 'audio'; audio: AudioSettings }
+  | { t: 'graphics'; graphics: GraphicsTier }
   | { t: 'ready'; v?: number }
   | { t: 'shown'; seq: number }
   | { t: 'size'; height: number; viewport?: number };
@@ -85,6 +88,7 @@ export type ShellBridge = {
   onTool(handler: (id: string) => void): () => void;
   setContrast(contrast: 'more' | 'standard'): void;
   saveAudio(audio: AudioSettings): void;
+  saveGraphics(graphics: GraphicsTier): void;
 };
 
 /** Call from the game UI bundle. Resolves once the shell hands over its MessagePort. */
@@ -131,17 +135,20 @@ export function connectToShell(onFrame: (msg: ToGame) => void): Promise<ShellBri
         },
         setContrast: (contrast) => send({ t: 'contrast', contrast }),
         saveAudio: (audio) => send({ t: 'audio', audio }),
+        saveGraphics: (graphics) => send({ t: 'graphics', graphics }),
       });
     });
   });
 }
 
-/** Applies settings to a document: root font size, data-motion, and optional data-contrast override. */
-export function applySettings({ text, motion, contrast }: Settings, doc: Document = document): void {
+/** Applies settings to a document: root font size, data-motion, and optional contrast, muted, and graphics overrides. */
+export function applySettings({ text, motion, contrast, muted, graphics }: Settings, doc: Document = document): void {
   doc.documentElement.style.fontSize = `${Number(text)}%`;
   doc.documentElement.dataset.motion = motion;
   if (contrast === 'more' || contrast === 'standard') doc.documentElement.dataset.contrast = contrast;
   else if (contrast === 'auto') delete doc.documentElement.dataset.contrast;
+  if (typeof muted === 'boolean') doc.documentElement.dataset.muted = muted ? 'true' : 'false';
+  if (graphics) doc.documentElement.dataset.graphics = graphics;
 }
 
 /** Index of `move` in the frame's legal moves, or -1. */

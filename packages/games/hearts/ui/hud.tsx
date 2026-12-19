@@ -1,14 +1,17 @@
-// The hand's progress as text: which hand, which trick, and whether hearts are broken.
+// Inline "Last trick" summary pill above the felt showing the four cards, winner, and penalty points.
 import type { ToGame } from '@boardgamecommons/core';
-import type { HeartsScene } from './model.ts';
+import { cardShort, seatLabel, type HeartsScene, type LastTrick } from './model.ts';
 
-export function Hud({ msg }: { scene: HeartsScene; msg: ToGame }) {
-  const v = msg.frame.view as { handNo: number; phase: string; tricksDone: number; broken: boolean };
+export function Hud({ scene, msg }: { scene: HeartsScene; msg: ToGame }) {
+  const v = msg.frame.view as { lastTrick?: LastTrick | null };
+  const last = v.lastTrick;
+  if (!last) return null;
+  const winner = msg.frame.seat === last.winner ? 'You' : seatLabel(msg.frame, last.winner);
+  const cards = last.cards.map((c) => cardShort(c.card)).join(' ');
+  const pts = `${last.points} ${last.points === 1 ? 'pt' : 'pts'}`;
   return (
-    <ul className="facts" aria-label="Hand progress">
-      <li>Hand {v.handNo + 1}</li>
-      <li>{v.phase === 'pass' ? 'Passing' : v.phase === 'play' ? `Trick ${v.tricksDone + 1} of 13` : 'Finished'}</li>
-      {v.broken && <li>♥ Hearts broken</li>}
-    </ul>
+    <div className="last-trick" data-testid="last-trick" data-trick-hold={scene.holding ? 'true' : undefined} role="status" aria-label={`Last trick: ${winner} won ${cards} for ${pts}`}>
+      <span>Last trick · {winner} won · {cards} · {pts}</span>
+    </div>
   );
 }

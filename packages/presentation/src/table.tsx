@@ -2,8 +2,7 @@
 // stage (PixiJS, or the Compatibility SVG renderer), the accessibility mirror and the HUD together. A game gives
 // it a model (frame to Scene), a PixiJS draw function and a Compatibility component, all reading the same Scene.
 // PixiJS and the draw function load only when a GPU tier first draws: a Compatibility device never downloads them.
-import { connectToShell, useTokens, type HudInfo, type Json, type ToGame } from '@boardgamecommons/core';
-import { Menu } from '@base-ui/react/menu';
+import { connectToShell, useTokens, type GraphicsTier, type HudInfo, type HudTool, type Json, type Settings, type ShellBridge, type ToGame } from '@boardgamecommons/core';
 import { lazy, Suspense, useEffect, useRef, useState, type ComponentType, type CSSProperties, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
@@ -11,20 +10,22 @@ import { Mirror, type Drag } from './mirror.tsx';
 import type { Draw, StageProps } from './pixi-stage.tsx';
 import { detectTier, TIERS, type Tier } from './quality.ts';
 import type { Item, Scene } from './scene.ts';
-import { isMuted, setMuted } from './sound.ts';
+import { onMutePersist, setMuted } from './sound.ts';
 // The frame's shared styles; esbuild emits them as ui/main.css, which the game's index.html links first.
 import './table.css';
 
 export interface GameUi<S extends Scene> {
   /** The semantic presentation model. `narrow` is true on a phone held upright; `local` is the last `select` tapped. */
-  model(msg: ToGame, narrow: boolean, local: string | null): S;
+  model(msg: ToGame, narrow: boolean, local: string | null, extra?: unknown): S;
+  /** Optional React hook for game-specific view state (e.g. brief trick-completion pause), passed to `model` as `extra`. */
+  useExtra?(msg: ToGame): unknown;
   /** The PixiJS draw function, loaded on demand: `stage: () => import('./draw.ts')`. Keep anything the
    * Compatibility renderer shares with it out of draw.ts, or PixiJS comes back into the first download. */
   stage(): Promise<{ draw: Draw<S> }>;
   Compat(props: { scene: S; drag: Drag; contrast: boolean }): ReactNode;
   /** Name of the board for screen readers, such as "Hex board". */
   board: string;
-  /** Game-specific HUD facts beside the Display menu (scores, seats); the status line goes to the shell banner. */
+  /** Game-specific HUD facts above the stage (scores, seats, last trick); the status line goes to the shell banner. */
   Hud?(props: { scene: S; msg: ToGame }): ReactNode;
   /** The thumb-zone tray under the stage: actions that are not a place on the board, such as Draw or Swap.
    * Give each action button data-move-index={legal index}, like the mirror's. */
@@ -34,45 +35,55 @@ export interface GameUi<S extends Scene> {
 }
 
 const NAMES: Record<Tier, string> = { ultra: 'Ultra', standard: 'Standard', low: 'Low', compatibility: 'Compatibility' };
+const DISPLAY_TOOLS: HudTool[] = [{ id: 'display', label: 'Display', icon: 'display' }];
 
-function Display({ choice, tier, onChoice, contrast, onContrast }: { choice: Tier | 'auto'; tier: Tier; onChoice: (t: Tier | 'auto') => void; contrast: boolean; onContrast: (on: boolean) => void }) {
-  const [muted, mute] = useState(isMuted());
+const isGraphicsTier = (v: unknown): v is GraphicsTier =>
+  v === 'auto' || v === 'ultra' || v === 'standard' || v === 'low' || v === 'compatibility';
+
+function DisplayDialog({ choice, tier, onChoice, onClose }: { choice: Tier | 'auto'; tier: Tier; onChoice: (t: Tier | 'auto') => void; onClose: () => void }) {
+  const firstRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    firstRef.current?.focus();
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
   return (
-    <Menu.Root>
-      <Menu.Trigger className="hud-button">Display</Menu.Trigger>
-      <Menu.Portal>
-        <Menu.Positioner sideOffset={6} align="end">
-          <Menu.Popup className="menu">
-            <Menu.Group>
-              <Menu.GroupLabel className="menu-label">Graphics</Menu.GroupLabel>
-              <Menu.RadioGroup value={choice} onValueChange={(v) => onChoice(v as Tier | 'auto')}>
-                {(['auto', ...TIERS] as const).map((t) => (
-                  <Menu.RadioItem key={t} value={t} className="menu-item" closeOnClick>
-                    <Menu.RadioItemIndicator className="menu-mark" keepMounted>●</Menu.RadioItemIndicator>
-                    {t === 'auto' ? `Automatic (${NAMES[tier]})` : NAMES[t]}
-                  </Menu.RadioItem>
-                ))}
-              </Menu.RadioGroup>
-            </Menu.Group>
-            <Menu.CheckboxItem
-              className="menu-item"
-              checked={!muted}
-              onCheckedChange={(on) => {
-                setMuted(!on);
-                mute(!on);
-              }}
-            >
-              <Menu.CheckboxItemIndicator className="menu-mark" keepMounted>●</Menu.CheckboxItemIndicator>
-              Sound
-            </Menu.CheckboxItem>
-            <Menu.CheckboxItem className="menu-item" checked={contrast} onCheckedChange={onContrast}>
-              <Menu.CheckboxItemIndicator className="menu-mark" keepMounted>●</Menu.CheckboxItemIndicator>
-              High contrast
-            </Menu.CheckboxItem>
-          </Menu.Popup>
-        </Menu.Positioner>
-      </Menu.Portal>
-    </Menu.Root>
+    <div className="display-backdrop" onPointerDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
+      <div className="display-dialog" role="dialog" aria-modal="true" aria-label="Display">
+        <div className="display-head">
+          <span className="menu-label" id="display-graphics-label">Graphics</span>
+          <button type="button" className="display-close" aria-label="Close display" onClick={onClose}>✕</button>
+        </div>
+        <div role="radiogroup" aria-labelledby="display-graphics-label" className="display-options">
+          {(['auto', ...TIERS] as const).map((t) => {
+            const checked = choice === t;
+            return (
+              <button
+                key={t}
+                ref={checked ? firstRef : undefined}
+                type="button"
+                role="radio"
+                aria-checked={checked}
+                className="menu-item"
+                onClick={() => {
+                  onChoice(t);
+                  onClose();
+                }}
+              >
+                <span className="menu-mark" data-checked={checked ? '' : undefined} aria-hidden="true">●</span>
+                {t === 'auto' ? `Automatic (${NAMES[tier]})` : NAMES[t]}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </div>
   );
 }
 
@@ -93,26 +104,57 @@ function lazyStage<S extends Scene>(ui: GameUi<S>): Stage<S> {
   );
 }
 
-function Table<S extends Scene>({ ui, Stage, msg, propose, hud, setShellContrast }: { ui: GameUi<S>; Stage: Stage<S>; msg: ToGame; propose: (m: Json) => void; hud: (h: HudInfo) => void; setShellContrast: (c: 'more' | 'standard') => void }) {
+function Table<S extends Scene>({
+  ui,
+  Stage,
+  msg,
+  propose,
+  cancel,
+  hud,
+  saveGraphics,
+  toolClosed,
+  displayOpen,
+  onCloseDisplay,
+}: {
+  ui: GameUi<S>;
+  Stage: Stage<S>;
+  msg: ToGame;
+  propose: (m: Json) => void;
+  cancel: () => void;
+  hud: (h: HudInfo) => void;
+  saveGraphics: (g: GraphicsTier) => void;
+  toolClosed: (id: string) => void;
+  displayOpen: boolean;
+  onCloseDisplay: () => void;
+}) {
   const [detected, setDetected] = useState<Tier>(detectTier);
-  const [choice, setChoice] = useState<Tier | 'auto'>('auto');
+  const [choice, setChoice] = useState<Tier | 'auto'>(() => {
+    const saved = document.documentElement.dataset.graphics;
+    return isGraphicsTier(saved) ? saved : 'auto';
+  });
   const [drag, setDrag] = useState<Drag>(null);
   const [local, setLocal] = useState<string | null>(null);
   // High Contrast starts from the OS; the player's choice goes on the root, where the tokens and draw() read it.
   const [contrast, setContrast] = useState(() => document.documentElement.dataset.contrast === 'more' || matchMedia('(prefers-contrast: more)').matches);
   useEffect(() => {
-    const sync = () => {
+    const sync = (e: Event) => {
+      const detail = (e as CustomEvent<Settings>).detail;
       const c = document.documentElement.dataset.contrast;
       setContrast(c === 'more' ? true : c === 'standard' ? false : matchMedia('(prefers-contrast: more)').matches);
+      if (detail && isGraphicsTier(detail.graphics)) setChoice(detail.graphics);
+      else if (isGraphicsTier(document.documentElement.dataset.graphics)) setChoice(document.documentElement.dataset.graphics);
     };
     window.addEventListener('bgc:settings', sync);
     return () => window.removeEventListener('bgc:settings', sync);
   }, []);
-  const toggleContrast = (on: boolean) => {
-    const next = on ? 'more' : 'standard';
-    document.documentElement.dataset.contrast = next;
-    setShellContrast(next);
-    setContrast(on);
+  const chooseGraphics = (next: Tier | 'auto') => {
+    setChoice(next);
+    document.documentElement.dataset.graphics = next;
+    saveGraphics(next);
+  };
+  const closeDisplay = () => {
+    onCloseDisplay();
+    toolClosed('display');
   };
   // Portrait space gets the game's narrow layout: the stage then fills a phone held upright.
   const [narrow, setNarrow] = useState(innerWidth < innerHeight);
@@ -125,16 +167,29 @@ function Table<S extends Scene>({ ui, Stage, msg, propose, hud, setShellContrast
   const tier = choice === 'auto' ? detected : choice;
   // Frames that run slow step Automatic down; a tier the player chose stays.
   const slower = (t: Tier) => choice === 'auto' && setDetected(t);
-  const scene = ui.model(msg, narrow, local);
-  // The status line lives in the shell's one chrome row (its banner is the live region), not in a second row here.
-  useEffect(() => hud({ status: scene.status }), [scene.status, hud]);
-  const pick = (i: Item) => (i.select !== undefined ? setLocal(i.select) : i.move !== undefined && propose(i.move));
+  const extra = ui.useExtra ? ui.useExtra(msg) : undefined;
+  const scene = ui.model(msg, narrow, local, extra);
+  // Status, badge, confirmLabel, and Display tool all live in the shell's single top chrome row.
+  useEffect(
+    () => hud({ status: scene.status, badge: scene.badge, confirmLabel: scene.confirmLabel, tools: DISPLAY_TOOLS }),
+    [scene.status, scene.badge, scene.confirmLabel, hud],
+  );
+  const pick = (i: Item) => {
+    if (i.select !== undefined) {
+      setLocal(i.select);
+      if (i.move !== undefined) propose(i.move);
+      else if (msg.pending !== null) cancel();
+    } else if (i.move !== undefined) {
+      propose(i.move);
+    }
+  };
   return (
     <div className="table">
-      <header className="hud">
-        {ui.Hud && <ui.Hud scene={scene} msg={msg} />}
-        <Display choice={choice} tier={detected} onChoice={setChoice} contrast={contrast} onContrast={toggleContrast} />
-      </header>
+      {ui.Hud && (
+        <div className="hud-strip">
+          <ui.Hud scene={scene} msg={msg} />
+        </div>
+      )}
       <div className="stage-area" ref={area} data-scroll-x>
         <div className="stage" data-renderer={tier === 'compatibility' ? 'compat' : 'pixi'} data-tier={tier} style={{ '--aspect': scene.width / scene.height, '--min-width': scene.minWidth && `${scene.minWidth}px` } as CSSProperties}>
           {tier === 'compatibility' ? (
@@ -149,6 +204,7 @@ function Table<S extends Scene>({ ui, Stage, msg, propose, hud, setShellContrast
         </div>
       </div>
       {ui.Tray && <ui.Tray scene={scene} msg={msg} propose={propose} />}
+      {displayOpen && <DisplayDialog choice={choice} tier={detected} onChoice={chooseGraphics} onClose={closeDisplay} />}
     </div>
   );
 }
@@ -158,14 +214,51 @@ export function mount<S extends Scene>(ui: GameUi<S>): void {
   useTokens();
   const Stage = lazyStage(ui);
   const root = createRoot(document.getElementById('app')!);
-  let shell: { propose(m: Json): void; hud(h: HudInfo): void; setContrast(c: 'more' | 'standard'): void } | null = null;
+  let shell: ShellBridge | null = null;
+  let lastMsg: ToGame | null = null;
+  let displayOpen = false;
   const propose = (m: Json) => shell?.propose(m);
+  const cancel = () => shell?.cancel();
   const hud = (h: HudInfo) => shell?.hud(h);
-  const setShellContrast = (c: 'more' | 'standard') => shell?.setContrast(c);
+  const saveGraphics = (g: GraphicsTier) => shell?.saveGraphics(g);
+  const toolClosed = (id: string) => shell?.toolClosed(id);
+  const render = () => {
+    if (!lastMsg) return;
+    flushSync(() =>
+      root.render(
+        <Table
+          ui={ui}
+          Stage={Stage}
+          msg={lastMsg!}
+          propose={propose}
+          cancel={cancel}
+          hud={hud}
+          saveGraphics={saveGraphics}
+          toolClosed={toolClosed}
+          displayOpen={displayOpen}
+          onCloseDisplay={() => {
+            displayOpen = false;
+            render();
+          }}
+        />,
+      ),
+    );
+  };
   let prev: ToGame | null = null;
   connectToShell((msg) => {
-    flushSync(() => root.render(<Table ui={ui} Stage={Stage} msg={msg} propose={propose} hud={hud} setShellContrast={setShellContrast} />));
+    lastMsg = msg;
+    render();
     ui.onFrame?.(msg, prev);
     prev = msg;
-  }).then((s) => (shell = s));
+  }).then((s) => {
+    shell = s;
+    onMutePersist((muted) => s.saveAudio({ muted }));
+    if (document.documentElement.dataset.muted === 'true') setMuted(true);
+    s.onTool((id) => {
+      if (id === 'display') {
+        displayOpen = !displayOpen;
+        render();
+      }
+    });
+  });
 }
