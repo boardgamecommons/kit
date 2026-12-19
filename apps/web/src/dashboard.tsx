@@ -10,6 +10,7 @@ type VersionStats = {
   matchLength: { avgMoves: number | null; medianMoves: number | null; avgDurationSeconds: number | null; medianDurationSeconds: number | null };
   winRateBySeat: Rate[];
   feedback: { count: number; avgRating: number | null; entries: { seat: string; rating: number; comment: string | null; submitted: number }[] };
+  issueReports?: { count: number; entries: { id: number; tableId: string; seat: string; category: string; note: string; seq: number; submitted: number }[] };
 };
 
 const pct = (x: number) => `${Math.round(x * 1000) / 10}%`;
@@ -69,6 +70,20 @@ export function Dashboard({ linkToken }: { linkToken: string }) {
               </li>
             ))}
           </ul>
+          <p data-testid="issue-reports-summary" data-count={v.issueReports?.count ?? 0}>
+            {v.issueReports?.count
+              ? `${v.issueReports.count} bug report${v.issueReports.count === 1 ? '' : 's'} submitted.`
+              : 'No bug reports yet.'}
+          </p>
+          {v.issueReports && v.issueReports.entries.length > 0 && (
+            <ul className="comments issue-reports">
+              {v.issueReports.entries.map((r) => (
+                <li key={r.id} data-testid="issue-report-entry">
+                  <b>[{r.category}]</b> seat {Number(r.seat.slice(1)) + 1} · move #{r.seq}: {r.note}
+                </li>
+              ))}
+            </ul>
+          )}
         </section>
       ))}
     </div>

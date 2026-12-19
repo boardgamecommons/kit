@@ -38,6 +38,7 @@ export function versionAnalytics(catalog: Catalog, v: Version, now: number, stal
     }
   }
   const feedback = catalog.feedbackOn(v.version_id);
+  const issueReports = catalog.issueReportsOn(v.version_id);
   return {
     versionId: v.version_id,
     semver: v.semver,
@@ -58,6 +59,18 @@ export function versionAnalytics(catalog: Catalog, v: Version, now: number, stal
       count: feedback.length,
       avgRating: feedback.length ? round(mean(feedback.map((f) => f.rating)), 2) : null,
       entries: feedback,
+    },
+    issueReports: {
+      count: issueReports.length,
+      entries: issueReports.map((r) => ({
+        id: r.id,
+        tableId: r.table_id,
+        seat: r.seat,
+        category: r.category,
+        note: r.note,
+        seq: r.seq,
+        submitted: r.submitted,
+      })),
     },
   };
 }

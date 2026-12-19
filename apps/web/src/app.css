@@ -133,6 +133,10 @@ label { font-weight: 600; }
 }
 .top > .nav { flex: none; font-size: var(--bgc-text-sm); font-weight: 600; text-decoration: none; }
 .top > .nav:hover { background: var(--bgc-btn-quiet-hover); }
+.top > .help-nav {
+  background: transparent; border: 0; color: var(--bgc-accent); padding: 0 var(--bgc-space-2);
+}
+.top > .help-nav:hover { background: var(--bgc-btn-quiet-hover); }
 .settings { flex: none; }
 .settings summary {
   display: inline-flex; align-items: center; justify-content: center; gap: var(--bgc-space-2);
@@ -526,6 +530,72 @@ html.immersive .side .invite .url { color: var(--shell-ink-soft); }
 .side:focus { outline: none; }
 .log li { padding: var(--bgc-space-1) 0; border-bottom: 1px solid var(--bgc-line); overflow-wrap: anywhere; }
 .log li:last-child { border-bottom: 0; }
+
+/* Table drawer tabs, rulebook cards, and mid-game bug report form */
+.drawer-tabs {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px;
+  padding: 4px; border-radius: var(--bgc-radius);
+  background: var(--shell-surface, var(--bgc-surface));
+  border: 1px solid var(--shell-line, var(--bgc-line));
+}
+.drawer-tab {
+  min-width: 0; padding: 0 var(--bgc-space-2); font-size: var(--bgc-text-sm); font-weight: 600;
+  border-color: transparent; background: transparent; color: var(--shell-ink-soft, var(--bgc-ink-soft));
+}
+.drawer-tab:hover:not(:disabled) {
+  background: var(--shell-surface-hover, var(--bgc-btn-quiet-hover));
+  color: var(--shell-ink, var(--bgc-ink));
+}
+.drawer-tab.active {
+  background: var(--shell-ready-bg, var(--bgc-legal-bg));
+  border-color: var(--shell-accent, var(--bgc-accent));
+  color: var(--shell-ink, var(--bgc-ink));
+}
+.drawer-report-link {
+  justify-content: flex-start; padding: 0 var(--bgc-space-2); font-size: var(--bgc-text-sm);
+  color: var(--shell-ink-soft, var(--bgc-ink-soft)); border-top: 1px solid var(--shell-line, var(--bgc-line));
+  border-radius: 0; padding-top: var(--bgc-space-2); margin-top: auto;
+}
+.rules-panel { display: flex; flex-direction: column; gap: var(--bgc-space-3); }
+.rule-pills { display: flex; flex-wrap: wrap; gap: 6px; }
+.rule-pill {
+  display: inline-flex; align-items: center; justify-content: center;
+  min-height: var(--bgc-target); padding: 0 var(--bgc-space-3); border-radius: 999px;
+  font-size: var(--bgc-text-sm); font-weight: 600; text-decoration: none;
+  border: 1.5px solid var(--shell-line, var(--bgc-line));
+  background: var(--shell-surface, var(--bgc-surface)); color: var(--shell-ink, var(--bgc-ink));
+}
+.rule-pill.active {
+  background: var(--bgc-btn-primary-bg); border-color: var(--bgc-btn-primary-border); color: var(--bgc-btn-primary-fg);
+}
+.rule-cards { display: grid; gap: var(--bgc-space-3); }
+.rule-card { display: grid; gap: var(--bgc-space-2); scroll-margin-top: var(--bgc-space-2); }
+.rule-card p { margin: 0; font-size: var(--bgc-text-sm); color: var(--shell-ink-soft, var(--bgc-ink-soft)); }
+.rule-card-head { display: flex; align-items: center; justify-content: space-between; gap: var(--bgc-space-2); }
+.rule-card-head h3 { margin: 0; font-size: var(--bgc-text); color: var(--shell-ink, var(--bgc-ink)); }
+.rule-badge {
+  padding: 2px 8px; border-radius: 999px; font-size: 0.72rem; font-weight: 700;
+  background: var(--shell-ready-bg, var(--bgc-legal-bg)); color: var(--shell-accent, var(--bgc-accent));
+  border: 1px solid var(--shell-accent, var(--bgc-accent));
+}
+.rule-steps, .rule-bullets {
+  margin: 0; padding-left: 1.25rem; display: grid; gap: 6px; font-size: var(--bgc-text-sm);
+  color: var(--shell-ink, var(--bgc-ink));
+}
+.rule-footnote {
+  padding-top: var(--bgc-space-2); border-top: 1px solid var(--shell-line, var(--bgc-line));
+  font-weight: 600; color: var(--shell-accent, var(--bgc-accent)) !important;
+}
+.bug-report { max-width: none; }
+.bug-report h3 { margin: 0; font-size: var(--bgc-text); }
+.bug-report-meta { margin: 0; font-size: var(--bgc-text-sm); color: var(--shell-ink-soft, var(--bgc-ink-soft)); }
+.bug-report-sent {
+  margin: 0; padding: var(--bgc-space-2) var(--bgc-space-3); border-radius: var(--bgc-btn-radius);
+  background: var(--shell-legal-bg, var(--bgc-legal-bg)); color: var(--shell-legal, var(--bgc-legal));
+  border: 1.5px solid var(--shell-legal, var(--bgc-legal)); font-size: var(--bgc-text-sm); font-weight: 600;
+}
+.help-body { display: grid; gap: var(--bgc-space-3); }
+.issue-reports { margin-top: var(--bgc-space-2); }
 
 /* The creator dashboard (R-6): one card per version, newest first. */
 .dash { display: grid; gap: var(--bgc-space-4); }

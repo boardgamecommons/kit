@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties, type Form
 import { createPortal } from 'react-dom';
 import { HOST_PROTOCOL_VERSIONS, INIT, SEAT_SHAPES, agreeProtocol, legalIndex, type Init, type ClientMessage, type Frame, type GameEvent, type HudInfo, type HudTool, type Json, type Platform, type ServerMessage, type ToFrame, type ToShell } from '@boardgamecommons/core';
 import { api, apiUrl, saveSettings, settings, startTable, wsUrl } from './store.ts';
+import { rulebookFor, type RuleSectionId } from './rules.ts';
 
 const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
@@ -154,6 +155,8 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
   const [shownSeq, setShownSeq] = useState<number | null>(null); // the seq the game frame last drew
   const [outdated, setOutdated] = useState(false); // the game speaks no Host protocol version this shell does
   const [drawer, setDrawer] = useState<boolean | null>(null); // null: open while seats are empty or the game is over
+  const [drawerTab, setDrawerTab] = useState<'table' | 'rules' | 'report'>('table');
+  const [activeRuleSection, setActiveRuleSection] = useState<RuleSectionId>('overview');
   const [content, setContent] = useState(0); // the game document's height, as the frame reports it
   const [hudInfo, setHudInfo] = useState<HudInfo | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -173,6 +176,16 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
     syncPanel();
     window.addEventListener('bgc:panel', syncPanel);
     return () => window.removeEventListener('bgc:panel', syncPanel);
+  }, []);
+  useEffect(() => {
+    const onOpenHelp = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ tab?: 'rules' | 'report'; handled?: boolean }>).detail;
+      if (detail) detail.handled = true;
+      setDrawerTab(detail?.tab === 'report' ? 'report' : 'rules');
+      setDrawer(true);
+    };
+    window.addEventListener('bgc:open-help', onOpenHelp);
+    return () => window.removeEventListener('bgc:open-help', onOpenHelp);
   }, []);
 
   useEffect(() => {
@@ -379,6 +392,13 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
   }, [drawerOpen, drawer]);
   const canRate = !!frame?.outcome && !revoked && token !== null;
   const drawerLabel = drawerOpen ? 'Close table menu' : canRate ? 'Rate this game' : openSeats ? `Table ${openSeats} open` : 'Table menu';
+  const gameId = (frame?.version ?? info?.versionId ?? '').split('@')[0];
+  const rulebook = rulebookFor(gameId);
+  const jumpToRuleSection = (sectionId: RuleSectionId) => {
+    setActiveRuleSection(sectionId);
+    const target = drawerRef.current?.querySelector<HTMLElement>(`#rule-${sectionId}`);
+    target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  };
   const sharedBar = sharedAction?.(shown);
   const showBottomBar = (!actionsUp && (token !== null || !!frame?.outcome)) || Boolean(sharedBar);
 
@@ -602,47 +622,139 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
         <div className="live" aria-live="assertive">{message && <p className="msg" data-testid="message" role="alert">{message}</p>}</div>
         <aside ref={drawerRef} tabIndex={-1} id="table-drawer" className="side" data-open={String(drawerOpen)} aria-label="Table" hidden={!drawerOpen}>
           <div className="side-head">
-            <h2>Table</h2>
+            <h2>{drawerTab === 'rules' ? `${rulebook.title} Rules` : drawerTab === 'report' ? 'Report Bug' : 'Table'}</h2>
             <a className="btn quiet side-queue" href="/queue" title="Leave this table and open your queue">Your turn queue</a>
             <button ref={drawerCloseRef} type="button" className="secondary side-close" onClick={() => setDrawer(false)}>Close</button>
           </div>
-          {frame?.outcome && !revoked && token !== null && <Feedback tableId={tableId} token={token} />}
-          <section className="seats" aria-label="Seats">
-            <h2>Seats</h2>
-            <ul>
-              {(frame?.seats ?? []).map((seat, i) => {
-                const bot = frame!.bots.includes(seat);
-                const custom = hudInfo?.seatNames?.[seat];
-                const seatLabel = bot
-                  ? (custom ? `${custom} (Bot)` : `Bot ${botNumber(seat)}`)
-                  : seat === frame!.seat
-                    ? `${nickname} (you)`
-                    : name(seat);
-                return (
-                  <li key={seat} data-testid="seat" data-bot={String(bot)} style={{ '--seat': `var(--bgc-seat-${i % 4})` } as CSSProperties}>
-                    <span className="shape" aria-hidden="true">{EXTENDED_SHAPES[i % EXTENDED_SHAPES.length]}</span>
-                    <span className="who">{seatLabel}</span>
-                    {frame!.activeSeats.includes(seat) && !frame!.outcome && <span className="tag">to move</span>}
-                  </li>
-                );
-              })}
-            </ul>
-          </section>
-          <section className="log" aria-label="Moves so far">
-            <h2>Moves</h2>
-            {(frame?.log?.length ?? 0) === 0 ? (
-              <p className="log-empty">No moves yet.</p>
-            ) : (
-              <ol tabIndex={0} aria-label="Move log, newest first">
-                {[...(frame?.log ?? [])].reverse().slice(0, 50).map((e) => (
-                  <li key={e.seq}>
-                    <b>{name(e.seat)}</b> {e.events.map((ev) => describe(ev, e.seat, name)).join('; ') || 'acted'}
-                  </li>
+          <div className="drawer-tabs" role="tablist" aria-label="Table drawer sections">
+            <button
+              type="button"
+              role="tab"
+              aria-selected={drawerTab === 'table'}
+              data-testid="drawer-tab-table"
+              className={drawerTab === 'table' ? 'drawer-tab active' : 'drawer-tab'}
+              onClick={() => setDrawerTab('table')}
+            >
+              Table
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={drawerTab === 'rules'}
+              data-testid="drawer-tab-rules"
+              className={drawerTab === 'rules' ? 'drawer-tab active' : 'drawer-tab'}
+              onClick={() => setDrawerTab('rules')}
+            >
+              Rules
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={drawerTab === 'report'}
+              data-testid="drawer-tab-report"
+              className={drawerTab === 'report' ? 'drawer-tab active' : 'drawer-tab'}
+              onClick={() => setDrawerTab('report')}
+            >
+              Report Bug
+            </button>
+          </div>
+
+          {drawerTab === 'table' && (
+            <>
+              {frame?.outcome && !revoked && token !== null && <Feedback tableId={tableId} token={token} />}
+              <section className="seats" aria-label="Seats">
+                <h2>Seats</h2>
+                <ul>
+                  {(frame?.seats ?? []).map((seat, i) => {
+                    const bot = frame!.bots.includes(seat);
+                    const custom = hudInfo?.seatNames?.[seat];
+                    const seatLabel = bot
+                      ? (custom ? `${custom} (Bot)` : `Bot ${botNumber(seat)}`)
+                      : seat === frame!.seat
+                        ? `${nickname} (you)`
+                        : name(seat);
+                    return (
+                      <li key={seat} data-testid="seat" data-bot={String(bot)} style={{ '--seat': `var(--bgc-seat-${i % 4})` } as CSSProperties}>
+                        <span className="shape" aria-hidden="true">{EXTENDED_SHAPES[i % EXTENDED_SHAPES.length]}</span>
+                        <span className="who">{seatLabel}</span>
+                        {frame!.activeSeats.includes(seat) && !frame!.outcome && <span className="tag">to move</span>}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+              <section className="log" aria-label="Moves so far">
+                <h2>Moves</h2>
+                {(frame?.log?.length ?? 0) === 0 ? (
+                  <p className="log-empty">No moves yet.</p>
+                ) : (
+                  <ol tabIndex={0} aria-label="Move log, newest first">
+                    {[...(frame?.log ?? [])].reverse().slice(0, 50).map((e) => (
+                      <li key={e.seq}>
+                        <b>{name(e.seat)}</b> {e.events.map((ev) => describe(ev, e.seat, name)).join('; ') || 'acted'}
+                      </li>
+                    ))}
+                  </ol>
+                )}
+              </section>
+              <Invite tableId={tableId} />
+              <button type="button" className="quiet drawer-report-link" onClick={() => setDrawerTab('report')}>
+                Report a rules or match bug
+              </button>
+            </>
+          )}
+
+          {drawerTab === 'rules' && (
+            <div className="rules-panel" data-testid="rules-panel">
+              <nav className="rule-pills" aria-label="Rulebook sections">
+                {rulebook.sections.map((sec) => (
+                  <a
+                    key={sec.id}
+                    href={`#rule-${sec.id}`}
+                    className={activeRuleSection === sec.id ? 'rule-pill active' : 'rule-pill'}
+                    aria-current={activeRuleSection === sec.id ? 'location' : undefined}
+                    onClick={(e) => {
+                      e.preventDefault();
+                      jumpToRuleSection(sec.id);
+                    }}
+                  >
+                    {sec.label}
+                  </a>
                 ))}
-              </ol>
-            )}
-          </section>
-          <Invite tableId={tableId} />
+              </nav>
+              <div className="rule-cards">
+                {rulebook.sections.map((sec) => (
+                  <article key={sec.id} id={`rule-${sec.id}`} className="card rule-card">
+                    <div className="rule-card-head">
+                      <h3>{sec.label}</h3>
+                      {sec.badge && <span className="rule-badge">{sec.badge}</span>}
+                    </div>
+                    <p>{sec.summary}</p>
+                    {sec.steps && (
+                      <ol className="rule-steps">
+                        {sec.steps.map((step) => <li key={step}>{step}</li>)}
+                      </ol>
+                    )}
+                    {sec.bullets && (
+                      <ul className="rule-bullets">
+                        {sec.bullets.map((b, i) => (
+                          <li key={i}>{b.term && <strong>{b.term}: </strong>}{b.text}</li>
+                        ))}
+                      </ul>
+                    )}
+                    {sec.footnote && <p className="rule-footnote">{sec.footnote}</p>}
+                  </article>
+                ))}
+              </div>
+              <button type="button" className="quiet drawer-report-link" onClick={() => setDrawerTab('report')}>
+                Report a rules or match bug
+              </button>
+            </div>
+          )}
+
+          {drawerTab === 'report' && (
+            <BugReport tableId={tableId} token={token} seq={frame?.seq ?? 0} revoked={Boolean(revoked)} />
+          )}
         </aside>
       </div>
       {showBottomBar && (
@@ -664,6 +776,77 @@ function useMedia(query: string) {
     return () => m.removeEventListener('change', change);
   }, [query]);
   return on;
+}
+
+/** Always-available mid-game bug report form: posts to POST /tables/:id/reports with the current move sequence. */
+function BugReport({ tableId, token, seq, revoked }: { tableId: string; token: string | null; seq: number; revoked: boolean }) {
+  const [category, setCategory] = useState<'rules' | 'display' | 'softlock' | 'other'>('rules');
+  const [note, setNote] = useState('');
+  const [state, setState] = useState<'open' | 'busy' | 'sent'>('open');
+  const [error, setError] = useState('');
+
+  if (token === null || revoked) {
+    return (
+      <section className="card bug-report" data-testid="bug-report-unseated">
+        <h3>Report a bug</h3>
+        <p>Take a seat at this table to attach a mid-game bug report with your current move sequence.</p>
+      </section>
+    );
+  }
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!note.trim()) return;
+    setState('busy');
+    setError('');
+    const r = await api('POST', `/tables/${tableId}/reports`, { token, category, note: note.trim(), seq });
+    if (r.error) {
+      setError(r.error);
+      setState('open');
+    } else {
+      setNote('');
+      setState('sent');
+    }
+  };
+
+  return (
+    <form className="card form bug-report" data-testid="bug-report-form" onSubmit={submit}>
+      <h3>Report a rules or match bug</h3>
+      <p className="bug-report-meta">Move #{seq} will be attached automatically without interrupting your match.</p>
+      {state === 'sent' && (
+        <p className="bug-report-sent" data-testid="bug-report-sent" role="status">
+          Report sent to the creator. You can keep playing or submit another report if needed.
+        </p>
+      )}
+      <label htmlFor="bug-report-category">Category</label>
+      <select
+        id="bug-report-category"
+        data-testid="bug-report-category"
+        value={category}
+        onChange={(e) => setCategory(e.target.value as 'rules' | 'display' | 'softlock' | 'other')}
+      >
+        <option value="rules">Rules glitch or ambiguity</option>
+        <option value="display">Display / layout error</option>
+        <option value="softlock">Softlock / stuck turn</option>
+        <option value="other">Other issue</option>
+      </select>
+      <label htmlFor="bug-report-note">What happened? ({note.length}/1000)</label>
+      <textarea
+        id="bug-report-note"
+        data-testid="bug-report-note"
+        required
+        maxLength={1000}
+        rows={4}
+        value={note}
+        onChange={(e) => setNote(e.target.value)}
+        placeholder="Describe the rules glitch, softlock, or display error..."
+      />
+      <button type="submit" className="primary" data-testid="bug-report-submit" disabled={state === 'busy' || !note.trim()}>
+        {state === 'busy' ? 'Sending…' : 'Send bug report'}
+      </button>
+      {error && <p className="msg" role="alert">{error}</p>}
+    </form>
+  );
 }
 
 /** End-of-match feedback (R-6): one rating per seat, shown once the game is over. */

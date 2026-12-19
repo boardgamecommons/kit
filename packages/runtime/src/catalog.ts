@@ -42,6 +42,7 @@ export type Version = { version_id: string; game_id: string; semver: string; nam
 export type Table = { table_id: string; version_id: string; link_token: string; seats: number; bots: string; turn_seconds: number | null; created: number;
   /** Playtest results (R-6, ADR 0003): the room reports each commit; `ended` and `winners` (JSON) once it has an outcome. */
   moves: number; last_move: number | null; ended: number | null; winners: string | null };
+export type IssueReport = { id: number; table_id: string; seat: string; category: string; note: string; seq: number; submitted: number };
 
 /** The Reference host's catalogue, on a node:sqlite file. */
 export function openCatalog(file: string) {
@@ -64,6 +65,8 @@ export function catalogOn(db: Db) {
     CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS feedback (table_id TEXT NOT NULL, seat TEXT NOT NULL, rating INTEGER NOT NULL, comment TEXT, submitted INTEGER NOT NULL,
       PRIMARY KEY (table_id, seat));
+    CREATE TABLE IF NOT EXISTS issue_reports (id INTEGER PRIMARY KEY AUTOINCREMENT, table_id TEXT NOT NULL, seat TEXT NOT NULL,
+      category TEXT NOT NULL, note TEXT NOT NULL, seq INTEGER NOT NULL, submitted INTEGER NOT NULL);
   `);
   if (!db.all<{ name: string }>('PRAGMA table_info(versions)').some((c) => c.name === 'ai'))
     db.exec('ALTER TABLE versions ADD COLUMN ai TEXT;');
@@ -110,6 +113,19 @@ export function catalogOn(db: Db) {
     /** One rating per seat per table; false when that seat already rated. */
     addFeedback: (f: { table_id: string; seat: string; rating: number; comment: string | null }) =>
       run('INSERT OR IGNORE INTO feedback (table_id, seat, rating, comment, submitted) VALUES (?, ?, ?, ?, ?)', f.table_id, f.seat, f.rating, f.comment, Date.now()).changes === 1,
+    /** Mid-game (or post-game) bug report from a seated player, recording the move sequence. */
+    addIssueReport: (r: { table_id: string; seat: string; category: string; note: string; seq: number; submitted?: number }) =>
+      db.transaction(() => {
+        const submitted = r.submitted ?? Date.now();
+        run('INSERT INTO issue_reports (table_id, seat, category, note, seq, submitted) VALUES (?, ?, ?, ?, ?, ?)', r.table_id, r.seat, r.category, r.note, r.seq, submitted);
+        const id = one<{ id: number }>('SELECT MAX(id) AS id FROM issue_reports WHERE table_id = ? AND seat = ? AND submitted = ?', r.table_id, r.seat, submitted)!.id;
+        return { id, submitted };
+      }),
+    issueReportCountForSeat: (tableId: string, seat: string, since: number) =>
+      one<{ n: number }>('SELECT COUNT(*) AS n FROM issue_reports WHERE table_id = ? AND seat = ? AND submitted >= ?', tableId, seat, since)!.n,
+    issueReportsOn: (versionId: string) =>
+      all<IssueReport>(
+        'SELECT r.id, r.table_id, r.seat, r.category, r.note, r.seq, r.submitted FROM issue_reports r JOIN tables t ON t.table_id = r.table_id WHERE t.version_id = ? ORDER BY r.submitted DESC, r.id DESC', versionId),
     versionsOf: (gameId: string) => all<Version>('SELECT * FROM versions WHERE game_id = ? ORDER BY created DESC, rowid DESC', gameId),
     tablesFor: (versionId: string) => all<Table>('SELECT * FROM tables WHERE version_id = ? ORDER BY created', versionId),
     feedbackOn: (versionId: string) =>
