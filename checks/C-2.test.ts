@@ -17,8 +17,9 @@ const visible = (events: GameEvent[], seat: string | null) => events.filter((e) 
 /**
  * Fuzzes `game` with random legal moves and returns every leak found. Three rules:
  * 1. Declared: no token the game's secretsFor lists for a viewer reaches that viewer's view, legal moves or
- *    new log entries (a log entry is checked against tokens hidden both before and after its move, since a card
- *    played in hand 1 is public history once it is dealt into hand 2).
+ *    new log entries (a log entry is checked against secrets hidden before the move or newly created on it,
+ *    skipping tokens already visible to that viewer in the prior frame, since a card played in hand 1 is
+ *    public history once it is dealt into hand 2).
  * 2. Projected, so a game cannot pass by under-declaring: a raw-state token that seat w's view shows and that
  *    neither viewer v's view nor the spectator view shows is private to w, and must be in secretsFor(v). And a
  *    token private to w that the game hides from anyone must not show in a second seat's view as well.
@@ -40,6 +41,7 @@ async function leaks(game: Game, seeds: number, maxSteps = 400) {
     let rec = await startMatch(host, { version: `${game.id}@0.0.0+test`, seats, bots: [], seed });
     let logSeen = 0;
     const before = new Map<string | null, Set<string>>();
+    const visibleBefore = new Map<string | null, Set<string>>();
     let alt: { events: GameEvent[] } | null = null;
     for (let step = 0; step < maxSteps && !game.outcome(rec.state as any); step++) {
       const frames = new Map<string | null, Awaited<ReturnType<typeof frameFor>>>();
@@ -52,18 +54,21 @@ async function leaks(game: Game, seeds: number, maxSteps = 400) {
         if (JSON.stringify(frame).includes(seed)) found.push(`the seed reached ${viewer} at seq ${rec.seq}`);
         const secrets = game.secretsFor?.(rec.state as any, viewer) ?? [];
         if (secrets.length) sawSecret = true;
-        const current = JSON.stringify({ view: frame.view, legalMoves: frame.legalMoves, activeSeats: frame.activeSeats, outcome: frame.outcome });
+        const visibleState = { view: frame.view, legalMoves: frame.legalMoves, activeSeats: frame.activeSeats, outcome: frame.outcome };
+        const current = JSON.stringify(visibleState);
         const fresh = frame.log.slice(logSeen).map((e) => {
           const entry = rec.log.find((x) => x.seq === e.seq)!;
           return { events: JSON.stringify(e.events), exempt: entry.reveal ? JSON.stringify(entry.move) : '' };
         });
         const prior = before.get(viewer) ?? new Set(secrets);
+        const seen = visibleBefore.get(viewer) ?? new Set<string>();
         for (const secret of secrets) {
           const token = JSON.stringify(secret);
           if (current.includes(token)) found.push(`rule 1: ${secret} reached ${viewer}'s view at seq ${rec.seq}`);
-          else if (prior.has(secret) && fresh.some((e) => e.events.includes(token) && !e.exempt.includes(token))) found.push(`rule 1: ${secret} reached ${viewer}'s log at seq ${rec.seq}`);
+          else if ((prior.has(secret) || !seen.has(secret)) && fresh.some((e) => e.events.includes(token) && !e.exempt.includes(token))) found.push(`rule 1: ${secret} reached ${viewer}'s log at seq ${rec.seq}`);
         }
         before.set(viewer, new Set(secrets));
+        visibleBefore.set(viewer, strings(visibleState));
         const mine = strings(frame.view);
         const declared = new Set(secrets);
         for (const w of seats) {
