@@ -119,13 +119,23 @@ export interface Frame {
 
 export type Action = { kind: 'move'; move: Json; clientMoveId?: string } | { kind: 'undo' };
 
+/** One out-of-band table chat message. Stored outside MatchRecord so it never affects replay hashes. */
+export interface ChatMessage {
+  seat: SeatId;
+  text: string;
+  ts: number;
+}
+
 // Wire protocol, JSON over one WebSocket per seat.
 export type ClientMessage =
   | { t: 'move'; move: Json; clientMoveId: string }
   | { t: 'undo' }
-  | { t: 'sync' };
+  | { t: 'sync' }
+  | { t: 'chat'; text: string };
 
 export type ServerMessage =
   | { t: 'frame'; frame: Frame }
+  | { t: 'chat'; seat: SeatId; text: string; ts: number }
+  | { t: 'chat-history'; messages: ChatMessage[] }
   | { t: 'error'; error: string; clientMoveId?: string }
   | { t: 'revoked'; reason: string };

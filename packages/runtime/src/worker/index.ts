@@ -3,7 +3,7 @@
 // rules through env.SANDBOX (a Node function in the control plane). No timers: the turn clock is an alarm.
 import { DurableObject } from 'cloudflare:workers';
 import { act, botMove, frameFor, playBots, startMatch, stateHash } from '@boardgamecommons/core';
-import type { Action, ClientMessage, GameEvent, GameHost, Json, MatchRecord, SeatId, ServerMessage } from '@boardgamecommons/core';
+import type { Action, ChatMessage, ClientMessage, GameEvent, GameHost, Json, MatchRecord, SeatId, ServerMessage } from '@boardgamecommons/core';
 
 interface Env {
   ROOMS: any;
@@ -16,6 +16,8 @@ type Meta = { tableId?: string; turnSeconds?: number; timerPhase?: string; timer
 const BOT_CPU_MS = 1000;
 // One room action may chain this many bot moves; a game whose bots never yield stalls instead of hogging the room.
 const MAX_BOT_MOVES = 5000;
+const CHAT_MAX_LENGTH = 500;
+const CHAT_HISTORY_LIMIT = 100;
 
 class RulesError extends Error {}
 
@@ -27,7 +29,8 @@ export class MatchRoom extends DurableObject<Env> {
   constructor(ctx: any, env: Env) {
     super(ctx, env);
     this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS actions (n INTEGER PRIMARY KEY AUTOINCREMENT, seq INTEGER NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL);`);
+      CREATE TABLE IF NOT EXISTS actions (n INTEGER PRIMARY KEY AUTOINCREMENT, seq INTEGER NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS chat (id INTEGER PRIMARY KEY AUTOINCREMENT, seat TEXT NOT NULL, text TEXT NOT NULL, ts INTEGER NOT NULL);`);
   }
 
   /** Room work runs one job at a time: sandbox calls are awaits, and two moves must not interleave. */
@@ -148,6 +151,30 @@ export class MatchRoom extends DurableObject<Env> {
     } catch {} // the socket closed while the room was working
   }
 
+  chatHistory(): ChatMessage[] {
+    return this.ctx.storage.sql
+      .exec('SELECT seat, text, ts FROM chat ORDER BY id ASC')
+      .toArray()
+      .map((r) => ({ seat: r.seat as SeatId, text: r.text as string, ts: Number(r.ts) }));
+  }
+
+  appendChat(seat: SeatId, text: string): ChatMessage {
+    const ts = Date.now();
+    const sql = this.ctx.storage.sql;
+    sql.exec('INSERT INTO chat (seat, text, ts) VALUES (?, ?, ?)', seat, text, ts);
+    sql.exec('DELETE FROM chat WHERE id NOT IN (SELECT id FROM chat ORDER BY id DESC LIMIT ?)', CHAT_HISTORY_LIMIT);
+    return { seat, text, ts };
+  }
+
+  broadcastMessage(msg: ServerMessage) {
+    const payload = JSON.stringify(msg);
+    for (const ws of this.ctx.getWebSockets() as WebSocket[]) {
+      try {
+        ws.send(payload);
+      } catch {}
+    }
+  }
+
   async broadcast(host: GameHost, rec: MatchRecord) {
     const frames = new Map<SeatId, string>();
     for (const ws of this.ctx.getWebSockets() as WebSocket[]) {
@@ -180,6 +207,8 @@ export class MatchRoom extends DurableObject<Env> {
           return server.close(4410, 'revoked');
         }
         this.send(server, { t: 'frame', frame: await frameFor(this.host(rec.version), rec, seat) });
+        const history = this.chatHistory();
+        if (history.length > 0) this.send(server, { t: 'chat-history', messages: history });
       }).catch((e) => this.send(server, { t: 'error', error: (e as Error).message }));
       return new Response(null, { status: 101, webSocket: client } as ResponseInit);
     }
@@ -268,12 +297,21 @@ export class MatchRoom extends DurableObject<Env> {
       const rec = this.load();
       if (!rec) return;
       if (this.meta!.revoked) return this.send(ws, this.revokedMessage());
+      if (msg?.t === 'chat') {
+        if (typeof msg.text !== 'string') return this.send(ws, { t: 'error', error: 'Chat message must be text.' });
+        const text = msg.text.trim();
+        if (!text) return this.send(ws, { t: 'error', error: 'Type a message to send.' });
+        if (text.length > CHAT_MAX_LENGTH) return this.send(ws, { t: 'error', error: `Keep chat messages to ${CHAT_MAX_LENGTH} characters.` });
+        const entry = this.appendChat(seat, text);
+        this.broadcastMessage({ t: 'chat', ...entry });
+        return;
+      }
       const host = this.host(rec.version);
       if (msg?.t === 'sync') return this.send(ws, { t: 'frame', frame: await frameFor(host, rec, seat) });
       let action: Action;
       if (msg?.t === 'undo') action = { kind: 'undo' };
       else if (msg?.t === 'move' && 'move' in msg) action = { kind: 'move', move: msg.move as Json, clientMoveId };
-      else return this.send(ws, { t: 'error', error: 'Send a move, an undo or a sync message.' });
+      else return this.send(ws, { t: 'error', error: 'Send a move, an undo, a chat or a sync message.' });
       let res;
       try {
         res = await act(host, rec, seat, action);
