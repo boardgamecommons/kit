@@ -80,6 +80,8 @@ export interface Game<S extends Json = Json, M extends Json = Json, V extends Js
 export interface LogEntry {
   seq: number;
   seat: SeatId;
+  /** 'move' when omitted (backward-compatible with existing logs). */
+  kind?: 'move' | 'abandon';
   move: Json;
   events: GameEvent[];
   reveal: boolean;
@@ -117,7 +119,7 @@ export interface Frame {
   outcome: Outcome | null;
 }
 
-export type Action = { kind: 'move'; move: Json; clientMoveId?: string } | { kind: 'undo' };
+export type Action = { kind: 'move'; move: Json; clientMoveId?: string } | { kind: 'undo' } | { kind: 'abandon' };
 
 /** One out-of-band table chat message. Stored outside MatchRecord so it never affects replay hashes. */
 export interface ChatMessage {
@@ -131,7 +133,8 @@ export type ClientMessage =
   | { t: 'move'; move: Json; clientMoveId: string }
   | { t: 'undo' }
   | { t: 'sync' }
-  | { t: 'chat'; text: string };
+  | { t: 'chat'; text: string }
+  | { t: 'abandon' };
 
 export type ServerMessage =
   | { t: 'frame'; frame: Frame }

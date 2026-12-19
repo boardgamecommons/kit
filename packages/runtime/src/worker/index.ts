@@ -56,7 +56,7 @@ export class MatchRoom extends DurableObject<Env> {
       if (this.rec) {
         const log: MatchRecord['log'] = [];
         for (const r of this.ctx.storage.sql.exec('SELECT kind, body FROM actions ORDER BY n').toArray())
-          r.kind === 'move' ? log.push(JSON.parse(r.body as string)) : log.pop();
+          r.kind === 'undo' ? log.pop() : log.push(JSON.parse(r.body as string));
         this.rec.log = log;
       }
     }
@@ -103,7 +103,7 @@ export class MatchRoom extends DurableObject<Env> {
     let k = 0;
     while (k < old.length && k < next.log.length && old[k] === next.log[k]) k++;
     for (const e of old.slice(k).reverse()) sql.exec('INSERT INTO actions (seq, kind, body) VALUES (?, ?, ?)', e.seq, 'undo', JSON.stringify({ seat: e.seat }));
-    for (const e of next.log.slice(k)) sql.exec('INSERT INTO actions (seq, kind, body) VALUES (?, ?, ?)', e.seq, 'move', JSON.stringify(e));
+    for (const e of next.log.slice(k)) sql.exec('INSERT INTO actions (seq, kind, body) VALUES (?, ?, ?)', e.seq, e.kind ?? 'move', JSON.stringify(e));
     this.put('rec', { ...next, log: [] }); // the log is already in the action rows above
     this.rec = next;
     const effectiveTurnSeconds = status.turnSeconds !== undefined ? status.turnSeconds : (this.meta!.turnSeconds ?? null);
@@ -256,6 +256,22 @@ export class MatchRoom extends DurableObject<Env> {
         await this.broadcast(host, next);
         return Response.json({ seq: next.seq });
       }
+      if (op === 'abandon') {
+        if (this.meta!.revoked) return Response.json({ error: `This game version was withdrawn: ${this.meta!.revoked}` }, { status: 410 });
+        const { seat } = (await req.json()) as { seat: SeatId };
+        if (typeof seat !== 'string' || !rec.seats.includes(seat)) return Response.json({ error: 'No such seat at this table.' }, { status: 400 });
+        let res;
+        try {
+          res = await act(host, rec, seat, { kind: 'abandon' });
+        } catch (e) {
+          return Response.json({ error: (e as Error).message }, { status: 422 });
+        }
+        if (!res.ok) return Response.json({ error: res.error }, { status: 409 });
+        const next = await this.bots(host, res.rec);
+        await this.commit(host, rec, next);
+        await this.broadcast(host, next);
+        return Response.json({ seq: next.seq, seat });
+      }
       if (op === 'spectate') return Response.json(await frameFor(host, rec, null));
       if (op === 'log') {
         const visible = (events: GameEvent[]) => events.filter((e) => !e.visibleTo);
@@ -308,10 +324,12 @@ export class MatchRoom extends DurableObject<Env> {
       }
       const host = this.host(rec.version);
       if (msg?.t === 'sync') return this.send(ws, { t: 'frame', frame: await frameFor(host, rec, seat) });
+      if (rec.bots.includes(seat)) return this.send(ws, { t: 'error', error: 'You have left this table.', clientMoveId });
       let action: Action;
       if (msg?.t === 'undo') action = { kind: 'undo' };
+      else if (msg?.t === 'abandon') action = { kind: 'abandon' };
       else if (msg?.t === 'move' && 'move' in msg) action = { kind: 'move', move: msg.move as Json, clientMoveId };
-      else return this.send(ws, { t: 'error', error: 'Send a move, an undo, a chat or a sync message.' });
+      else return this.send(ws, { t: 'error', error: 'Send a move, an undo, a chat, an abandon or a sync message.' });
       let res;
       try {
         res = await act(host, rec, seat, action);

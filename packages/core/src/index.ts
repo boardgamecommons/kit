@@ -143,6 +143,25 @@ export type ActResult = { ok: true; rec: MatchRecord; duplicate?: boolean } | { 
 export async function act(host: GameHost, rec: MatchRecord, seat: SeatId, action: Action, extraEvents: GameEvent[] = []): Promise<ActResult> {
   if (!rec.seats.includes(seat)) return { ok: false, error: 'You are not seated at this table.' };
   if (action.kind === 'undo') return undo(host, rec, seat);
+  if (action.kind === 'abandon') {
+    if (rec.bots.includes(seat)) return { ok: false, error: 'That seat has already left the table.' };
+    const status = await host.status(rec.state);
+    if (status.outcome) return { ok: false, error: 'The game is over, so you cannot abandon it.' };
+    const seq = rec.seq + 1;
+    const state = await host.abandon(rec.state, seat);
+    const entry: LogEntry = {
+      seq,
+      seat,
+      kind: 'abandon',
+      move: null,
+      events: [...extraEvents, { type: 'seat-abandoned', seat }],
+      reveal: true,
+    };
+    return {
+      ok: true,
+      rec: { ...rec, bots: [...rec.bots, seat], seq, state, log: [...rec.log, entry], revealBarrierSeq: seq },
+    };
+  }
   if (action.clientMoveId && rec.log.some((e) => e.clientMoveId === action.clientMoveId)) return { ok: true, rec, duplicate: true };
   const status = await host.status(rec.state);
   if (status.outcome) return { ok: false, error: 'The game is over, so no more moves can be made.' };
@@ -161,6 +180,7 @@ export async function act(host: GameHost, rec: MatchRecord, seat: SeatId, action
 function undoBlocker(rec: MatchRecord, seat: SeatId | null): string | null {
   const last = rec.log.at(-1);
   if (!last) return 'There is no move to undo.';
+  if (last.kind === 'abandon') return 'An abandoned seat cannot be undone.';
   if (last.seat !== seat) return 'Only the player who made the last move can undo it.';
   if (last.seq <= rec.revealBarrierSeq) return 'That move revealed hidden information, so it cannot be undone.';
   return null;
@@ -224,6 +244,10 @@ export async function playBots(host: GameHost, rec: MatchRecord, maxMoves = 100_
 export async function replay(host: GameHost, init: MatchInit, log: LogEntry[]): Promise<{ state: Json; hash: string }> {
   let state = await host.setup(init.seats, setupSeed(init.seed), init.options);
   for (const e of log) {
+    if (e.kind === 'abandon') {
+      state = await host.abandon(state, e.seat);
+      continue;
+    }
     const res = await host.apply(state, e.seat, e.move, moveSeed(init.seed, e.seq));
     if (!res.ok) throw Object.assign(new Error(`replay diverged at seq ${e.seq}: ${res.error}`), { seq: e.seq });
     state = res.state;
