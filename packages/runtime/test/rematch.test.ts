@@ -149,8 +149,7 @@ test('browser rematch broadcasts live banner, joins in one click with saved nick
 
       // Reloading the finished table still shows the rematch banner and Join rematch button.
       await pageAlex.reload();
-      await banner.waitFor();
-      assert.match(await banner.textContent() ?? '', /Maya started a rematch/);
+      await pageAlex.locator('[data-testid=rematch-banner]', { hasText: 'Maya started a rematch' }).waitFor();
       assert.equal((await pageAlex.locator('[data-testid=rematch]').textContent())?.trim(), 'Join rematch');
 
       // Alex joins the rematch in one click without seeing the manual Join form.
