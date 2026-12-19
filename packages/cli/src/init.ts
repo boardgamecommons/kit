@@ -83,7 +83,26 @@ export async function init(name: string | undefined, template = 'cards', csv?: s
   // The presentation stack's versions come from the template's own package.json.
   const stack = JSON.parse(readFileSync(join(src, 'package.json'), 'utf8'));
   const deps = { ...Object.fromEntries(['cli', 'core', 'tabletop', 'presentation'].map((p) => [`@boardgamecommons/${p}`, kit])), ...stack.dependencies };
-  writeFileSync(join(dest, 'package.json'), `${JSON.stringify({ name, private: true, type: 'module', scripts: { test: 'node --test' }, dependencies: deps, devDependencies: stack.devDependencies }, null, 2)}\n`);
+  writeFileSync(join(dest, 'package.json'), `${JSON.stringify({ name, private: true, type: 'module', scripts: { test: 'node --test', typecheck: 'tsc --noEmit' }, dependencies: deps, devDependencies: stack.devDependencies }, null, 2)}\n`);
+  writeFileSync(
+    join(dest, 'tsconfig.json'),
+    `${JSON.stringify({
+      compilerOptions: {
+        target: 'es2024',
+        lib: ['es2024', 'dom', 'dom.iterable'],
+        module: 'nodenext',
+        moduleResolution: 'nodenext',
+        strict: true,
+        noEmit: true,
+        allowImportingTsExtensions: true,
+        erasableSyntaxOnly: true,
+        verbatimModuleSyntax: true,
+        skipLibCheck: true,
+        jsx: 'react-jsx',
+      },
+      include: ['src', 'ui'],
+    }, null, 2)}\n`,
+  );
   writeFileSync(join(dest, 'bgc.json'), `${JSON.stringify({ id: name, name: title, version: '1.0.0', rules: 'src/index.ts', ui: 'ui/index.html', ai: { art: 'none', audio: 'none', text: 'none', code: 'none' }, licence: 'MIT', assetLicences: ['CC0-1.0'], hostProtocol: 1 }, null, 2)}\n`);
   // The columns the template's rules read, taken from the rules themselves so they cannot drift.
   // shortcut: only matches `fields.<name>`, not `fields['name']` or destructuring; declare the columns if the template ever uses those.
