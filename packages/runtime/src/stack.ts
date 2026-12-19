@@ -156,39 +156,60 @@ export async function startStack(opts: StackOptions) {
 
     const sockets = new Set<Socket>();
     const shell = createServer((req, res) => {
-      if (req.url!.startsWith('/api/v1/'))
-        return void handleApi(toRequest(req, urls.shellUrl), { catalog, bucket, room, admit: admitRules, budget, analyticsStaleMs, ...urls })
-          .then((r) => writeResponse(res, r))
-          .catch((e) => (console.error(e), res.destroy()));
-      serveShell(req, res, catalog);
+      try {
+        if (req.url?.startsWith('/api/v1/')) {
+          let request: Request;
+          try {
+            request = toRequest(req, urls.shellUrl);
+          } catch (e) {
+            if (e instanceof TypeError) return void res.writeHead(400, { 'content-type': 'text/plain' }).end('Bad request');
+            throw e;
+          }
+          return void handleApi(request, { catalog, bucket, room, admit: admitRules, budget, analyticsStaleMs, ...urls })
+            .then((r) => writeResponse(res, r))
+            .catch((e) => (console.error(e), res.destroy()));
+        }
+        serveShell(req, res, catalog);
+      } catch (e) {
+        console.error(e);
+        if (!res.headersSent) res.writeHead(500, { 'content-type': 'text/plain' }).end('Internal server error');
+        else res.destroy();
+      }
     });
     shell.on('upgrade', (req: IncomingMessage, socket: Socket, head: Buffer) => {
       sockets.add(socket);
       socket.on('close', () => sockets.delete(socket));
       socket.on('error', () => socket.destroy());
       const refuse = (status: number, text: string) => socket.end(`HTTP/1.1 ${status} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
-      const url = new URL(req.url!, urls.shellUrl);
-      const m = url.pathname.match(/^\/api\/v1\/tables\/([0-9a-f]{32})\/ws$/);
-      if (!m) return refuse(404, 'Not Found');
-      const seat = catalog.seatFor(m[1], url.searchParams.get('token') ?? '');
-      if (!seat) return refuse(403, 'Forbidden');
-      if (catalog.version(catalog.table(m[1])!.version_id)?.revoked) return refuse(410, 'Gone');
-      // Forward the upgrade to the room's worker as raw bytes, adding the seat the token proved.
-      const target = new URL(mfUrl);
-      const up = connect(Number(target.port), target.hostname, () => {
-        let head1 = `GET /room/${m[1]}/ws HTTP/1.1\r\nHost: ${target.host}\r\nx-bgc-key: ${key}\r\nx-bgc-seat: ${seat}\r\n`;
-        for (let i = 0; i < req.rawHeaders.length; i += 2) {
-          const name = req.rawHeaders[i].toLowerCase();
-          if (name !== 'host' && !name.startsWith('x-bgc-')) head1 += `${req.rawHeaders[i]}: ${req.rawHeaders[i + 1]}\r\n`;
-        }
-        up.write(`${head1}\r\n`);
-        if (head.length) up.write(head);
-        socket.pipe(up).pipe(socket);
-      });
-      sockets.add(up);
-      up.on('close', () => (sockets.delete(up), socket.destroy()));
-      up.on('error', () => socket.destroy());
-      socket.on('close', () => up.destroy());
+      try {
+        const url = parseUrl(req.url, urls.shellUrl);
+        if (!url) return refuse(400, 'Bad Request');
+        const m = url.pathname.match(/^\/api\/v1\/tables\/([0-9a-f]{32})\/ws$/);
+        if (!m) return refuse(404, 'Not Found');
+        const seat = catalog.seatFor(m[1], url.searchParams.get('token') ?? '');
+        if (!seat) return refuse(403, 'Forbidden');
+        if (catalog.version(catalog.table(m[1])!.version_id)?.revoked) return refuse(410, 'Gone');
+        // Forward the upgrade to the room's worker as raw bytes, adding the seat the token proved.
+        const target = new URL(mfUrl);
+        const up = connect(Number(target.port), target.hostname, () => {
+          let head1 = `GET /room/${m[1]}/ws HTTP/1.1\r\nHost: ${target.host}\r\nx-bgc-key: ${key}\r\nx-bgc-seat: ${seat}\r\n`;
+          for (let i = 0; i < req.rawHeaders.length; i += 2) {
+            const name = req.rawHeaders[i].toLowerCase();
+            if (name !== 'host' && !name.startsWith('x-bgc-')) head1 += `${req.rawHeaders[i]}: ${req.rawHeaders[i + 1]}\r\n`;
+          }
+          up.write(`${head1}\r\n`);
+          if (head.length) up.write(head);
+          socket.pipe(up).pipe(socket);
+        });
+        sockets.add(up);
+        up.on('close', () => (sockets.delete(up), socket.destroy()));
+        up.on('error', () => socket.destroy());
+        socket.on('close', () => up.destroy());
+      } catch (e) {
+        if (e instanceof TypeError || e instanceof URIError) return refuse(400, 'Bad Request');
+        console.error(e);
+        refuse(500, 'Internal Server Error');
+      }
     });
 
     const frames = createServer((req, res) => void serveFrame(req, res, catalog, bucket, urls).catch(() => res.writeHead(500).end()));
@@ -241,9 +262,30 @@ async function writeResponse(res: ServerResponse, r: Response) {
   res.end(Buffer.from(await r.arrayBuffer()));
 }
 
+function parseUrl(raw: string | undefined, base?: string): URL | null {
+  if (!raw) return null;
+  try {
+    return base ? new URL(raw, base) : new URL(raw);
+  } catch (e) {
+    if (e instanceof TypeError) return null;
+    throw e;
+  }
+}
+
+function decodeUri(value: string): string | null {
+  try {
+    return decodeURIComponent(value);
+  } catch (e) {
+    if (e instanceof URIError) return null;
+    throw e;
+  }
+}
+
 /** The web shell from apps/web/dist, with SPA routes; a private link that does not exist is a 404. */
 function serveShell(req: IncomingMessage, res: ServerResponse, catalog: Catalog) {
-  const path = decodeURIComponent(new URL(req.url!, 'http://x').pathname);
+  const url = parseUrl(req.url, 'http://x');
+  const path = url ? decodeUri(url.pathname) : null;
+  if (path === null) return void res.writeHead(400, { 'content-type': 'text/plain' }).end('Bad request');
   const index = fileIn(webDist, 'index.html');
   const link = path.match(/^\/g\/([^/]+)(?:\/dashboard)?\/?$/);
   const spa = path === '/' || path === '/queue' || /^\/t\/[^/]+\/?$/.test(path) || (link && catalog.gameByLink(link[1]));
@@ -263,10 +305,14 @@ async function serveFrame(req: IncomingMessage, res: ServerResponse, catalog: Ca
   // and WebGL draws a cross-origin image only when it was loaded with CORS (PixiJS's Texture.from(img)).
   const headers = { 'content-security-policy': csp, 'x-content-type-options': 'nosniff', 'access-control-allow-origin': '*' };
   const notFound = () => res.writeHead(404, { ...headers, 'content-type': 'text/plain' }).end('Not found');
-  const m = new URL(req.url!, 'http://x').pathname.match(/^\/bundle\/([^/]+)\/((?:ui|assets)\/.+)$/);
+  const badRequest = () => res.writeHead(400, { ...headers, 'content-type': 'text/plain' }).end('Bad request');
+  const url = parseUrl(req.url, 'http://x');
+  if (!url) return badRequest();
+  const m = url.pathname.match(/^\/bundle\/([^/]+)\/((?:ui|assets)\/.+)$/);
   if (!m || req.method !== 'GET') return notFound();
-  const versionId = decodeURIComponent(m[1]);
-  const rel = decodeURIComponent(m[2]);
+  const versionId = decodeUri(m[1]);
+  const rel = decodeUri(m[2]);
+  if (versionId === null || rel === null) return badRequest();
   const v = catalog.version(versionId);
   if (!v || rel.split('/').includes('..')) return notFound();
   if (v.revoked) return res.writeHead(410, { ...headers, 'content-type': 'text/plain' }).end('This game version was withdrawn.');

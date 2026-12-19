@@ -17,6 +17,24 @@ const TYPES: Record<string, string> = {
 };
 const typeOf = (path: string) => TYPES[path.split('.').at(-1)!.toLowerCase()] ?? 'application/octet-stream';
 
+function parseUrl(raw: string): URL | null {
+  try {
+    return new URL(raw);
+  } catch (e) {
+    if (e instanceof TypeError) return null;
+    throw e;
+  }
+}
+
+function decodeUri(value: string): string | null {
+  try {
+    return decodeURIComponent(value);
+  } catch (e) {
+    if (e instanceof URIError) return null;
+    throw e;
+  }
+}
+
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     const self = env.FRAMES_URL;
@@ -26,10 +44,13 @@ export default {
       'access-control-allow-origin': '*',
     };
     const text = (status: number, body: string) => new Response(body, { status, headers: { ...headers, 'content-type': 'text/plain; charset=utf-8' } });
-    const m = new URL(req.url).pathname.match(/^\/bundle\/([^/]+)\/((?:ui|assets)\/.+)$/);
+    const url = parseUrl(req.url);
+    if (!url) return text(400, 'Bad request');
+    const m = url.pathname.match(/^\/bundle\/([^/]+)\/((?:ui|assets)\/.+)$/);
     if (!m || req.method !== 'GET') return text(404, 'Not found');
-    const versionId = decodeURIComponent(m[1]);
-    const rel = decodeURIComponent(m[2]);
+    const versionId = decodeUri(m[1]);
+    const rel = decodeUri(m[2]);
+    if (versionId === null || rel === null) return text(400, 'Bad request');
     if (rel.split('/').includes('..')) return text(404, 'Not found');
     const catalog = env.CATALOG.get(env.CATALOG.idFromName('catalog'));
     const v = (await (await catalog.fetch(`http://catalog/internal/version?${new URLSearchParams({ id: versionId })}`)).json()) as { ui: string | null; revoked: string | null } | null;
