@@ -5,13 +5,33 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { build } from 'esbuild';
 import { root } from './lib.ts';
 
 const run = (cmd: string, args: string[], cwd: string) => execFileSync(cmd, args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
 const lastJson = (s: string) => JSON.parse(s.trim().split('\n').at(-1)!);
+
+function measureNodeModules(dir: string): { bytes: number; packages: number } {
+  let bytes = 0;
+  let packages = 0;
+  const walk = (d: string) => {
+    for (const entry of readdirSync(d, { withFileTypes: true })) {
+      if (entry.isSymbolicLink()) continue;
+      const p = join(d, entry.name);
+      if (entry.isDirectory()) {
+        if (entry.name !== '.bin') walk(p);
+      } else {
+        bytes += statSync(p).size;
+        if (entry.name === 'package.json') packages++;
+      }
+    }
+  };
+  walk(dir);
+  return { bytes, packages };
+}
 
 // Runs inside the installed project, so every import resolves from its node_modules, never from this repo.
 const HOST = `
@@ -47,7 +67,7 @@ try {
 }
 `;
 
-test('a bgc init game installed from packed tarballs checks, simulates and plays on the installed Reference host', { timeout: 600_000 }, () => {
+test('a bgc init game installed from packed tarballs checks, simulates and plays on the installed Reference host', { timeout: 600_000 }, async () => {
   const dir = mkdtempSync(join(tmpdir(), 'bgc-k1-'));
   try {
     const { version, tarballs } = lastJson(run(process.execPath, [join(root, 'scripts/pack-kit.ts'), join(dir, 'pack')], root));
@@ -57,8 +77,14 @@ test('a bgc init game installed from packed tarballs checks, simulates and plays
     writeFileSync(join(app, 'package.json'), '{"name":"k1","private":true,"type":"module"}\n');
     // The game's table imports the presentation stack, at the versions the CLI's template names.
     const template = JSON.parse(readFileSync(join(root, 'packages/cli/templates/cards/package.json'), 'utf8'));
-    const stack = Object.entries(template.dependencies).map(([name, range]) => `${name}@${range}`);
+    const stack = [...Object.entries(template.dependencies), ...Object.entries(template.devDependencies ?? {})].map(([name, range]) => `${name}@${range}`);
     run('npm', ['install', '--no-audit', '--no-fund', '--silent', ...tarballs, ...stack], app);
+    const baseline = JSON.parse(readFileSync(join(root, 'scripts/consumer-install.baseline.json'), 'utf8')) as { maxBytes: number; maxPackages: number };
+    const install = measureNodeModules(join(app, 'node_modules'));
+    console.log(`K-1 consumer node_modules: ${(install.bytes / (1024 * 1024)).toFixed(2)} MiB (${install.bytes} bytes, ${install.packages} packages; budget ${baseline.maxBytes} bytes, ${baseline.maxPackages} packages)`);
+    assert.ok(install.bytes <= baseline.maxBytes, `consumer node_modules ${install.bytes} bytes exceeds budget ${baseline.maxBytes} bytes`);
+    assert.ok(install.packages <= baseline.maxPackages, `consumer node_modules ${install.packages} packages exceeds budget ${baseline.maxPackages} packages`);
+
     const bgc = join(app, 'node_modules/.bin/bgc');
     // The bgc-rules-schema skill sends a Designer's agent to this file.
     assert.ok(existsSync(join(app, 'node_modules/@boardgamecommons/cli/schemas/rules.schema.json')), 'the installed CLI ships the rules schema');
@@ -67,7 +93,27 @@ test('a bgc init game installed from packed tarballs checks, simulates and plays
     const pkg = JSON.parse(readFileSync(join(app, 'my-game/package.json'), 'utf8'));
     assert.equal(pkg.dependencies['@boardgamecommons/cli'], version, 'bgc init pins the exact Kit version');
     assert.equal(pkg.dependencies['pixi.js'], template.dependencies['pixi.js'], 'bgc init names the presentation stack');
+    assert.equal(pkg.scripts.typecheck, 'tsc --noEmit', 'bgc init adds a typecheck script');
+    assert.ok(existsSync(join(app, 'my-game/tsconfig.json')), 'bgc init writes tsconfig.json');
     assert.ok(existsSync(join(app, 'my-game/ui/main.ts')), 'bgc init writes the table UI');
+
+    // Consumer TypeScript check: scaffolded game compiles cleanly, and all compiled Kit .d.ts files check with skipLibCheck off.
+    const tsc = join(root, 'node_modules/typescript/bin/tsc');
+    const gameTsc = spawnSync(process.execPath, [tsc, '--noEmit'], { cwd: join(app, 'my-game'), encoding: 'utf8' });
+    assert.equal(gameTsc.status, 0, `scaffolded game tsc --noEmit failed:\n${gameTsc.stdout}${gameTsc.stderr}`);
+    const kitDtsEntry = join(app, 'check-kit-dts.ts');
+    writeFileSync(
+      kitDtsEntry,
+      [
+        "import type * as core from '@boardgamecommons/core';",
+        "import type * as tabletop from '@boardgamecommons/tabletop';",
+        "import type * as sandbox from '@boardgamecommons/sandbox';",
+        "import type * as runtime from '@boardgamecommons/runtime';",
+        'export type KitDts = [typeof core, typeof tabletop, typeof sandbox, typeof runtime];',
+      ].join('\n') + '\n',
+    );
+    const dtsTsc = spawnSync(process.execPath, [tsc, '--noEmit', '--target', 'es2024', '--module', 'nodenext', '--moduleResolution', 'nodenext', '--strict', kitDtsEntry], { cwd: app, encoding: 'utf8' });
+    assert.equal(dtsTsc.status, 0, `installed Kit .d.ts tsc --noEmit failed:\n${dtsTsc.stdout}${dtsTsc.stderr}`);
 
     assert.equal(lastJson(run(bgc, ['rules', 'check', 'my-game', '--json'], app)).ok, true);
     // The example rules test bgc init writes runs against the installed Kit (ticket 73).
@@ -76,12 +122,49 @@ test('a bgc init game installed from packed tarballs checks, simulates and plays
     // An installed CLI has no packages/games, so its errors must not send a Designer there.
     const missing = spawnSync(bgc, ['sim', 'no-such-game'], { cwd: app, encoding: 'utf8' });
     assert.notEqual(missing.status, 0);
-    assert.match(missing.stderr, /There is no game at "no-such-game": that folder has no bgc.json\./);
+    assert.match(missing.stderr, /There is no game at "no-such-game": that folder has no bgc\.json\./);
 
     // The Platform deploys the hosted host from npm: its source and the runtime subpaths it imports must resolve.
     const resolved = run(process.execPath, ['--input-type=module', '-e', "for (const s of ['@boardgamecommons/host/api', '@boardgamecommons/host/frames', '@boardgamecommons/runtime/api', '@boardgamecommons/runtime/catalog', '@boardgamecommons/runtime/room']) console.log(import.meta.resolve(s))"], app).trim().split('\n');
     assert.equal(resolved.length, 5);
     for (const url of resolved) assert.ok(existsSync(new URL(url)), `installed file exists: ${url}`);
+
+    // Downstream bundlers must bundle every source-shipped browser and Worker package from installed tarballs.
+    const browserBundle = await build({
+      stdin: {
+        contents: "import * as presentation from '@boardgamecommons/presentation';\nimport * as shell from '@boardgamecommons/shell';\nimport '@boardgamecommons/shell/shell.css';\nexport { presentation, shell };\n",
+        resolveDir: app,
+        loader: 'ts',
+      },
+      bundle: true,
+      write: false,
+      outdir: join(app, 'out-browser'),
+      platform: 'browser',
+      format: 'esm',
+      target: 'es2022',
+      jsx: 'automatic',
+      loader: { '.wav': 'dataurl' },
+      logLevel: 'silent',
+    });
+    assert.ok(browserBundle.outputFiles.some((f) => f.path.endsWith('.js') && f.contents.length > 0), 'browser bundle emits JS');
+    assert.ok(browserBundle.outputFiles.some((f) => f.path.endsWith('.css') && f.contents.length > 0), 'browser bundle emits CSS');
+
+    const workerBundle = await build({
+      stdin: {
+        contents: "import * as hostApi from '@boardgamecommons/host/api';\nimport * as hostFrames from '@boardgamecommons/host/frames';\nimport * as runtimeApi from '@boardgamecommons/runtime/api';\nimport * as runtimeCatalog from '@boardgamecommons/runtime/catalog';\nimport * as runtimeRoom from '@boardgamecommons/runtime/room';\nexport { hostApi, hostFrames, runtimeApi, runtimeCatalog, runtimeRoom };\n",
+        resolveDir: app,
+        loader: 'ts',
+      },
+      bundle: true,
+      write: false,
+      outdir: join(app, 'out-worker'),
+      platform: 'browser',
+      format: 'esm',
+      target: 'es2022',
+      external: ['cloudflare:workers', 'node:*'],
+      logLevel: 'silent',
+    });
+    assert.ok(workerBundle.outputFiles.some((f) => f.path.endsWith('.js') && f.contents.length > 0), 'Worker bundle emits JS');
 
     writeFileSync(join(app, 'host.mjs'), HOST);
     const played = lastJson(run(process.execPath, ['host.mjs'], app));
