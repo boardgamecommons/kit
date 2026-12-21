@@ -100,13 +100,23 @@ function Table<S extends Scene>({ ui, Stage, msg, propose, hud, setShellContrast
   const [local, setLocal] = useState<string | null>(null);
   // High Contrast starts from the OS; the player's choice goes on the root, where the tokens and draw() read it.
   const [contrast, setContrast] = useState(() => document.documentElement.dataset.contrast === 'more' || matchMedia('(prefers-contrast: more)').matches);
+  const [, setThemeTick] = useState(0);
   useEffect(() => {
+    const scheme = matchMedia('(prefers-color-scheme: dark)');
+    const more = matchMedia('(prefers-contrast: more)');
     const sync = () => {
       const c = document.documentElement.dataset.contrast;
-      setContrast(c === 'more' ? true : c === 'standard' ? false : matchMedia('(prefers-contrast: more)').matches);
+      setContrast(c === 'more' ? true : c === 'standard' ? false : more.matches);
+      setThemeTick((t) => t + 1);
     };
     window.addEventListener('bgc:settings', sync);
-    return () => window.removeEventListener('bgc:settings', sync);
+    scheme.addEventListener('change', sync);
+    more.addEventListener('change', sync);
+    return () => {
+      window.removeEventListener('bgc:settings', sync);
+      scheme.removeEventListener('change', sync);
+      more.removeEventListener('change', sync);
+    };
   }, []);
   const toggleContrast = (on: boolean) => {
     const next = on ? 'more' : 'standard';
