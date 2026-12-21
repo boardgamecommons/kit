@@ -12,7 +12,7 @@ interface Env {
   TELEMETRY: { fetch(url: string, init: object): Promise<Response> };
   INTERNAL_KEY: string;
 }
-type Meta = { tableId?: string; turnSeconds?: number; turnDeadlineMs?: number; timerPhase?: string; timerSeconds?: number | null; revoked?: string; timeouts?: Record<SeatId, number>; seatNames?: Record<SeatId, string> };
+type Meta = { tableId?: string; turnSeconds?: number; turnDeadlineMs?: number; timerPhase?: string; timerSeconds?: number | null; revoked?: string; timeouts?: Record<SeatId, number>; rematchTableId?: string; rematchInitiatedBy?: string; seatNames?: Record<SeatId, string> };
 
 const BOT_CPU_MS = 1000;
 // One room action may chain this many bot moves; a game whose bots never yield stalls instead of hogging the room.
@@ -286,6 +286,12 @@ export class MatchRoom extends DurableObject<Env> {
     return { t: 'revoked', reason: this.meta!.revoked! };
   }
 
+  rematchMessage(): ServerMessage | null {
+    return this.meta?.rematchTableId
+      ? { t: 'rematch', tableId: this.meta.rematchTableId, initiatedBy: this.meta.rematchInitiatedBy ?? 'A player' }
+      : null;
+  }
+
   async fetch(req: Request): Promise<Response> {
     const path = new URL(req.url).pathname.split('/'); // /room/<tableId>/<op>
     const op = path.at(-1);
@@ -307,6 +313,8 @@ export class MatchRoom extends DurableObject<Env> {
           return server.close(4410, 'abandoned');
         }
         this.send(server, { t: 'frame', frame: await this.makeFrame(this.host(rec.version), rec, seat) });
+        const rematch = this.rematchMessage();
+        if (rematch) this.send(server, rematch);
         const history = this.chatHistory();
         if (history.length > 0) this.send(server, { t: 'chat-history', messages: history });
       }).catch((e) => this.send(server, { t: 'error', error: (e as Error).message }));
@@ -428,6 +436,14 @@ export class MatchRoom extends DurableObject<Env> {
         if (!status.outcome) return Response.json({ error: 'This match is still in play, so its replay is not public yet.' }, { status: 409 });
         return Response.json({ version: rec.version, seats: rec.seats, bots: rec.bots, seed: rec.seed, log: rec.log, finalHash: stateHash(rec.state) });
       }
+      if (op === 'rematch') {
+        const { tableId, initiatedBy } = (await req.json()) as { tableId: string; initiatedBy: string };
+        this.meta = { ...this.meta, rematchTableId: tableId, rematchInitiatedBy: initiatedBy };
+        this.put('meta', this.meta);
+        const rematch = this.rematchMessage()!;
+        for (const ws of this.ctx.getWebSockets() as WebSocket[]) this.send(ws, rematch);
+        return Response.json({ ok: true });
+      }
       if (op === 'revoke') {
         const { reason } = (await req.json()) as { reason: string };
         this.meta = { ...this.meta, revoked: reason };
@@ -479,6 +495,8 @@ export class MatchRoom extends DurableObject<Env> {
       if (msg?.t === 'sync') {
         this.send(ws, { t: 'frame', frame: await this.makeFrame(host, rec, seat) });
         this.send(ws, { t: 'chat-history', messages: this.chatHistory() });
+        const rematch = this.rematchMessage();
+        if (rematch) this.send(ws, rematch);
         return;
       }
       if (seat === null) return this.send(ws, { t: 'error', error: 'Spectators cannot make moves or undo.', clientMoveId });

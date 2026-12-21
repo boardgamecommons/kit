@@ -44,6 +44,35 @@ test('handleApi answers a fetch Request from a catalogue on any Db', async () =>
     // The catalogue's transaction leaves nothing behind when a write fails part way.
     assert.throws(() => catalog.addVersion({ version_id: 'g@1.0.0+e', game_id: 'g', semver: '1.0.0', name: 'G', digest: 'e', ui: null, min_seats: 2, max_seats: 2, ai: null }, 'link2'));
     assert.equal(catalog.version('g@1.0.0+e'), undefined);
+
+    // Rematch rejects unseated tokens (403) and unfinished tables (409), and creates only one successor row.
+    ctx.budget.maxRooms = 10;
+    const created = await call('POST', 'tables', JSON.stringify({ linkToken: 'link1', seats: 2, bots: [], turnSeconds: 90 }));
+    assert.equal(created.status, 200);
+    const { tableId } = await created.json();
+    const s0 = await (await call('POST', `tables/${tableId}/join`, JSON.stringify({ nickname: 'Maya' }))).json();
+    const s1 = await (await call('POST', `tables/${tableId}/join`, JSON.stringify({ nickname: 'Alex' }))).json();
+
+    assert.equal((await call('POST', `tables/${tableId}/rematch`, JSON.stringify({ token: 'bad-token' }))).status, 403);
+    assert.equal((await call('POST', `tables/${tableId}/rematch`, JSON.stringify({ token: s0.token }))).status, 409);
+
+    catalog.recordMoves(tableId, 4, ['s0'], Date.now());
+    const [r0, r1] = await Promise.all([
+      call('POST', `tables/${tableId}/rematch`, JSON.stringify({ token: s0.token })),
+      call('POST', `tables/${tableId}/rematch`, JSON.stringify({ token: s1.token })),
+    ]);
+    assert.equal(r0.status, 200);
+    assert.equal(r1.status, 200);
+    const b0 = await r0.json();
+    const b1 = await r1.json();
+    assert.equal(b0.tableId, b1.tableId);
+    assert.equal(catalog.tableCount(), 2, 'concurrent rematch calls create only one successor row');
+    const info = await (await call('GET', `tables/${tableId}`)).json();
+    assert.equal(info.rematchTableId, b0.tableId);
+    const nextInfo = await (await call('GET', `tables/${b0.tableId}`)).json();
+    assert.equal(nextInfo.turnSeconds, 90);
+    assert.equal(nextInfo.linkToken, 'link1');
+    assert.equal(nextInfo.seats.length, 2);
   } finally {
     db.close();
     rmSync(dir, { recursive: true, force: true });

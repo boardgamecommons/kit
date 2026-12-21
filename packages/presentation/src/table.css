@@ -3,7 +3,7 @@
 * { box-sizing: border-box; }
 html, body, #app { height: 100%; margin: 0; }
 body { font-family: var(--bgc-font); background: var(--bgc-surface); color: var(--bgc-ink); line-height: 1.35; overflow: hidden; }
-.loading { padding: var(--bgc-space-4); }
+.loading { margin: 0; padding: var(--bgc-space-4); }
 
 .table { height: 100%; display: flex; flex-direction: column; gap: var(--bgc-space-2); padding: var(--bgc-space-2); }
 .hud { display: flex; align-items: center; justify-content: space-between; gap: var(--bgc-space-2); flex: none; }

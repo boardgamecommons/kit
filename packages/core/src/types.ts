@@ -163,4 +163,5 @@ export type ServerMessage =
   | { t: 'revoked'; reason: string }
   | { t: 'chat'; message: ChatMessage }
   | { t: 'chat-history'; messages: ChatMessage[] }
-  | { t: 'reaction'; event: ReactionEvent };
+  | { t: 'reaction'; event: ReactionEvent }
+  | { t: 'rematch'; tableId: string; initiatedBy: string };

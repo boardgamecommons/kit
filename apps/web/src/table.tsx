@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { CHAT_HISTORY_LIMIT, CHAT_MAX_LENGTH, HOST_PROTOCOL_VERSIONS, INIT, SEAT_SHAPES, agreeProtocol, legalIndex, type ChatMessage, type ClientMessage, type Frame, type GameEvent, type HudInfo, type HudTool, type Init, type Json, type Platform, type ReactionEvent, type ReactionId, type ServerMessage, type ToFrame, type ToShell } from '@boardgamecommons/core';
-import { api, apiUrl, removeSeat, saveSettings, settings, startTable, updateSeatMeta, wsUrl } from './store.ts';
+import { api, apiUrl, joinTable, removeSeat, saveSettings, settings, updateSeatMeta, wsUrl } from './store.ts';
 import { computeSkewMs, formatCountdown, isLowTime, notifyTurn, playTurnChime, remainingTurnMs } from './turn-clock.ts';
 import { inviteAvailability, type TableSeatInfo } from './seats.ts';
 import { mergeFrameMessage, mergeSpectatorFrame, shouldAckMove } from './frame-sync.ts';
@@ -44,43 +44,6 @@ function formatChatTime(ts: number): string {
   return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
 }
 
-type RematchOffer = { fromTableId: string; tableId: string; url: string; by: string; at: number };
-const REMATCH_CHANNEL = 'bgc:rematch';
-const REMATCH_TTL_MS = 15 * 60_000;
-const rematchKey = (tableId: string) => `bgc:rematch:${tableId}`;
-
-function readRematchOffer(tableId: string): RematchOffer | null {
-  try {
-    const raw = localStorage.getItem(rematchKey(tableId));
-    if (!raw) return null;
-    const parsed = JSON.parse(raw) as Partial<RematchOffer>;
-    if (
-      parsed.fromTableId === tableId &&
-      typeof parsed.tableId === 'string' &&
-      typeof parsed.url === 'string' &&
-      typeof parsed.by === 'string' &&
-      typeof parsed.at === 'number' &&
-      Date.now() - parsed.at < REMATCH_TTL_MS
-    ) {
-      return parsed as RematchOffer;
-    }
-  } catch {}
-  return null;
-}
-
-function announceRematch(offer: RematchOffer) {
-  try {
-    localStorage.setItem(rematchKey(offer.fromTableId), JSON.stringify(offer));
-  } catch {}
-  try {
-    if (typeof BroadcastChannel !== 'undefined') {
-      const ch = new BroadcastChannel(REMATCH_CHANNEL);
-      ch.postMessage(offer);
-      ch.close();
-    }
-  } catch {}
-}
-
 /** The seat's live frame. A move stays unacknowledged until the log shows it or the server refuses it,
  * and is resent with the same clientMoveId on every reconnect; the room applies an id once (T-5). */
 function useSeat(
@@ -94,6 +57,7 @@ function useSeat(
   const [chatError, setChatError] = useState('');
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [revoked, setRevoked] = useState('');
+  const [rematch, setRematch] = useState<{ tableId: string; initiatedBy: string } | null>(null);
   const [online, setOnline] = useState(true);
   const [busy, setBusy] = useState(false);
   const handlersRef = useRef(handlers);
@@ -101,6 +65,7 @@ function useSeat(
   const s = useRef({ ws: null as WebSocket | null, unacked: null as null | { msg: ClientMessage & { t: 'move' }; seq: number }, frame: null as Frame | null });
 
   useEffect(() => {
+    setRematch(null);
     let stopped = false;
     setChatMessages([]);
     setChatError('');
@@ -145,6 +110,8 @@ function useSeat(
         } else if (m.t === 'revoked') {
           stopped = true;
           setRevoked(m.reason);
+        } else if (m.t === 'rematch') {
+          setRematch({ tableId: m.tableId, initiatedBy: m.initiatedBy });
         }
       };
       ws.onclose = (e) => {
@@ -173,10 +140,10 @@ function useSeat(
     }
     if (st.ws?.readyState === WebSocket.OPEN) st.ws.send(JSON.stringify(msg));
   }, [token]);
-  return { frame, skewMs, message, setMessage, chatMessages, chatError, setChatError, revoked, online, busy, send };
+  return { frame, skewMs, message, setMessage, chatMessages, chatError, setChatError, revoked, rematch, online, busy, send };
 }
 
-type Info = { versionId: string; gameName?: string | null; linkToken: string; frameUrl: string; turnSeconds: number | null; revoked?: string | null; seats: TableSeatInfo[] };
+type Info = { versionId: string; gameName?: string | null; linkToken: string; frameUrl: string; turnSeconds: number | null; rematchTableId?: string | null; revoked?: string | null; seats: TableSeatInfo[] };
 
 function ToolIcon({ icon }: { icon?: HudTool['icon'] }) {
   switch (icon) {
@@ -264,8 +231,8 @@ function ReactionIcon({ reaction }: { reaction: ReactionId }) {
   }
 }
 
-export function Table({ tableId, token, nickname, sharedAction, shared, onTakeSeat, onGameName }: {
-  tableId: string; token: string | null; nickname: string; sharedAction?: (frame: Frame | null) => ReactNode; shared?: boolean; onTakeSeat?: () => void; onGameName?: (name: string) => void;
+export function Table({ tableId, token, rematchToken, nickname, sharedAction, shared, onTakeSeat, onGameName }: {
+  tableId: string; token: string | null; rematchToken?: string | null; nickname: string; sharedAction?: (frame: Frame | null) => ReactNode; shared?: boolean; onTakeSeat?: () => void; onGameName?: (name: string) => void;
 }) {
   const [drawerTab, setDrawerTab] = useState<'table' | 'chat' | 'rules' | 'report'>('table');
   const [unreadCount, setUnreadCount] = useState(0);
@@ -297,7 +264,7 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onTakeSe
     if (reactionTimerRef.current) clearTimeout(reactionTimerRef.current);
   }, []);
 
-  const { frame, skewMs, message, setMessage, chatMessages, chatError, setChatError, revoked, online, busy, send } = useSeat(tableId, token, {
+  const { frame, skewMs, message, setMessage, chatMessages, chatError, setChatError, revoked, rematch: rematchEvent, online, busy, send } = useSeat(tableId, token, {
     onChat: handleIncomingChat,
     onReaction: handleIncomingReaction,
   });
@@ -309,9 +276,9 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onTakeSe
   const [loadError, setLoadError] = useState('');
   const [loadAttempt, setLoadAttempt] = useState(0);
   const [retryingLoad, setRetryingLoad] = useState(false);
+  const [rematchDismissed, setRematchDismissed] = useState(false);
   const [rematchBusy, setRematchBusy] = useState(false);
   const rematchLock = useRef(false);
-  const [rematchOffer, setRematchOffer] = useState<RematchOffer | null>(() => readRematchOffer(tableId));
   useEffect(() => {
     if (!gameTitle || !onGameName) return;
     onGameName(gameTitle);
@@ -390,30 +357,6 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onTakeSe
       if (timer) clearTimeout(timer);
     };
   }, [tableId, frame?.seq, loadAttempt, setMessage]);
-
-  useEffect(() => {
-    setRematchOffer(readRematchOffer(tableId));
-    const accept = (offer: RematchOffer | null) => {
-      if (offer && offer.fromTableId === tableId && offer.tableId !== tableId) {
-        setRematchOffer(offer);
-      }
-    };
-    let ch: BroadcastChannel | null = null;
-    try {
-      if (typeof BroadcastChannel !== 'undefined') {
-        ch = new BroadcastChannel(REMATCH_CHANNEL);
-        ch.onmessage = (e: MessageEvent<RematchOffer>) => accept(e.data);
-      }
-    } catch {}
-    const onStorage = (e: StorageEvent) => {
-      if (e.key === rematchKey(tableId)) accept(readRematchOffer(tableId));
-    };
-    window.addEventListener('storage', onStorage);
-    return () => {
-      ch?.close();
-      window.removeEventListener('storage', onStorage);
-    };
-  }, [tableId]);
 
   // Full viewport (ADR 0005 (b)5): the game frame fills the play area and the page never scrolls. A game whose
   // document is taller than that area (one not yet laid out for the viewport) gets the old flow instead: the frame
@@ -728,25 +671,32 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onTakeSe
     setTimeoutNotice('');
     send({ t: 'move', move: pending, clientMoveId: newId() });
   }, [pending, send]);
+  const rematchTableId = rematchEvent?.tableId ?? info?.rematchTableId ?? null;
+  const rematchInitiator = rematchEvent?.initiatedBy ?? null;
   const rematch = async () => {
     if (!frame || !info || rematchLock.current) return;
     rematchLock.current = true;
     setRematchBusy(true);
     setMessage('');
     try {
-      const bots = frame.bots.map((b) => frame.seats.indexOf(b)).filter((i) => i >= 0);
-      const r = shared
-        ? await api('POST', '/tables', { linkToken: info.linkToken, seats: frame.seats.length, bots, turnSeconds: info.turnSeconds ?? undefined })
-        : await startTable(info.linkToken, frame.seats.length, bots, nickname, info.turnSeconds ?? undefined);
-      if (r.tableId) {
-        const nextUrl = `/t/${r.tableId}${shared ? '?shared=1' : ''}`;
-        announceRematch({ fromTableId: tableId, tableId: r.tableId, url: nextUrl, by: nickname || 'A player', at: Date.now() });
-        location.assign(nextUrl);
-      } else {
+      let nextTableId = rematchTableId;
+      if (!nextTableId) {
+        const r = await api('POST', `/tables/${tableId}/rematch`, { token: rematchToken ?? token });
+        if (r.error) {
+          rematchLock.current = false;
+          setRematchBusy(false);
+          return setMessage(r.error);
+        }
+        nextTableId = r.tableId as string;
+      }
+      if (shared) return location.assign(`/t/${nextTableId}?shared=1`);
+      const j = await joinTable(nextTableId, nickname);
+      if ('error' in j) {
         rematchLock.current = false;
         setRematchBusy(false);
-        setMessage(r.error);
+        return setMessage(j.error);
       }
+      location.assign(`/t/${nextTableId}`);
     } catch {
       rematchLock.current = false;
       setRematchBusy(false);
@@ -882,7 +832,7 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onTakeSe
           disabled={rematchBusy}
           onClick={rematch}
         >
-          {rematchBusy ? 'Starting rematch…' : 'Rematch'}
+          {rematchBusy ? 'Starting rematch…' : rematchTableId ? 'Join rematch' : 'Rematch'}
         </button>
       ) : !frameConfirm && (
         <button
@@ -1102,6 +1052,31 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onTakeSe
     <div className={`table${fits ? '' : ' flow'}`} data-testid="seat-view" data-seq={shown?.seq} data-your-turn={String(yourTurn)}>
       {slot && createPortal(bar, slot)}
       <div className="stagebox">
+        {frame?.outcome && rematchTableId && !rematchDismissed && !revoked && (
+          <div className="rematch-banner" data-testid="rematch-banner" role="region" aria-label="Rematch invitation" inert={overlayDrawer}>
+            <div className="rematch-banner-copy">
+              <svg className="rematch-banner-icon" viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M10 3a4.5 4.5 0 0 0-4.5 4.5v2.7L4 12.5h12l-1.5-2.3V7.5A4.5 4.5 0 0 0 10 3z" />
+                <path d="M8.5 15.5a1.5 1.5 0 0 0 3 0" />
+              </svg>
+              <p>
+                {rematchInitiator ? (
+                  <><strong>{rematchInitiator}</strong> started a rematch</>
+                ) : (
+                  <>A rematch is ready</>
+                )}
+              </p>
+            </div>
+            <div className="rematch-banner-actions">
+              <button type="button" className="quiet" data-testid="rematch-dismiss" onClick={() => setRematchDismissed(true)}>
+                Dismiss
+              </button>
+              <button type="button" className="primary" data-testid="rematch-join" aria-busy={rematchBusy || undefined} disabled={rematchBusy} onClick={rematch}>
+                Join rematch
+              </button>
+            </div>
+          </div>
+        )}
         {overlayDrawer && (
           <div className="side-scrim" data-testid="drawer-scrim" aria-hidden="true" onClick={() => setDrawer(false)} />
         )}
@@ -1510,17 +1485,6 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onTakeSe
             </div>
           )}
           {!message && timeoutNotice && <p className="msg notice" data-testid="timeout-notice" role="alert">{timeoutNotice}</p>}
-          {rematchOffer && (
-            <div className="rematch-banner" data-testid="rematch-banner" role="status">
-              <span className="rematch-text">{rematchOffer.by} started a rematch.</span>
-              <div className="rematch-actions">
-                <a className="btn primary" href={rematchOffer.url}>Join rematch</a>
-                <button type="button" className="quiet" aria-label="Dismiss rematch notice" onClick={() => setRematchOffer(null)}>
-                  Dismiss
-                </button>
-              </div>
-            </div>
-          )}
         </div>
         {reactionToast && !chatMuted && (
           <div className="reaction-toast-wrap" id="reaction-toast" data-testid="reaction-toast" role="status" aria-live="polite">
