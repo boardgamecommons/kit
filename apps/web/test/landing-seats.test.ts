@@ -103,6 +103,7 @@ test('private game link landing supports Play with friends, custom bot mix, Solo
 
       // When the last open seat fills, the auto-opened drawer closes so play can begin; reopen it to verify Jamie and Table full
       await mixHost.locator('[data-testid=seat]', { hasText: 'Jamie' }).waitFor({ state: 'attached', timeout: 3000 });
+      await mixHost.locator('#table-drawer[data-open="false"]').waitFor({ state: 'attached', timeout: 5000 });
       await mixHost.locator('.drawer-toggle').click();
       await mixHost.locator('#table-drawer[data-open="true"]').waitFor();
       await mixHost.locator('[data-testid=seat]', { hasText: 'Jamie' }).waitFor();
