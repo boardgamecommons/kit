@@ -43,6 +43,14 @@ if (release) {
   }
 }
 const installed = (dep: string) => json(join(root, 'node_modules', dep, 'package.json')).version as string;
+const pinDeps = (deps?: Record<string, string>) =>
+  deps && Object.fromEntries(Object.entries(deps).map(([d, r]) => [d, d.startsWith('@boardgamecommons/') ? version : r === '*' ? `^${installed(d)}` : r]));
+const extraMeta = (p: Record<string, any>) => ({
+  ...(p.sideEffects !== undefined ? { sideEffects: p.sideEffects } : {}),
+  ...(p.optionalDependencies ? { optionalDependencies: pinDeps(p.optionalDependencies) } : {}),
+  ...(p.peerDependencies ? { peerDependencies: pinDeps(p.peerDependencies) } : {}),
+  ...(p.peerDependenciesMeta ? { peerDependenciesMeta: p.peerDependenciesMeta } : {}),
+});
 
 rmSync(out, { recursive: true, force: true });
 const web = spawnSync(process.execPath, [join(root, 'apps/web/build.ts')], { encoding: 'utf8' });
@@ -59,8 +67,13 @@ for (const k of KIT) {
     cpSync(join(src, 'src'), join(stage, 'src'), { recursive: true });
     if (k === 'shell') cpSync(join(src, 'dist/app.css'), join(stage, 'dist/app.css'));
     const p = pkgs[k];
-    const deps = Object.fromEntries(Object.keys(p.dependencies ?? {}).map((d) => [d, d.startsWith('@boardgamecommons/') ? version : `^${installed(d)}`]));
-    const manifest = { name: p.name, version, type: 'module', repository: { type: 'git', url: 'git+https://github.com/boardgamecommons/kit.git', directory: dirOf(k).slice(root.length + 1) }, exports: p.exports, dependencies: deps, peerDependencies: p.peerDependencies };
+    const manifest = {
+      name: p.name, version, type: 'module',
+      repository: { type: 'git', url: 'git+https://github.com/boardgamecommons/kit.git', directory: dirOf(k).slice(root.length + 1) },
+      exports: p.exports,
+      dependencies: pinDeps(p.dependencies) ?? {},
+      ...extraMeta(p),
+    };
     writeFileSync(join(stage, 'package.json'), `${JSON.stringify(manifest, null, 2)}\n`);
     tarballs.push(join(out, execFileSync('npm', ['pack', stage, '--pack-destination', out, '--silent'], { encoding: 'utf8' }).trim().split('\n').at(-1)!));
     continue;
@@ -79,13 +92,13 @@ for (const k of KIT) {
   if (k === 'runtime') cpSync(join(root, 'apps/web/dist'), join(stage, 'shell'), { recursive: true });
   const p = pkgs[k];
   const main = ENTRIES[k][0].replace(/\.ts$/, '');
-  const deps = Object.fromEntries(Object.keys(p.dependencies ?? {}).map((d) => [d, d.startsWith('@boardgamecommons/') ? version : `^${installed(d)}`]));
   const manifest: Record<string, unknown> = {
     name: p.name, version, type: 'module', engines: { node: '>=26' },
     // npm provenance rejects a publish whose repository doesn't match the workflow's repo.
     repository: { type: 'git', url: 'git+https://github.com/boardgamecommons/kit.git', directory: `packages/${k}` },
     ...(k === 'cli' ? { bin: { bgc: './dist/main.js' } } : { exports: { '.': { types: `./dist/${main}.d.ts`, default: `./dist/${main}.js` }, ...SOURCE_EXPORTS[k] } }),
-    dependencies: deps,
+    dependencies: pinDeps(p.dependencies) ?? {},
+    ...extraMeta(p),
   };
   writeFileSync(join(stage, 'package.json'), `${JSON.stringify(manifest, null, 2)}\n`);
   const name = execFileSync('npm', ['pack', stage, '--pack-destination', out, '--silent'], { encoding: 'utf8' }).trim().split('\n').at(-1)!;
