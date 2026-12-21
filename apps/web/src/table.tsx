@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties, type Form
 import { createPortal } from 'react-dom';
 import { HOST_PROTOCOL_VERSIONS, INIT, SEAT_SHAPES, agreeProtocol, legalIndex, type ChatMessage, type Init, type ClientMessage, type Frame, type GameEvent, type HudInfo, type HudTool, type Json, type Platform, type ServerMessage, type ToFrame, type ToShell } from '@boardgamecommons/core';
 import { api, apiUrl, saveSettings, settings, startTable, wsUrl } from './store.ts';
+import { mergeFrameMessage, mergeSpectatorFrame, shouldAckMove } from './frame-sync.ts';
 
 const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
@@ -23,14 +24,27 @@ function useSeat(tableId: string, token: string | null) {
     let stopped = false;
     if (token === null) {
       let timer: ReturnType<typeof setTimeout>;
-      const refresh = async () => {
-        const result = await api('GET', `/tables/${tableId}/public-frame`);
+      let current: Frame | null = null;
+      const refresh = async (full = false) => {
+        const afterSeq = full || current === null ? null : current.seq;
+        const query = afterSeq === null ? '' : `?afterSeq=${afterSeq}`;
+        const result = await api('GET', `/tables/${tableId}/public-frame${query}`);
         if (stopped) return;
         const ok = Number.isInteger(result.seq);
         setOnline(ok);
         setMessage(ok ? '' : result.error);
-        if (ok) setFrame(old => old?.seq === result.seq ? old : result);
-        timer = setTimeout(refresh, 1000);
+        if (ok) {
+          const merged = mergeSpectatorFrame(current, result, afterSeq);
+          if (merged.resync) {
+            void refresh(true);
+            return;
+          }
+          if (merged.frame !== current) {
+            current = merged.frame;
+            setFrame(current);
+          }
+        }
+        timer = setTimeout(() => void refresh(), 1000);
       };
       void refresh();
       return () => {
@@ -56,10 +70,14 @@ function useSeat(tableId: string, token: string | null) {
       ws.onmessage = (e) => {
         const m = JSON.parse(e.data) as ServerMessage;
         if (m.t === 'frame') {
-          const u = st.unacked;
-          if (u && m.frame.log.some((x) => x.seq > u.seq && x.seat === m.frame.seat)) ack();
-          st.frame = m.frame;
-          setFrame(m.frame);
+          if (shouldAckMove(st.unacked, m.frame)) ack();
+          const merged = mergeFrameMessage(st.frame, m);
+          if (merged.resync) {
+            if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: 'sync' }));
+            return;
+          }
+          st.frame = merged.frame;
+          setFrame(merged.frame);
         } else if (m.t === 'chat') {
           setChat((old) => [...old.slice(-99), { seat: m.seat, text: m.text, ts: m.ts }]);
         } else if (m.t === 'chat-history') {
