@@ -137,3 +137,30 @@ test('dev refuses a seat count the game cannot take before it starts a host', as
     rmSync(cwd, { recursive: true, force: true });
   }
 });
+
+test('init --csv refuses image path traversal and duplicate destination basenames', async () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'bgc-cli-sec-'));
+  try {
+    const csvDir = join(cwd, 'in');
+    mkdirSync(join(csvDir, 'images/a'), { recursive: true });
+    mkdirSync(join(csvDir, 'images/b'), { recursive: true });
+    writeFileSync(join(csvDir, 'marker.txt'), 'CANARY_OUTSIDE_IMAGES_DIR\n');
+    writeFileSync(join(csvDir, 'traversal.csv'), 'id,image\ncanary-card,../marker.txt\n');
+
+    const trav = await cli(['init', 'demo-game', '--csv', join(csvDir, 'traversal.csv')], { cwd });
+    assert.notEqual(trav.code, 0);
+    assert.match(trav.stderr, /must stay inside/);
+    assert.ok(!existsSync(join(cwd, 'demo-game/assets/marker.txt')));
+
+    cpSync(join(import.meta.dirname, '../templates/cards/images/card-01.png'), join(csvDir, 'images/a/card.png'));
+    cpSync(join(import.meta.dirname, '../templates/cards/images/card-02.png'), join(csvDir, 'images/b/card.png'));
+    writeFileSync(join(csvDir, 'dup-basename.csv'), 'id,image\nc1,a/card.png\nc2,b/card.png\n');
+
+    const dup = await cli(['init', 'dup-game', '--csv', join(csvDir, 'dup-basename.csv')], { cwd });
+    assert.notEqual(dup.code, 0);
+    assert.match(dup.stderr, /Duplicate asset filename "card\.png"/);
+    assert.ok(!existsSync(join(cwd, 'dup-game/assets/card.png')));
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
+});

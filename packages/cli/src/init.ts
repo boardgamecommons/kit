@@ -2,8 +2,8 @@
 // CSV (the template's, or --csv with its images/ folder beside it) is baked into src/cards.ts here and the card
 // images are copied to assets/. The game-frame UI (ui/, on ADR 0005's stack) is copied as it is. The agent skills go to
 // .agents/skills/ (.claude/skills is a relative link to it), AGENTS.md lists the upstream skills, and the worked rules.json is locked for the id.
-import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join, resolve } from 'node:path';
+import { copyFileSync, cpSync, existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs';
+import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { importComponents } from '@boardgamecommons/tabletop';
 import { lockedFor } from './rules.ts';
 
@@ -53,16 +53,33 @@ export async function init(name: string | undefined, template = 'cards', csv?: s
 
   const src = join(templates, template);
   const table = csv ? resolve(csv) : join(src, 'cards.csv');
-  const { components } = await importComponents({ csv: table, images: join(dirname(table), 'images') });
+  const imagesDir = join(dirname(table), 'images');
+  const { components } = await importComponents({ csv: table, images: imagesDir });
+  const imagesRoot = realpathSync(resolve(imagesDir));
+  const seenAssets = new Set<string>();
+  const assets: { src: string; name: string }[] = [];
+  for (const c of components) {
+    const canonical = realpathSync(resolve(c.image));
+    const rel = relative(imagesRoot, canonical);
+    if (rel === '' || rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+      throw new Error(`Image ${c.image} for ${c.id} must stay inside ${imagesDir}.`);
+    }
+    const asset = basename(canonical);
+    if (seenAssets.has(asset)) {
+      throw new Error(`Duplicate asset filename "${asset}" for ${c.id}; every image copied into assets/ must have a unique filename.`);
+    }
+    seenAssets.add(asset);
+    assets.push({ src: canonical, name: asset });
+  }
   mkdirSync(join(dest, 'src'), { recursive: true });
   mkdirSync(join(dest, 'assets'));
   copyFileSync(join(src, 'src/index.ts'), join(dest, 'src/index.ts'));
   cpSync(join(src, 'ui'), join(dest, 'ui'), { recursive: true });
   cpSync(join(src, 'test'), join(dest, 'test'), { recursive: true });
-  for (const c of components) copyFileSync(c.image, join(dest, 'assets', basename(c.image)));
+  for (const asset of assets) copyFileSync(asset.src, join(dest, 'assets', asset.name));
 
   const title = name.split('-').map((w) => w[0].toUpperCase() + w.slice(1)).join(' ');
-  const cards = components.map((c) => ({ id: c.id, image: `assets/${basename(c.image)}`, fields: c.fields }));
+  const cards = components.map((c, i) => ({ id: c.id, image: `assets/${assets[i].name}`, fields: c.fields }));
   writeFileSync(
     join(dest, 'src/cards.ts'),
     `// Made by bgc init from cards.csv. The rules cannot read files, so the cards live here as data.\nexport const GAME_ID = ${JSON.stringify(name)};\nexport const GAME_NAME = ${JSON.stringify(title)};\nexport const CARDS: { id: string; image: string; fields: Record<string, string> }[] = ${JSON.stringify(cards, null, 2)};\n`,

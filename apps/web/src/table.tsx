@@ -151,11 +151,17 @@ function ToolIcon({ icon }: { icon?: HudTool['icon'] }) {
   }
 }
 
-export function Table({ tableId, token, nickname, sharedAction, shared }: {
-  tableId: string; token: string | null; nickname: string; sharedAction?: (frame: Frame | null) => ReactNode; shared?: boolean;
+export function Table({ tableId, token, nickname, sharedAction, shared, onGameName }: {
+  tableId: string; token: string | null; nickname: string; sharedAction?: (frame: Frame | null) => ReactNode; shared?: boolean; onGameName?: (name: string) => void;
 }) {
   const { frame, skewMs, message, setMessage, revoked, online, busy, send } = useSeat(tableId, token);
   const [info, setInfo] = useState<Info | null>(null);
+  const rawGame = (info?.versionId ?? frame?.version)?.split('@')[0]?.trim();
+  const gameTitle = rawGame ? rawGame.split(/[-_]+/).filter(Boolean).map((p) => p[0].toUpperCase() + p.slice(1)).join(' ') : null;
+  useEffect(() => {
+    if (!gameTitle || !onGameName) return;
+    onGameName(gameTitle);
+  }, [gameTitle, onGameName]);
   const [picked, setPicked] = useState<{ seq: number; move: Json } | null>(null);
   const [shownSeq, setShownSeq] = useState<number | null>(null); // the seq the game frame last drew
   const [outdated, setOutdated] = useState(false); // the game speaks no Host protocol version this shell does
@@ -167,7 +173,6 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
   const [textPct, setTextPct] = useState(() => settings().text);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [timeoutNotice, setTimeoutNotice] = useState('');
-  const defaultTitleRef = useRef(document.title || 'Board Game Commons');
   const prevYourTurnRef = useRef<boolean | null>(null);
   const lowWarnedDeadlineRef = useRef<number | null>(null);
   const lastLogSeqRef = useRef<number | null>(null);
@@ -220,6 +225,7 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
   // Game over drops the frame's header actions, so Rematch goes back to the thumb bar on compact portrait.
   const actionsUp = wideActions || (headerActions && !frame?.outcome);
   const roomy = useMedia('(min-width: 1024px) and (min-height: 600px)');
+  const wideDrawer = useMedia('(min-width: 1024px)');
   const wideTools = useMedia('(min-width: 960px) and (min-height: 500px)');
   const inlineTools = wideTools && textPct <= 100;
   const fits = !flow;
@@ -234,6 +240,7 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
   const openSeats = info?.seats.filter((x) => !x.bot && x.nickname === null).length ?? 0;
   // At the end the game shows its own result: open the drawer only where it leaves the table in view.
   const drawerOpen = drawer ?? (!shared && (openSeats > 0 || (!!frame?.outcome && roomy)));
+  const overlayDrawer = drawerOpen && !wideDrawer;
   const shellPanelOpen = drawerOpen || settingsOpen || toolsOpen;
   const latest = useRef({ frame, pending, busy, shellPanelOpen });
   latest.current = { frame, pending, busy, shellPanelOpen };
@@ -352,12 +359,22 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
   }, [hasTimer, frame?.turnDeadlineMs]);
 
   useEffect(() => {
-    const baseTitle = defaultTitleRef.current;
-    document.title = yourTurn && !frame?.outcome && !revoked ? 'Your turn · Board Game Commons' : baseTitle;
+    const shortId = tableId.slice(0, 6);
+    const baseTitle = `${gameTitle ? `${gameTitle} — Table ${shortId}` : `Table ${shortId}`} · Board Game Commons`;
+    const isTurnTitle = yourTurn && !frame?.outcome && !revoked;
+    const nextTitle = isTurnTitle ? 'Your turn · Board Game Commons' : baseTitle;
+    document.title = nextTitle;
+    let active = true;
+    if (isTurnTitle) {
+      queueMicrotask(() => {
+        if (active) document.title = nextTitle;
+      });
+    }
     return () => {
+      active = false;
       document.title = baseTitle;
     };
-  }, [yourTurn, frame?.outcome, revoked]);
+  }, [yourTurn, frame?.outcome, revoked, gameTitle, tableId]);
 
   useEffect(() => {
     if (!shown || revoked) return;
@@ -432,25 +449,53 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
 
   useEffect(() => {
     if (drawerOpen) {
-      if (drawer === true) {
+      const container = drawerRef.current;
+      if ((overlayDrawer || drawer === true) && container && !container.contains(document.activeElement)) {
         if (drawerCloseRef.current && drawerCloseRef.current.offsetParent !== null) drawerCloseRef.current.focus();
-        else drawerRef.current?.focus();
+        else container.focus();
       }
       const onKey = (e: KeyboardEvent) => {
         if (e.key === 'Escape') {
+          if (document.querySelector('details.settings[open], dialog[open]')) return;
           e.preventDefault();
           setDrawer(false);
+          return;
+        }
+        if (overlayDrawer && e.key === 'Tab' && drawerRef.current) {
+          const focusables = getFocusable(drawerRef.current);
+          if (!focusables.length) {
+            e.preventDefault();
+            drawerRef.current.focus();
+            return;
+          }
+          const first = focusables[0];
+          const last = focusables[focusables.length - 1];
+          const active = document.activeElement as HTMLElement | null;
+          if (!active || !drawerRef.current.contains(active)) {
+            e.preventDefault();
+            (e.shiftKey ? last : first).focus();
+          } else if (e.shiftKey) {
+            if (active === first || active === drawerRef.current) {
+              e.preventDefault();
+              last.focus();
+            }
+          } else if (active === last) {
+            e.preventDefault();
+            first.focus();
+          }
         }
       };
       window.addEventListener('keydown', onKey);
       drawerWasOpen.current = true;
       return () => window.removeEventListener('keydown', onKey);
     }
-    if (drawerWasOpen.current && drawer === false) {
+    if (drawerWasOpen.current) {
       drawerWasOpen.current = false;
-      drawerToggleRef.current?.focus();
+      if (drawer === false || drawerRef.current?.contains(document.activeElement)) {
+        drawerToggleRef.current?.focus();
+      }
     }
-  }, [drawerOpen, drawer]);
+  }, [drawerOpen, drawer, overlayDrawer]);
   const canRate = !!frame?.outcome && !revoked && token !== null;
   const drawerLabel = drawerOpen ? 'Close table menu' : canRate ? 'Rate this game' : openSeats ? `Table ${openSeats} open` : 'Table menu';
   const sharedBar = sharedAction?.(shown);
@@ -692,15 +737,21 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
     <div className={`table${fits ? '' : ' flow'}`} data-testid="seat-view" data-seq={shown?.seq} data-your-turn={String(yourTurn)}>
       {slot && createPortal(bar, slot)}
       <div className="stagebox">
-        {info && (
-          <iframe ref={frameEl} className="game" data-testid="game-frame" title="Game board" sandbox="allow-scripts" src={info.frameUrl} onLoad={onFrameLoad}
-            style={fits ? undefined : { height: content }} />
+        {overlayDrawer && (
+          <div className="side-scrim" data-testid="drawer-scrim" aria-hidden="true" onClick={() => setDrawer(false)} />
         )}
-        <div className="live" aria-live="assertive">
-          {message && <p className="msg" data-testid="message" role="alert">{message}</p>}
-          {!message && timeoutNotice && <p className="msg notice" data-testid="timeout-notice" role="alert">{timeoutNotice}</p>}
-        </div>
-        <aside ref={drawerRef} tabIndex={-1} id="table-drawer" className="side" data-open={String(drawerOpen)} aria-label="Table" hidden={!drawerOpen}>
+        <aside
+          ref={drawerRef}
+          tabIndex={-1}
+          id="table-drawer"
+          className="side"
+          role={overlayDrawer ? 'dialog' : undefined}
+          aria-modal={overlayDrawer || undefined}
+          data-open={String(drawerOpen)}
+          data-overlay={overlayDrawer ? 'true' : undefined}
+          aria-label="Table"
+          hidden={!drawerOpen}
+        >
           <div className="side-head">
             <h2>Table</h2>
             <a className="btn quiet side-queue" href="/queue" title="Leave this table and open your queue">Your turn queue</a>
@@ -744,15 +795,36 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
           </section>
           <Invite tableId={tableId} />
         </aside>
+        {info && (
+          <iframe ref={frameEl} className="game" data-testid="game-frame" title="Game board" sandbox="allow-scripts" src={info.frameUrl} onLoad={onFrameLoad}
+            inert={overlayDrawer}
+            style={fits ? undefined : { height: content }} />
+        )}
+        <div className="live" aria-live="assertive">
+          {message && <p className="msg" data-testid="message" role="alert">{message}</p>}
+          {!message && timeoutNotice && <p className="msg notice" data-testid="timeout-notice" role="alert">{timeoutNotice}</p>}
+        </div>
       </div>
       {showBottomBar && (
-        <div className="actionbar" role="toolbar" aria-label="Turn actions">
+        <div className="actionbar" role="toolbar" aria-label="Turn actions" inert={overlayDrawer}>
           {sharedBar}
           {!actionsUp && turnButtons}
         </div>
       )}
     </div>
   );
+}
+
+function getFocusable(container: HTMLElement): HTMLElement[] {
+  return Array.from(
+    container.querySelectorAll<HTMLElement>(
+      'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
+    ),
+  ).filter((el) => {
+    if (el.hasAttribute('hidden') || el.closest('[hidden], [inert]')) return false;
+    const style = getComputedStyle(el);
+    return style.display !== 'none' && style.visibility !== 'hidden' && el.getClientRects().length > 0;
+  });
 }
 
 function useMedia(query: string) {

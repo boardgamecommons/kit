@@ -23,11 +23,26 @@ function detectPlatform(): Platform {
 
 document.documentElement.dataset.platform = detectPlatform();
 
+const SITE_TITLE = 'Board Game Commons';
+
+/** Formats a shell document title as `<Page Topic> · Board Game Commons`, matching the Platform's `shellHead` titles. */
+export function formatShellTitle(pageTitle?: string): string {
+  const trimmed = pageTitle?.trim();
+  return trimmed ? `${trimmed} · ${SITE_TITLE}` : SITE_TITLE;
+}
+
+/** Keeps `document.title` aligned with the active Kit Shell view and async loaded game or table metadata. */
+export function useDocumentTitle(title: string) {
+  useEffect(() => {
+    if (typeof document !== 'undefined') document.title = title;
+  }, [title]);
+}
+
 function App() {
   const path = location.pathname;
   let m: RegExpMatchArray | null;
   const page = (m = path.match(/^\/t\/([^/]+)/)) ? (new URLSearchParams(location.search).has('shared') ? <SharedTablePage tableId={m[1]} /> : <TablePage tableId={m[1]} />)
-    : (m = path.match(/^\/g\/([^/]+)\/dashboard/)) ? <Dashboard linkToken={m[1]} />
+    : (m = path.match(/^\/g\/([^/]+)\/dashboard/)) ? <DashboardPage linkToken={m[1]} />
     : (m = path.match(/^\/g\/([^/]+)/)) ? <Landing linkToken={m[1]} />
     : path === '/queue' ? <Queue />
     : <Home />;
@@ -46,6 +61,7 @@ function App() {
 }
 
 function Home() {
+  useDocumentTitle(formatShellTitle('Play'));
   return (
     <section className="card">
       <h1>Board Game Commons</h1>
@@ -55,9 +71,18 @@ function Home() {
   );
 }
 
+function DashboardPage({ linkToken }: { linkToken: string }) {
+  const [gameName, setGameName] = useState<string | null>(null);
+  useDocumentTitle(formatShellTitle(gameName ? `${gameName} Playtest Results` : 'Playtest Results'));
+  return <Dashboard linkToken={linkToken} onGameName={setGameName} />;
+}
+
 function TablePage({ tableId }: { tableId: string }) {
   const [seat, setSeat] = useState(() => seats()[tableId]);
-  return seat ? <Table tableId={tableId} token={seat.token} nickname={seat.nickname} /> : <Join tableId={tableId} onSeated={setSeat} />;
+  const [gameName, setGameName] = useState<string | null>(null);
+  const shortId = tableId.slice(0, 6);
+  useDocumentTitle(formatShellTitle(gameName ? `${gameName} — Table ${shortId}` : `Table ${shortId}`));
+  return seat ? <Table tableId={tableId} token={seat.token} nickname={seat.nickname} onGameName={setGameName} /> : <Join tableId={tableId} onSeated={setSeat} />;
 }
 
 function NicknameField({ value, onChange }: { value: string; onChange(v: string): void }) {
@@ -111,6 +136,9 @@ function SharedTablePage({ tableId }: { tableId: string }) {
     catch { return []; }
   });
   const [mode, setMode] = useState<SharedMode>({ kind: 'public' });
+  const [gameName, setGameName] = useState<string | null>(null);
+  const shortId = tableId.slice(0, 6);
+  useDocumentTitle(formatShellTitle(gameName ? `${gameName} — Table ${shortId}` : `Table ${shortId}`));
   const showPublic = () => setMode({ kind: 'public' });
   const isCover = mode.kind === 'join' || mode.kind === 'choose' || mode.kind === 'covered';
   useEffect(() => {
@@ -165,7 +193,7 @@ function SharedTablePage({ tableId }: { tableId: string }) {
   const current = mode.kind === 'private' ? mode.seat : null;
   return <Table
     key={current?.token ?? 'public'} tableId={tableId} token={current?.token ?? null}
-    nickname={current?.nickname ?? ''} shared
+    nickname={current?.nickname ?? ''} shared onGameName={setGameName}
     sharedAction={frame => current ? (
       <button type="button" className="secondary" onClick={showPublic}>Seal &amp; show public table</button>
     ) : (
@@ -184,6 +212,7 @@ function Landing({ linkToken }: { linkToken: string }) {
   const [turnTimer, setTurnTimer] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  useDocumentTitle(formatShellTitle(game ? `Start a Table of ${game.name}` : 'Start a Table'));
   useEffect(() => {
     api('GET', `/links/${linkToken}`).then((r: any) => {
       if (r && typeof r.minSeats === 'number') (setGame(r), setPlayers(r.minSeats));
@@ -260,6 +289,7 @@ function peek(tableId: string, token: string): Promise<Item> {
 }
 
 function Queue() {
+  useDocumentTitle(formatShellTitle('Your Turn'));
   const [items, setItems] = useState<Item[] | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   useEffect(() => {
@@ -332,6 +362,7 @@ function Settings() {
       cur.text !== s.text ||
       cur.motion !== s.motion ||
       cur.contrast !== s.contrast ||
+      Boolean(cur.muted) !== Boolean(s.muted) ||
       cur.turnSound !== s.turnSound ||
       cur.notifications !== s.notifications
     ) {
@@ -340,6 +371,7 @@ function Settings() {
         text: s.text,
         motion: s.motion,
         contrast: s.contrast,
+        muted: Boolean(s.muted),
         turnSound: s.turnSound,
         notifications: s.notifications,
       });
@@ -428,6 +460,11 @@ function Settings() {
         <label>Contrast
           <select value={s.contrast ?? 'auto'} onChange={(e) => setS({ ...s, contrast: e.target.value as Settings['contrast'] })}>
             <option value="auto">Automatic</option><option value="more">High contrast</option><option value="standard">Standard</option>
+          </select>
+        </label>
+        <label>Sound
+          <select value={s.muted ? 'muted' : 'on'} onChange={(e) => setS({ ...s, muted: e.target.value === 'muted' })}>
+            <option value="on">On</option><option value="muted">Muted</option>
           </select>
         </label>
         <hr className="settings-divider" />

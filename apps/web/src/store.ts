@@ -29,7 +29,7 @@ export const lastNickname = () => {
 };
 
 // One browser profile is one player in Phase 1 (no accounts), so settings are kept per profile (T-8).
-const DEFAULT_SETTINGS: Settings = { text: 100, motion: '1x', turnSound: true, notifications: false };
+const DEFAULT_SETTINGS: Settings = { text: 100, motion: '1x', muted: false, turnSound: true, notifications: false };
 let current: Settings = (() => {
   try {
     return { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem('bgc:settings') ?? '{}') };
@@ -37,7 +37,15 @@ let current: Settings = (() => {
     return { ...DEFAULT_SETTINGS };
   }
 })();
-export const settings = () => current;
+export const settings = (): Settings => {
+  try {
+    const raw = localStorage.getItem('bgc:settings');
+    if (raw !== null) {
+      current = { ...DEFAULT_SETTINGS, ...JSON.parse(raw) };
+    }
+  } catch {}
+  return current;
+};
 
 /** Keeps the settings and tells an open table, which forwards them to its game frame. */
 export function saveSettings(s: Settings) {
