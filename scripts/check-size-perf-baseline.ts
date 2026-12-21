@@ -53,6 +53,8 @@ function measureSizes() {
     const { version, tarballs: files } = JSON.parse(stdout.trim().split(/\r?\n/).filter(Boolean).at(-1)!) as { version: string; tarballs: string[] };
     const tarballs: Record<string, number> = {};
     for (const file of files) tarballs[basename(file).replace(`-${version}.tgz`, '').replace(/^boardgamecommons-/, '')] = statSync(file).size;
+    // Build the shell from source first: a fresh checkout (CI) has no apps/web/dist, and a stale one mismeasures.
+    execFileSync(process.execPath, [join(root, 'apps/web/build.ts')], { cwd: root, stdio: 'ignore' });
     const distDir = join(root, 'apps/web/dist');
     const webDist: Record<string, { rawBytes: number; gzipBytes: number }> = {};
     for (const file of walk(distDir)) {
