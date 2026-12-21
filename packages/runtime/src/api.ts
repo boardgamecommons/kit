@@ -250,7 +250,9 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
       case 'GET tables/:id/public-frame': {
         const t = table(parts[1]);
         liveVersion(t.version_id);
-        const r = await ctx.room(t.table_id, 'spectate');
+        const afterSeq = url.searchParams.get('afterSeq');
+        const op = afterSeq !== null ? `spectate?afterSeq=${encodeURIComponent(afterSeq)}` : 'spectate';
+        const r = await ctx.room(t.table_id, op);
         return send(r.status, r.body);
       }
       case 'GET tables/:id/log':
