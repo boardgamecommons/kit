@@ -137,7 +137,7 @@ export type ClientMessage =
   | { t: 'abandon' };
 
 export type ServerMessage =
-  | { t: 'frame'; frame: Frame }
+  | { t: 'frame'; frame: Frame; logFromSeq?: number }
   | { t: 'chat'; seat: SeatId; text: string; ts: number }
   | { t: 'chat-history'; messages: ChatMessage[] }
   | { t: 'error'; error: string; clientMoveId?: string }

@@ -72,20 +72,22 @@ test('raw WebSocket frames for one Hearts seat never carry another hand or the s
     const everKnown = new Set<string>();
     let logSeen = 0;
     for (let i = 0; i < 800 && !frame.outcome; i++) {
-      const raw = JSON.parse(seat.raw.at(-1)!).frame as typeof frame;
-      for (const entry of raw.log.slice(logSeen))
+      const parsed = JSON.parse(seat.raw.at(-1)!);
+      const raw = parsed.frame as typeof frame;
+      const freshEntries = parsed.logFromSeq !== undefined ? raw.log : raw.log.slice(logSeen);
+      for (const entry of freshEntries)
         for (const ev of entry.events) {
           if (ev.type === 'hearts.deal') (held = new Set()), (played = new Set());
           if (ev.type === 'hearts.play' && typeof ev.card === 'string') played.add(ev.card), everKnown.add(ev.card);
         }
       for (const card of ALL) if (has(JSON.stringify((raw.view as any).hand ?? []), card)) held.add(card), everKnown.add(card);
       const current = JSON.stringify(raw.view) + JSON.stringify(raw.legalMoves);
-      const fresh = JSON.stringify(raw.log.slice(logSeen));
+      const fresh = JSON.stringify(freshEntries);
       for (const card of ALL) {
         if (has(current, card) && !held.has(card) && !played.has(card)) assert.fail(`${card} reached seat ${me.seat}'s view at seq ${raw.seq}`);
         if (has(fresh, card) && !everKnown.has(card)) assert.fail(`${card} reached seat ${me.seat}'s log at seq ${raw.seq}: ${fresh.slice(0, 300)}`);
       }
-      logSeen = raw.log.length;
+      logSeen = parsed.logFromSeq !== undefined ? logSeen + raw.log.length : raw.log.length;
       if (frame.activeSeats.includes(me.seat) && frame.legalMoves.length) seat.send({ t: 'move', move: frame.legalMoves[0], clientMoveId: `leak-${i}` });
       frame = ((await seat.next((m) => m.t === 'frame' && m.frame.seq > frame.seq, 30_000)) as any).frame;
     }
