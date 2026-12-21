@@ -1,10 +1,11 @@
 // The Board Game Commons platform shell (PRD §9): join, game landing, Your-turn queue, settings. Pages are full loads;
 // the only client state worth keeping across them is the seat tokens in store.ts. Published as
 // @boardgamecommons/shell (ticket 62): a host mounts <Shell />; the Reference host's own page is main.tsx.
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { applySettings, type Frame, type Platform, type ServerMessage, type Settings } from '@boardgamecommons/core';
 import { api, lastNickname, saveSeat, saveSettings, seats, setApiBase, settings, startTable, wsUrl } from './store.ts';
 import { Dashboard } from './dashboard.tsx';
+import { clampBotCount, landingSeatSummary, seatPreviewEntries, trailingBotIndices } from './seats.ts';
 import { SharedBallot } from './shared-ballot.tsx';
 import { Invite, Table } from './table.tsx';
 
@@ -208,34 +209,155 @@ function Landing({ linkToken }: { linkToken: string }) {
   const [nickname, setNickname] = useState(lastNickname);
   const [game, setGame] = useState<{ name: string; minSeats: number; maxSeats: number } | null>(null);
   const [players, setPlayers] = useState(0);
+  const [mode, setMode] = useState<'friends' | 'bots'>('friends');
+  const [botCount, setBotCount] = useState(0);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const friendsBtnRef = useRef<HTMLButtonElement>(null);
+  const botsBtnRef = useRef<HTMLButtonElement>(null);
+
   useDocumentTitle(formatShellTitle(game ? `Start a Table of ${game.name}` : 'Start a Table'));
   useEffect(() => {
     api('GET', `/links/${linkToken}`).then((r: any) => {
-      if (r && typeof r.minSeats === 'number') (setGame(r), setPlayers(r.minSeats));
-      else setError(r?.error ?? 'That private link does not exist.');
+      if (r && typeof r.minSeats === 'number') {
+        setGame(r);
+        setPlayers(r.minSeats);
+        setMode('friends');
+        setBotCount(0);
+      } else {
+        setError(r?.error ?? 'That private link does not exist.');
+      }
     });
   }, [linkToken]);
+
+  const maxBots = Math.max(0, players - 1);
+  const showSeatSetup = Boolean(game && players > 1);
+  const effectiveBotCount = showSeatSetup && mode === 'bots' ? Math.max(1, clampBotCount(players, botCount)) : 0;
+  const preview = game && players > 0 ? seatPreviewEntries(players, effectiveBotCount, nickname) : [];
+
+  const selectPlayers = (nextPlayers: number) => {
+    setPlayers(nextPlayers);
+    if (nextPlayers <= 1) {
+      setMode('friends');
+      setBotCount(0);
+    } else if (mode === 'bots') {
+      setBotCount((prev) => Math.max(1, clampBotCount(nextPlayers, prev)));
+    } else {
+      setBotCount(0);
+    }
+  };
+
+  const chooseFriends = () => {
+    setMode('friends');
+    setBotCount(0);
+  };
+
+  const chooseBots = () => {
+    if (maxBots <= 0) return;
+    setMode('bots');
+    setBotCount((prev) => (prev > 0 ? clampBotCount(players, prev) : maxBots));
+  };
+
+  const onModeKeyDown = (e: ReactKeyboardEvent<HTMLButtonElement>) => {
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      if (mode === 'friends') {
+        chooseBots();
+        botsBtnRef.current?.focus();
+      } else {
+        chooseFriends();
+        friendsBtnRef.current?.focus();
+      }
+    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (mode === 'bots') {
+        chooseFriends();
+        friendsBtnRef.current?.focus();
+      } else {
+        chooseBots();
+        botsBtnRef.current?.focus();
+      }
+    }
+  };
+
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
     setError('');
-    const r = await startTable(linkToken, players, Array.from({ length: players - 1 }, (_, i) => i + 1), nickname.trim());
+    const bots = trailingBotIndices(players, effectiveBotCount);
+    const r = await startTable(linkToken, players, bots, nickname.trim());
     if ('tableId' in r) return location.assign(`/t/${r.tableId}`);
     setBusy(false);
     setError(r.error);
   };
+
   return (
-    <section className="card">
+    <section className="card landing-card">
       <h1>{game ? `Start a table of ${game.name}` : 'Start a table'}</h1>
-      <p>Bots fill the other seats, and you can invite people from the table.</p>
+      <p className="landing-helper" data-testid="landing-helper">
+        {game ? landingSeatSummary(players, effectiveBotCount) : error ? 'Choose a valid game link to start a table.' : 'Loading game details…'}
+      </p>
       <form onSubmit={submit} className="form">
         <NicknameField value={nickname} onChange={setNickname} />
         <label htmlFor="players">Players</label>
-        <select id="players" value={players} onChange={(e) => setPlayers(Number(e.target.value))}>
+        <select id="players" value={players} onChange={(e) => selectPlayers(Number(e.target.value))}>
           {game && Array.from({ length: game.maxSeats - game.minSeats + 1 }, (_, i) => game.minSeats + i).map((n) => <option key={n} value={n}>{n}</option>)}
         </select>
+        {showSeatSetup && (
+          <div className="seat-setup">
+            <span className="field-label" id="seat-mode-label">Who are you playing with?</span>
+            <div className="seat-mode" role="radiogroup" aria-labelledby="seat-mode-label">
+              <button
+                ref={friendsBtnRef}
+                type="button"
+                role="radio"
+                aria-checked={mode === 'friends'}
+                data-testid="mode-friends"
+                onClick={chooseFriends}
+                onKeyDown={onModeKeyDown}
+              >
+                Play with friends
+              </button>
+              <button
+                ref={botsBtnRef}
+                type="button"
+                role="radio"
+                aria-checked={mode === 'bots'}
+                data-testid="mode-bots"
+                onClick={chooseBots}
+                onKeyDown={onModeKeyDown}
+              >
+                Play with bots
+              </button>
+            </div>
+            {mode === 'bots' && maxBots > 1 && (
+              <div className="bot-count-field">
+                <label htmlFor="bots">Bots</label>
+                <select
+                  id="bots"
+                  data-testid="bot-count"
+                  value={effectiveBotCount}
+                  onChange={(e) => setBotCount(clampBotCount(players, Number(e.target.value)))}
+                >
+                  {Array.from({ length: maxBots }, (_, i) => i + 1).map((n) => (
+                    <option key={n} value={n}>
+                      {n} {n === 1 ? 'bot' : 'bots'}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
+        )}
+        {preview.length > 0 && (
+          <div className="seat-preview" aria-label="Seat preview" data-testid="seat-preview">
+            {preview.map((seat) => (
+              <span key={seat.seatNumber} className={`seat-pill${seat.kind === 'host' ? ' host' : ''}`} data-seat-kind={seat.kind}>
+                {seat.label}
+              </span>
+            ))}
+          </div>
+        )}
         <button className="primary" aria-busy={busy || undefined} disabled={busy || !game}>
           {busy ? 'Starting table…' : 'Start table'}
         </button>
@@ -315,8 +437,8 @@ function Settings() {
   useEffect(() => {
     applySettings(s);
     const cur = settings();
-    if (cur.text !== s.text || cur.motion !== s.motion || cur.contrast !== s.contrast) {
-      saveSettings({ ...cur, text: s.text, motion: s.motion, contrast: s.contrast });
+    if (cur.text !== s.text || cur.motion !== s.motion || cur.contrast !== s.contrast || Boolean(cur.muted) !== Boolean(s.muted)) {
+      saveSettings({ ...cur, text: s.text, motion: s.motion, contrast: s.contrast, muted: Boolean(s.muted) });
     }
   }, [s]);
   useEffect(() => {
@@ -374,6 +496,11 @@ function Settings() {
         <label>Contrast
           <select value={s.contrast ?? 'auto'} onChange={(e) => setS({ ...s, contrast: e.target.value as Settings['contrast'] })}>
             <option value="auto">Automatic</option><option value="more">High contrast</option><option value="standard">Standard</option>
+          </select>
+        </label>
+        <label>Sound
+          <select value={s.muted ? 'muted' : 'on'} onChange={(e) => setS({ ...s, muted: e.target.value === 'muted' })}>
+            <option value="on">On</option><option value="muted">Muted</option>
           </select>
         </label>
       </div>
