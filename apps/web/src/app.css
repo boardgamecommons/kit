@@ -296,6 +296,7 @@ html.immersive, html.shared-cover {
   --bgc-danger: #ff9a8b;
   --bgc-danger-bg: #3b1713;
   --bgc-seat-0: #7fb0ec; --bgc-seat-1: #f2918a; --bgc-seat-2: #7fd29b; --bgc-seat-3: #c5a3ee;
+  --bgc-seat-4: #66d1d9; --bgc-seat-5: #f0a860; --bgc-seat-6: #f28ec2; --bgc-seat-7: #d9c46c;
   --bgc-focus: #f3ce55;
   --bgc-btn-primary-bg: var(--shell-accent);
   --bgc-btn-primary-hover: var(--shell-accent-hover);
@@ -343,6 +344,7 @@ html.immersive[data-contrast="more"], html.shared-cover[data-contrast="more"] {
   --bgc-danger: #ffaaa3;
   --bgc-danger-bg: #000000;
   --bgc-seat-0: #9cc8ff; --bgc-seat-1: #ffaaa3; --bgc-seat-2: #9ff0b8; --bgc-seat-3: #dcc2ff;
+  --bgc-seat-4: #8ae8f0; --bgc-seat-5: #ffc078; --bgc-seat-6: #ffa8d6; --bgc-seat-7: #f0dc82;
   --bgc-focus: #ffd400;
   --bgc-chrome-bg: #000000;
   --bgc-chrome-blur: none;

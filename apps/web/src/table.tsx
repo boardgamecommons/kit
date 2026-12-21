@@ -96,8 +96,6 @@ function useSeat(tableId: string, token: string | null) {
 
 type Info = { versionId: string; linkToken: string; frameUrl: string; turnSeconds: number | null; seats: { seat: string; bot: boolean; nickname: string | null }[] };
 
-const EXTENDED_SHAPES = [...SEAT_SHAPES, '★', '✦', '✚', '⬟', '⬢', '▼'] as const;
-
 /** Plain text for a structured event: "hearts.play-card" {card: "QS"} reads "play card QS". The mover is shown already. */
 const describe = (e: GameEvent, mover: string, name: (seat: string) => string) =>
   (typeof e.summary === 'string' && e.summary) || [
@@ -663,8 +661,8 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onGameNa
                     ? `${nickname} (you)`
                     : name(seat);
                 return (
-                  <li key={seat} data-testid="seat" data-bot={String(bot)} style={{ '--seat': `var(--bgc-seat-${i % 4})` } as CSSProperties}>
-                    <span className="shape" aria-hidden="true">{EXTENDED_SHAPES[i % EXTENDED_SHAPES.length]}</span>
+                  <li key={seat} data-testid="seat" data-bot={String(bot)} style={{ '--seat': `var(--bgc-seat-${i % SEAT_SHAPES.length})` } as CSSProperties}>
+                    <span className="shape" aria-hidden="true">{SEAT_SHAPES[i % SEAT_SHAPES.length]}</span>
                     <span className="who">{seatLabel}</span>
                     {frame!.activeSeats.includes(seat) && !frame!.outcome && <span className="tag">to move</span>}
                   </li>
