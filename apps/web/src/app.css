@@ -333,6 +333,7 @@ html.immersive, html.shared-cover {
   --bgc-danger: #ff9a8b;
   --bgc-danger-bg: #3b1713;
   --bgc-seat-0: #7fb0ec; --bgc-seat-1: #f2918a; --bgc-seat-2: #7fd29b; --bgc-seat-3: #c5a3ee;
+  --bgc-seat-4: #66d1d9; --bgc-seat-5: #f0a860; --bgc-seat-6: #f28ec2; --bgc-seat-7: #d9c46c;
   --bgc-focus: #f3ce55;
   --bgc-btn-primary-bg: var(--shell-accent);
   --bgc-btn-primary-hover: var(--shell-accent-hover);
@@ -380,6 +381,7 @@ html.immersive[data-contrast="more"], html.shared-cover[data-contrast="more"] {
   --bgc-danger: #ffaaa3;
   --bgc-danger-bg: #000000;
   --bgc-seat-0: #9cc8ff; --bgc-seat-1: #ffaaa3; --bgc-seat-2: #9ff0b8; --bgc-seat-3: #dcc2ff;
+  --bgc-seat-4: #8ae8f0; --bgc-seat-5: #ffc078; --bgc-seat-6: #ffa8d6; --bgc-seat-7: #f0dc82;
   --bgc-focus: #ffd400;
   --bgc-chrome-bg: #000000;
   --bgc-chrome-blur: none;
@@ -481,11 +483,13 @@ html.immersive .top .settings-label { display: none; }
 @media (min-width: 720px) {
   html.immersive .drawer-toggle .icon-btn-label { display: inline; }
   html.immersive .drawer-toggle .toggle-pill { display: none; }
-  html.immersive .side-close { display: none; }
   html.immersive .top .settings summary { width: auto; padding: 0 12px; }
   html.immersive .top .settings-label { display: inline; }
   html.immersive .icon-btn[data-tooltip]:hover::after,
   html.immersive .icon-btn[data-tooltip]:focus-visible::after { display: none; }
+}
+@media (min-width: 1024px) {
+  html.immersive .side-close { display: none; }
 }
 html.immersive .settings-body, html.shared-cover .settings-body {
   background: var(--bgc-sheet-bg, var(--shell-surface));
@@ -517,6 +521,8 @@ html.immersive .settings-body select, html.shared-cover .settings-body select {
 .table.flow .stagebox .game { position: static; }
 .live { position: absolute; top: var(--bgc-space-2); left: 50%; transform: translateX(-50%); z-index: 3; width: min(92%, 32rem); pointer-events: none; }
 .live .msg { pointer-events: auto; box-shadow: 0 8px 24px rgba(0, 0, 0, .35); }
+.side-scrim { position: absolute; inset: 0; z-index: 3; background: rgb(0 0 0 / 0.52); }
+html.immersive[data-contrast="more"] .side-scrim { background: rgb(0 0 0 / 0.72); }
 .side { position: absolute; z-index: 4; display: flex; flex-direction: column; gap: var(--bgc-space-4); overflow-y: auto; touch-action: pan-y; overscroll-behavior: contain;
   padding: var(--bgc-space-4); padding-bottom: max(var(--bgc-space-4), env(safe-area-inset-bottom));
   background: var(--bgc-sheet-bg, var(--shell-bg, var(--bgc-bg)));
@@ -563,6 +569,29 @@ html.immersive .side .invite .url, html.immersive .side .invite .invite-status {
 .side:focus { outline: none; }
 .log li { padding: var(--bgc-space-1) 0; border-bottom: 1px solid var(--bgc-line); overflow-wrap: anywhere; }
 .log li:last-child { border-bottom: 0; }
+.chat { display: grid; gap: var(--bgc-space-2); }
+.chat summary {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--bgc-space-2);
+  padding: 0 var(--bgc-space-3); cursor: pointer; font-weight: 700; font-size: var(--bgc-text-lg);
+  background: var(--shell-surface, var(--bgc-surface)); color: var(--shell-ink, var(--bgc-ink));
+  border: 1px solid var(--shell-line, var(--bgc-line)); border-radius: var(--bgc-radius);
+}
+.chat-count {
+  min-width: 22px; height: 22px; padding: 0 6px; border-radius: 999px; font-size: 0.75rem; font-weight: 700;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--shell-accent, var(--bgc-accent)); color: var(--shell-on-accent, var(--bgc-on-accent));
+}
+.chat-body { display: grid; gap: var(--bgc-space-2); }
+.chat-list {
+  margin: 0; padding: var(--bgc-space-2) var(--bgc-space-3); list-style: none; max-height: 14rem; overflow-y: auto;
+  background: var(--shell-surface, var(--bgc-surface)); border: 1px solid var(--shell-line, var(--bgc-line));
+  border-radius: var(--bgc-radius);
+}
+.chat-list li { padding: var(--bgc-space-1) 0; border-bottom: 1px solid var(--shell-line, var(--bgc-line)); overflow-wrap: anywhere; }
+.chat-list li:last-child { border-bottom: 0; }
+.chat-form { display: flex; gap: var(--bgc-space-2); align-items: center; }
+.chat-form input { flex: 1 1 auto; min-width: 0; }
+.chat-form button { flex: none; }
 
 /* The creator dashboard (R-6): one card per version, newest first. */
 .dash { display: grid; gap: var(--bgc-space-4); }
