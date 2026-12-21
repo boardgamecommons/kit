@@ -11,9 +11,11 @@
   },
   "dependencies": {
     "@boardgamecommons/core": "*",
+    "qrcode": "*"
+  },
+  "optionalDependencies": {
     "@boardgamecommons/sandbox": "*",
     "miniflare": "*",
-    "esbuild": "*",
-    "qrcode": "*"
+    "esbuild": "*"
   }
 }

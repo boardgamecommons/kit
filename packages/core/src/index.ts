@@ -193,8 +193,14 @@ const visible = (events: GameEvent[], seat: SeatId | null) =>
   events.filter((e) => !e.visibleTo || (seat !== null && e.visibleTo.includes(seat)));
 
 /** The only thing a seat or spectator ever receives about a match. */
-export async function frameFor(host: GameHost, rec: MatchRecord, seat: SeatId | null, timedOutSeats?: SeatId[]): Promise<Frame> {
+export async function frameFor(
+  host: GameHost,
+  rec: MatchRecord,
+  seat: SeatId | null,
+  opts?: { logAfterSeq?: number; turnDeadlineMs?: number; serverNowMs?: number; timedOutSeats?: SeatId[] },
+): Promise<Frame> {
   const v = await host.view(rec.state, seat);
+  const entries = opts?.logAfterSeq === undefined ? rec.log : rec.log.filter((e) => e.seq > opts.logAfterSeq!);
   return {
     seq: rec.seq,
     version: rec.version,
@@ -202,7 +208,7 @@ export async function frameFor(host: GameHost, rec: MatchRecord, seat: SeatId | 
     seats: rec.seats,
     bots: rec.bots,
     activeSeats: v.activeSeats,
-    ...(timedOutSeats?.length ? { timedOutSeats } : {}),
+    ...(opts?.timedOutSeats?.length ? { timedOutSeats: opts.timedOutSeats } : {}),
     view: v.view,
     legalMoves: v.legalMoves,
     // Allowlist the public fields, so nothing else a game puts on its ballot (moves, tallies) reaches the table.
@@ -211,9 +217,11 @@ export async function frameFor(host: GameHost, rec: MatchRecord, seat: SeatId | 
       title: v.tableBallot.title,
       choices: v.tableBallot.choices.map(({ label }) => ({ label })),
     } } : {}),
-    log: rec.log.map((e) => ({ seq: e.seq, seat: e.seat, events: visible(e.events, seat) })),
+    log: entries.map((e) => ({ seq: e.seq, seat: e.seat, events: visible(e.events, seat) })),
     canUndo: !v.outcome && undoBlocker(rec, seat) === null,
     outcome: v.outcome,
+    ...(opts?.turnDeadlineMs !== undefined ? { turnDeadlineMs: opts.turnDeadlineMs } : {}),
+    ...(opts?.serverNowMs !== undefined ? { serverNowMs: opts.serverNowMs } : {}),
   };
 }
 
