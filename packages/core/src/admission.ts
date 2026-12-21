@@ -3,7 +3,7 @@
 // match must rerun and replay to the same states. Runs through any GameHost, so the runtime runs it in the sandbox.
 import { act, frameFor, replay, startMatch, type GameHost } from './index.ts';
 import { createRng, sha256Hex, stateHash } from './rng.ts';
-import type { GameEvent, Json, MatchRecord, SeatId } from './types.ts';
+import type { Frame, GameEvent, Json, MatchRecord, SeatId } from './types.ts';
 
 /** `seed` is the admission match number: `bgc fuzz --seed <seed>` plays that match again. `seq` is the move it showed at. */
 export type Problem = { kind: 'leak' | 'nondeterministic' | 'stuck'; message: string; seed: number; seq: number };
@@ -31,7 +31,7 @@ const visible = (events: GameEvent[], seat: SeatId | null) => events.filter((e) 
  *    hidden randomness and must be in the viewer's own view (its new hand), so a reveal-and-rehide move is checked.
  * A token every seat and spectator sees is public by the game's own projection; no rule can read intent there.
  */
-async function leaksAfterMove(host: GameHost, rec: MatchRecord, alt: GameEvent[] | null, before: Map<SeatId | null, Set<string>>, logSeen: number): Promise<string[]> {
+async function leaksAfterMove(host: GameHost, rec: MatchRecord, alt: GameEvent[] | null, before: Map<SeatId | null, Set<string>>, logSeen: number): Promise<{ found: string[]; frames: Map<SeatId | null, Frame> }> {
   const found: string[] = [];
   const viewers: (SeatId | null)[] = [...rec.seats, null];
   const frames = new Map(await Promise.all(viewers.map(async (v) => [v, await frameFor(host, rec, v)] as const)));
@@ -83,7 +83,7 @@ async function leaksAfterMove(host: GameHost, rec: MatchRecord, alt: GameEvent[]
         if (other.get(p) !== v && !mine.has(v)) found.push(`${JSON.stringify(v)} in move ${rec.seq}'s events depends on hidden randomness and reached ${who}, whose view does not show it`);
     }
   }
-  return found;
+  return { found, frames };
 }
 
 /** Plays one seeded match of random legal moves, up to `moves` long. With `check`, also searches it for leaks. */
@@ -98,13 +98,18 @@ async function play(host: GameHost, seats: SeatId[], i: number, moves: number, c
   let logSeen = 0;
   for (let n = 0; ; n++) {
     hashes.push(stateHash(rec.state));
-    if (check) for (const message of await leaksAfterMove(host, rec, alt, before, logSeen)) problems.push({ kind: 'leak', message, seed: i, seq: rec.seq });
+    let frames: Map<SeatId | null, Frame> | undefined;
+    if (check) {
+      const checked = await leaksAfterMove(host, rec, alt, before, logSeen);
+      frames = checked.frames;
+      for (const message of checked.found) problems.push({ kind: 'leak', message, seed: i, seq: rec.seq });
+    }
     logSeen = rec.log.length;
-    const { activeSeats, outcome } = await host.status(rec.state);
-    if (outcome || n >= moves) break;
+    const status = await host.status(rec.state);
+    if (status.outcome || n >= moves) break;
     const ready: { seat: SeatId; legal: Json[] }[] = [];
-    for (const seat of activeSeats) {
-      const legal = (await host.view(rec.state, seat)).legalMoves;
+    for (const seat of status.activeSeats) {
+      const legal = frames?.get(seat)?.legalMoves ?? (await host.view(rec.state, seat)).legalMoves;
       if (legal.length) ready.push({ seat, legal });
     }
     if (!ready.length) {
@@ -115,7 +120,7 @@ async function play(host: GameHost, seats: SeatId[], i: number, moves: number, c
     const move = legal[pick.int(legal.length)];
     const other = check ? await host.apply(rec.state, seat, move, `${seed}:counterfactual:${rec.seq + 1}`) : null;
     alt = other?.ok ? other.events : null;
-    const res = await act(host, rec, seat, { kind: 'move', move });
+    const res = await act(host, rec, seat, { kind: 'move', move }, [], status);
     if (!res.ok) {
       problems.push({ kind: 'stuck', message: `a legal move by ${seat} was refused at move ${rec.seq + 1}: ${res.error}`, seed: i, seq: rec.seq + 1 });
       break;

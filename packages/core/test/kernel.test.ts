@@ -1,6 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { act, frameFor, hostOf, playBots, replay, startMatch, stateHash, type Game } from '../src/index.ts';
+import {
+  act, admit, callGame, frameFor, frameFromView, hostOf, playBots, playBotsWithStatus,
+  replay, startMatch, stateHash, type Game, type GameHost, type Json, type SeatId,
+} from '../src/index.ts';
 
 // A counting race: seats alternate; "draw" reveals a hidden number to the mover; first to 5 points wins.
 type S = { turn: number; seats: string[]; points: Record<string, number>; hidden: Record<string, number> };
@@ -79,4 +82,113 @@ test('licenceProblem allows ADR 0006 (c) licences and names the first one outsid
   assert.match(licenceProblem({ licence: 'MIT' })!, /"assetLicences"/);
   assert.match(licenceProblem({ licence: 'MIT', assetLicences: ['CC0-1.0', 'All rights reserved'] })!, /"All rights reserved"/);
   assert.match(licenceProblem({ licence: 'MIT OR GPL-3.0-only', assetLicences: ['CC0-1.0'] })!, /"licence"/);
+});
+
+test('callGame runs activeSeats once in view and computes canonicalJson(move) once in apply', () => {
+  let activeSeatCalls = 0;
+  const trackedGame: Game<S, { kind: string; n?: number }, any> = {
+    ...race,
+    activeSeats(s) {
+      activeSeatCalls++;
+      return race.activeSeats(s);
+    },
+    getLegalMoves: () => Array.from({ length: 10 }, (_, n) => ({ kind: 'step', n })),
+    applyMove: (s, seat) => ({ ok: true, state: { ...s, turn: s.turn + 1 }, events: [{ type: 'stepped', seat }] }),
+  };
+  const state = callGame(trackedGame as unknown as Game, 'setup', { seats: ['s0', 's1'], rngSeed: 'seed' });
+
+  activeSeatCalls = 0;
+  const seatView = callGame(trackedGame as unknown as Game, 'view', { state, seat: 's0' }) as any;
+  assert.equal(activeSeatCalls, 1, 'view for active seat calls activeSeats once');
+  assert.equal(seatView.legalMoves.length, 10);
+
+  activeSeatCalls = 0;
+  const specView = callGame(trackedGame as unknown as Game, 'view', { state, seat: null }) as any;
+  assert.equal(activeSeatCalls, 1, 'view for spectator calls activeSeats once');
+  assert.deepEqual(specView.legalMoves, []);
+
+  // Count how many times canonicalJson reads the submitted move object's property during apply.
+  let moveReads = 0;
+  const submittedMove = {
+    kind: 'step',
+    get n() {
+      moveReads++;
+      return 9;
+    },
+  };
+  const applied = callGame(trackedGame as unknown as Game, 'apply', { state, seat: 's0', move: submittedMove, rngSeed: 'seed:1' }) as any;
+  assert.equal(applied.ok, true);
+  assert.equal(applied.legal, true);
+  // canonicalJson filters keys (1 read) and serialises value (1 read) -> 2 reads total, NOT 20 across 10 legal moves.
+  assert.equal(moveReads, 2, 'canonicalJson(a.move) runs once before scanning legal moves');
+});
+
+test('instrumented GameHost sees zero same-state duplicate status/view calls across act, playBots, frameFromView, and admit', async () => {
+  const createInstrumented = (base: GameHost) => {
+    let seenStatus = new Set<string>();
+    let seenView = new Set<string>();
+    let statusDups = 0;
+    let viewDups = 0;
+    const reset = () => {
+      seenStatus = new Set<string>();
+      seenView = new Set<string>();
+      statusDups = 0;
+      viewDups = 0;
+    };
+    const instrumented: GameHost = {
+      ...base,
+      setup(seats, rngSeed, options) {
+        seenStatus = new Set<string>();
+        seenView = new Set<string>();
+        return base.setup(seats, rngSeed, options);
+      },
+      status(state) {
+        const h = stateHash(state);
+        if (seenStatus.has(h)) statusDups++;
+        else seenStatus.add(h);
+        return base.status(state);
+      },
+      view(state, seat) {
+        const k = `${stateHash(state)}:${seat ?? 'null'}`;
+        if (seenView.has(k)) viewDups++;
+        else seenView.add(k);
+        return base.view(state, seat);
+      },
+    };
+    return { host: instrumented, reset, dups: () => ({ statusDups, viewDups }) };
+  };
+
+  const tracked = createInstrumented(hostOf(race as unknown as Game));
+
+  // 1. Multi-bot chain via playBots & playBotsWithStatus
+  tracked.reset();
+  const botStart = await startMatch(tracked.host, { ...init, bots: ['s0', 's1'] });
+  const { rec: botEnd, status: finalStatus } = await playBotsWithStatus(tracked.host, botStart);
+  assert.ok(finalStatus.outcome);
+  assert.deepEqual(tracked.dups(), { statusDups: 0, viewDups: 0 });
+
+  // 2. Single human move with pre-fetched Status + validation order preserved
+  tracked.reset();
+  const start = await startMatch(tracked.host, init);
+  const s0 = await tracked.host.status(start.state);
+  assert.deepEqual(await act(tracked.host, start, 'x', { kind: 'move', move: { kind: 'step' } }, [], s0), { ok: false, error: 'You are not seated at this table.' });
+  assert.deepEqual(await act(tracked.host, start, 's1', { kind: 'move', move: { kind: 'step' } }, [], s0), { ok: false, error: 'It is not your turn yet.' });
+  const moved = await act(tracked.host, start, 's0', { kind: 'move', move: { kind: 'step' }, clientMoveId: 'dup-check' }, [], s0);
+  assert.ok(moved.ok);
+  const dup = await act(tracked.host, moved.rec, 's0', { kind: 'move', move: { kind: 'step' }, clientMoveId: 'dup-check' });
+  assert.ok(dup.ok && dup.duplicate);
+  assert.deepEqual(tracked.dups(), { statusDups: 0, viewDups: 0 });
+
+  // 3. frameFromView matches frameFor without extra host.view calls
+  tracked.reset();
+  const rawView = await tracked.host.view(start.state, null);
+  const fromView = frameFromView(start, null, rawView);
+  assert.deepEqual(fromView, await frameFor(hostOf(race as unknown as Game), start, null));
+  assert.deepEqual(tracked.dups(), { statusDups: 0, viewDups: 0 });
+
+  // 4. admit makes zero per-match duplicate status or view calls
+  tracked.reset();
+  const admitted = await admit(tracked.host, ['s0', 's1'], { matches: 2, moves: 20 });
+  assert.deepEqual(admitted.problems, []);
+  assert.deepEqual(tracked.dups(), { statusDups: 0, viewDups: 0 });
 });

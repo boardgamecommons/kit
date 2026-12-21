@@ -2,8 +2,8 @@
 // own SQLite storage after every accepted action, talks to seats over hibernatable WebSockets, and runs the
 // rules through env.SANDBOX (a Node function in the control plane). No timers: the turn clock is an alarm.
 import { DurableObject } from 'cloudflare:workers';
-import { act, botMove, frameFor, playBots, startMatch, stateHash } from '@boardgamecommons/core';
-import type { Action, ClientMessage, GameEvent, GameHost, Json, MatchRecord, SeatId, ServerMessage } from '@boardgamecommons/core';
+import { act, botMove, frameFor, frameFromView, playBotsWithStatus, startMatch, stateHash } from '@boardgamecommons/core';
+import type { Action, ClientMessage, GameEvent, GameHost, Json, MatchRecord, SeatId, ServerMessage, Status } from '@boardgamecommons/core';
 
 interface Env {
   ROOMS: any;
@@ -80,19 +80,19 @@ export class MatchRoom extends DurableObject<Env> {
   }
 
   /** Bots move until a human must act. A bot the sandbox refuses stalls the table rather than losing the human's move. */
-  async bots(host: GameHost, rec: MatchRecord): Promise<MatchRecord> {
+  async bots(host: GameHost, rec: MatchRecord, initialStatus?: Status): Promise<{ rec: MatchRecord; status?: Status }> {
     try {
-      return await playBots(host, rec, MAX_BOT_MOVES);
+      return await playBotsWithStatus(host, rec, MAX_BOT_MOVES, initialStatus);
     } catch (e) {
       console.error(`bots stalled at seq ${rec.seq}: ${(e as Error).message}`);
-      return rec;
+      return { rec, status: initialStatus };
     }
   }
 
   /** Persists `next` (new action rows plus a log-free snapshot) in one synchronous block, so it commits atomically,
    * then reports it to the playtest analytics (R-6). Only a commit reports, so an idle room still writes nothing. */
-  async commit(host: GameHost, prev: MatchRecord | null, next: MatchRecord) {
-    const { outcome } = await host.status(next.state);
+  async commit(host: GameHost, prev: MatchRecord | null, next: MatchRecord, knownStatus?: Status) {
+    const { outcome } = knownStatus ?? await host.status(next.state);
     const over = !!outcome;
     const sql = this.ctx.storage.sql;
     const old = prev?.log ?? [];
@@ -162,15 +162,15 @@ export class MatchRoom extends DurableObject<Env> {
         const init = (await req.json()) as { version: string; seats: SeatId[]; bots: SeatId[]; seed: string; turnSeconds?: number };
         this.meta = { tableId: path[2], ...(init.turnSeconds ? { turnSeconds: init.turnSeconds } : {}) };
         const host = this.host(init.version);
-        let next: MatchRecord;
+        let settled: { rec: MatchRecord; status?: Status };
         try {
-          next = await this.bots(host, await startMatch(host, init));
+          settled = await this.bots(host, await startMatch(host, init));
         } catch (e) {
           return Response.json({ error: (e as Error).message }, { status: 422 });
         }
         this.put('meta', this.meta);
-        await this.commit(host, null, next);
-        return Response.json({ seq: next.seq });
+        await this.commit(host, null, settled.rec, settled.status);
+        return Response.json({ seq: settled.rec.seq });
       }
       if (!rec) return Response.json({ error: 'No such table.' }, { status: 404 });
       const host = this.host(rec.version);
@@ -178,7 +178,7 @@ export class MatchRoom extends DurableObject<Env> {
         const { key, entries } = await req.json() as { key: string; entries: { seat: SeatId; choice: number }[] };
         const view = await host.view(rec.state, null);
         // The key covers seq and the public view, so a ballot offered before an undo never applies to the one after it.
-        if (this.meta!.revoked || view.outcome || !view.tableBallot || key !== (await frameFor(host, rec, null)).tableBallot?.key)
+        if (this.meta!.revoked || view.outcome || !view.tableBallot || key !== frameFromView(rec, null, view).tableBallot?.key)
           return Response.json({ error: 'The ballot has changed. Check the table and try again.' }, { status: 409 });
         const expected = view.activeSeats.filter(seat => !rec.bots.includes(seat));
         const votes = new Map(entries.map(entry => [entry.seat, entry.choice]));
@@ -187,17 +187,23 @@ export class MatchRoom extends DurableObject<Env> {
 
         // Use the room queue and commit only after every move has passed the normal rules.
         let next = rec;
+        let status: Status | undefined = {
+          activeSeats: view.activeSeats,
+          outcome: view.outcome,
+          ...(view.publicReplay === false ? { publicReplay: false } : {}),
+        };
         for (const seat of expected) {
           const choice = view.tableBallot.choices[votes.get(seat)!];
           if (!choice) return Response.json({ error: 'Choose a valid ballot option.' }, { status: 400 });
-          const result = await act(host, next, seat, { kind: 'move', move: choice.move });
+          const result = await act(host, next, seat, { kind: 'move', move: choice.move }, [], status);
           if (!result.ok) return Response.json({ error: result.error }, { status: 409 });
           next = result.rec;
+          status = undefined;
         }
-        next = await this.bots(host, next);
-        await this.commit(host, rec, next);
-        await this.broadcast(host, next);
-        return Response.json({ seq: next.seq });
+        const settled = await this.bots(host, next, status);
+        await this.commit(host, rec, settled.rec, settled.status);
+        await this.broadcast(host, settled.rec);
+        return Response.json({ seq: settled.rec.seq });
       }
       if (op === 'spectate') return Response.json(await frameFor(host, rec, null));
       if (op === 'log') {
@@ -254,9 +260,9 @@ export class MatchRoom extends DurableObject<Env> {
       }
       if (!res.ok) return this.send(ws, { t: 'error', error: res.error, clientMoveId });
       if (res.duplicate) return this.send(ws, { t: 'frame', frame: await frameFor(host, rec, seat) });
-      const next = await this.bots(host, res.rec);
-      await this.commit(host, rec, next);
-      await this.broadcast(host, next);
+      const settled = await this.bots(host, res.rec);
+      await this.commit(host, rec, settled.rec, settled.status);
+      await this.broadcast(host, settled.rec);
     }).catch((e) => this.send(ws, { t: 'error', error: (e as Error).message, clientMoveId }));
   }
 
@@ -276,17 +282,22 @@ export class MatchRoom extends DurableObject<Env> {
       if (due !== null && due > Date.now()) return;
       const host = this.host(rec.version);
       let next = rec;
-      const { activeSeats, outcome } = await host.status(rec.state);
-      if (outcome) return;
-      for (const seat of activeSeats.filter((s) => !rec.bots.includes(s))) {
-        if (!(await host.status(next.state)).activeSeats.includes(seat)) continue;
+      let status: Status | undefined = await host.status(rec.state);
+      if (status.outcome) return;
+      for (const seat of status.activeSeats.filter((s) => !rec.bots.includes(s))) {
+        const current: Status = status ?? await host.status(next.state);
+        status = current;
+        if (!current.activeSeats.includes(seat)) continue;
         const timeout: GameEvent = { type: 'turn-timeout', seat };
-        const res = await act(host, next, seat, { kind: 'move', move: await botMove(host, next, seat) }, [timeout]);
-        if (res.ok) next = res.rec;
+        const res = await act(host, next, seat, { kind: 'move', move: await botMove(host, next, seat) }, [timeout], current);
+        if (res.ok) {
+          next = res.rec;
+          status = undefined;
+        }
       }
-      next = await this.bots(host, next);
-      await this.commit(host, rec, next);
-      await this.broadcast(host, next);
+      const settled = await this.bots(host, next, status);
+      await this.commit(host, rec, settled.rec, settled.status);
+      await this.broadcast(host, settled.rec);
     });
   }
 }

@@ -18,19 +18,18 @@ type Played = { rec: MatchRecord; outcome: Outcome | null; problem?: string };
 async function playMatch(game: Game, host: GameHost, seats: SeatId[], seed: string, pick: Pick): Promise<Played> {
   let rec = await startMatch(host, { version: `${game.id}@0.0.0+cli`, seats, bots: [], seed });
   for (let i = 0; i < MOVE_CAP; i++) {
-    const { activeSeats, outcome } = await host.status(rec.state);
-    if (outcome) return { rec, outcome };
-    const seat = activeSeats.find((s) => game.getLegalMoves(rec.state as any, s).length > 0);
+    const status = await host.status(rec.state);
+    if (status.outcome) return { rec, outcome: status.outcome };
+    const seat = status.activeSeats.find((s) => game.getLegalMoves(rec.state as any, s).length > 0);
     if (!seat) return { rec, outcome: null, problem: `no seat has a legal move at move ${rec.seq}` };
-    const res = await act(host, rec, seat, { kind: 'move', move: await pick(rec, seat, game.getLegalMoves(rec.state as any, seat)) });
+    const res = await act(host, rec, seat, { kind: 'move', move: await pick(rec, seat, game.getLegalMoves(rec.state as any, seat)) }, [], status);
     if (!res.ok) return { rec, outcome: null, problem: `${seat} was refused at move ${rec.seq + 1}: ${res.error}` };
     rec = res.rec;
   }
   return { rec, outcome: null, problem: `still going after ${MOVE_CAP} moves` };
 }
 
-export async function sim(game: Game, seed: string, seatCount?: number) {
-  const host = hostOf(game);
+export async function sim(game: Game, seed: string, seatCount?: number, host: GameHost = hostOf(game)) {
   const played = await playMatch(game, host, seatsFor(game, seatCount), seed, (rec, seat) => botMove(host, rec, seat));
   if (!played.outcome) throw new Error(`The match did not finish: ${played.problem}.`);
   return { outcome: played.outcome, hash: stateHash(played.rec.state), moves: played.rec.log.length };
