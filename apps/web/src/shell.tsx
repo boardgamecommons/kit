@@ -6,6 +6,7 @@ import { applySettings, type Frame, type Platform, type ServerMessage, type Sett
 import { api, apiUrl, lastNickname, removeSeat, saveSeat, saveSettings, seats, setApiBase, settings, startTable, updateSeatMeta, wsUrl } from './store.ts';
 import { TURN_TIMER_PRESETS, computeSkewMs, formatCountdown, isLowTime, remainingTurnMs } from './turn-clock.ts';
 import { Dashboard } from './dashboard.tsx';
+import { SHELL_RULEBOOKS, rulebookFor, type RuleSectionId } from './rules.ts';
 import { clampBotCount, landingSeatSummary, seatPreviewEntries, trailingBotIndices } from './seats.ts';
 import { SharedBallot } from './shared-ballot.tsx';
 import { Invite, Table } from './table.tsx';
@@ -41,12 +42,18 @@ export function useDocumentTitle(title: string) {
 
 function App() {
   const path = location.pathname;
+  const [helpOpen, setHelpOpen] = useState(false);
   let m: RegExpMatchArray | null;
   const page = (m = path.match(/^\/t\/([^/]+)/)) ? (new URLSearchParams(location.search).has('shared') ? <SharedTablePage tableId={m[1]} /> : <TablePage tableId={m[1]} />)
     : (m = path.match(/^\/g\/([^/]+)\/dashboard/)) ? <DashboardPage linkToken={m[1]} />
     : (m = path.match(/^\/g\/([^/]+)/)) ? <Landing linkToken={m[1]} />
     : path === '/queue' ? <Queue />
     : <Home />;
+  const openHelp = () => {
+    const detail = { tab: 'rules' as const, handled: false };
+    window.dispatchEvent(new CustomEvent('bgc:open-help', { detail }));
+    if (!detail.handled) setHelpOpen(true);
+  };
   return (
     <>
       <header className="top">
@@ -54,10 +61,94 @@ function App() {
         {/* A seated table puts its turn banner and actions here, so a table has one bar above the game. */}
         <div id="top-slot" className="slot" />
         <a className="nav" href="/queue">Your turn</a>
+        <button type="button" className="nav help-nav" data-testid="shell-help" onClick={openHelp}>Help</button>
         <Settings />
       </header>
       <main>{page}</main>
+      <HelpDialog open={helpOpen} onClose={() => setHelpOpen(false)} />
     </>
+  );
+}
+
+function HelpDialog({ open, onClose }: { open: boolean; onClose(): void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const [gameId, setGameId] = useState('harbour-watch');
+  const [section, setSection] = useState<RuleSectionId>('overview');
+  const rulebook = rulebookFor(gameId);
+
+  useEffect(() => {
+    const d = ref.current;
+    if (!d) return;
+    if (open && !d.open) {
+      d.showModal();
+      window.dispatchEvent(new Event('bgc:panel'));
+    } else if (!open && d.open) {
+      d.close();
+      window.dispatchEvent(new Event('bgc:panel'));
+    }
+  }, [open]);
+
+  if (!open) return <dialog ref={ref} className="ballot-dialog help-dialog" onClose={onClose} />;
+  return (
+    <dialog ref={ref} className="ballot-dialog help-dialog" aria-labelledby="help-dialog-title" onClose={onClose}>
+      <div className="ballot-head">
+        <h2 id="help-dialog-title">Rules &amp; Bug Reports</h2>
+        <button type="button" className="secondary ballot-close" onClick={onClose}>Close</button>
+      </div>
+      <div className="help-body">
+        <p className="ballot-intro">
+          Read game rules here, or open the <strong>Table</strong> drawer during any live match to read rules and send a mid-game bug report with your move sequence attached.
+        </p>
+        <label htmlFor="help-game-select">Game rulebook</label>
+        <select
+          id="help-game-select"
+          value={gameId}
+          onChange={(e) => {
+            setGameId(e.target.value);
+            setSection('overview');
+          }}
+        >
+          {Object.values(SHELL_RULEBOOKS).map((rb) => (
+            <option key={rb.gameId} value={rb.gameId}>{rb.title} ({rb.seats})</option>
+          ))}
+        </select>
+        <nav className="rule-pills" aria-label="Rulebook sections">
+          {rulebook.sections.map((sec) => (
+            <button
+              key={sec.id}
+              type="button"
+              className={section === sec.id ? 'rule-pill active' : 'rule-pill'}
+              aria-pressed={section === sec.id}
+              onClick={() => setSection(sec.id)}
+            >
+              {sec.label}
+            </button>
+          ))}
+        </nav>
+        {rulebook.sections.filter((s) => s.id === section).map((sec) => (
+          <article key={sec.id} className="card rule-card">
+            <div className="rule-card-head">
+              <h3>{sec.label}</h3>
+              {sec.badge && <span className="rule-badge">{sec.badge}</span>}
+            </div>
+            <p>{sec.summary}</p>
+            {sec.steps && (
+              <ol className="rule-steps">
+                {sec.steps.map((step) => <li key={step}>{step}</li>)}
+              </ol>
+            )}
+            {sec.bullets && (
+              <ul className="rule-bullets">
+                {sec.bullets.map((b, i) => (
+                  <li key={i}>{b.term && <strong>{b.term}: </strong>}{b.text}</li>
+                ))}
+              </ul>
+            )}
+            {sec.footnote && <p className="rule-footnote">{sec.footnote}</p>}
+          </article>
+        ))}
+      </div>
+    </dialog>
   );
 }
 

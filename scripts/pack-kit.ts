@@ -25,7 +25,7 @@ const ENTRIES: Record<(typeof KIT)[number], string[]> = {
 // Folders copied as-is beside dist/: what the code reads by path at run time.
 // Subpaths served from the shipped src/ for a Worker bundler (host imports these; Node can't run them as TS).
 const SOURCE_EXPORTS: Partial<Record<(typeof KIT)[number], Record<string, string>>> = {
-  runtime: { './api': './src/api.ts', './catalog': './src/catalog.ts', './room': './src/worker/index.ts' },
+  runtime: { './api': './src/api.ts', './catalog': './src/catalog.ts', './room': './src/worker/index.ts', './security': './src/security.ts' },
 };
 const EXTRA: Partial<Record<(typeof KIT)[number], string[]>> = { cli: ['skills', 'templates', 'schemas'], runtime: ['src'] };
 
@@ -53,7 +53,8 @@ const extraMeta = (p: Record<string, any>) => ({
 });
 
 rmSync(out, { recursive: true, force: true });
-const web = spawnSync(process.execPath, [join(root, 'apps/web/build.ts')], { encoding: 'utf8' });
+const webDist = join(out, '.web-dist');
+const web = spawnSync(process.execPath, [join(root, 'apps/web/build.ts'), '--out', webDist], { encoding: 'utf8' });
 if (web.status !== 0) throw new Error(`apps/web build failed: ${web.stderr || web.stdout}`);
 const dts = join(out, '.dts');
 execFileSync(process.execPath, [join(root, 'node_modules/typescript/bin/tsc'), '-p', join(root, 'tsconfig.json'), '--noEmit', 'false', '--declaration', '--emitDeclarationOnly', '--outDir', dts], { stdio: 'inherit' });
@@ -65,7 +66,7 @@ for (const k of KIT) {
   const stage = join(out, k);
   if (!ENTRIES[k].length) {
     cpSync(join(src, 'src'), join(stage, 'src'), { recursive: true });
-    if (k === 'shell') cpSync(join(src, 'dist/app.css'), join(stage, 'dist/app.css'));
+    if (k === 'shell') cpSync(join(webDist, 'app.css'), join(stage, 'dist/app.css'));
     const p = pkgs[k];
     const manifest = {
       name: p.name, version, type: 'module',
@@ -89,7 +90,7 @@ for (const k of KIT) {
     writeFileSync(to, readFileSync(f, 'utf8').replace(/(from\s+['"]\.{1,2}\/[^'"]+)\.ts(['"])/g, '$1.js$2'));
   }
   for (const e of EXTRA[k] ?? []) cpSync(join(src, e), join(stage, e), { recursive: true });
-  if (k === 'runtime') cpSync(join(root, 'apps/web/dist'), join(stage, 'shell'), { recursive: true });
+  if (k === 'runtime') cpSync(webDist, join(stage, 'shell'), { recursive: true });
   const p = pkgs[k];
   const main = ENTRIES[k][0].replace(/\.ts$/, '');
   const manifest: Record<string, unknown> = {
@@ -105,4 +106,5 @@ for (const k of KIT) {
   tarballs.push(join(out, name));
 }
 rmSync(dts, { recursive: true, force: true });
+rmSync(webDist, { recursive: true, force: true });
 console.log(JSON.stringify({ version, tarballs }));

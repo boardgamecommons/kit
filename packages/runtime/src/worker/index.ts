@@ -12,7 +12,7 @@ interface Env {
   TELEMETRY: { fetch(url: string, init: object): Promise<Response> };
   INTERNAL_KEY: string;
 }
-type Meta = { tableId?: string; turnSeconds?: number; turnDeadlineMs?: number; timerPhase?: string; timerSeconds?: number | null; revoked?: string; timeouts?: Record<SeatId, number>; rematchTableId?: string; rematchInitiatedBy?: string };
+type Meta = { tableId?: string; turnSeconds?: number; turnDeadlineMs?: number; timerPhase?: string; timerSeconds?: number | null; revoked?: string; timeouts?: Record<SeatId, number>; rematchTableId?: string; rematchInitiatedBy?: string; seatNames?: Record<SeatId, string> };
 
 const BOT_CPU_MS = 1000;
 // One room action may chain this many bot moves; a game whose bots never yield stalls instead of hogging the room.
@@ -226,6 +226,7 @@ export class MatchRoom extends DurableObject<Env> {
       ...opts,
       ...(turnDeadlineMs !== undefined ? { serverNowMs, turnDeadlineMs } : {}),
       ...(timedOutSeats.length ? { timedOutSeats } : {}),
+      ...(this.meta?.seatNames ? { seatNames: this.meta.seatNames } : {}),
     });
   }
 
@@ -363,6 +364,16 @@ export class MatchRoom extends DurableObject<Env> {
         await this.commit(host, rec, next);
         await this.broadcast(host, rec, next);
         return Response.json({ seq: next.seq });
+      }
+      if (op === 'seatname') {
+        const { seat, nickname } = (await req.json()) as { seat?: unknown; nickname?: unknown };
+        const clean = typeof nickname === 'string' ? nickname.trim().slice(0, 40) : '';
+        if (typeof seat !== 'string' || !rec.seats.includes(seat) || !clean)
+          return Response.json({ error: 'Send a valid seat and nickname.' }, { status: 400 });
+        this.meta = { ...this.meta, seatNames: { ...(this.meta?.seatNames ?? {}), [seat]: clean } };
+        this.put('meta', this.meta);
+        await this.broadcast(host, rec, rec);
+        return Response.json({ ok: true });
       }
       if (op === 'leave') {
         if (this.meta!.revoked) return Response.json({ error: this.meta!.revoked }, { status: 410 });

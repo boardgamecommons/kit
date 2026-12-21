@@ -45,6 +45,9 @@ const ID = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const SEMVER = /^\d+\.\d+\.\d+$/;
 // Only these paths make up a version; anything else in a push is refused rather than served.
 const PATH = /^(rules\.js|bgc\.json|(ui|assets)\/[A-Za-z0-9._\-/ ]+)$/;
+const REPORT_CATEGORIES = new Set(['rules', 'display', 'softlock', 'other']);
+const REPORT_RATE_LIMIT = 5;
+const REPORT_WINDOW_MS = 10 * 60_000;
 
 async function readJson(req: Request, limit: number): Promise<any> {
   const chunks: Uint8Array[] = [];
@@ -275,6 +278,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         if (free === undefined) throw new HttpError(409, 'Every seat at this table is taken.');
         const seatToken = token();
         catalog.addSeat({ token: seatToken, table_id: t.table_id, seat: `s${free}`, nickname: name, link_token: t.link_token });
+        await ctx.room(t.table_id, 'seatname', { seat: `s${free}`, nickname: name });
         return send(200, { seat: `s${free}`, token: seatToken, gameName: v.name });
       }
       case 'POST tables/:id/leave': {
@@ -352,6 +356,25 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         if (t.ended === null) throw new HttpError(409, 'This match has not finished, so it cannot be rated yet.');
         if (!catalog.addFeedback({ table_id: t.table_id, seat, rating, comment: text || null })) throw new HttpError(409, 'You have already rated this match.');
         return send(201, { seat, rating });
+      }
+      case 'POST tables/:id/reports': {
+        const t = table(parts[1]);
+        const { token: seatToken, category, note, seq } = await readJson(req, 10_000);
+        const seat = typeof seatToken === 'string' ? catalog.seatFor(t.table_id, seatToken) : undefined;
+        if (!seat) throw new HttpError(403, 'Only a player seated at this table can report an issue.');
+        const cat = typeof category === 'string' && REPORT_CATEGORIES.has(category) ? category : null;
+        if (!cat) throw new HttpError(400, 'Choose an issue category: rules, display, softlock, or other.');
+        if (typeof note !== 'string' || !note.trim()) throw new HttpError(400, 'Describe the issue you hit.');
+        const text = note.trim();
+        if (text.length > 1000) throw new HttpError(400, 'Keep the report note to 1,000 characters.');
+        if (seq !== undefined && seq !== null && (!Number.isInteger(seq) || seq < 0))
+          throw new HttpError(400, 'seq must be a whole number, 0 or more.');
+        const now = Date.now();
+        if (catalog.issueReportCountForSeat(t.table_id, seat, now - REPORT_WINDOW_MS) >= REPORT_RATE_LIMIT)
+          throw new HttpError(429, `You have sent ${REPORT_RATE_LIMIT} reports for this table recently. Please wait before sending another.`);
+        const moveSeq = typeof seq === 'number' ? seq : t.moves;
+        const saved = catalog.addIssueReport({ table_id: t.table_id, seat, category: cat, note: text, seq: moveSeq, submitted: now });
+        return send(201, { id: saved.id, tableId: t.table_id, seat, category: cat, seq: moveSeq, submitted: saved.submitted });
       }
       case 'POST designers': {
         // The host admin issues a Designer's publish token by hand (ticket 63). The token is shown once; only its hash is kept.

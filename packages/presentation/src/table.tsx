@@ -2,9 +2,9 @@
 // stage (PixiJS, or the Compatibility SVG renderer), the accessibility mirror and the HUD together. A game gives
 // it a model (frame to Scene), a PixiJS draw function and a Compatibility component, all reading the same Scene.
 // PixiJS and the draw function load only when a GPU tier first draws: a Compatibility device never downloads them.
-import { connectToShell, useTokens, type HudInfo, type Json, type ToGame } from '@boardgamecommons/core';
+import { connectToShell, useTokens, type GameEvent, type HudInfo, type Json, type SeatId, type ToGame } from '@boardgamecommons/core';
 import { Menu } from '@base-ui/react/menu';
-import { lazy, Suspense, useEffect, useRef, useState, type ComponentType, type CSSProperties, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { LiveAnnouncerProvider } from './live-announcer.ts';
@@ -12,9 +12,12 @@ import { Mirror, type Drag } from './mirror.tsx';
 import type { Draw, StageProps } from './pixi-stage.tsx';
 import { detectTier, TIERS, type Tier } from './quality.ts';
 import { minWidthFine, type Item, type Scene } from './scene.ts';
+import { buildSeatNames, formatSeat } from './seat.ts';
 import { isMuted, setMuted } from './sound.ts';
 // The frame's shared styles; esbuild emits them as ui/main.css, which the game's index.html links first.
 import './table.css';
+
+export { buildSeatNames, formatSeat } from './seat.ts';
 
 export interface GameUi<S extends Scene> {
   /** The semantic presentation model. `narrow` is true on a phone held upright; `local` is the last `select` tapped. */
@@ -32,6 +35,8 @@ export interface GameUi<S extends Scene> {
   Tray?(props: { scene: S; msg: ToGame; propose: (m: Json) => void }): ReactNode;
   /** Called after each new frame is shown, with the one before: play sounds here. */
   onFrame?(next: ToGame, prev: ToGame | null): void;
+  /** Optional plain-text formatter for a visible log event. Return null to fall back to the shell's default. */
+  describeEvent?(event: GameEvent, seatNames: Record<SeatId, string>): string | null;
 }
 
 const NAMES: Record<Tier, string> = { ultra: 'Ultra', standard: 'Standard', low: 'Low', compatibility: 'Compatibility' };
@@ -137,8 +142,18 @@ function Table<S extends Scene>({ ui, Stage, msg, propose, hud, setShellContrast
   // Frames that run slow step Automatic down; a tier the player chose stays.
   const slower = (t: Tier) => choice === 'auto' && setDetected(t);
   const scene = ui.model(msg, narrow, local);
+  const logSummaries = useMemo(() => {
+    if (!ui.describeEvent) return undefined;
+    const seatNames = buildSeatNames(msg.frame);
+    const out: Record<number, (string | null)[]> = {};
+    for (const entry of msg.frame.log) {
+      const formatted = entry.events.map((ev) => ui.describeEvent!(ev, seatNames));
+      if (formatted.some((s) => typeof s === 'string' && s.length > 0)) out[entry.seq] = formatted;
+    }
+    return out;
+  }, [ui, msg.frame]);
   // The status line lives in the shell's one chrome row (its banner is the live region), not in a second row here.
-  useEffect(() => hud({ status: scene.status }), [scene.status, hud]);
+  useEffect(() => hud({ status: scene.status, ...(logSummaries ? { logSummaries } : {}) }), [scene.status, logSummaries, hud]);
   const pick = (i: Item) => (i.select !== undefined ? setLocal(i.select) : i.move !== undefined && propose(i.move));
   const fineMinWidth = minWidthFine(scene);
   return (
