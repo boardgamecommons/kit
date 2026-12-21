@@ -11,3 +11,22 @@ test('apiUrl and wsUrl follow apiBase, and default to this origin', async () => 
   assert.equal(apiUrl('/qr?data=x'), 'http://host.test:8787/api/v1/qr?data=x');
   assert.equal(wsUrl('t1', 'k'), 'ws://host.test:8787/api/v1/tables/t1/ws?token=k');
 });
+
+test('saveSeat surfaces private-mode storage failures and keeps an in-memory fallback', async () => {
+  let warned = false;
+  (globalThis as any).dispatchEvent = (ev: Event) => {
+    if (ev.type === 'bgc:storage') warned = true;
+    return true;
+  };
+  (globalThis as any).localStorage = {
+    getItem: () => null,
+    setItem: () => { throw new Error('QuotaExceededError'); },
+    removeItem: () => {},
+  };
+  const { isStorageFailed, saveSeat, seats } = await import('../src/store.ts');
+  const saved = saveSeat('tbl-private', 'tok-1', 'Maya');
+  assert.deepEqual(saved, { token: 'tok-1', nickname: 'Maya' });
+  assert.equal(isStorageFailed(), true);
+  assert.equal(warned, true);
+  assert.deepEqual(seats()['tbl-private'], { token: 'tok-1', nickname: 'Maya' });
+});

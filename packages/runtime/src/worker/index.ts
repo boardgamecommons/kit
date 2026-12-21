@@ -210,6 +210,20 @@ export class MatchRoom extends DurableObject<Env> {
         if (!status.outcome) return Response.json({ error: 'This match is still in play, so its replay is not public yet.' }, { status: 409 });
         return Response.json({ version: rec.version, seats: rec.seats, bots: rec.bots, seed: rec.seed, log: rec.log, finalHash: stateHash(rec.state) });
       }
+      if (op === 'disconnect') {
+        const { seat } = (await req.json()) as { seat: SeatId };
+        let closed = 0;
+        for (const ws of this.ctx.getWebSockets() as WebSocket[]) {
+          const att = (ws as any).deserializeAttachment() as { seat?: SeatId } | null;
+          if (att?.seat === seat) {
+            try {
+              ws.close(4403, 'seat-rotated');
+              closed++;
+            } catch {}
+          }
+        }
+        return Response.json({ ok: true, closed });
+      }
       if (op === 'revoke') {
         const { reason } = (await req.json()) as { reason: string };
         this.meta = { ...this.meta, revoked: reason };

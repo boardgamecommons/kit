@@ -2,22 +2,91 @@
 import type { Settings } from '@boardgamecommons/core';
 
 type Seats = Record<string, { token: string; nickname: string }>;
+export type LocalSeat = { token: string; nickname: string; id?: string };
 
-export function seats(): Seats {
-  try {
-    return JSON.parse(localStorage.getItem('bgc:seats') ?? '{}');
-  } catch {
-    return {};
+let storageFailed = false;
+const memorySeats: Seats = {};
+
+export function isStorageFailed() {
+  return storageFailed;
+}
+
+function markStorageFailed() {
+  if (!storageFailed) {
+    storageFailed = true;
+    try {
+      dispatchEvent(new Event('bgc:storage'));
+    } catch {}
   }
 }
 
+export function seats(): Seats {
+  let stored: Seats = {};
+  try {
+    stored = JSON.parse(localStorage.getItem('bgc:seats') ?? '{}');
+  } catch {
+    stored = {};
+  }
+  return { ...stored, ...memorySeats };
+}
+
 export function saveSeat(tableId: string, token: string, nickname: string) {
-  const all = { ...seats(), [tableId]: { token, nickname } };
+  const entry = { token, nickname };
+  memorySeats[tableId] = entry;
+  const all = { ...seats(), [tableId]: entry };
   try {
     localStorage.setItem('bgc:seats', JSON.stringify(all));
     localStorage.setItem('bgc:nickname', nickname);
-  } catch {} // private mode: the seat lasts for this page only
-  return all[tableId];
+  } catch {
+    markStorageFailed();
+  }
+  return entry;
+}
+
+export function loadHotSeats(tableId: string): { seats: LocalSeat[]; persisted: boolean } {
+  const key = `bgc:shared:${tableId}`;
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) return { seats: parsed, persisted: true };
+    }
+  } catch {}
+  try {
+    const raw = sessionStorage.getItem(key);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return { seats: parsed, persisted: false };
+    }
+  } catch {}
+  return { seats: [], persisted: false };
+}
+
+export function saveHotSeats(tableId: string, list: LocalSeat[], persist: boolean): boolean {
+  const key = `bgc:shared:${tableId}`;
+  const json = JSON.stringify(list);
+  if (persist) {
+    try {
+      localStorage.setItem(key, json);
+      try { sessionStorage.removeItem(key); } catch {}
+      return true;
+    } catch {
+      markStorageFailed();
+    }
+  }
+  try {
+    sessionStorage.setItem(key, json);
+    try { localStorage.removeItem(key); } catch {}
+  } catch {
+    markStorageFailed();
+  }
+  return false;
+}
+
+export function clearHotSeats(tableId: string) {
+  const key = `bgc:shared:${tableId}`;
+  try { localStorage.removeItem(key); } catch {}
+  try { sessionStorage.removeItem(key); } catch {}
 }
 
 export const lastNickname = () => {

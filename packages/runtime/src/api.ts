@@ -37,6 +37,15 @@ class HttpError extends Error {
 
 const token = () => randomBytes(16).toString('hex');
 const sha256 = (s: string) => createHash('sha256').update(s).digest();
+const RECLAIM_TTL_MS = 15 * 60 * 1000;
+const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const normalizeCode = (raw: string) => raw.toUpperCase().replace(/[^A-Z0-9]/g, '');
+const makeRecoveryCode = () => {
+  const bytes = randomBytes(6);
+  let out = '';
+  for (let i = 0; i < 6; i++) out += CODE_ALPHABET[bytes[i] % CODE_ALPHABET.length];
+  return `${out.slice(0, 3)}-${out.slice(3)}`;
+};
 /** The hosted host's monthly table limit until the admin sets one (ticket 72). */
 const MONTHLY_TABLES = 500;
 const monthStart = (now = new Date()) => Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1);
@@ -78,7 +87,9 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
   try {
     const url = new URL(req.url);
     const parts = url.pathname.replace(/^\/api\/v1\//, '').split('/').map(decodeURIComponent);
-    const route = `${req.method} ${parts[0]}${parts.length > 1 ? '/:id' : ''}${parts.slice(2).map((p) => `/${p}`).join('')}`;
+    const route = parts[0] === 'tables' && parts.length === 5 && parts[2] === 'seats' && parts[4] === 'reissue'
+      ? `${req.method} tables/:id/seats/:seat/reissue`
+      : `${req.method} ${parts[0]}${parts.length > 1 ? '/:id' : ''}${parts.slice(2).map((p) => `/${p}`).join('')}`;
     const { catalog } = ctx;
     const linkOf = (t: string) => `${ctx.shellUrl}/g/${t}`;
     const frameUrl = (versionId: string) => `${ctx.sandboxUrl}/bundle/${encodeURIComponent(versionId)}/${catalog.version(versionId)?.ui ?? 'ui/index.html'}`;
@@ -221,6 +232,72 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         const seatToken = token();
         catalog.addSeat({ token: seatToken, table_id: t.table_id, seat: `s${free}`, nickname: name, link_token: t.link_token });
         return send(200, { seat: `s${free}`, token: seatToken });
+      }
+      case 'POST tables/:id/reclaim-token': {
+        const t = table(parts[1]);
+        liveVersion(t.version_id);
+        const body = await readJson(req, 10_000);
+        const seatToken = typeof body.token === 'string' ? body.token : bearer;
+        const seat = typeof seatToken === 'string' ? catalog.seatFor(t.table_id, seatToken) : undefined;
+        if (!seat) throw new HttpError(403, 'Only a player seated at this table can create a seat recovery link.');
+        const now = Date.now();
+        const expiresAt = now + RECLAIM_TTL_MS;
+        const reclaimToken = token();
+        const code = makeRecoveryCode();
+        catalog.addReclaimToken({
+          token_hash: sha256(reclaimToken).toString('hex'),
+          code_hash: sha256(normalizeCode(code)).toString('hex'),
+          table_id: t.table_id,
+          seat,
+          expires: expiresAt,
+          now,
+        });
+        const reclaimUrl = `${ctx.shellUrl}/t/${encodeURIComponent(t.table_id)}?seat=${encodeURIComponent(reclaimToken)}`;
+        return send(200, { seat, reclaimToken, code, reclaimUrl, expiresAt });
+      }
+      case 'POST tables/:id/reclaim': {
+        const t = table(parts[1]);
+        liveVersion(t.version_id);
+        const body = await readJson(req, 10_000);
+        const rawToken = typeof body.token === 'string' ? body.token.trim() : '';
+        const rawCode = typeof body.code === 'string' ? normalizeCode(body.code) : '';
+        if (!rawToken && !rawCode) throw new HttpError(400, 'Send a seat recovery token or 6-character code.');
+        const hash = sha256(rawToken || rawCode).toString('hex');
+        const kind = rawToken ? 'token' : 'code';
+        const redeemed = catalog.redeemReclaimToken(t.table_id, hash, kind, Date.now(), token());
+        if (!redeemed) throw new HttpError(403, 'That seat recovery link or code is invalid, already used, or expired.');
+        await ctx.room(t.table_id, 'disconnect', { seat: redeemed.seat });
+        return send(200, { seat: redeemed.seat, token: redeemed.token, nickname: redeemed.nickname });
+      }
+      case 'POST tables/:id/seats/:seat/reissue': {
+        const t = table(parts[1]);
+        liveVersion(t.version_id);
+        const targetSeat = parts[3];
+        const body = await readJson(req, 10_000);
+        const hostToken = typeof body.token === 'string' ? body.token : bearer;
+        const callerSeat = typeof hostToken === 'string' ? catalog.seatFor(t.table_id, hostToken) : undefined;
+        if (callerSeat !== 's0') throw new HttpError(403, 'Only the table host (first seat) can reissue a seat link.');
+        const bots = new Set<number>(JSON.parse(t.bots));
+        const seatIndex = /^s(\d+)$/.exec(targetSeat)?.[1];
+        if (seatIndex !== undefined && bots.has(Number(seatIndex))) throw new HttpError(400, 'Bot seats do not have a player recovery link.');
+        const info = catalog.seatInfo(t.table_id, targetSeat);
+        if (!info) throw new HttpError(404, 'That seat is not occupied.');
+        catalog.rotateSeatToken(t.table_id, targetSeat, token());
+        await ctx.room(t.table_id, 'disconnect', { seat: targetSeat });
+        const now = Date.now();
+        const expiresAt = now + RECLAIM_TTL_MS;
+        const reclaimToken = token();
+        const code = makeRecoveryCode();
+        catalog.addReclaimToken({
+          token_hash: sha256(reclaimToken).toString('hex'),
+          code_hash: sha256(normalizeCode(code)).toString('hex'),
+          table_id: t.table_id,
+          seat: targetSeat,
+          expires: expiresAt,
+          now,
+        });
+        const reclaimUrl = `${ctx.shellUrl}/t/${encodeURIComponent(t.table_id)}?seat=${encodeURIComponent(reclaimToken)}`;
+        return send(200, { seat: targetSeat, nickname: info.nickname, reclaimToken, code, reclaimUrl, expiresAt });
       }
       case 'POST tables/:id/ballot': {
         const t = table(parts[1]);
