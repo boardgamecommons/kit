@@ -123,10 +123,24 @@ export interface Frame {
 
 export type Action = { kind: 'move'; move: Json; clientMoveId?: string } | { kind: 'undo' } | { kind: 'abandon' };
 
+export const REACTION_IDS = ['thumbs-up', 'suspicious', 'clap', 'laugh', 'shrug', 'alert'] as const;
+export type ReactionId = (typeof REACTION_IDS)[number];
+
+export const CHAT_MAX_LENGTH = 280;
+export const CHAT_HISTORY_LIMIT = 100;
+
 /** One out-of-band table chat message. Stored outside MatchRecord so it never affects replay hashes. */
 export interface ChatMessage {
+  id: string;
   seat: SeatId;
   text: string;
+  ts: number;
+}
+
+export interface ReactionEvent {
+  id: string;
+  seat: SeatId;
+  reaction: ReactionId;
   ts: number;
 }
 
@@ -135,12 +149,14 @@ export type ClientMessage =
   | { t: 'move'; move: Json; clientMoveId: string }
   | { t: 'undo' }
   | { t: 'sync' }
-  | { t: 'chat'; text: string }
-  | { t: 'abandon' };
+  | { t: 'abandon' }
+  | { t: 'chat'; text: string; clientMessageId: string }
+  | { t: 'reaction'; reaction: ReactionId };
 
 export type ServerMessage =
   | { t: 'frame'; frame: Frame; logFromSeq?: number }
-  | { t: 'chat'; seat: SeatId; text: string; ts: number }
+  | { t: 'error'; error: string; clientMoveId?: string; clientMessageId?: string }
+  | { t: 'revoked'; reason: string }
+  | { t: 'chat'; message: ChatMessage }
   | { t: 'chat-history'; messages: ChatMessage[] }
-  | { t: 'error'; error: string; clientMoveId?: string }
-  | { t: 'revoked'; reason: string };
+  | { t: 'reaction'; event: ReactionEvent };
