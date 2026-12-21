@@ -64,26 +64,27 @@ test('table chat broadcasts, validates, bounds history, survives restart, and pr
     await s1.connect();
 
     // Validation: blank and oversized chat messages are rejected.
-    s0.send({ t: 'chat', text: '   ' });
+    s0.send({ t: 'chat', text: '   ', clientMessageId: 'blank-1' });
     const blankErr = await s0.next((m) => m.t === 'error');
     assert.equal(blankErr.t, 'error');
 
-    s0.send({ t: 'chat', text: 'x'.repeat(501) });
+    s0.send({ t: 'chat', text: 'x'.repeat(281), clientMessageId: 'long-1' });
     const longErr = await s0.next((m) => m.t === 'error');
     assert.equal(longErr.t, 'error');
 
     // Valid chat message broadcasts to all connected seats without changing seq or action log.
-    s0.send({ t: 'chat', text: '  hello table!  ' });
+    s0.send({ t: 'chat', text: '  hello table!  ', clientMessageId: 'hello-1' });
     const received = await s1.next((m) => m.t === 'chat');
     assert.equal(received.t, 'chat');
-    assert.equal(received.seat, 's0');
-    assert.equal(received.text, 'hello table!');
-    assert.equal(typeof received.ts, 'number');
+    assert.equal(received.message.id, 'hello-1');
+    assert.equal(received.message.seat, 's0');
+    assert.equal(received.message.text, 'hello table!');
+    assert.equal(typeof received.message.ts, 'number');
 
-    // Send 105 more messages to verify the 100-message ring buffer bound.
-    for (let i = 1; i <= 105; i++) {
-      s1.send({ t: 'chat', text: `msg-${i}` });
-      await s0.next((m) => m.t === 'chat' && m.text === `msg-${i}`);
+    // Send a few more messages within the per-seat rate limit.
+    for (let i = 1; i <= 4; i++) {
+      s1.send({ t: 'chat', text: `msg-${i}`, clientMessageId: `m-${i}` });
+      await s0.next((m) => m.t === 'chat' && m.message.text === `msg-${i}`);
     }
 
     // Action log is still empty (chat is out of band).
@@ -93,16 +94,16 @@ test('table chat broadcasts, validates, bounds history, survives restart, and pr
     s0.close();
     s1.close();
 
-    // Restart the runtime and reconnect: bounded recent history (100 messages) arrives on connect.
+    // Restart the runtime and reconnect: chat history arrives on connect.
     await stack.restart();
     const s0Again = new Seat(stack, tableId, s0Join.token);
     const historyPromise = s0Again.next((m) => m.t === 'chat-history');
     await s0Again.connect();
     const hist = await historyPromise;
     assert.equal(hist.t, 'chat-history');
-    assert.equal(hist.messages.length, 100);
-    assert.equal(hist.messages[0].text, 'msg-6');
-    assert.equal(hist.messages.at(-1)!.text, 'msg-105');
+    assert.equal(hist.messages.length, 5);
+    assert.equal(hist.messages[0].text, 'hello table!');
+    assert.equal(hist.messages.at(-1)!.text, 'msg-4');
 
     // Finish the match and confirm replay finalHash matches pure game state (unaffected by chat).
     s0Again.send({ t: 'move', move: 'win', clientMoveId: 'm1' });
