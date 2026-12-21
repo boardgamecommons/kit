@@ -2,9 +2,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, readlinkSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { hostOf, playBots, startMatch, stateHash, type MatchRecord } from '@boardgamecommons/core';
 import { cli, jsonOut, root } from '../../../checks/lib.ts';
+import { loadGame } from '../src/load.ts';
+import { shouldSendReplayToken } from '../src/play.ts';
 test('init makes a folder that fuzzes clean', async () => {
   const cwd = mkdtempSync(join(tmpdir(), 'bgc-cli-'));
   try {
@@ -13,6 +17,9 @@ test('init makes a folder that fuzzes clean', async () => {
     // bgc is on the PATH only once the new folder's own install has run, so the next steps say so.
     assert.match(made.stdout, /Next: cd demo && npm install, then npx bgc fuzz \./);
     assert.ok(existsSync(join(cwd, 'demo/assets/card-01.png')));
+    assert.ok(existsSync(join(cwd, 'demo/tsconfig.json')), 'init writes tsconfig.json');
+    const pkg = JSON.parse(readFileSync(join(cwd, 'demo/package.json'), 'utf8'));
+    assert.equal(pkg.scripts.typecheck, 'tsc --noEmit', 'init adds a typecheck script');
     const fuzzed = await cli(['fuzz', 'demo', '--seeds', '10', '--json'], { cwd });
     assert.equal(fuzzed.code, 0, fuzzed.stderr);
     assert.deepEqual(jsonOut(fuzzed), { leaks: 0, nondeterministic: 0 });
@@ -136,6 +143,112 @@ test('dev refuses a seat count the game cannot take before it starts a host', as
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
+});
+
+function cliWithEnv(args: string[], env: Record<string, string | undefined>) {
+  return new Promise<{ code: number | null; stdout: string; stderr: string }>((done) => {
+    const merged: NodeJS.ProcessEnv = { ...process.env };
+    for (const [k, v] of Object.entries(env)) {
+      if (v === undefined) delete merged[k];
+      else merged[k] = v;
+    }
+    const child = spawn(process.execPath, [join(root, 'packages/cli/src/main.ts'), ...args], { cwd: root, env: merged });
+    let stdout = '';
+    let stderr = '';
+    child.stdout.on('data', (d) => (stdout += d));
+    child.stderr.on('data', (d) => (stderr += d));
+    child.on('close', (code) => done({ code, stdout, stderr }));
+  });
+}
+
+test('bgc replay restricts BGC_TOKEN to explicitly trusted origins and safe transport', async () => {
+  const TABLE = '0123456789abcdef0123456789abcdef';
+  const TOKEN = 'TEST_MARKER_TOKEN_BGC_REPLAY_LEAK';
+  const host = hostOf(await loadGame('hex'));
+  const rec: MatchRecord = await playBots(host, await startMatch(host, { version: 'hex@1.0.0', seats: ['s0', 's1'], bots: ['s0', 's1'], seed: 'auth-test' }));
+  const record = { version: rec.version, seats: rec.seats, bots: rec.bots, seed: rec.seed, log: rec.log, finalHash: stateHash(rec.state) };
+
+  let mode: 'ok' | 'redirect' | 'revoked' = 'ok';
+  const receivedAuth: (string | undefined)[] = [];
+  const server = createServer((req, res) => {
+    receivedAuth.push(req.headers.authorization);
+    if (mode === 'redirect') {
+      res.writeHead(302, { location: 'https://untrusted.invalid/leak' }).end();
+      return;
+    }
+    if (mode === 'revoked') {
+      res.writeHead(410, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'This game version was withdrawn: test.' }));
+      return;
+    }
+    res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(record));
+  });
+  await new Promise<void>((done) => server.listen(0, '127.0.0.1', done));
+  const origin = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
+  const link = `${origin}/t/${TABLE}`;
+
+  try {
+    // Untrusted loopback origin with BGC_REGISTRY_URL pointing elsewhere: no Authorization header.
+    const untrustedOther = await cliWithEnv(['replay', 'hex', link, '--json'], {
+      BGC_TOKEN: TOKEN,
+      BGC_REGISTRY_URL: 'https://trusted-registry.invalid',
+    });
+    assert.equal(untrustedOther.code, 0, untrustedOther.stderr);
+    assert.equal(receivedAuth.at(-1), undefined, 'must not send BGC_TOKEN when BGC_REGISTRY_URL does not match');
+
+    // Untrusted loopback origin with BGC_REGISTRY_URL unset: no Authorization header.
+    const untrustedUnset = await cliWithEnv(['replay', 'hex', link, '--json'], {
+      BGC_TOKEN: TOKEN,
+      BGC_REGISTRY_URL: undefined,
+    });
+    assert.equal(untrustedUnset.code, 0, untrustedUnset.stderr);
+    assert.equal(receivedAuth.at(-1), undefined, 'must not send BGC_TOKEN when no trusted registry is configured');
+
+    // Explicit --registry matching target origin (with trailing slash): sends BGC_TOKEN.
+    const withFlag = await cliWithEnv(['replay', 'hex', link, '--registry', `${origin}/`, '--json'], {
+      BGC_TOKEN: TOKEN,
+      BGC_REGISTRY_URL: 'https://trusted-registry.invalid',
+    });
+    assert.equal(withFlag.code, 0, withFlag.stderr);
+    assert.equal(receivedAuth.at(-1), `Bearer ${TOKEN}`, 'must send BGC_TOKEN when --registry matches');
+
+    // BGC_REGISTRY_URL matching table link origin (with trailing slash): sends BGC_TOKEN.
+    const withEnv = await cliWithEnv(['replay', 'hex', link, '--json'], {
+      BGC_TOKEN: TOKEN,
+      BGC_REGISTRY_URL: `${origin}/`,
+    });
+    assert.equal(withEnv.code, 0, withEnv.stderr);
+    assert.equal(receivedAuth.at(-1), `Bearer ${TOKEN}`, 'must send BGC_TOKEN when BGC_REGISTRY_URL matches');
+
+    // Authenticated request rejects redirects (redirect: 'error').
+    mode = 'redirect';
+    const redirected = await cliWithEnv(['replay', 'hex', link, '--registry', origin], { BGC_TOKEN: TOKEN });
+    assert.notEqual(redirected.code, 0, 'redirect on authenticated replay must fail');
+
+    // HTTP 410 with withheld token surfaces hint for --registry / BGC_REGISTRY_URL.
+    mode = 'revoked';
+    const revoked = await cliWithEnv(['replay', 'hex', link], {
+      BGC_TOKEN: TOKEN,
+      BGC_REGISTRY_URL: 'https://trusted-registry.invalid',
+    });
+    assert.equal(revoked.code, 1);
+    assert.match(revoked.stderr, /--registry/);
+    assert.match(revoked.stderr, /BGC_REGISTRY_URL/);
+
+    // Rejects non-http(s) table links.
+    const badProto = await cliWithEnv(['replay', 'hex', `file:///t/${TABLE}`], { BGC_TOKEN: TOKEN });
+    assert.equal(badProto.code, 1);
+    assert.match(badProto.stderr, /is not a table link\./);
+  } finally {
+    server.close();
+  }
+
+  // Transport and origin matching rules.
+  assert.equal(shouldSendReplayToken(new URL('https://host.example/api/v1/tables/x/replay'), 'https://host.example/'), true);
+  assert.equal(shouldSendReplayToken(new URL('http://host.example/api/v1/tables/x/replay'), 'http://host.example'), false);
+  assert.equal(shouldSendReplayToken(new URL('http://127.0.0.1:8080/api/v1/tables/x/replay'), 'http://127.0.0.1:8080/'), true);
+  assert.equal(shouldSendReplayToken(new URL('http://localhost:8080/api/v1/tables/x/replay'), 'http://localhost:8080'), true);
+  assert.equal(shouldSendReplayToken(new URL('https://other.example/api/v1/tables/x/replay'), 'https://host.example'), false);
+  assert.equal(shouldSendReplayToken(new URL('https://host.example/api/v1/tables/x/replay'), undefined), false);
 });
 
 test('init --csv refuses image path traversal and duplicate destination basenames', async () => {
