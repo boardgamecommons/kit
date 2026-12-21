@@ -26,7 +26,12 @@ export function mergeSpectatorFrame(
   if (requestedAfterSeq === null) return { frame: result, resync: false };
   if (result.seq < requestedAfterSeq) return { frame: result, resync: false };
   if (current === null || current.seq !== requestedAfterSeq) return { frame: current, resync: true };
-  if (result.seq === current.seq) return { frame: current, resync: false };
+  if (result.seq === current.seq) {
+    // Same moves; only the turn clock may have changed (#68).
+    if (current.turnDeadlineMs === result.turnDeadlineMs) return { frame: current, resync: false };
+    const { turnDeadlineMs, serverNowMs, ...rest } = current;
+    return { frame: { ...rest, ...(result.turnDeadlineMs !== undefined ? { turnDeadlineMs: result.turnDeadlineMs } : {}), ...(result.serverNowMs !== undefined ? { serverNowMs: result.serverNowMs } : {}) }, resync: false };
+  }
   if (result.log.some((e) => e.seq <= requestedAfterSeq)) return { frame: result, resync: false };
   return { frame: { ...result, log: [...current.log, ...result.log] }, resync: false };
 }
