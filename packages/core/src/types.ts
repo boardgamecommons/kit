@@ -55,6 +55,10 @@ export interface Game<S extends Json = Json, M extends Json = Json, V extends Js
   publicReplay?: boolean;
   /** Public choices for a simultaneous ballot, or null outside the voting phase. */
   tableBallot?(state: S): TableBallot<M> | null;
+  /** Per-phase turn time limit in seconds, or null to pause the clock. Omit to use the table's turnSeconds. */
+  turnSecondsFor?(state: S): number | null;
+  /** Optional phase key for the turn clock; partial simultaneous moves with the same key keep the running deadline. */
+  phaseKey?(state: S): string | null;
   setup(ctx: SetupCtx): S;
   /** Seats that may move now. Empty when the game is over. */
   activeSeats(state: S): SeatId[];
@@ -76,6 +80,8 @@ export interface Game<S extends Json = Json, M extends Json = Json, V extends Js
 export interface LogEntry {
   seq: number;
   seat: SeatId;
+  /** 'move' when omitted (backward-compatible with existing logs). */
+  kind?: 'move' | 'abandon';
   move: Json;
   events: GameEvent[];
   reveal: boolean;
@@ -113,15 +119,26 @@ export interface Frame {
   outcome: Outcome | null;
 }
 
-export type Action = { kind: 'move'; move: Json; clientMoveId?: string } | { kind: 'undo' };
+export type Action = { kind: 'move'; move: Json; clientMoveId?: string } | { kind: 'undo' } | { kind: 'abandon' };
+
+/** One out-of-band table chat message. Stored outside MatchRecord so it never affects replay hashes. */
+export interface ChatMessage {
+  seat: SeatId;
+  text: string;
+  ts: number;
+}
 
 // Wire protocol, JSON over one WebSocket per seat.
 export type ClientMessage =
   | { t: 'move'; move: Json; clientMoveId: string }
   | { t: 'undo' }
-  | { t: 'sync' };
+  | { t: 'sync' }
+  | { t: 'chat'; text: string }
+  | { t: 'abandon' };
 
 export type ServerMessage =
   | { t: 'frame'; frame: Frame; logFromSeq?: number }
+  | { t: 'chat'; seat: SeatId; text: string; ts: number }
+  | { t: 'chat-history'; messages: ChatMessage[] }
   | { t: 'error'; error: string; clientMoveId?: string }
   | { t: 'revoked'; reason: string };
