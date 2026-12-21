@@ -37,21 +37,21 @@ test('setup deals 13 cards to each of four seats, and a spectator sees none', ()
   assert.deepEqual(hearts.activeSeats(st), SEATS);
 });
 
-test('pass: three single-card picks per seat, cards move left on the twelfth, which reveals', () => {
+test('pass: batch three-card pass per seat, cards move left on the fourth, which reveals', () => {
   let st: any = hearts.setup({ seats: SEATS, rng });
   const picked: Record<string, string[]> = {};
-  for (let n = 0; n < 3; n++)
-    for (const s of SEATS) {
-      const move = hearts.getLegalMoves(st, s)[0];
-      assert.equal((move as any).kind, 'pass');
-      const res = hearts.applyMove(st, s, move, rng);
-      assert.ok(res.ok);
-      if (!res.ok) return;
-      (picked[s] ??= []).push((move as any).card);
-      assert.equal(!!res.reveal, n === 2 && s === 's3', 'only the twelfth pick reveals');
-      for (const ev of res.events.filter((e) => e.type === 'hearts.pass-pick')) assert.ok(!JSON.stringify(ev).match(/"[0-9JQKA]+[CDHS]"/), 'a pick does not name its card');
-      st = res.state;
-    }
+  for (const s of SEATS) {
+    const move = hearts.getLegalMoves(st, s)[0] as any;
+    assert.equal(move.kind, 'pass');
+    assert.equal(move.cards.length, 3);
+    const res = hearts.applyMove(st, s, move, rng);
+    assert.ok(res.ok);
+    if (!res.ok) return;
+    picked[s] = move.cards;
+    assert.equal(!!res.reveal, s === 's3', 'only the fourth seat reveals');
+    for (const ev of res.events.filter((e) => e.type === 'hearts.pass-pick')) assert.ok(!JSON.stringify(ev).match(/"[0-9JQKA]+[CDHS]"/), 'a pick does not name its cards');
+    st = res.state;
+  }
   assert.equal(view(st, 's0').phase, 'play');
   SEATS.forEach((s, i) => {
     const to = SEATS[(i + 1) % 4];
@@ -64,18 +64,38 @@ test('pass: three single-card picks per seat, cards move left on the twelfth, wh
   assert.match(refused(st, leader, view(st, leader).hand.find((c: string) => c !== '2C')), /two of clubs/);
 });
 
-test("pass: a seat's picks are private, and a fourth pick or a repeat is refused", () => {
+test('pass: batch pass validates duplicates, wrong count, and unheld cards; bot submits all three in one move', () => {
+  const st: any = hearts.setup({ seats: SEATS, rng });
+  const hand = view(st, 's0').hand as string[];
+  const other = (view(st, 's1').hand as string[])[0];
+  assert.match((hearts.applyMove(st, 's0', { kind: 'pass', cards: [hand[0], hand[0], hand[1]] } as any, rng) as any).error, /three different/);
+  assert.match((hearts.applyMove(st, 's0', { kind: 'pass', cards: [hand[0], hand[1]] } as any, rng) as any).error, /three cards/);
+  assert.match((hearts.applyMove(st, 's0', { kind: 'pass', cards: [hand[0], hand[1], other] } as any, rng) as any).error, /do not hold/);
+  const bot = hearts.computeBotMove(st, 's0', rng) as any;
+  assert.equal(bot.kind, 'pass');
+  assert.equal(bot.cards.length, 3);
+  const res = hearts.applyMove(st, 's0', bot, rng);
+  assert.ok(res.ok);
+  if (!res.ok) return;
+  assert.equal(view(res.state, 's1').picked.s0, 3);
+  assert.deepEqual(view(res.state, 's1').myPicks, []);
+  assert.deepEqual(view(res.state, 's0').myPicks, bot.cards);
+  assert.ok(!hearts.activeSeats(res.state).includes('s0'));
+});
+
+test('pass: legacy single-card picks per seat remain compatible, and a fourth pick or repeat is refused', () => {
   let st: any = hearts.setup({ seats: SEATS, rng });
-  const [a, b] = hearts.getLegalMoves(st, 's0') as any[];
-  st = (hearts.applyMove(st, 's0', a, rng) as any).state;
+  const [c0, c1, c2, c3] = view(st, 's0').hand as string[];
+  st = (hearts.applyMove(st, 's0', { kind: 'pass', card: c0 }, rng) as any).state;
   assert.equal(view(st, 's1').picked.s0, 1);
   assert.deepEqual(view(st, 's1').myPicks, []);
-  assert.deepEqual(view(st, 's0').myPicks, [a.card]);
-  assert.ok(!hearts.getLegalMoves(st, 's0').some((m: any) => m.card === a.card));
-  assert.match((hearts.applyMove(st, 's0', a, rng) as any).error, /already picked/);
-  for (const m of [b, ...hearts.getLegalMoves(st, 's0').slice(1, 2)] as any[]) st = (hearts.applyMove(st, 's0', m, rng) as any).state;
+  assert.deepEqual(view(st, 's0').myPicks, [c0]);
+  assert.ok(!hearts.getLegalMoves(st, 's0').some((m: any) => m.card === c0));
+  assert.match((hearts.applyMove(st, 's0', { kind: 'pass', card: c0 }, rng) as any).error, /already picked/);
+  st = (hearts.applyMove(st, 's0', { kind: 'pass', card: c1 }, rng) as any).state;
+  st = (hearts.applyMove(st, 's0', { kind: 'pass', card: c2 }, rng) as any).state;
   assert.ok(!hearts.activeSeats(st).includes('s0'));
-  assert.match((hearts.applyMove(st, 's0', hearts.getLegalMoves(st, 's1')[0], rng) as any).error, /already picked your three/);
+  assert.match((hearts.applyMove(st, 's0', { kind: 'pass', card: c3 }, rng) as any).error, /already picked your three/);
 });
 
 test('follow suit: a seat holding the led suit must play it', () => {
@@ -89,14 +109,34 @@ test('follow suit: a seat holding the led suit must play it', () => {
   assert.equal(hearts.getLegalMoves(void_, 's1').length, 2, 'a void seat may play anything');
 });
 
-test('the highest card of the led suit wins the trick and leads the next', () => {
+test('the highest card of the led suit wins the trick and leads the next, and lastTrick records the trick', () => {
   const st = play({ s0: ['9C'], s1: ['2C'], s2: ['AD'], s3: ['KC'] }, { tricksDone: 4, leader: 's0' });
+  assert.equal(view(st, null).lastTrick, null);
   let res = ok(st, 's0', '9C');
   res = ok(res.state, 's1', '2C');
   res = ok(res.state, 's2', 'AD');
   res = ok(res.state, 's3', 'KC');
   assert.equal(view(res.state, null).leader, 's3');
+  assert.deepEqual(view(res.state, null).lastTrick, {
+    cards: [
+      { seat: 's0', card: '9C' },
+      { seat: 's1', card: '2C' },
+      { seat: 's2', card: 'AD' },
+      { seat: 's3', card: 'KC' },
+    ],
+    winner: 's3',
+    points: 0,
+  });
   assert.ok(res.events.some((e) => e.type === 'hearts.trick-won' && e.seat === 's3'));
+
+  // Penalty points are summed on lastTrick (Queen of spades = 13, Heart = 1).
+  const pen = play({ s0: ['9C'], s1: ['QS'], s2: ['2H'], s3: ['4C'] }, { tricksDone: 5, leader: 's0' });
+  let r2 = ok(pen, 's0', '9C');
+  r2 = ok(r2.state, 's1', 'QS');
+  r2 = ok(r2.state, 's2', '2H');
+  r2 = ok(r2.state, 's3', '4C');
+  assert.equal(view(r2.state, null).lastTrick.winner, 's0');
+  assert.equal(view(r2.state, null).lastTrick.points, 14);
 });
 
 test('hearts cannot lead until broken, unless the hand is all hearts', () => {
@@ -130,6 +170,7 @@ test('scoring: hearts are 1, the queen of spades 13', () => {
   for (const [s, c] of [['s1', '2C'], ['s2', '3C'], ['s3', '4C']]) res = ok(res.state, s, c);
   assert.deepEqual(view(res.state, null).scores, { s0: 19, s1: 8, s2: 7, s3: 9 });
   assert.equal(view(res.state, null).handNo, 2);
+  assert.equal(view(res.state, null).lastTrick, null);
   assert.equal(view(res.state, 's0').phase, 'pass');
   assert.equal(view(res.state, null).passDir, 'across');
   assert.equal(res.reveal, true, 'a fresh deal reveals new hands');

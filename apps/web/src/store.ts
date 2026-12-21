@@ -95,7 +95,7 @@ export async function api(method: string, path: string, body?: unknown, headers:
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const json = await res.json().catch(() => ({}));
-    return res.ok ? json : { error: json.error ?? `The server answered ${res.status}.` };
+    return res.ok ? json : { status: res.status, error: json.error ?? `The server answered ${res.status}.` };
   } catch {
     return { error: 'Board Game Commons could not reach the server. Check your connection and try again.' };
   }
@@ -108,18 +108,28 @@ export function setApiBase(apiBase: string) {
 }
 export const apiUrl = (path: string) => `${base}/api/v1${path}`;
 
-export const wsUrl = (tableId: string, token: string) => {
-  const at = new URL(apiUrl(`/tables/${tableId}/ws?token=${encodeURIComponent(token)}`), location.href);
+export const wsUrl = (tableId: string, token: string | null = null) => {
+  const query = token ? `?token=${encodeURIComponent(token)}` : '';
+  const at = new URL(apiUrl(`/tables/${tableId}/ws${query}`), location.href);
   at.protocol = at.protocol === 'https:' ? 'wss:' : 'ws:';
   return at.href;
 };
+
+/** Joins an existing table with `nickname`, saves the seat token, and returns `{ token }` or `{ error }`. */
+export async function joinTable(tableId: string, nickname: string) {
+  const existing = seats()[tableId];
+  if (existing) return { token: existing.token };
+  const j = await api('POST', `/tables/${tableId}/join`, { nickname });
+  if (j.error) return j as { error: string };
+  saveSeat(tableId, j.token, nickname, j.gameName);
+  return { token: j.token as string };
+}
 
 /** Starts a table on a private link with bots in `bots`, seats this browser, and returns the table id. */
 export async function startTable(linkToken: string, seatCount: number, bots: number[], nickname: string, turnSeconds?: number) {
   const t = await api('POST', '/tables', { linkToken, seats: seatCount, bots, turnSeconds });
   if (t.error) return t as { error: string };
-  const j = await api('POST', `/tables/${t.tableId}/join`, { nickname });
-  if (j.error) return j as { error: string };
-  saveSeat(t.tableId, j.token, nickname, j.gameName);
+  const j = await joinTable(t.tableId, nickname);
+  if ('error' in j) return j;
   return { tableId: t.tableId as string };
 }

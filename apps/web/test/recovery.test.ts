@@ -264,8 +264,8 @@ test('failed GET /tables/:id shows recovery card with working Retry and /queue l
 });
 
 test('floating .live .msg alerts dismiss on click or Escape, Rematch guards double-clicks with co-player banner, and Invite handles clipboard errors', async () => {
-  let postTablesCalls = 0;
-  let tableWs: NonNullable<ReturnType<typeof upgradeWs>> | null = null;
+  let postRematchCalls = 0;
+  const fin1Sockets: NonNullable<ReturnType<typeof upgradeWs>>[] = [];
   await withMockShellServer(
     {
       api: async (req, url) => {
@@ -278,13 +278,17 @@ test('floating .live .msg alerts dismiss on click or Escape, Rematch guards doub
               linkToken: 'lnk1',
               frameUrl: `${url.origin}/mock-frame.html`,
               turnSeconds: null,
+              rematchTableId: postRematchCalls > 0 ? 'rematch99' : null,
               seats: [{ seat: 's0', bot: false, nickname: 'Alice' }, { seat: 's1', bot: false, nickname: null }],
             },
           };
         }
-        if (req.method === 'POST' && url.pathname === '/api/v1/tables') {
-          postTablesCalls += 1;
+        if (req.method === 'POST' && url.pathname === '/api/v1/tables/fin1/rematch') {
+          postRematchCalls += 1;
           await new Promise((r) => setTimeout(r, 250));
+          for (const sock of fin1Sockets) {
+            sock.send({ t: 'rematch', tableId: 'rematch99', initiatedBy: 'Alice' });
+          }
           return { status: 200, body: { tableId: 'rematch99', joinUrl: `${url.origin}/t/rematch99` } };
         }
         if (req.method === 'POST' && url.pathname === '/api/v1/tables/rematch99/join') {
@@ -307,9 +311,11 @@ test('floating .live .msg alerts dismiss on click or Escape, Rematch guards doub
       },
       ws: (url, ws) => {
         if (url.pathname.includes('/tables/fin1/')) {
-          tableWs = ws;
+          fin1Sockets.push(ws);
           ws.send({ t: 'frame', frame: makeFrame({ activeSeats: [], outcome: { winners: ['s0'] } }) });
-          setTimeout(() => ws.send({ t: 'error', error: 'That move is not legal.' }), 80);
+          if (fin1Sockets.length === 1) {
+            setTimeout(() => ws.send({ t: 'error', error: 'That move is not legal.' }), 80);
+          }
         } else {
           ws.send({ t: 'frame', frame: makeFrame() });
         }
@@ -333,7 +339,7 @@ test('floating .live .msg alerts dismiss on click or Escape, Rematch guards doub
         assert.equal(await msg.count(), 0, 'alert closed on Dismiss click');
 
         // 2. Alert dismisses via Escape key.
-        tableWs!.send({ t: 'error', error: 'Second notice.' });
+        fin1Sockets[0]!.send({ t: 'error', error: 'Second notice.' });
         await msg.waitFor();
         // Close drawer first if open so Escape targets the floating alert.
         const drawer = page.locator('#table-drawer');
@@ -379,12 +385,12 @@ test('floating .live .msg alerts dismiss on click or Escape, Rematch guards doub
         assert.equal(await rematchBtn.isDisabled(), true);
 
         await page.waitForURL(`${baseUrl}/t/rematch99`);
-        assert.equal(postTablesCalls, 1, 'double-clicking Rematch sends only one POST /tables request');
+        assert.equal(postRematchCalls, 1, 'double-clicking Rematch sends only one POST /tables/:id/rematch request');
 
-        // Co-player tab displays the rematch banner with a link to the new table.
+        // Co-player tab displays the rematch banner with a Join rematch button.
         const banner = coPlayer.locator('[data-testid=rematch-banner]');
         await banner.waitFor();
-        assert.equal(await banner.getByRole('link', { name: /Join rematch/i }).getAttribute('href'), '/t/rematch99');
+        assert.equal(await banner.locator('[data-testid=rematch-join]').isVisible(), true);
 
         await ctx.close();
       } finally {

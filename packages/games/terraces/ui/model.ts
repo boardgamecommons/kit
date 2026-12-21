@@ -2,7 +2,7 @@
 // The PixiJS stage (draw.ts), the Compatibility renderer (compat.tsx) and the mirror read it. Which tile you are
 // about to place is a local choice (`local`), not a move, until you tap a square.
 import type { Frame, ToGame } from '@boardgamecommons/core';
-import { indexOf, type Item, type Scene } from '@boardgamecommons/presentation';
+import { formatSeat, indexOf, type Item, type Scene } from '@boardgamecommons/presentation';
 
 export type TileKind = 'herb' | 'bloom' | 'vine' | 'pond';
 export const KIND_LABEL: Record<TileKind, string> = { herb: 'Herb', bloom: 'Bloom', vine: 'Vine', pond: 'Pond' };
@@ -21,11 +21,6 @@ export type Thing =
   | (Item & { kind: 'cell'; tile: TileKind | null; ghost: TileKind | null; points: number | null; legal: boolean })
   | (Item & { kind: 'tile'; tile: TileKind; chosen: boolean });
 export type GardenScene = Scene<Thing> & { drawMove: { kind: 'draw' }; drawIndex?: number; drawSelected: boolean; bag: number; mine: boolean };
-
-export function seatLabel(f: Frame, seat: string): string {
-  if (f.seat === seat) return `${seat} (You)`;
-  return f.bots.includes(seat) ? `${seat} (Bot)` : seat;
-}
 
 /** Points for placing `kind` at (x, y): the size of the same-kind bed it joins, itself included. */
 function bed(board: View['board'], x: number, y: number, kind: TileKind): number {
@@ -46,12 +41,12 @@ function bed(board: View['board'], x: number, y: number, kind: TileKind): number
 }
 
 function status(f: Frame, v: View, chosen: TileKind | null): string {
-  if (f.outcome) return `Game over: ${f.outcome.winners.map((w) => seatLabel(f, w)).join(' and ')} won.`;
+  if (f.outcome) return `Game over: ${f.outcome.winners.map((w) => formatSeat(f, w)).join(' and ')} won.`;
   if (f.seat !== null && f.activeSeats.includes(f.seat)) {
     if (v.phase === 'draw') return v.bag > 0 ? 'Your turn: draw a tile to end your turn.' : 'Your turn: the bag is empty, so end your turn.';
     return chosen ? `Your turn: place your ${KIND_LABEL[chosen]} on a lit square.` : 'Your turn: choose a tile to place.';
   }
-  return v.turn ? `Waiting for ${seatLabel(f, v.turn)}…` : 'Watching.';
+  return v.turn ? `Waiting for ${formatSeat(f, v.turn)}…` : 'Watching.';
 }
 
 export function model({ frame: f, pending }: ToGame, narrow: boolean, local: string | null): GardenScene {

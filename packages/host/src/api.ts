@@ -6,6 +6,7 @@ import { admit, type GameHost } from '@boardgamecommons/core';
 import { handleApi } from '@boardgamecommons/runtime/api';
 import { catalogOn, type Db } from '@boardgamecommons/runtime/catalog';
 import { MatchRoom } from '@boardgamecommons/runtime/room';
+import { shellSecurityHeaders } from '@boardgamecommons/runtime/security';
 
 export { MatchRoom };
 
@@ -40,8 +41,9 @@ export class Catalog extends DurableObject<Env> {
     if (url.pathname === '/internal/seat') {
       const tableId = url.searchParams.get('table') ?? '';
       const table = catalog.table(tableId);
-      const seat = table && catalog.seatFor(tableId, url.searchParams.get('token') ?? '');
-      return Response.json({ seat: seat ?? null, revoked: table ? catalog.version(table.version_id)?.revoked ?? null : null });
+      const token = url.searchParams.get('token') ?? '';
+      const seat = table && token ? catalog.seatFor(tableId, token) : null;
+      return Response.json({ exists: Boolean(table), seat: seat ?? null, revoked: table ? catalog.version(table.version_id)?.revoked ?? null : null });
     }
     if (url.pathname === '/internal/version') {
       const v = catalog.version(url.searchParams.get('id') ?? '');
@@ -137,19 +139,25 @@ export class TelemetryEntrypoint extends WorkerEntrypoint<Env> {
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url);
-    // No WebSocket proxy when hosted: the upgrade goes straight to the table's MatchRoom with the seat its token proves.
+    // No WebSocket proxy when hosted: the upgrade goes straight to the table's MatchRoom with the seat its token proves (or none for spectators).
     const ws = url.pathname.match(/^\/api\/v1\/tables\/([0-9a-f]{32})\/ws$/);
     if (ws) {
       if (req.headers.get('upgrade') !== 'websocket') return new Response('Expected a WebSocket upgrade.', { status: 426 });
-      const q = new URLSearchParams({ table: ws[1], token: url.searchParams.get('token') ?? '' });
-      const { seat, revoked } = (await (await catalogOf(env).fetch(`http://catalog/internal/seat?${q}`)).json()) as { seat: string | null; revoked: string | null };
-      if (!seat) return new Response('Forbidden', { status: 403 });
+      const token = url.searchParams.get('token') ?? '';
+      const q = new URLSearchParams({ table: ws[1], token });
+      const { exists, seat, revoked } = (await (await catalogOf(env).fetch(`http://catalog/internal/seat?${q}`)).json()) as { exists: boolean; seat: string | null; revoked: string | null };
+      if (!exists) return new Response('Not Found', { status: 404 });
+      if (token && !seat) return new Response('Forbidden', { status: 403 });
       if (revoked) return new Response('Gone', { status: 410 });
       const headers = new Headers(req.headers);
-      headers.set('x-bgc-seat', seat);
+      headers.delete('x-bgc-seat');
+      if (seat) headers.set('x-bgc-seat', seat);
       return env.ROOMS.get(env.ROOMS.idFromName(ws[1])).fetch(new Request(`http://room/room/${ws[1]}/ws`, { headers }));
     }
     if (url.pathname.startsWith('/api/v1/')) return catalogOf(env).fetch(req);
-    return env.ASSETS.fetch(req);
+    const asset = await env.ASSETS.fetch(req);
+    const headers = new Headers(asset.headers);
+    for (const [k, v] of Object.entries(shellSecurityHeaders(env.FRAMES_URL))) headers.set(k, v);
+    return new Response(asset.body, { status: asset.status, statusText: asset.statusText, headers });
   },
 };

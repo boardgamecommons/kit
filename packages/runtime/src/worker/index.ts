@@ -12,11 +12,26 @@ interface Env {
   TELEMETRY: { fetch(url: string, init: object): Promise<Response> };
   INTERNAL_KEY: string;
 }
-type Meta = { tableId?: string; turnSeconds?: number; turnDeadlineMs?: number; timerPhase?: string; timerSeconds?: number | null; revoked?: string; timeouts?: Record<SeatId, number> };
+type Meta = { tableId?: string; turnSeconds?: number; turnDeadlineMs?: number; timerPhase?: string; timerSeconds?: number | null; revoked?: string; timeouts?: Record<SeatId, number>; rematchTableId?: string; rematchInitiatedBy?: string; seatNames?: Record<SeatId, string> };
 
 const BOT_CPU_MS = 1000;
 // One room action may chain this many bot moves; a game whose bots never yield stalls instead of hogging the room.
 const MAX_BOT_MOVES = 5000;
+// Incoming WebSocket guardrails: cap frame size before decoding/parsing, bound queued room work, and rate-limit per seat.
+const MAX_WS_FRAME_BYTES = 16 * 1024;
+const MAX_PENDING_JOBS = 32;
+const WS_RATE_WINDOW_MS = 10_000;
+const WS_RATE_MAX_MESSAGES = 250;
+
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder();
+
+function frameByteLength(data: string | ArrayBuffer): number {
+  if (typeof data !== 'string') return data.byteLength;
+  // Every UTF-16 code unit encodes to at least 1 UTF-8 byte, so skip encoding strings already past the limit.
+  if (data.length > MAX_WS_FRAME_BYTES) return data.length;
+  return textEncoder.encode(data).byteLength;
+}
 const CHAT_RATE_LIMIT = 5;
 const CHAT_RATE_WINDOW_MS = 10_000;
 const REACTION_RATE_WINDOW_MS = 2_000;
@@ -28,6 +43,8 @@ export class MatchRoom extends DurableObject<Env> {
   rec: MatchRecord | null | undefined;
   meta: Meta | undefined;
   chain: Promise<unknown> = Promise.resolve();
+  pendingJobs = 0;
+  seatMessageTimes = new Map<SeatId | null, number[]>();
   reactionTimes = new Map<SeatId, number>();
 
   constructor(ctx: any, env: Env) {
@@ -39,7 +56,14 @@ export class MatchRoom extends DurableObject<Env> {
 
   /** Room work runs one job at a time: sandbox calls are awaits, and two moves must not interleave. */
   run<T>(job: () => Promise<T>): Promise<T> {
-    const p = this.chain.then(job);
+    this.pendingJobs++;
+    const p = this.chain.then(async () => {
+      try {
+        return await job();
+      } finally {
+        this.pendingJobs--;
+      }
+    });
     this.chain = p.catch(() => {});
     return p;
   }
@@ -202,6 +226,7 @@ export class MatchRoom extends DurableObject<Env> {
       ...opts,
       ...(turnDeadlineMs !== undefined ? { serverNowMs, turnDeadlineMs } : {}),
       ...(timedOutSeats.length ? { timedOutSeats } : {}),
+      ...(this.meta?.seatNames ? { seatNames: this.meta.seatNames } : {}),
     });
   }
 
@@ -222,9 +247,9 @@ export class MatchRoom extends DurableObject<Env> {
   }
 
   async broadcast(host: GameHost, prev: MatchRecord, next: MatchRecord) {
-    const bySeat = new Map<SeatId, WebSocket[]>();
+    const bySeat = new Map<SeatId | null, WebSocket[]>();
     for (const ws of this.ctx.getWebSockets() as WebSocket[]) {
-      const { seat } = (ws as any).deserializeAttachment() as { seat: SeatId };
+      const { seat } = (ws as any).deserializeAttachment() as { seat: SeatId | null };
       const sockets = bySeat.get(seat);
       if (sockets) sockets.push(ws);
       else bySeat.set(seat, [ws]);
@@ -261,11 +286,17 @@ export class MatchRoom extends DurableObject<Env> {
     return { t: 'revoked', reason: this.meta!.revoked! };
   }
 
+  rematchMessage(): ServerMessage | null {
+    return this.meta?.rematchTableId
+      ? { t: 'rematch', tableId: this.meta.rematchTableId, initiatedBy: this.meta.rematchInitiatedBy ?? 'A player' }
+      : null;
+  }
+
   async fetch(req: Request): Promise<Response> {
     const path = new URL(req.url).pathname.split('/'); // /room/<tableId>/<op>
     const op = path.at(-1);
     if (op === 'ws') {
-      const seat = req.headers.get('x-bgc-seat')!;
+      const seat = req.headers.get('x-bgc-seat') || null;
       const pair = new WebSocketPair();
       const [client, server] = Object.values(pair);
       this.ctx.acceptWebSocket(server);
@@ -277,11 +308,13 @@ export class MatchRoom extends DurableObject<Env> {
           this.send(server, this.revokedMessage());
           return server.close(4410, 'revoked');
         }
-        if (rec.bots.includes(seat)) {
+        if (seat !== null && rec.bots.includes(seat)) {
           this.send(server, { t: 'revoked', reason: 'A bot has taken over this seat.' });
           return server.close(4410, 'abandoned');
         }
         this.send(server, { t: 'frame', frame: await this.makeFrame(this.host(rec.version), rec, seat) });
+        const rematch = this.rematchMessage();
+        if (rematch) this.send(server, rematch);
         const history = this.chatHistory();
         if (history.length > 0) this.send(server, { t: 'chat-history', messages: history });
       }).catch((e) => this.send(server, { t: 'error', error: (e as Error).message }));
@@ -331,6 +364,16 @@ export class MatchRoom extends DurableObject<Env> {
         await this.commit(host, rec, next);
         await this.broadcast(host, rec, next);
         return Response.json({ seq: next.seq });
+      }
+      if (op === 'seatname') {
+        const { seat, nickname } = (await req.json()) as { seat?: unknown; nickname?: unknown };
+        const clean = typeof nickname === 'string' ? nickname.trim().slice(0, 40) : '';
+        if (typeof seat !== 'string' || !rec.seats.includes(seat) || !clean)
+          return Response.json({ error: 'Send a valid seat and nickname.' }, { status: 400 });
+        this.meta = { ...this.meta, seatNames: { ...(this.meta?.seatNames ?? {}), [seat]: clean } };
+        this.put('meta', this.meta);
+        await this.broadcast(host, rec, rec);
+        return Response.json({ ok: true });
       }
       if (op === 'leave') {
         if (this.meta!.revoked) return Response.json({ error: this.meta!.revoked }, { status: 410 });
@@ -393,6 +436,14 @@ export class MatchRoom extends DurableObject<Env> {
         if (!status.outcome) return Response.json({ error: 'This match is still in play, so its replay is not public yet.' }, { status: 409 });
         return Response.json({ version: rec.version, seats: rec.seats, bots: rec.bots, seed: rec.seed, log: rec.log, finalHash: stateHash(rec.state) });
       }
+      if (op === 'rematch') {
+        const { tableId, initiatedBy } = (await req.json()) as { tableId: string; initiatedBy: string };
+        this.meta = { ...this.meta, rematchTableId: tableId, rematchInitiatedBy: initiatedBy };
+        this.put('meta', this.meta);
+        const rematch = this.rematchMessage()!;
+        for (const ws of this.ctx.getWebSockets() as WebSocket[]) this.send(ws, rematch);
+        return Response.json({ ok: true });
+      }
       if (op === 'revoke') {
         const { reason } = (await req.json()) as { reason: string };
         this.meta = { ...this.meta, revoked: reason };
@@ -412,10 +463,25 @@ export class MatchRoom extends DurableObject<Env> {
   }
 
   async webSocketMessage(ws: WebSocket, data: string | ArrayBuffer) {
-    const { seat } = (ws as any).deserializeAttachment() as { seat: SeatId };
+    if (frameByteLength(data) > MAX_WS_FRAME_BYTES) {
+      return this.send(ws, { t: 'error', error: 'Message exceeds the maximum size limit.' });
+    }
+    const { seat } = (ws as any).deserializeAttachment() as { seat: SeatId | null };
+    const now = Date.now();
+    const cutoff = now - WS_RATE_WINDOW_MS;
+    const recent = (this.seatMessageTimes.get(seat) ?? []).filter((t) => t > cutoff);
+    if (recent.length >= WS_RATE_MAX_MESSAGES) {
+      this.seatMessageTimes.set(seat, recent);
+      return this.send(ws, { t: 'error', error: 'Too many messages. Please slow down and try again.' });
+    }
+    if (this.pendingJobs >= MAX_PENDING_JOBS) {
+      return this.send(ws, { t: 'error', error: 'The room is busy. Please try again shortly.' });
+    }
+    recent.push(now);
+    this.seatMessageTimes.set(seat, recent);
     let msg: ClientMessage;
     try {
-      msg = JSON.parse(typeof data === 'string' ? data : new TextDecoder().decode(data));
+      msg = JSON.parse(typeof data === 'string' ? data : textDecoder.decode(data));
     } catch {
       return this.send(ws, { t: 'error', error: 'That message was not valid JSON.' });
     }
@@ -429,8 +495,11 @@ export class MatchRoom extends DurableObject<Env> {
       if (msg?.t === 'sync') {
         this.send(ws, { t: 'frame', frame: await this.makeFrame(host, rec, seat) });
         this.send(ws, { t: 'chat-history', messages: this.chatHistory() });
+        const rematch = this.rematchMessage();
+        if (rematch) this.send(ws, rematch);
         return;
       }
+      if (seat === null) return this.send(ws, { t: 'error', error: 'Spectators cannot make moves or undo.', clientMoveId });
       if (msg?.t === 'chat') {
         if (!rec.seats.includes(seat)) return this.send(ws, { t: 'error', error: 'You are not seated at this table.', clientMessageId });
         if (!clientMessageId || clientMessageId.length > 128) {

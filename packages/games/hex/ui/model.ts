@@ -2,7 +2,7 @@
 // (draw.ts), the Compatibility renderer (compat.tsx) and the mirror. Every cell is a target, legal or not, so a
 // tap on a taken cell is explained by the shell.
 import type { Frame, Json, ToGame } from '@boardgamecommons/core';
-import { indexOf, token, type Item, type Scene } from '@boardgamecommons/presentation';
+import { formatSeat, indexOf, token, type Item, type Scene } from '@boardgamecommons/presentation';
 
 export interface HexView {
   board: { n: number; cells: (string | null)[] };
@@ -24,15 +24,10 @@ export type HexScene = Scene<Cell> & { n: number; seats: string[]; mine: 0 | 1; 
 export const centre = (q: number, r: number): [number, number] => [ORIGIN.x + (q + r * 0.5) * COL, ORIGIN.y + r * 1.5 * R];
 export const coord = (q: number, r: number) => `${COLS[q] ?? q}${r + 1}`;
 
-export function seatLabel(f: Frame, seat: string): string {
-  if (f.seat === seat) return `${seat} (You)`;
-  return f.bots.includes(seat) ? `${seat} (Bot)` : seat;
-}
-
 function status(f: Frame, v: HexView): string {
-  if (v.winner) return `Game over: ${seatLabel(f, v.winner)} connected their edges.`;
+  if (v.winner) return `Game over: ${formatSeat(f, v.winner)} connected their edges.`;
   if (f.seat !== null && f.activeSeats.includes(f.seat)) return `Your turn: choose an empty hex (move ${v.ply + 1}).`;
-  return `Waiting for ${seatLabel(f, v.toMove)}…`;
+  return `Waiting for ${formatSeat(f, v.toMove)}…`;
 }
 
 export function model({ frame: f, pending }: ToGame): HexScene {
@@ -64,7 +59,7 @@ export function model({ frame: f, pending }: ToGame): HexScene {
         owner,
         legal: moveIndex !== undefined,
         preview: selected && owner === null ? mine : null,
-        label: `Hex ${coord(q, r)}, ${at ? `occupied by ${at}` : selected ? 'selected' : moveIndex !== undefined ? 'empty, legal move' : 'empty'}`,
+        label: `Hex ${coord(q, r)}, ${at ? `occupied by ${formatSeat(f, at)}` : selected ? 'selected' : moveIndex !== undefined ? 'empty, legal move' : 'empty'}`,
         move,
         moveIndex,
         selected,
