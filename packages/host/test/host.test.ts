@@ -201,7 +201,9 @@ test('frames Worker rejects traversal, backslashes, dot segments, and malformed 
   ];
   for (const path of rejectedPaths) {
     const res = await framesWorker.fetch(new Request(`https://frames.example${path}`), env);
-    assert.equal(res.status, 404, `expected 404 for ${path}`);
+    // Malformed percent-encoding is a 400 (#64); every other rejected path is a 404.
+    const expected = path.includes('%E0%A4%A') ? 400 : 404;
+    assert.equal(res.status, expected, `expected ${expected} for ${path}`);
   }
   assert.equal(assetRequests.length, 0, 'ASSETS.fetch must not be called for rejected paths');
 

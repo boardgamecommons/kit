@@ -11,7 +11,7 @@ interface Env {
   TELEMETRY: { fetch(url: string, init: object): Promise<Response> };
   INTERNAL_KEY: string;
 }
-type Meta = { tableId?: string; turnSeconds?: number; timerPhase?: string; timerSeconds?: number | null; revoked?: string };
+type Meta = { tableId?: string; turnSeconds?: number; turnDeadlineMs?: number; timerPhase?: string; timerSeconds?: number | null; revoked?: string };
 
 const BOT_CPU_MS = 1000;
 // One room action may chain this many bot moves; a game whose bots never yield stalls instead of hogging the room.
@@ -110,8 +110,8 @@ export class MatchRoom extends DurableObject<Env> {
     const nextPhase = status.phaseKey;
     if (over || !effectiveTurnSeconds) {
       await this.ctx.storage.deleteAlarm();
-      if (this.meta!.timerPhase !== undefined || this.meta!.timerSeconds !== null) {
-        this.meta = { ...this.meta, timerPhase: undefined, timerSeconds: null };
+      if (this.meta!.timerPhase !== undefined || this.meta!.timerSeconds !== null || this.meta!.turnDeadlineMs !== undefined) {
+        this.meta = { ...this.meta, timerPhase: undefined, timerSeconds: null, turnDeadlineMs: undefined };
         this.put('meta', this.meta);
       }
     } else {
@@ -129,11 +129,12 @@ export class MatchRoom extends DurableObject<Env> {
             status.activeSeats.every((s) => prevStatus.activeSeats.includes(s));
         }
       }
+      const deadline = preserve && currentAlarm !== null ? currentAlarm : Date.now() + effectiveTurnSeconds * 1000;
       if (!preserve) {
-        await this.ctx.storage.setAlarm(Date.now() + effectiveTurnSeconds * 1000);
+        await this.ctx.storage.setAlarm(deadline);
       }
-      if (this.meta!.timerPhase !== nextPhase || this.meta!.timerSeconds !== effectiveTurnSeconds) {
-        this.meta = { ...this.meta, timerPhase: nextPhase, timerSeconds: effectiveTurnSeconds };
+      if (this.meta!.timerPhase !== nextPhase || this.meta!.timerSeconds !== effectiveTurnSeconds || this.meta!.turnDeadlineMs !== deadline) {
+        this.meta = { ...this.meta, timerPhase: nextPhase, timerSeconds: effectiveTurnSeconds, turnDeadlineMs: deadline };
         this.put('meta', this.meta);
       }
     }
@@ -149,6 +150,12 @@ export class MatchRoom extends DurableObject<Env> {
     try {
       ws.send(JSON.stringify(msg));
     } catch {} // the socket closed while the room was working
+  }
+
+  makeFrame(host: GameHost, rec: MatchRecord, seat: SeatId | null, serverNowMs = Date.now(), opts?: { logAfterSeq?: number }) {
+    const turnDeadlineMs = this.meta?.turnDeadlineMs;
+    if (turnDeadlineMs === undefined) return frameFor(host, rec, seat, opts);
+    return frameFor(host, rec, seat, { ...opts, serverNowMs, turnDeadlineMs });
   }
 
   chatHistory(): ChatMessage[] {
@@ -184,12 +191,13 @@ export class MatchRoom extends DurableObject<Env> {
       else bySeat.set(seat, [ws]);
     }
     if (!bySeat.size) return;
+    const serverNowMs = Date.now();
     const delta = next.seq > prev.seq;
     const results = await Promise.allSettled(
       Array.from(bySeat, async ([seat, sockets]) => {
         const msg: ServerMessage = delta
-          ? { t: 'frame', frame: await frameFor(host, next, seat, { logAfterSeq: prev.seq }), logFromSeq: prev.seq }
-          : { t: 'frame', frame: await frameFor(host, next, seat) };
+          ? { t: 'frame', frame: await this.makeFrame(host, next, seat, serverNowMs, { logAfterSeq: prev.seq }), logFromSeq: prev.seq }
+          : { t: 'frame', frame: await this.makeFrame(host, next, seat, serverNowMs) };
         return { sockets, payload: JSON.stringify(msg) };
       }),
     );
@@ -230,7 +238,7 @@ export class MatchRoom extends DurableObject<Env> {
           this.send(server, this.revokedMessage());
           return server.close(4410, 'revoked');
         }
-        this.send(server, { t: 'frame', frame: await frameFor(this.host(rec.version), rec, seat) });
+        this.send(server, { t: 'frame', frame: await this.makeFrame(this.host(rec.version), rec, seat) });
         const history = this.chatHistory();
         if (history.length > 0) this.send(server, { t: 'chat-history', messages: history });
       }).catch((e) => this.send(server, { t: 'error', error: (e as Error).message }));
@@ -300,7 +308,7 @@ export class MatchRoom extends DurableObject<Env> {
         const raw = new URL(req.url).searchParams.get('afterSeq');
         const afterSeq = raw !== null && /^\d+$/.test(raw) ? Number(raw) : undefined;
         const opts = afterSeq !== undefined && Number.isSafeInteger(afterSeq) && rec.seq >= afterSeq ? { logAfterSeq: afterSeq } : undefined;
-        return Response.json(await frameFor(host, rec, null, opts));
+        return Response.json(await this.makeFrame(host, rec, null, Date.now(), opts));
       }
       if (op === 'log') {
         const visible = (events: GameEvent[]) => events.filter((e) => !e.visibleTo);
@@ -315,6 +323,7 @@ export class MatchRoom extends DurableObject<Env> {
       if (op === 'revoke') {
         const { reason } = (await req.json()) as { reason: string };
         this.meta = { ...this.meta, revoked: reason };
+        delete this.meta.turnDeadlineMs;
         this.put('meta', this.meta);
         await this.ctx.storage.deleteAlarm();
         for (const ws of this.ctx.getWebSockets() as WebSocket[]) {
@@ -352,7 +361,7 @@ export class MatchRoom extends DurableObject<Env> {
         return;
       }
       const host = this.host(rec.version);
-      if (msg?.t === 'sync') return this.send(ws, { t: 'frame', frame: await frameFor(host, rec, seat) });
+      if (msg?.t === 'sync') return this.send(ws, { t: 'frame', frame: await this.makeFrame(host, rec, seat) });
       if (rec.bots.includes(seat)) return this.send(ws, { t: 'error', error: 'You have left this table.', clientMoveId });
       let action: Action;
       if (msg?.t === 'undo') action = { kind: 'undo' };
@@ -366,7 +375,7 @@ export class MatchRoom extends DurableObject<Env> {
         return this.send(ws, { t: 'error', error: (e as Error).message, clientMoveId });
       }
       if (!res.ok) return this.send(ws, { t: 'error', error: res.error, clientMoveId });
-      if (res.duplicate) return this.send(ws, { t: 'frame', frame: await frameFor(host, rec, seat) });
+      if (res.duplicate) return this.send(ws, { t: 'frame', frame: await this.makeFrame(host, rec, seat) });
       const next = await this.bots(host, res.rec);
       await this.commit(host, rec, next);
       await this.broadcast(host, rec, next);
