@@ -3,6 +3,7 @@
 // semantic Scene, drawn by the PixiJS stage (loaded on demand), the Compatibility renderer and the accessibility mirror.
 // To change a file for one game, copy it into the game and import the copy; there is no eject command.
 export * from './table.tsx';
+export * from './live-announcer.ts';
 export * from './scene.ts';
 export * from './quality.ts';
 export { play } from './sound.ts';
