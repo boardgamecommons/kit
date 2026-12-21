@@ -8,6 +8,7 @@ import { api, apiUrl, removeSeat, saveSettings, settings, startTable, updateSeat
 import { computeSkewMs, formatCountdown, isLowTime, notifyTurn, playTurnChime, remainingTurnMs } from './turn-clock.ts';
 import { inviteAvailability, type TableSeatInfo } from './seats.ts';
 import { mergeFrameMessage, mergeSpectatorFrame, shouldAckMove } from './frame-sync.ts';
+import { describe } from './log.ts';
 
 const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 const REACTION_TOAST_MS = 3000;
@@ -175,19 +176,6 @@ function useSeat(
 }
 
 type Info = { versionId: string; gameName?: string | null; linkToken: string; frameUrl: string; turnSeconds: number | null; revoked?: string | null; seats: TableSeatInfo[] };
-
-/** Plain text for a structured event: "hearts.play-card" {card: "QS"} reads "play card QS". The mover is shown already. */
-const describe = (e: GameEvent, mover: string, name: (seat: string) => string) =>
-  (typeof e.summary === 'string' && e.summary) || [
-    e.type.split('.').at(-1)!.replace(/[-_]/g, ' '),
-    ...Object.entries(e).flatMap(([k, v]) =>
-      k === 'type' || k === 'summary' || k === 'visibleTo' || k === 'round' || v === null || typeof v === 'object' || typeof v === 'boolean' || (k === 'seat' && v === mover)
-        ? []
-        : k === 'seat' || k === 'target'
-          ? [name(String(v))]
-          : [String(v).replace(/[-_]/g, ' ')],
-    ),
-  ].join(' ');
 
 function ToolIcon({ icon }: { icon?: HudTool['icon'] }) {
   switch (icon) {
@@ -591,6 +579,8 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onTakeSe
     if (seat === frame?.seat && !effectiveBots.includes(seat)) return 'You';
     const custom = hudInfo?.seatNames?.[seat];
     if (effectiveBots.includes(seat)) return custom ? `${custom} (Bot)` : `Bot ${botNumber(seat)}`;
+    const fromFrame = frame?.seatNames?.[seat]?.trim();
+    if (fromFrame) return fromFrame;
     const place = info?.seats.find((x) => x.seat === seat);
     return place ? (place.nickname ?? 'Open seat') : (custom ?? 'Open seat');
   };
@@ -1286,7 +1276,10 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onTakeSe
                   <ol tabIndex={0} aria-label="Move log, newest first">
                     {[...(frame?.log ?? [])].reverse().slice(0, 50).map((e) => (
                       <li key={e.seq}>
-                        <b>{name(e.seat)}</b> {e.events.map((ev) => describe(ev, e.seat, name)).join('; ') || 'acted'}
+                        <b>{name(e.seat)}</b> {e.events.map((ev, idx) => {
+                          const custom = hudInfo?.logSummaries?.[e.seq]?.[idx];
+                          return typeof custom === 'string' && custom.trim() ? custom : describe(ev, e.seat, name, frame?.seats);
+                        }).join('; ') || 'acted'}
                       </li>
                     ))}
                   </ol>

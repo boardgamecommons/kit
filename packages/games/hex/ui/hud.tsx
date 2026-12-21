@@ -1,6 +1,7 @@
 // Players, their shapes and their edge goals, as text. The swap rule's action sits in the tray.
 import { SEAT_SHAPES, type Json, type ToGame } from '@boardgamecommons/core';
-import { seatLabel, type HexScene } from './model.ts';
+import { formatSeat } from '@boardgamecommons/presentation';
+import type { HexScene } from './model.ts';
 
 export function Hud({ scene, msg }: { scene: HexScene; msg: ToGame }) {
   const goals = ['top ↔ bottom', 'left ↔ right'];
@@ -9,7 +10,7 @@ export function Hud({ scene, msg }: { scene: HexScene; msg: ToGame }) {
       {scene.seats.map((s, i) => (
         <li key={s} className={!scene.winner && msg.frame.activeSeats.includes(s) ? 'is-active' : ''}>
           <span aria-hidden="true" style={{ color: `var(--bgc-seat-${i})` }}>{SEAT_SHAPES[i]} </span>
-          {seatLabel(msg.frame, s)}: connects {goals[i]}
+          {formatSeat(msg.frame, s)}: connects {goals[i]}
         </li>
       ))}
     </ul>

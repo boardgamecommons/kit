@@ -3,6 +3,7 @@
 import { mount } from '@boardgamecommons/presentation';
 import { play } from '@boardgamecommons/presentation';
 import { Compat } from './compat.tsx';
+import { describeEvent } from './events.ts';
 import { Hud, Tray } from './hud.tsx';
 import { model } from './model.ts';
 
@@ -15,6 +16,7 @@ mount({
   Hud,
   Tray,
   board: 'Hex 11 by 11 board',
+  describeEvent,
   onFrame(next, prev) {
     if (prev && stones(next.frame.view) > stones(prev.frame.view)) play(stones(next.frame.view) % 5);
   },

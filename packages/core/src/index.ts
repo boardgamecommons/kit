@@ -197,7 +197,7 @@ export async function frameFor(
   host: GameHost,
   rec: MatchRecord,
   seat: SeatId | null,
-  opts?: { logAfterSeq?: number; turnDeadlineMs?: number; serverNowMs?: number; timedOutSeats?: SeatId[] },
+  opts?: { logAfterSeq?: number; turnDeadlineMs?: number; serverNowMs?: number; timedOutSeats?: SeatId[]; seatNames?: Record<SeatId, string> },
 ): Promise<Frame> {
   const v = await host.view(rec.state, seat);
   const entries = opts?.logAfterSeq === undefined ? rec.log : rec.log.filter((e) => e.seq > opts.logAfterSeq!);
@@ -207,6 +207,7 @@ export async function frameFor(
     seat,
     seats: rec.seats,
     bots: rec.bots,
+    ...(opts?.seatNames && Object.keys(opts.seatNames).length ? { seatNames: { ...opts.seatNames } } : {}),
     activeSeats: v.activeSeats,
     ...(opts?.timedOutSeats?.length ? { timedOutSeats: opts.timedOutSeats } : {}),
     view: v.view,
