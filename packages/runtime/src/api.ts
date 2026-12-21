@@ -76,8 +76,15 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
   const send = (status: number, body: unknown) =>
     new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
   try {
-    const url = new URL(req.url);
-    const parts = url.pathname.replace(/^\/api\/v1\//, '').split('/').map(decodeURIComponent);
+    let url: URL;
+    let parts: string[];
+    try {
+      url = new URL(req.url);
+      parts = url.pathname.replace(/^\/api\/v1\//, '').split('/').map(decodeURIComponent);
+    } catch (e) {
+      if (e instanceof URIError || e instanceof TypeError) throw new HttpError(400, 'Bad request.');
+      throw e;
+    }
     const route = `${req.method} ${parts[0]}${parts.length > 1 ? '/:id' : ''}${parts.slice(2).map((p) => `/${p}`).join('')}`;
     const { catalog } = ctx;
     const linkOf = (t: string) => `${ctx.shellUrl}/g/${t}`;
