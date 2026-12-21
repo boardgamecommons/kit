@@ -44,7 +44,7 @@ const only = onlyArg ? (onlyArg.includes('=') ? onlyArg.split('=')[1] : args[arg
 const verbose = args.includes('--verbose');
 
 // Build the shell fresh, so the browser rows never test a stale apps/web/dist.
-const web = spawnSync(process.execPath, [join(root, 'apps/web/build.ts')], { cwd: root, encoding: 'utf8' });
+const web = spawnSync(process.execPath, [join(root, 'apps/web/build.ts'), '--test-hooks'], { cwd: root, encoding: 'utf8' });
 if (web.status !== 0) console.log(`apps/web build failed, browser rows will fail:
 ${web.stderr || web.stdout}`);
 

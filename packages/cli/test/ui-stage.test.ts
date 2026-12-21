@@ -52,14 +52,11 @@ test('a bgc init game draws PixiJS with assets/ textures, falls back to Compatib
         await audited.frame.evaluate(axeSource);
         const axe = await audited.frame.evaluate(async () => (window as any).axe.run(document, { resultTypes: ['violations'] }));
         assert.deepEqual(axe.violations.filter((v: any) => v.impact === 'critical' || v.impact === 'serious').map((v: any) => v.id), [], 'axe on the Compatibility table');
-        // High Contrast from the Display menu switches the tokens live and still passes axe.
-        await audited.frame.getByRole('button', { name: 'Display' }).click();
-        await audited.frame.getByRole('menuitemcheckbox', { name: 'High contrast' }).click();
+        // High Contrast from shell Settings switches the tokens live and still passes axe.
+        await audited.page.locator('.settings summary').click();
+        await audited.page.getByLabel('Contrast').selectOption('more');
         await audited.page.keyboard.press('Escape');
-        // The open menu is modal and hides the table from screen readers; axe must wait until it has gone.
-        await audited.frame.locator('.menu').waitFor({ state: 'detached' });
-        await audited.frame.waitForFunction(() => !document.querySelector('[aria-hidden=true] [data-move-index]'), null, { timeout: 5000 });
-        assert.equal(await audited.frame.evaluate(() => document.documentElement.dataset.contrast), 'more');
+        await audited.frame.waitForFunction(() => document.documentElement.dataset.contrast === 'more', null, { timeout: 5000 });
         assert.equal(await audited.frame.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--bgc-ink').trim()), '#000000', 'High Contrast ink');
         const hc = await audited.frame.evaluate(async () => (window as any).axe.run(document, { resultTypes: ['violations'] }));
         assert.deepEqual(hc.violations.filter((v: any) => v.impact === 'critical' || v.impact === 'serious').map((v: any) => v.id), [], 'axe on the High Contrast table');
@@ -67,9 +64,9 @@ test('a bgc init game draws PixiJS with assets/ textures, falls back to Compatib
 
         const { page, frame, errors } = await seat(soft, stack, linkToken, 3);
 
-        // The player's Display menu (Base UI) overrides the tier: Ultra brings up the PixiJS stage.
-        await frame.getByRole('button', { name: 'Display' }).click();
-        await frame.getByRole('menuitemradio', { name: 'Ultra' }).click();
+        // The shell's Display tool opens the Graphics dialog inside the frame: Ultra brings up the PixiJS stage.
+        await page.getByRole('button', { name: 'Display' }).click();
+        await frame.getByRole('radio', { name: 'Ultra' }).click();
         await frame.locator('.stage[data-renderer=pixi] canvas').waitFor();
         // The stage counts textures only after a frame rendered with them, so a refused (tainted) upload never counts.
         await frame.waitForFunction(() => Number(document.querySelector('.stage-canvas')?.getAttribute('data-textures')) > 0, null, { timeout: 20_000 });
@@ -137,10 +134,10 @@ test('each Reference game draws PixiJS on request and Compatibility without WebG
       const seats = game === 'hearts' ? 4 : 2;
       const soft = await browser();
       try {
-        const { frame, errors } = await seat(soft, stack, linkToken, seats);
+        const { page, frame, errors } = await seat(soft, stack, linkToken, seats);
         assert.equal(await frame.locator('.stage').getAttribute('data-renderer'), 'compat', `${game}: software WebGL starts on Compatibility`);
-        await frame.getByRole('button', { name: 'Display' }).click();
-        await frame.getByRole('menuitemradio', { name: 'Ultra' }).click();
+        await page.getByRole('button', { name: 'Display' }).click();
+        await frame.getByRole('radio', { name: 'Ultra' }).click();
         await frame.locator('.stage[data-renderer=pixi] canvas').waitFor();
         // data-textures is written after a rendered frame, so it proves the stage drew without throwing.
         await frame.waitForFunction(() => document.querySelector('.stage-canvas')?.hasAttribute('data-textures'), null, { timeout: 20_000 });

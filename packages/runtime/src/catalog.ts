@@ -17,7 +17,10 @@ export type Db = {
 export type Version = { version_id: string; game_id: string; semver: string; name: string; digest: string; ui: string | null; min_seats: number; max_seats: number; ai: string | null; host_protocol: number; revoked: string | null; created: number };
 export type Table = { table_id: string; version_id: string; link_token: string; seats: number; bots: string; turn_seconds: number | null; created: number;
   /** Playtest results (R-6, ADR 0003): the room reports each commit; `ended` and `winners` (JSON) once it has an outcome. */
-  moves: number; last_move: number | null; ended: number | null; winners: string | null };
+  moves: number; last_move: number | null; ended: number | null; winners: string | null;
+  /** Server-linked successor table once a seated player starts a rematch. */
+  rematch_table_id: string | null };
+export type IssueReport = { id: number; table_id: string; seat: string; category: string; note: string; seq: number; submitted: number };
 
 /** The catalogue's queries on any `Db`, creating and migrating its tables first. */
 export function catalogOn(db: Db) {
@@ -28,16 +31,22 @@ export function catalogOn(db: Db) {
     CREATE TABLE IF NOT EXISTS tables (table_id TEXT PRIMARY KEY, version_id TEXT NOT NULL, link_token TEXT NOT NULL, seats INTEGER NOT NULL,
       bots TEXT NOT NULL, turn_seconds INTEGER, created INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS seats (token TEXT PRIMARY KEY, table_id TEXT NOT NULL, seat TEXT NOT NULL, nickname TEXT NOT NULL, link_token TEXT NOT NULL,
-      joined INTEGER NOT NULL, UNIQUE (table_id, seat));
+      joined INTEGER NOT NULL, tester_id TEXT, UNIQUE (table_id, seat));
     CREATE TABLE IF NOT EXISTS designers (designer_id TEXT PRIMARY KEY, name TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, created INTEGER NOT NULL,
       withdrawn INTEGER);
     CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS feedback (table_id TEXT NOT NULL, seat TEXT NOT NULL, rating INTEGER NOT NULL, comment TEXT, submitted INTEGER NOT NULL,
       PRIMARY KEY (table_id, seat));
+    CREATE TABLE IF NOT EXISTS waitlist (id INTEGER PRIMARY KEY AUTOINCREMENT, contact TEXT NOT NULL, tier TEXT NOT NULL, created INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS reclaim_tokens (token_hash TEXT PRIMARY KEY, code_hash TEXT NOT NULL, table_id TEXT NOT NULL, seat TEXT NOT NULL,
+      expires INTEGER NOT NULL, redeemed INTEGER);
+    CREATE TABLE IF NOT EXISTS issue_reports (id INTEGER PRIMARY KEY AUTOINCREMENT, table_id TEXT NOT NULL, seat TEXT NOT NULL,
+      category TEXT NOT NULL, note TEXT NOT NULL, seq INTEGER NOT NULL, submitted INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS idx_versions_game_created ON versions(game_id, created);
     CREATE INDEX IF NOT EXISTS idx_tables_version_created ON tables(version_id, created);
     CREATE INDEX IF NOT EXISTS idx_tables_created ON tables(created);
     CREATE INDEX IF NOT EXISTS idx_seats_link_token ON seats(link_token);
+    CREATE INDEX IF NOT EXISTS idx_issue_reports_table_seat_submitted ON issue_reports(table_id, seat, submitted);
   `);
   if (!db.all<{ name: string }>('PRAGMA table_info(versions)').some((c) => c.name === 'ai'))
     db.exec('ALTER TABLE versions ADD COLUMN ai TEXT;');
@@ -50,6 +59,11 @@ export function catalogOn(db: Db) {
   // Ticket 66: the Host protocol each version declares, so a host can tell which ones its live bundles need.
   if (!db.all<{ name: string }>('PRAGMA table_info(versions)').some((c) => c.name === 'host_protocol'))
     db.exec('ALTER TABLE versions ADD COLUMN host_protocol INTEGER NOT NULL DEFAULT 1;');
+  // Distinct tester accounting (R-4): store stable client tester_id on seats so rematches do not consume extra slots.
+  if (!db.all<{ name: string }>('PRAGMA table_info(seats)').some((c) => c.name === 'tester_id'))
+    db.exec('ALTER TABLE seats ADD COLUMN tester_id TEXT;');
+  if (!db.all<{ name: string }>('PRAGMA table_info(tables)').some((c) => c.name === 'rematch_table_id'))
+    db.exec('ALTER TABLE tables ADD COLUMN rematch_table_id TEXT;');
   const { one, all, run } = db;
 
   return {
@@ -75,9 +89,28 @@ export function catalogOn(db: Db) {
     liveProtocols: () => all<{ p: number }>('SELECT DISTINCT host_protocol AS p FROM versions WHERE revoked IS NULL ORDER BY p').map((r) => r.p),
     setting: (k: string) => one<{ v: string }>('SELECT v FROM settings WHERE k = ?', k)?.v,
     setSetting: (k: string, v: string) => run('INSERT INTO settings (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v', k, v),
-    addTable: (t: Omit<Table, 'created' | 'moves' | 'last_move' | 'ended' | 'winners'>) =>
+    addTable: (t: Omit<Table, 'created' | 'moves' | 'last_move' | 'ended' | 'winners' | 'rematch_table_id'>) =>
       run('INSERT INTO tables (table_id, version_id, link_token, seats, bots, turn_seconds, created) VALUES (?, ?, ?, ?, ?, ?, ?)', t.table_id, t.version_id, t.link_token, t.seats, t.bots, t.turn_seconds, Date.now()),
     dropTable: (id: string) => run('DELETE FROM tables WHERE table_id = ?', id),
+    /** Atomically returns the existing rematch table id or creates and links one successor table copying original settings. */
+    claimRematch(tableId: string, candidateId: string, beforeCreate?: () => void) {
+      return db.transaction(() => {
+        const current = one<Table>('SELECT * FROM tables WHERE table_id = ?', tableId);
+        if (!current) return null;
+        if (current.rematch_table_id) return { tableId: current.rematch_table_id, created: false as const, table: current };
+        beforeCreate?.();
+        run('INSERT INTO tables (table_id, version_id, link_token, seats, bots, turn_seconds, created) VALUES (?, ?, ?, ?, ?, ?, ?)',
+          candidateId, current.version_id, current.link_token, current.seats, current.bots, current.turn_seconds, Date.now());
+        run('UPDATE tables SET rematch_table_id = ? WHERE table_id = ? AND rematch_table_id IS NULL', candidateId, tableId);
+        return { tableId: candidateId, created: true as const, table: current };
+      });
+    },
+    clearRematch(tableId: string, rematchTableId: string) {
+      db.transaction(() => {
+        run('UPDATE tables SET rematch_table_id = NULL WHERE table_id = ? AND rematch_table_id = ?', tableId, rematchTableId);
+        run('DELETE FROM tables WHERE table_id = ?', rematchTableId);
+      });
+    },
     /** Adds a seat index to the table's bot list when a human seat leaves or is expelled. */
     addBot(id: string, seatIndex: number) {
       const t = one<{ bots: string }>('SELECT bots FROM tables WHERE table_id = ?', id);
@@ -94,6 +127,22 @@ export function catalogOn(db: Db) {
     /** One rating per seat per table; false when that seat already rated. */
     addFeedback: (f: { table_id: string; seat: string; rating: number; comment: string | null }) =>
       run('INSERT OR IGNORE INTO feedback (table_id, seat, rating, comment, submitted) VALUES (?, ?, ?, ?, ?)', f.table_id, f.seat, f.rating, f.comment, Date.now()).changes === 1,
+    /** Mid-game (or post-game) bug report from a seated player, recording the move sequence. */
+    addIssueReport: (r: { table_id: string; seat: string; category: string; note: string; seq: number; submitted?: number }) =>
+      db.transaction(() => {
+        const submitted = r.submitted ?? Date.now();
+        run('INSERT INTO issue_reports (table_id, seat, category, note, seq, submitted) VALUES (?, ?, ?, ?, ?, ?)', r.table_id, r.seat, r.category, r.note, r.seq, submitted);
+        const id = one<{ id: number }>('SELECT MAX(id) AS id FROM issue_reports WHERE table_id = ? AND seat = ? AND submitted = ?', r.table_id, r.seat, submitted)!.id;
+        return { id, submitted };
+      }),
+    issueReportCountForSeat: (tableId: string, seat: string, since: number) =>
+      one<{ n: number }>('SELECT COUNT(*) AS n FROM issue_reports WHERE table_id = ? AND seat = ? AND submitted >= ?', tableId, seat, since)!.n,
+    issueReportsOn: (versionId: string) =>
+      all<IssueReport>(
+        'SELECT r.id, r.table_id, r.seat, r.category, r.note, r.seq, r.submitted FROM issue_reports r JOIN tables t ON t.table_id = r.table_id WHERE t.version_id = ? ORDER BY r.submitted DESC, r.id DESC', versionId),
+    issueReportsForGame: (gameId: string) =>
+      all<IssueReport & { version_id: string }>(
+        'SELECT t.version_id, r.id, r.table_id, r.seat, r.category, r.note, r.seq, r.submitted FROM issue_reports r JOIN tables t ON t.table_id = r.table_id JOIN versions v ON v.version_id = t.version_id WHERE v.game_id = ? ORDER BY r.submitted DESC, r.id DESC', gameId),
     versionsOf: (gameId: string) => all<Version>('SELECT * FROM versions WHERE game_id = ? ORDER BY created DESC, rowid DESC', gameId),
     tablesFor: (versionId: string) => all<Table>('SELECT * FROM tables WHERE version_id = ? ORDER BY created', versionId),
     tablesForGame: (gameId: string) =>
@@ -107,10 +156,49 @@ export function catalogOn(db: Db) {
     table: (id: string) => one<Table>('SELECT * FROM tables WHERE table_id = ?', id),
     tablesOn: (versionId: string) => all<{ table_id: string }>('SELECT table_id FROM tables WHERE version_id = ?', versionId),
     seatsAt: (tableId: string) => all<{ seat: string; nickname: string }>('SELECT seat, nickname FROM seats WHERE table_id = ?', tableId),
+    seatInfoBySeat: (tableId: string, seat: string) => one<{ token: string; nickname: string }>('SELECT token, nickname FROM seats WHERE table_id = ? AND seat = ?', tableId, seat),
     seatFor: (tableId: string, token: string) => one<{ seat: string }>('SELECT seat FROM seats WHERE table_id = ? AND token = ?', tableId, token)?.seat,
-    testers: (linkToken: string) => one<{ n: number }>('SELECT COUNT(*) AS n FROM seats WHERE link_token = ?', linkToken)!.n,
-    addSeat: (s: { token: string; table_id: string; seat: string; nickname: string; link_token: string }) =>
-      run('INSERT INTO seats (token, table_id, seat, nickname, link_token, joined) VALUES (?, ?, ?, ?, ?, ?)', s.token, s.table_id, s.seat, s.nickname, s.link_token, Date.now()),
+    seatInfo: (tableId: string, token: string) => one<{ seat: string; nickname: string }>('SELECT seat, nickname FROM seats WHERE table_id = ? AND token = ?', tableId, token),
+    /** Distinct testers on a private link: deduplicated by tester_id when present, falling back to seat token. */
+    testers: (linkToken: string) => one<{ n: number }>('SELECT COUNT(DISTINCT COALESCE(tester_id, token)) AS n FROM seats WHERE link_token = ?', linkToken)!.n,
+    hasTester: (linkToken: string, testerId: string) =>
+      !!one<{ n: number }>('SELECT 1 AS n FROM seats WHERE link_token = ? AND tester_id = ? LIMIT 1', linkToken, testerId),
+    addSeat: (s: { token: string; table_id: string; seat: string; nickname: string; link_token: string; tester_id?: string | null }) =>
+      run('INSERT INTO seats (token, table_id, seat, nickname, link_token, joined, tester_id) VALUES (?, ?, ?, ?, ?, ?, ?)', s.token, s.table_id, s.seat, s.nickname, s.link_token, Date.now(), s.tester_id ?? null),
+    /** Recent unfinished tables on a private link, newest first, for open-seat recovery lookup. */
+    openTablesForLink: (linkToken: string) =>
+      all<Table>('SELECT * FROM tables WHERE link_token = ? AND ended IS NULL ORDER BY created DESC, rowid DESC LIMIT 20', linkToken),
+    /** Waitlist interest capture (E-4 / E-5): stores only contact and selected tier interest. */
+    addWaitlist: (w: { contact: string; tier: 'creator_pro' | 'host_pass' }) =>
+      run('INSERT INTO waitlist (contact, tier, created) VALUES (?, ?, ?)', w.contact, w.tier, Date.now()),
+    waitlistCount: () => one<{ n: number }>('SELECT COUNT(*) AS n FROM waitlist')!.n,
+    waitlistEntries: () => all<{ contact: string; tier: string; created: number }>('SELECT contact, tier, created FROM waitlist ORDER BY created DESC, id DESC'),
+    rotateSeatToken: (tableId: string, seat: string, newToken: string) =>
+      run('UPDATE seats SET token = ? WHERE table_id = ? AND seat = ?', newToken, tableId, seat).changes === 1,
+    addReclaimToken(r: { token_hash: string; code_hash: string; table_id: string; seat: string; expires: number; now?: number }) {
+      const now = r.now ?? Date.now();
+      db.transaction(() => {
+        run('DELETE FROM reclaim_tokens WHERE expires <= ?', now);
+        run('INSERT INTO reclaim_tokens (token_hash, code_hash, table_id, seat, expires, redeemed) VALUES (?, ?, ?, ?, ?, NULL)',
+          r.token_hash, r.code_hash, r.table_id, r.seat, r.expires);
+      });
+    },
+    redeemReclaimToken(tableId: string, hash: string, kind: 'token' | 'code', now: number, newSeatToken: string) {
+      return db.transaction(() => {
+        const col = kind === 'token' ? 'token_hash' : 'code_hash';
+        const row = one<{ token_hash: string; seat: string }>(
+          `SELECT token_hash, seat FROM reclaim_tokens WHERE table_id = ? AND ${col} = ? AND redeemed IS NULL AND expires > ?`,
+          tableId, hash, now,
+        );
+        if (!row) return null;
+        if (run('UPDATE reclaim_tokens SET redeemed = ? WHERE token_hash = ? AND redeemed IS NULL', now, row.token_hash).changes !== 1) return null;
+        run('DELETE FROM reclaim_tokens WHERE table_id = ? AND seat = ? AND redeemed IS NULL', tableId, row.seat);
+        if (run('UPDATE seats SET token = ? WHERE table_id = ? AND seat = ?', newSeatToken, tableId, row.seat).changes !== 1) return null;
+        const seatRow = one<{ nickname: string }>('SELECT nickname FROM seats WHERE table_id = ? AND seat = ?', tableId, row.seat);
+        if (!seatRow) return null;
+        return { seat: row.seat, nickname: seatRow.nickname, token: newSeatToken };
+      });
+    },
   };
 }
 

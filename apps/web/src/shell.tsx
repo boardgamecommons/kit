@@ -3,9 +3,11 @@
 // @boardgamecommons/shell (ticket 62): a host mounts <Shell />; the Reference host's own page is main.tsx.
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { applySettings, type Frame, type Platform, type ServerMessage, type Settings } from '@boardgamecommons/core';
-import { api, apiUrl, lastNickname, removeSeat, saveSeat, saveSettings, seats, setApiBase, settings, startTable, updateSeatMeta, wsUrl } from './store.ts';
+import { api, apiUrl, clearHotSeats, lastNickname, loadHotSeats, removeSeat, saveHotSeats, saveSeat, saveSettings, seats, setApiBase, settings, startTable, testerId, updateSeatMeta, wsUrl, type ApiError, type LocalSeat } from './store.ts';
 import { TURN_TIMER_PRESETS, computeSkewMs, formatCountdown, isLowTime, remainingTurnMs } from './turn-clock.ts';
 import { Dashboard } from './dashboard.tsx';
+import { RecoveryPanel } from './recovery.tsx';
+import { SHELL_RULEBOOKS, rulebookFor, type RuleSectionId } from './rules.ts';
 import { clampBotCount, landingSeatSummary, seatPreviewEntries, trailingBotIndices } from './seats.ts';
 import { SharedBallot } from './shared-ballot.tsx';
 import { Invite, Table } from './table.tsx';
@@ -41,12 +43,18 @@ export function useDocumentTitle(title: string) {
 
 function App() {
   const path = location.pathname;
+  const [helpOpen, setHelpOpen] = useState(false);
   let m: RegExpMatchArray | null;
   const page = (m = path.match(/^\/t\/([^/]+)/)) ? (new URLSearchParams(location.search).has('shared') ? <SharedTablePage tableId={m[1]} /> : <TablePage tableId={m[1]} />)
     : (m = path.match(/^\/g\/([^/]+)\/dashboard/)) ? <DashboardPage linkToken={m[1]} />
     : (m = path.match(/^\/g\/([^/]+)/)) ? <Landing linkToken={m[1]} />
     : path === '/queue' ? <Queue />
     : <Home />;
+  const openHelp = () => {
+    const detail = { tab: 'rules' as const, handled: false };
+    window.dispatchEvent(new CustomEvent('bgc:open-help', { detail }));
+    if (!detail.handled) setHelpOpen(true);
+  };
   return (
     <>
       <header className="top">
@@ -54,10 +62,94 @@ function App() {
         {/* A seated table puts its turn banner and actions here, so a table has one bar above the game. */}
         <div id="top-slot" className="slot" />
         <a className="nav" href="/queue">Your turn</a>
+        <button type="button" className="nav help-nav" data-testid="shell-help" onClick={openHelp}>Help</button>
         <Settings />
       </header>
       <main>{page}</main>
+      <HelpDialog open={helpOpen} onClose={() => setHelpOpen(false)} />
     </>
+  );
+}
+
+function HelpDialog({ open, onClose }: { open: boolean; onClose(): void }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  const [gameId, setGameId] = useState('harbour-watch');
+  const [section, setSection] = useState<RuleSectionId>('overview');
+  const rulebook = rulebookFor(gameId);
+
+  useEffect(() => {
+    const d = ref.current;
+    if (!d) return;
+    if (open && !d.open) {
+      d.showModal();
+      window.dispatchEvent(new Event('bgc:panel'));
+    } else if (!open && d.open) {
+      d.close();
+      window.dispatchEvent(new Event('bgc:panel'));
+    }
+  }, [open]);
+
+  if (!open) return <dialog ref={ref} className="ballot-dialog help-dialog" onClose={onClose} />;
+  return (
+    <dialog ref={ref} className="ballot-dialog help-dialog" aria-labelledby="help-dialog-title" onClose={onClose}>
+      <div className="ballot-head">
+        <h2 id="help-dialog-title">Rules &amp; Bug Reports</h2>
+        <button type="button" className="secondary ballot-close" onClick={onClose}>Close</button>
+      </div>
+      <div className="help-body">
+        <p className="ballot-intro">
+          Read game rules here, or open the <strong>Table</strong> drawer during any live match to read rules and send a mid-game bug report with your move sequence attached.
+        </p>
+        <label htmlFor="help-game-select">Game rulebook</label>
+        <select
+          id="help-game-select"
+          value={gameId}
+          onChange={(e) => {
+            setGameId(e.target.value);
+            setSection('overview');
+          }}
+        >
+          {Object.values(SHELL_RULEBOOKS).map((rb) => (
+            <option key={rb.gameId} value={rb.gameId}>{rb.title} ({rb.seats})</option>
+          ))}
+        </select>
+        <nav className="rule-pills" aria-label="Rulebook sections">
+          {rulebook.sections.map((sec) => (
+            <button
+              key={sec.id}
+              type="button"
+              className={section === sec.id ? 'rule-pill active' : 'rule-pill'}
+              aria-pressed={section === sec.id}
+              onClick={() => setSection(sec.id)}
+            >
+              {sec.label}
+            </button>
+          ))}
+        </nav>
+        {rulebook.sections.filter((s) => s.id === section).map((sec) => (
+          <article key={sec.id} className="card rule-card">
+            <div className="rule-card-head">
+              <h3>{sec.label}</h3>
+              {sec.badge && <span className="rule-badge">{sec.badge}</span>}
+            </div>
+            <p>{sec.summary}</p>
+            {sec.steps && (
+              <ol className="rule-steps">
+                {sec.steps.map((step) => <li key={step}>{step}</li>)}
+              </ol>
+            )}
+            {sec.bullets && (
+              <ul className="rule-bullets">
+                {sec.bullets.map((b, i) => (
+                  <li key={i}>{b.term && <strong>{b.term}: </strong>}{b.text}</li>
+                ))}
+              </ul>
+            )}
+            {sec.footnote && <p className="rule-footnote">{sec.footnote}</p>}
+          </article>
+        ))}
+      </div>
+    </dialog>
   );
 }
 
@@ -79,17 +171,58 @@ function DashboardPage({ linkToken }: { linkToken: string }) {
 }
 
 function TablePage({ tableId }: { tableId: string }) {
-  const [seat, setSeat] = useState(() => seats()[tableId]);
+  const [reclaimToken] = useState(() => {
+    const params = new URLSearchParams(location.search);
+    const t = params.get('seat');
+    if (t) {
+      params.delete('seat');
+      const next = `${location.pathname}${params.toString() ? `?${params.toString()}` : ''}${location.hash}`;
+      try {
+        history.replaceState(null, '', next);
+      } catch {}
+    }
+    return t;
+  });
+  const [seat, setSeat] = useState(() => (reclaimToken ? undefined : seats()[tableId]));
   const [watching, setWatching] = useState(() => {
     const p = new URLSearchParams(location.search).get('watch');
     return p === '1' || p === 'true';
   });
+  const [reclaiming, setReclaiming] = useState(Boolean(reclaimToken));
+  const [reclaimError, setReclaimError] = useState('');
   const [gameName, setGameName] = useState<string | null>(null);
   const shortId = tableId.slice(0, 6);
   useDocumentTitle(formatShellTitle(gameName ? `${gameName} — Table ${shortId}` : `Table ${shortId}`));
+
+  useEffect(() => {
+    if (!reclaimToken) return;
+    let cancelled = false;
+    api('POST', `/tables/${tableId}/reclaim`, { token: reclaimToken }).then((r) => {
+      if (cancelled) return;
+      setReclaiming(false);
+      if (r.error) {
+        setReclaimError(r.error);
+        setSeat(seats()[tableId]);
+      } else {
+        setSeat(saveSeat(tableId, r.token, r.nickname));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [tableId, reclaimToken]);
+
+  if (reclaiming) {
+    return (
+      <section className="card" data-testid="reclaiming-seat">
+        <h1>Restoring your seat</h1>
+        <p>Exchanging your one-time recovery link…</p>
+      </section>
+    );
+  }
   if (seat) return <Table tableId={tableId} token={seat.token} nickname={seat.nickname} onGameName={setGameName} />;
   if (watching) return <Table tableId={tableId} token={null} nickname="" onTakeSeat={() => setWatching(false)} onGameName={setGameName} />;
-  return <Join tableId={tableId} onSeated={setSeat} onWatch={() => setWatching(true)} />;
+  return <Join tableId={tableId} onSeated={setSeat} onWatch={() => setWatching(true)} initialError={reclaimError} />;
 }
 
 function NicknameField({ value, onChange }: { value: string; onChange(v: string): void }) {
@@ -101,12 +234,14 @@ function NicknameField({ value, onChange }: { value: string; onChange(v: string)
   );
 }
 
-type LocalSeat = { token: string; nickname: string; id?: string };
-
-function Join({ tableId, onSeated, onWatch, shared = false }: { tableId: string; onSeated(s: LocalSeat): void; onWatch?: () => void; shared?: boolean }) {
+function Join({ tableId, onSeated, onWatch, shared = false, initialError = '' }: { tableId: string; onSeated(s: LocalSeat): void; onWatch?: () => void; shared?: boolean; initialError?: string }) {
   const [nickname, setNickname] = useState(() => shared ? '' : lastNickname());
-  const [error, setError] = useState('');
+  const [error, setError] = useState(initialError);
+  const [joinError, setJoinError] = useState<ApiError | null>(null);
   const [busy, setBusy] = useState(false);
+  const [showRecover, setShowRecover] = useState(false);
+  const [code, setCode] = useState('');
+  const [recoverBusy, setRecoverBusy] = useState(false);
   const [full, setFull] = useState(false);
   useEffect(() => {
     let stopped = false;
@@ -125,14 +260,27 @@ function Join({ tableId, onSeated, onWatch, shared = false }: { tableId: string;
     e.preventDefault();
     setBusy(true);
     setError('');
-    const r = await api('POST', `/tables/${tableId}/join`, { nickname: nickname.trim() });
+    setJoinError(null);
+    const r = await api('POST', `/tables/${tableId}/join`, { nickname: nickname.trim(), testerId: testerId() });
     setBusy(false);
     if (r.error) {
       setError(r.error);
+      setJoinError(r);
       if (r.status === 409) setFull(true);
     } else {
       onSeated(shared ? { token: r.token, nickname: nickname.trim(), id: r.seat } : saveSeat(tableId, r.token, nickname.trim(), r.gameName));
     }
+  };
+  const submitCode = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!code.trim()) return;
+    setRecoverBusy(true);
+    setError('');
+    setJoinError(null);
+    const r = await api('POST', `/tables/${tableId}/reclaim`, { code: code.trim() });
+    setRecoverBusy(false);
+    if (r.error) setError(r.error);
+    else onSeated(shared ? { token: r.token, nickname: r.nickname, id: r.seat } : saveSeat(tableId, r.token, r.nickname));
   };
   return (
     <div className="join">
@@ -165,7 +313,32 @@ function Join({ tableId, onSeated, onWatch, shared = false }: { tableId: string;
             </form>
           </>
         )}
-        {error && <p className="msg" data-testid="message" role="alert">{error}</p>}
+        {!shared && (
+          <div className="recover-toggle">
+            <button type="button" className="quiet" onClick={() => setShowRecover((v) => !v)} aria-expanded={showRecover}>
+              {showRecover ? 'Hide recovery code' : 'Already seated? Enter a recovery code'}
+            </button>
+            {showRecover && (
+              <form onSubmit={submitCode} className="form recover-form">
+                <label htmlFor="recovery-code">6-character recovery code</label>
+                <input
+                  id="recovery-code"
+                  name="code"
+                  placeholder="e.g. H4W-92K"
+                  maxLength={12}
+                  autoCapitalize="characters"
+                  required
+                  value={code}
+                  onChange={(e) => setCode(e.target.value)}
+                />
+                <button className="secondary" data-testid="reclaim-code" aria-busy={recoverBusy || undefined} disabled={recoverBusy}>
+                  {recoverBusy ? 'Restoring seat…' : 'Restore my seat'}
+                </button>
+              </form>
+            )}
+          </div>
+        )}
+        {joinError ? <RecoveryPanel error={joinError} /> : error && <p className="msg" data-testid="message" role="alert">{error}</p>}
       </section>
       {!shared && <Invite tableId={tableId} />}
     </div>
@@ -175,11 +348,9 @@ function Join({ tableId, onSeated, onWatch, shared = false }: { tableId: string;
 type SharedMode = { kind: 'public' | 'choose' | 'join' } | { kind: 'covered' | 'private'; seat: LocalSeat };
 
 function SharedTablePage({ tableId }: { tableId: string }) {
-  const storageKey = `bgc:shared:${tableId}`;
-  const [localSeats, setLocalSeats] = useState<LocalSeat[]>(() => {
-    try { return JSON.parse(sessionStorage.getItem(storageKey) ?? '[]'); }
-    catch { return []; }
-  });
+  const initial = loadHotSeats(tableId);
+  const [localSeats, setLocalSeats] = useState<LocalSeat[]>(initial.seats);
+  const [persistSeats, setPersistSeats] = useState<boolean>(initial.persisted);
   const [mode, setMode] = useState<SharedMode>({ kind: 'public' });
   const [gameName, setGameName] = useState<string | null>(null);
   const shortId = tableId.slice(0, 6);
@@ -191,14 +362,38 @@ function SharedTablePage({ tableId }: { tableId: string }) {
     return () => document.documentElement.classList.remove('shared-cover');
   }, [isCover]);
 
+  useEffect(() => {
+    if (localSeats.length === 0 || persistSeats) return;
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, [localSeats.length, persistSeats]);
+
+  const togglePersist = (next: boolean) => {
+    const savedToLocal = saveHotSeats(tableId, localSeats, next);
+    setPersistSeats(savedToLocal);
+  };
+
   if (mode.kind === 'join') {
     return <div className="cover-wrap">
       <Join tableId={tableId} shared onSeated={seat => {
         const all = [...localSeats, seat];
         setLocalSeats(all);
-        try { sessionStorage.setItem(storageKey, JSON.stringify(all)); } catch {}
+        const savedToLocal = saveHotSeats(tableId, all, persistSeats);
+        setPersistSeats(savedToLocal);
         setMode({ kind: 'covered', seat });
       }} />
+      <label className="hotseat-persist">
+        <input
+          type="checkbox"
+          checked={persistSeats}
+          onChange={(e) => togglePersist(e.target.checked)}
+        />
+        <span>Keep hot-seat tokens on this device for this match (survives closing this tab)</span>
+      </label>
       <div className="cover-back">
         <button type="button" className="quiet" onClick={showPublic}>Return to public table</button>
       </div>
@@ -213,6 +408,35 @@ function SharedTablePage({ tableId }: { tableId: string }) {
           <button key={seat.token} type="button" className="primary" onClick={() => setMode({ kind: 'covered', seat })}>{seat.nickname}</button>
         ))}
         <button type="button" className={localSeats.length > 0 ? 'secondary' : 'primary'} onClick={() => setMode({ kind: 'join' })}>Add a seat on this device</button>
+        {localSeats.length > 0 && (
+          <div className="hotseat-storage">
+            <label className="hotseat-persist">
+              <input
+                type="checkbox"
+                checked={persistSeats}
+                onChange={(e) => togglePersist(e.target.checked)}
+              />
+              <span>Keep seats on this device for this match</span>
+            </label>
+            {!persistSeats && (
+              <p className="cover-hint" role="status">
+                Closing this tab will discard these local seats unless kept on this device.
+              </p>
+            )}
+            <button
+              type="button"
+              className="quiet"
+              onClick={() => {
+                if (!window.confirm('Discard all local seats saved for this shared table?')) return;
+                clearHotSeats(tableId);
+                setLocalSeats([]);
+                setPersistSeats(false);
+              }}
+            >
+              Clear local seats
+            </button>
+          </div>
+        )}
         <button type="button" className="quiet" onClick={showPublic}>Return to public table</button>
       </section>
     </div>;
@@ -238,6 +462,7 @@ function SharedTablePage({ tableId }: { tableId: string }) {
   const current = mode.kind === 'private' ? mode.seat : null;
   return <Table
     key={current?.token ?? 'public'} tableId={tableId} token={current?.token ?? null}
+    rematchToken={current?.token ?? localSeats[0]?.token ?? null}
     nickname={current?.nickname ?? ''} shared onGameName={setGameName}
     sharedAction={frame => current ? (
       <button type="button" className="secondary" onClick={showPublic}>Seal &amp; show public table</button>
@@ -257,7 +482,7 @@ function Landing({ linkToken }: { linkToken: string }) {
   const [mode, setMode] = useState<'friends' | 'bots'>('friends');
   const [botCount, setBotCount] = useState(0);
   const [turnTimer, setTurnTimer] = useState('');
-  const [error, setError] = useState('');
+  const [error, setError] = useState<ApiError | null>(null);
   const [busy, setBusy] = useState(false);
   const friendsBtnRef = useRef<HTMLButtonElement>(null);
   const botsBtnRef = useRef<HTMLButtonElement>(null);
@@ -271,7 +496,7 @@ function Landing({ linkToken }: { linkToken: string }) {
         setMode('friends');
         setBotCount(0);
       } else {
-        setError(r?.error ?? 'That private link does not exist.');
+        setError(r?.error ? r : { error: 'That private link does not exist.', status: 404 });
       }
     });
   }, [linkToken]);
@@ -329,13 +554,13 @@ function Landing({ linkToken }: { linkToken: string }) {
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
-    setError('');
+    setError(null);
     const bots = trailingBotIndices(players, effectiveBotCount);
     const turnSeconds = turnTimer ? Number(turnTimer) : undefined;
     const r = await startTable(linkToken, players, bots, nickname.trim(), turnSeconds);
     if ('tableId' in r) return location.assign(`/t/${r.tableId}`);
     setBusy(false);
-    setError(r.error);
+    setError(r);
   };
 
   return (
@@ -413,7 +638,7 @@ function Landing({ linkToken }: { linkToken: string }) {
           {busy ? 'Starting table…' : 'Start table'}
         </button>
       </form>
-      {error && <p className="msg" data-testid="message" role="alert">{error}</p>}
+      {error && <RecoveryPanel error={error} linkToken={linkToken} />}
     </section>
   );
 }
@@ -724,7 +949,8 @@ function Settings() {
       cur.contrast !== s.contrast ||
       Boolean(cur.muted) !== Boolean(s.muted) ||
       cur.turnSound !== s.turnSound ||
-      cur.notifications !== s.notifications
+      cur.notifications !== s.notifications ||
+      cur.graphics !== s.graphics
     ) {
       saveSettings({
         ...cur,
@@ -734,6 +960,7 @@ function Settings() {
         muted: Boolean(s.muted),
         turnSound: s.turnSound,
         notifications: s.notifications,
+        graphics: s.graphics,
       });
     }
   }, [s]);
