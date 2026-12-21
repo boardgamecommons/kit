@@ -3,7 +3,7 @@
 // The table fills the viewport and never scrolls (ADR 0005 (b)5); seats, moves and invite live in a drawer.
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { HOST_PROTOCOL_VERSIONS, INIT, SEAT_SHAPES, agreeProtocol, legalIndex, type Init, type ClientMessage, type Frame, type GameEvent, type HudInfo, type HudTool, type Json, type Platform, type ServerMessage, type ToFrame, type ToShell } from '@boardgamecommons/core';
+import { HOST_PROTOCOL_VERSIONS, INIT, SEAT_SHAPES, agreeProtocol, legalIndex, type ChatMessage, type Init, type ClientMessage, type Frame, type GameEvent, type HudInfo, type HudTool, type Json, type Platform, type ServerMessage, type ToFrame, type ToShell } from '@boardgamecommons/core';
 import { api, apiUrl, saveSettings, settings, startTable, wsUrl } from './store.ts';
 
 const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
@@ -12,6 +12,7 @@ const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).sli
  * and is resent with the same clientMoveId on every reconnect; the room applies an id once (T-5). */
 function useSeat(tableId: string, token: string | null) {
   const [frame, setFrame] = useState<Frame | null>(null);
+  const [chat, setChat] = useState<ChatMessage[]>([]);
   const [message, setMessage] = useState('');
   const [revoked, setRevoked] = useState('');
   const [online, setOnline] = useState(true);
@@ -59,6 +60,10 @@ function useSeat(tableId: string, token: string | null) {
           if (u && m.frame.log.some((x) => x.seq > u.seq && x.seat === m.frame.seat)) ack();
           st.frame = m.frame;
           setFrame(m.frame);
+        } else if (m.t === 'chat') {
+          setChat((old) => [...old.slice(-99), { seat: m.seat, text: m.text, ts: m.ts }]);
+        } else if (m.t === 'chat-history') {
+          setChat(m.messages);
         } else if (m.t === 'error') {
           if (st.unacked && st.unacked.msg.clientMoveId === m.clientMoveId) ack();
           setMessage(m.error);
@@ -91,12 +96,10 @@ function useSeat(tableId: string, token: string | null) {
     }
     if (st.ws?.readyState === WebSocket.OPEN) st.ws.send(JSON.stringify(msg));
   }, []);
-  return { frame, message, setMessage, revoked, online, busy, send };
+  return { frame, chat, message, setMessage, revoked, online, busy, send };
 }
 
 type Info = { versionId: string; linkToken: string; frameUrl: string; turnSeconds: number | null; seats: { seat: string; bot: boolean; nickname: string | null }[] };
-
-const EXTENDED_SHAPES = [...SEAT_SHAPES, '★', '✦', '✚', '⬟', '⬢', '▼'] as const;
 
 /** Plain text for a structured event: "hearts.play-card" {card: "QS"} reads "play card QS". The mover is shown already. */
 const describe = (e: GameEvent, mover: string, name: (seat: string) => string) =>
@@ -145,11 +148,17 @@ function ToolIcon({ icon }: { icon?: HudTool['icon'] }) {
   }
 }
 
-export function Table({ tableId, token, nickname, sharedAction, shared }: {
-  tableId: string; token: string | null; nickname: string; sharedAction?: (frame: Frame | null) => ReactNode; shared?: boolean;
+export function Table({ tableId, token, nickname, sharedAction, shared, onGameName }: {
+  tableId: string; token: string | null; nickname: string; sharedAction?: (frame: Frame | null) => ReactNode; shared?: boolean; onGameName?: (name: string) => void;
 }) {
-  const { frame, message, setMessage, revoked, online, busy, send } = useSeat(tableId, token);
+  const { frame, chat, message, setMessage, revoked, online, busy, send } = useSeat(tableId, token);
+  const [chatDraft, setChatDraft] = useState('');
   const [info, setInfo] = useState<Info | null>(null);
+  useEffect(() => {
+    const raw = (info?.versionId ?? frame?.version)?.split('@')[0]?.trim();
+    if (!raw || !onGameName) return;
+    onGameName(raw.split(/[-_]+/).filter(Boolean).map((p) => p[0].toUpperCase() + p.slice(1)).join(' '));
+  }, [info?.versionId, frame?.version, onGameName]);
   const [picked, setPicked] = useState<{ seq: number; move: Json } | null>(null);
   const [shownSeq, setShownSeq] = useState<number | null>(null); // the seq the game frame last drew
   const [outdated, setOutdated] = useState(false); // the game speaks no Host protocol version this shell does
@@ -208,6 +217,7 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
   // Game over drops the frame's header actions, so Rematch goes back to the thumb bar on compact portrait.
   const actionsUp = wideActions || (headerActions && !frame?.outcome);
   const roomy = useMedia('(min-width: 1024px) and (min-height: 600px)');
+  const wideDrawer = useMedia('(min-width: 1024px)');
   const wideTools = useMedia('(min-width: 960px) and (min-height: 500px)');
   const inlineTools = wideTools && textPct <= 100;
   const fits = !flow;
@@ -222,6 +232,7 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
   const openSeats = info?.seats.filter((x) => !x.bot && x.nickname === null).length ?? 0;
   // At the end the game shows its own result: open the drawer only where it leaves the table in view.
   const drawerOpen = drawer ?? (!shared && (openSeats > 0 || (!!frame?.outcome && roomy)));
+  const overlayDrawer = drawerOpen && !wideDrawer;
   const shellPanelOpen = drawerOpen || settingsOpen || toolsOpen;
   const latest = useRef({ frame, pending, busy, shellPanelOpen });
   latest.current = { frame, pending, busy, shellPanelOpen };
@@ -358,25 +369,53 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
 
   useEffect(() => {
     if (drawerOpen) {
-      if (drawer === true) {
+      const container = drawerRef.current;
+      if ((overlayDrawer || drawer === true) && container && !container.contains(document.activeElement)) {
         if (drawerCloseRef.current && drawerCloseRef.current.offsetParent !== null) drawerCloseRef.current.focus();
-        else drawerRef.current?.focus();
+        else container.focus();
       }
       const onKey = (e: KeyboardEvent) => {
         if (e.key === 'Escape') {
+          if (document.querySelector('details.settings[open], dialog[open]')) return;
           e.preventDefault();
           setDrawer(false);
+          return;
+        }
+        if (overlayDrawer && e.key === 'Tab' && drawerRef.current) {
+          const focusables = getFocusable(drawerRef.current);
+          if (!focusables.length) {
+            e.preventDefault();
+            drawerRef.current.focus();
+            return;
+          }
+          const first = focusables[0];
+          const last = focusables[focusables.length - 1];
+          const active = document.activeElement as HTMLElement | null;
+          if (!active || !drawerRef.current.contains(active)) {
+            e.preventDefault();
+            (e.shiftKey ? last : first).focus();
+          } else if (e.shiftKey) {
+            if (active === first || active === drawerRef.current) {
+              e.preventDefault();
+              last.focus();
+            }
+          } else if (active === last) {
+            e.preventDefault();
+            first.focus();
+          }
         }
       };
       window.addEventListener('keydown', onKey);
       drawerWasOpen.current = true;
       return () => window.removeEventListener('keydown', onKey);
     }
-    if (drawerWasOpen.current && drawer === false) {
+    if (drawerWasOpen.current) {
       drawerWasOpen.current = false;
-      drawerToggleRef.current?.focus();
+      if (drawer === false || drawerRef.current?.contains(document.activeElement)) {
+        drawerToggleRef.current?.focus();
+      }
     }
-  }, [drawerOpen, drawer]);
+  }, [drawerOpen, drawer, overlayDrawer]);
   const canRate = !!frame?.outcome && !revoked && token !== null;
   const drawerLabel = drawerOpen ? 'Close table menu' : canRate ? 'Rate this game' : openSeats ? `Table ${openSeats} open` : 'Table menu';
   const sharedBar = sharedAction?.(shown);
@@ -595,12 +634,21 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
     <div className={`table${fits ? '' : ' flow'}`} data-testid="seat-view" data-seq={shown?.seq} data-your-turn={String(yourTurn)}>
       {slot && createPortal(bar, slot)}
       <div className="stagebox">
-        {info && (
-          <iframe ref={frameEl} className="game" data-testid="game-frame" title="Game board" sandbox="allow-scripts" src={info.frameUrl} onLoad={onFrameLoad}
-            style={fits ? undefined : { height: content }} />
+        {overlayDrawer && (
+          <div className="side-scrim" data-testid="drawer-scrim" aria-hidden="true" onClick={() => setDrawer(false)} />
         )}
-        <div className="live" aria-live="assertive">{message && <p className="msg" data-testid="message" role="alert">{message}</p>}</div>
-        <aside ref={drawerRef} tabIndex={-1} id="table-drawer" className="side" data-open={String(drawerOpen)} aria-label="Table" hidden={!drawerOpen}>
+        <aside
+          ref={drawerRef}
+          tabIndex={-1}
+          id="table-drawer"
+          className="side"
+          role={overlayDrawer ? 'dialog' : undefined}
+          aria-modal={overlayDrawer || undefined}
+          data-open={String(drawerOpen)}
+          data-overlay={overlayDrawer ? 'true' : undefined}
+          aria-label="Table"
+          hidden={!drawerOpen}
+        >
           <div className="side-head">
             <h2>Table</h2>
             <a className="btn quiet side-queue" href="/queue" title="Leave this table and open your queue">Your turn queue</a>
@@ -626,8 +674,8 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
                     ? `${nickname} (you)`
                     : name(seat);
                 return (
-                  <li key={seat} data-testid="seat" data-bot={String(bot)} data-open={String(isOpen)} style={{ '--seat': `var(--bgc-seat-${i % 4})` } as CSSProperties}>
-                    <span className="shape" aria-hidden="true">{EXTENDED_SHAPES[i % EXTENDED_SHAPES.length]}</span>
+                  <li key={seat} data-testid="seat" data-bot={String(bot)} data-open={String(isOpen)} style={{ '--seat': `var(--bgc-seat-${i % SEAT_SHAPES.length})` } as CSSProperties}>
+                    <span className="shape" aria-hidden="true">{SEAT_SHAPES[i % SEAT_SHAPES.length]}</span>
                     <span className="who">{seatLabel}</span>
                     {frame && frame.activeSeats.includes(seat) && !frame.outcome && <span className="tag">to move</span>}
                   </li>
@@ -649,6 +697,50 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
               </ol>
             )}
           </section>
+          <details className="chat" data-testid="table-chat">
+            <summary>
+              <span>Table chat</span>
+              {chat.length > 0 && <span className="chat-count">{chat.length}</span>}
+            </summary>
+            <div className="chat-body">
+              {chat.length === 0 ? (
+                <p className="log-empty">No messages yet.</p>
+              ) : (
+                <ol className="chat-list" data-testid="chat-messages" tabIndex={0} aria-label="Table chat messages">
+                  {chat.map((m, i) => (
+                    <li key={`${m.ts}-${i}`}>
+                      <b>{name(m.seat)}</b> {m.text}
+                    </li>
+                  ))}
+                </ol>
+              )}
+              {token !== null && !revoked && (
+                <form
+                  className="chat-form"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const text = chatDraft.trim();
+                    if (!text || !online) return;
+                    send({ t: 'chat', text });
+                    setChatDraft('');
+                  }}
+                >
+                  <input
+                    type="text"
+                    data-testid="chat-input"
+                    aria-label="Table chat message"
+                    placeholder="Message the table…"
+                    maxLength={500}
+                    value={chatDraft}
+                    onChange={(e) => setChatDraft(e.target.value)}
+                  />
+                  <button type="submit" className="secondary" data-testid="chat-send" disabled={!chatDraft.trim() || !online}>
+                    Send
+                  </button>
+                </form>
+              )}
+            </div>
+          </details>
           {info && (openSeats > 0 ? (
             <Invite tableId={tableId} />
           ) : (
@@ -658,15 +750,35 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
             </section>
           ))}
         </aside>
+        {info && (
+          <iframe ref={frameEl} className="game" data-testid="game-frame" title="Game board" sandbox="allow-scripts" src={info.frameUrl} onLoad={onFrameLoad}
+            inert={overlayDrawer}
+            style={fits ? undefined : { height: content }} />
+        )}
+        <div className="live" aria-live="assertive">{message && <p className="msg" data-testid="message" role="alert">{message}</p>}</div>
       </div>
       {showBottomBar && (
-        <div className="actionbar" role="toolbar" aria-label="Turn actions">
+        <div className="actionbar" role="toolbar" aria-label="Turn actions" inert={overlayDrawer}>
           {sharedBar}
           {!actionsUp && turnButtons}
         </div>
       )}
     </div>
   );
+}
+
+function getFocusable(container: HTMLElement): HTMLElement[] {
+  return Array.from(
+    container.querySelectorAll<HTMLElement>(
+      'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), summary, [tabindex]:not([tabindex="-1"])',
+    ),
+  ).filter((el) => {
+    if (el.hasAttribute('hidden') || el.closest('[hidden], [inert]')) return false;
+    const closedDetails = el.closest('details:not([open])');
+    if (closedDetails && el !== closedDetails.querySelector(':scope > summary')) return false;
+    const style = getComputedStyle(el);
+    return style.display !== 'none' && style.visibility !== 'hidden' && el.getClientRects().length > 0;
+  });
 }
 
 function useMedia(query: string) {
