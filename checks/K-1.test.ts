@@ -89,6 +89,33 @@ test('a bgc init game installed from packed tarballs checks, simulates and plays
     // The bgc-rules-schema skill sends a Designer's agent to this file.
     assert.ok(existsSync(join(app, 'node_modules/@boardgamecommons/cli/schemas/rules.schema.json')), 'the installed CLI ships the rules schema');
 
+    const tsc = join(root, 'node_modules/typescript/bin/tsc');
+
+    // Consumers typechecking source-shipped entry points must pass tsc --noEmit without extra ambient includes.
+    writeFileSync(
+      join(app, 'tsconfig.consumer.json'),
+      JSON.stringify({
+        compilerOptions: {
+          target: 'es2024',
+          lib: ['es2024', 'dom', 'dom.iterable'],
+          module: 'nodenext',
+          moduleResolution: 'nodenext',
+          strict: true,
+          noEmit: true,
+          allowImportingTsExtensions: true,
+          skipLibCheck: true,
+          jsx: 'react-jsx',
+        },
+        include: ['consumer-check.ts'],
+      }, null, 2) + '\n',
+    );
+    writeFileSync(
+      join(app, 'consumer-check.ts'),
+      "import { mount, play } from '@boardgamecommons/presentation';\nimport { MatchRoom } from '@boardgamecommons/runtime/room';\nvoid mount; void play; void MatchRoom;\n",
+    );
+    const consumerTsc = spawnSync(process.execPath, [tsc, '--noEmit', '-p', 'tsconfig.consumer.json'], { cwd: app, encoding: 'utf8' });
+    assert.equal(consumerTsc.status, 0, `consumer tsc --noEmit failed:\n${consumerTsc.stdout}${consumerTsc.stderr}`);
+
     run(bgc, ['init', 'my-game', '--template', 'cards'], app);
     const pkg = JSON.parse(readFileSync(join(app, 'my-game/package.json'), 'utf8'));
     assert.equal(pkg.dependencies['@boardgamecommons/cli'], version, 'bgc init pins the exact Kit version');
@@ -98,7 +125,6 @@ test('a bgc init game installed from packed tarballs checks, simulates and plays
     assert.ok(existsSync(join(app, 'my-game/ui/main.ts')), 'bgc init writes the table UI');
 
     // Consumer TypeScript check: scaffolded game compiles cleanly, and all compiled Kit .d.ts files check with skipLibCheck off.
-    const tsc = join(root, 'node_modules/typescript/bin/tsc');
     const gameTsc = spawnSync(process.execPath, [tsc, '--noEmit'], { cwd: join(app, 'my-game'), encoding: 'utf8' });
     assert.equal(gameTsc.status, 0, `scaffolded game tsc --noEmit failed:\n${gameTsc.stdout}${gameTsc.stderr}`);
     const kitDtsEntry = join(app, 'check-kit-dts.ts');

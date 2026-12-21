@@ -23,7 +23,8 @@ const visible = (events: GameEvent[], seat: SeatId | null) => events.filter((e) 
 /**
  * Leak rules, checked for every seat and a spectator after every move:
  * 1. The seed never reaches a frame, and no token the game's secretsFor lists for a viewer reaches its view,
- *    legal moves or new log entries (a log entry against tokens hidden both before and after its move).
+ *    legal moves or new log entries (a log entry is checked against secrets hidden before the move or newly
+ *    created on it, skipping only tokens already visible to that viewer in the prior frame).
  * 2. A raw-state token that another seat's view shows, and that neither this viewer's view nor the spectator view
  *    shows, is private to that seat and must be in secretsFor(viewer), so a game cannot pass by under-declaring;
  *    and a token hidden from anyone may only be shared within its declared audience.
@@ -31,7 +32,7 @@ const visible = (events: GameEvent[], seat: SeatId | null) => events.filter((e) 
  *    hidden randomness and must be in the viewer's own view (its new hand), so a reveal-and-rehide move is checked.
  * A token every seat and spectator sees is public by the game's own projection; no rule can read intent there.
  */
-async function leaksAfterMove(host: GameHost, rec: MatchRecord, alt: GameEvent[] | null, before: Map<SeatId | null, Set<string>>, logSeen: number): Promise<string[]> {
+async function leaksAfterMove(host: GameHost, rec: MatchRecord, alt: GameEvent[] | null, before: Map<SeatId | null, Set<string>>, visibleBefore: Map<SeatId | null, Set<string>>, logSeen: number): Promise<string[]> {
   const found: string[] = [];
   const viewers: (SeatId | null)[] = [...rec.seats, null];
   const frames = new Map(await Promise.all(viewers.map(async (v) => [v, await frameFor(host, rec, v)] as const)));
@@ -52,18 +53,21 @@ async function leaksAfterMove(host: GameHost, rec: MatchRecord, alt: GameEvent[]
     const frame = frames.get(viewer)!;
     if (JSON.stringify(frame).includes(rec.seed)) found.push(`the seed reached ${who} at move ${rec.seq}`);
     const secrets = declared.get(viewer)!;
-    const current = JSON.stringify({ view: frame.view, legalMoves: frame.legalMoves, tableBallot: frame.tableBallot, activeSeats: frame.activeSeats, outcome: frame.outcome });
+    const visibleState = { view: frame.view, legalMoves: frame.legalMoves, tableBallot: frame.tableBallot, activeSeats: frame.activeSeats, outcome: frame.outcome };
+    const current = JSON.stringify(visibleState);
     const fresh = frame.log.slice(logSeen).map((e) => {
       const entry = rec.log.find((x) => x.seq === e.seq)!;
       return { events: JSON.stringify(e.events), exempt: entry.reveal ? JSON.stringify(entry.move) : '' };
     });
     const prior = before.get(viewer) ?? secrets;
+    const seen = visibleBefore.get(viewer) ?? new Set<string>();
     for (const secret of secrets) {
       const token = JSON.stringify(secret);
       if (current.includes(token)) found.push(`${token} reached ${who}'s view at move ${rec.seq}`);
-      else if (prior.has(secret) && fresh.some((e) => e.events.includes(token) && (audiences.has(secret) || !e.exempt.includes(token)))) found.push(`${token} reached ${who}'s log at move ${rec.seq}`);
+      else if ((prior.has(secret) || !seen.has(secret)) && fresh.some((e) => e.events.includes(token) && (audiences.has(secret) || !e.exempt.includes(token)))) found.push(`${token} reached ${who}'s log at move ${rec.seq}`);
     }
     before.set(viewer, secrets);
+    visibleBefore.set(viewer, strings(visibleState));
     const mine = strings(frame.view);
     for (const w of rec.seats) {
       if (w === viewer) continue;
@@ -94,11 +98,12 @@ async function play(host: GameHost, seats: SeatId[], i: number, moves: number, c
   const hashes: string[] = [];
   let rec = await startMatch(host, { version: 'admission@0.0.0+check', seats, bots: [], seed });
   const before = new Map<SeatId | null, Set<string>>();
+  const visibleBefore = new Map<SeatId | null, Set<string>>();
   let alt: GameEvent[] | null = null;
   let logSeen = 0;
   for (let n = 0; ; n++) {
     hashes.push(stateHash(rec.state));
-    if (check) for (const message of await leaksAfterMove(host, rec, alt, before, logSeen)) problems.push({ kind: 'leak', message, seed: i, seq: rec.seq });
+    if (check) for (const message of await leaksAfterMove(host, rec, alt, before, visibleBefore, logSeen)) problems.push({ kind: 'leak', message, seed: i, seq: rec.seq });
     logSeen = rec.log.length;
     const { activeSeats, outcome } = await host.status(rec.state);
     if (outcome || n >= moves) break;

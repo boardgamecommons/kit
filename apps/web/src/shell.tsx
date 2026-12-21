@@ -1,10 +1,12 @@
 // The Board Game Commons platform shell (PRD §9): join, game landing, Your-turn queue, settings. Pages are full loads;
 // the only client state worth keeping across them is the seat tokens in store.ts. Published as
 // @boardgamecommons/shell (ticket 62): a host mounts <Shell />; the Reference host's own page is main.tsx.
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { applySettings, type Frame, type Platform, type ServerMessage, type Settings } from '@boardgamecommons/core';
-import { api, lastNickname, saveSeat, saveSettings, seats, setApiBase, settings, startTable, wsUrl } from './store.ts';
+import { api, apiUrl, lastNickname, removeSeat, saveSeat, saveSettings, seats, setApiBase, settings, startTable, updateSeatMeta, wsUrl } from './store.ts';
+import { TURN_TIMER_PRESETS, computeSkewMs, formatCountdown, isLowTime, remainingTurnMs } from './turn-clock.ts';
 import { Dashboard } from './dashboard.tsx';
+import { clampBotCount, landingSeatSummary, seatPreviewEntries, trailingBotIndices } from './seats.ts';
 import { SharedBallot } from './shared-ballot.tsx';
 import { Invite, Table } from './table.tsx';
 
@@ -78,10 +80,16 @@ function DashboardPage({ linkToken }: { linkToken: string }) {
 
 function TablePage({ tableId }: { tableId: string }) {
   const [seat, setSeat] = useState(() => seats()[tableId]);
+  const [watching, setWatching] = useState(() => {
+    const p = new URLSearchParams(location.search).get('watch');
+    return p === '1' || p === 'true';
+  });
   const [gameName, setGameName] = useState<string | null>(null);
   const shortId = tableId.slice(0, 6);
   useDocumentTitle(formatShellTitle(gameName ? `${gameName} — Table ${shortId}` : `Table ${shortId}`));
-  return seat ? <Table tableId={tableId} token={seat.token} nickname={seat.nickname} onGameName={setGameName} /> : <Join tableId={tableId} onSeated={setSeat} />;
+  if (seat) return <Table tableId={tableId} token={seat.token} nickname={seat.nickname} onGameName={setGameName} />;
+  if (watching) return <Table tableId={tableId} token={null} nickname="" onTakeSeat={() => setWatching(false)} onGameName={setGameName} />;
+  return <Join tableId={tableId} onSeated={setSeat} onWatch={() => setWatching(true)} />;
 }
 
 function NicknameField({ value, onChange }: { value: string; onChange(v: string): void }) {
@@ -95,30 +103,68 @@ function NicknameField({ value, onChange }: { value: string; onChange(v: string)
 
 type LocalSeat = { token: string; nickname: string; id?: string };
 
-function Join({ tableId, onSeated, shared = false }: { tableId: string; onSeated(s: LocalSeat): void; shared?: boolean }) {
+function Join({ tableId, onSeated, onWatch, shared = false }: { tableId: string; onSeated(s: LocalSeat): void; onWatch?: () => void; shared?: boolean }) {
   const [nickname, setNickname] = useState(() => shared ? '' : lastNickname());
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [full, setFull] = useState(false);
+  useEffect(() => {
+    let stopped = false;
+    void api('GET', `/tables/${tableId}`).then((r) => {
+      if (stopped) return;
+      if (r.error) setError(r.error);
+      else if (r.revoked) setError(`This game version was withdrawn: ${r.revoked}`);
+      else {
+        const open = (r.seats ?? []).filter((x: { bot: boolean; nickname: string | null }) => !x.bot && x.nickname === null).length;
+        setFull(open === 0);
+      }
+    });
+    return () => { stopped = true; };
+  }, [tableId]);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
     setError('');
     const r = await api('POST', `/tables/${tableId}/join`, { nickname: nickname.trim() });
     setBusy(false);
-    if (r.error) setError(r.error);
-    else onSeated(shared ? { token: r.token, nickname: nickname.trim(), id: r.seat } : saveSeat(tableId, r.token, nickname.trim()));
+    if (r.error) {
+      setError(r.error);
+      if (r.status === 409) setFull(true);
+    } else {
+      onSeated(shared ? { token: r.token, nickname: nickname.trim(), id: r.seat } : saveSeat(tableId, r.token, nickname.trim(), r.gameName));
+    }
   };
   return (
     <div className="join">
       <section className="card">
-        <h1>Join this table</h1>
-        <p>Pick a nickname. No account needed.</p>
-        <form onSubmit={submit} className="form">
-          <NicknameField value={nickname} onChange={setNickname} />
-          <button className="primary" data-testid="join" aria-busy={busy || undefined} disabled={busy}>
-            {busy ? 'Taking seat…' : 'Take a seat'}
-          </button>
-        </form>
+        <h1>{full ? 'This table is full' : 'Join this table'}</h1>
+        {full ? (
+          <>
+            <p data-testid="table-full">Every seat at this table is taken. You can still watch the match live.</p>
+            {onWatch && (
+              <div className="join-actions">
+                <button type="button" className="primary" data-testid="watch-live" onClick={onWatch}>Watch live</button>
+              </div>
+            )}
+          </>
+        ) : (
+          <>
+            <p>Pick a nickname. No account needed.</p>
+            <form onSubmit={submit} className="form">
+              <NicknameField value={nickname} onChange={setNickname} />
+              <div className="join-actions">
+                <button className="primary" data-testid="join" aria-busy={busy || undefined} disabled={busy}>
+                  {busy ? 'Taking seat…' : 'Take a seat'}
+                </button>
+                {onWatch && (
+                  <button type="button" className="secondary" data-testid="watch-live" onClick={onWatch}>
+                    Watch live
+                  </button>
+                )}
+              </div>
+            </form>
+          </>
+        )}
         {error && <p className="msg" data-testid="message" role="alert">{error}</p>}
       </section>
       {!shared && <Invite tableId={tableId} />}
@@ -209,34 +255,161 @@ function Landing({ linkToken }: { linkToken: string }) {
   const [nickname, setNickname] = useState(lastNickname);
   const [game, setGame] = useState<{ name: string; minSeats: number; maxSeats: number } | null>(null);
   const [players, setPlayers] = useState(0);
+  const [mode, setMode] = useState<'friends' | 'bots'>('friends');
+  const [botCount, setBotCount] = useState(0);
+  const [turnTimer, setTurnTimer] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const friendsBtnRef = useRef<HTMLButtonElement>(null);
+  const botsBtnRef = useRef<HTMLButtonElement>(null);
+
   useDocumentTitle(formatShellTitle(game ? `Start a Table of ${game.name}` : 'Start a Table'));
   useEffect(() => {
     api('GET', `/links/${linkToken}`).then((r: any) => {
-      if (r && typeof r.minSeats === 'number') (setGame(r), setPlayers(r.minSeats));
-      else setError(r?.error ?? 'That private link does not exist.');
+      if (r && typeof r.minSeats === 'number') {
+        setGame(r);
+        setPlayers(r.minSeats);
+        setMode('friends');
+        setBotCount(0);
+      } else {
+        setError(r?.error ?? 'That private link does not exist.');
+      }
     });
   }, [linkToken]);
+
+  const maxBots = Math.max(0, players - 1);
+  const showSeatSetup = Boolean(game && players > 1);
+  const effectiveBotCount = showSeatSetup && mode === 'bots' ? Math.max(1, clampBotCount(players, botCount)) : 0;
+  const preview = game && players > 0 ? seatPreviewEntries(players, effectiveBotCount, nickname) : [];
+
+  const selectPlayers = (nextPlayers: number) => {
+    setPlayers(nextPlayers);
+    if (nextPlayers <= 1) {
+      setMode('friends');
+      setBotCount(0);
+    } else if (mode === 'bots') {
+      setBotCount((prev) => Math.max(1, clampBotCount(nextPlayers, prev)));
+    } else {
+      setBotCount(0);
+    }
+  };
+
+  const chooseFriends = () => {
+    setMode('friends');
+    setBotCount(0);
+  };
+
+  const chooseBots = () => {
+    if (maxBots <= 0) return;
+    setMode('bots');
+    setBotCount((prev) => (prev > 0 ? clampBotCount(players, prev) : maxBots));
+  };
+
+  const onModeKeyDown = (e: ReactKeyboardEvent<HTMLButtonElement>) => {
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      if (mode === 'friends') {
+        chooseBots();
+        botsBtnRef.current?.focus();
+      } else {
+        chooseFriends();
+        friendsBtnRef.current?.focus();
+      }
+    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (mode === 'bots') {
+        chooseFriends();
+        friendsBtnRef.current?.focus();
+      } else {
+        chooseBots();
+        botsBtnRef.current?.focus();
+      }
+    }
+  };
+
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
     setError('');
-    const r = await startTable(linkToken, players, Array.from({ length: players - 1 }, (_, i) => i + 1), nickname.trim());
+    const bots = trailingBotIndices(players, effectiveBotCount);
+    const turnSeconds = turnTimer ? Number(turnTimer) : undefined;
+    const r = await startTable(linkToken, players, bots, nickname.trim(), turnSeconds);
     if ('tableId' in r) return location.assign(`/t/${r.tableId}`);
     setBusy(false);
     setError(r.error);
   };
+
   return (
-    <section className="card">
+    <section className="card landing-card">
       <h1>{game ? `Start a table of ${game.name}` : 'Start a table'}</h1>
-      <p>Bots fill the other seats, and you can invite people from the table.</p>
+      <p className="landing-helper" data-testid="landing-helper">
+        {game ? landingSeatSummary(players, effectiveBotCount) : error ? 'Choose a valid game link to start a table.' : 'Loading game details…'}
+      </p>
       <form onSubmit={submit} className="form">
         <NicknameField value={nickname} onChange={setNickname} />
         <label htmlFor="players">Players</label>
-        <select id="players" value={players} onChange={(e) => setPlayers(Number(e.target.value))}>
+        <select id="players" value={players} onChange={(e) => selectPlayers(Number(e.target.value))}>
           {game && Array.from({ length: game.maxSeats - game.minSeats + 1 }, (_, i) => game.minSeats + i).map((n) => <option key={n} value={n}>{n}</option>)}
         </select>
+        <label htmlFor="turn-timer">Turn timer</label>
+        <select id="turn-timer" data-testid="turn-timer" value={turnTimer} onChange={(e) => setTurnTimer(e.target.value)}>
+          {TURN_TIMER_PRESETS.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
+        </select>
+        {showSeatSetup && (
+          <div className="seat-setup">
+            <span className="field-label" id="seat-mode-label">Who are you playing with?</span>
+            <div className="seat-mode" role="radiogroup" aria-labelledby="seat-mode-label">
+              <button
+                ref={friendsBtnRef}
+                type="button"
+                role="radio"
+                aria-checked={mode === 'friends'}
+                data-testid="mode-friends"
+                onClick={chooseFriends}
+                onKeyDown={onModeKeyDown}
+              >
+                Play with friends
+              </button>
+              <button
+                ref={botsBtnRef}
+                type="button"
+                role="radio"
+                aria-checked={mode === 'bots'}
+                data-testid="mode-bots"
+                onClick={chooseBots}
+                onKeyDown={onModeKeyDown}
+              >
+                Play with bots
+              </button>
+            </div>
+            {mode === 'bots' && maxBots > 1 && (
+              <div className="bot-count-field">
+                <label htmlFor="bots">Bots</label>
+                <select
+                  id="bots"
+                  data-testid="bot-count"
+                  value={effectiveBotCount}
+                  onChange={(e) => setBotCount(clampBotCount(players, Number(e.target.value)))}
+                >
+                  {Array.from({ length: maxBots }, (_, i) => i + 1).map((n) => (
+                    <option key={n} value={n}>
+                      {n} {n === 1 ? 'bot' : 'bots'}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            )}
+          </div>
+        )}
+        {preview.length > 0 && (
+          <div className="seat-preview" aria-label="Seat preview" data-testid="seat-preview">
+            {preview.map((seat) => (
+              <span key={seat.seatNumber} className={`seat-pill${seat.kind === 'host' ? ' host' : ''}`} data-seat-kind={seat.kind}>
+                {seat.label}
+              </span>
+            ))}
+          </div>
+        )}
         <button className="primary" aria-busy={busy || undefined} disabled={busy || !game}>
           {busy ? 'Starting table…' : 'Start table'}
         </button>
@@ -246,66 +419,296 @@ function Landing({ linkToken }: { linkToken: string }) {
   );
 }
 
-type Item = { tableId: string; yourTurn: boolean; game: string; status: string; rank: number };
+type QueueState = 'checking' | 'live' | 'finished' | 'unreachable' | 'revoked';
+type Item = { tableId: string; yourTurn: boolean; game: string; status: string; rank: number; state: QueueState; order: number; turnDeadlineMs?: number; skewMs?: number };
+type PeekResult = Omit<Item, 'tableId' | 'order'> | { missing: true };
 
-/** One look at a table: open its socket, read the first frame, close. */
-function peek(tableId: string, token: string): Promise<Item> {
-  return new Promise((done) => {
-    const ws = new WebSocket(wsUrl(tableId, token));
-    let finished = false;
-    const finish = (item: Omit<Item, 'tableId'>) => {
+const PEEK_TIMEOUT_MS = 3_000;
+const FLUSH_COALESCE_MS = 150;
+
+/** One look at a table: open its socket, read the first frame, close. Times out within 3s and checks 404 on early close. */
+function peek(tableId: string, token: string): { promise: Promise<PeekResult>; cancel: () => void } {
+  let ws: WebSocket | null = null;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let abortCtrl: AbortController | null = null;
+  let finished = false;
+  const savedGame = seats()[tableId]?.game;
+  let resolveDone!: (res: PeekResult) => void;
+
+  const finish = (res: PeekResult) => {
+    if (finished) return;
+    finished = true;
+    clearTimeout(timer);
+    abortCtrl?.abort();
+    try { ws?.close(); } catch {}
+    resolveDone(res);
+  };
+
+  const unknown: Omit<Item, 'tableId' | 'order'> = {
+    yourTurn: false,
+    game: '',
+    status: 'Could not reach this table',
+    rank: 4,
+    state: 'unreachable',
+  };
+
+  const promise = new Promise<PeekResult>((done) => {
+    resolveDone = done;
+    const deadline = Date.now() + PEEK_TIMEOUT_MS;
+    timer = setTimeout(() => finish(unknown), PEEK_TIMEOUT_MS);
+
+    try {
+      ws = new WebSocket(wsUrl(tableId, token));
+    } catch {
+      finish(unknown);
+      return;
+    }
+
+    ws.onclose = () => {
+      if (finished) return;
+      const remaining = deadline - Date.now();
+      if (remaining < 150) return finish(unknown);
+      abortCtrl = new AbortController();
+      fetch(apiUrl(`/tables/${tableId}`), { signal: abortCtrl.signal })
+        .then(async (res) => {
+          if (res.status === 404) return finish({ missing: true });
+          if (res.ok) {
+            const json = await res.json().catch(() => null);
+            const game = typeof json?.versionId === 'string' ? json.versionId.split('@')[0] : '';
+            if (json?.revoked) {
+              return finish({ yourTurn: false, game, status: 'Withdrawn by its creator', rank: 4, state: 'revoked' });
+            }
+            return finish({ ...unknown, game });
+          }
+          finish(unknown);
+        })
+        .catch(() => finish(unknown));
+    };
+
+    ws.onmessage = (e) => {
+      if (finished) return;
+      let m: ServerMessage;
+      try { m = JSON.parse(e.data) as ServerMessage; } catch { return; }
+      if (m.t === 'revoked') {
+        updateSeatMeta(tableId, { status: m.reason || 'Withdrawn by its creator' });
+        return finish({ yourTurn: false, game: savedGame ?? '', status: 'Withdrawn by its creator', rank: 4, state: 'revoked' });
+      }
+      if (m.t !== 'frame') return;
+      const f: Frame = m.frame;
+      const game = savedGame || f.version.split('@')[0];
+      const yours = !f.outcome && f.seat !== null && f.activeSeats.includes(f.seat);
+      const hasTimer = !f.outcome && typeof f.turnDeadlineMs === 'number';
+      const status = f.outcome ? 'Finished' : yours ? 'Your turn' : 'Waiting for others';
+      updateSeatMeta(tableId, { game, status });
+      finish({
+        yourTurn: yours,
+        game,
+        status,
+        rank: yours ? 0 : f.outcome ? 3 : 1,
+        state: f.outcome ? 'finished' : 'live',
+        ...(hasTimer ? { turnDeadlineMs: f.turnDeadlineMs, skewMs: computeSkewMs(f.serverNowMs) } : {}),
+      });
+    };
+  });
+
+  return {
+    promise,
+    cancel: () => {
       if (finished) return;
       finished = true;
       clearTimeout(timer);
-      ws.close();
-      done({ tableId, ...item });
-    };
-    const unknown = { yourTurn: false, game: 'Table', status: 'Could not reach this table', rank: 3 };
-    const timer = setTimeout(() => finish(unknown), 10_000);
-    ws.onclose = () => finish(unknown);
-    ws.onmessage = (e) => {
-      const m = JSON.parse(e.data) as ServerMessage;
-      if (m.t === 'revoked') return finish({ ...unknown, status: 'Withdrawn by its creator' });
-      if (m.t !== 'frame') return;
-      const f: Frame = m.frame;
-      const game = f.version.split('@')[0];
-      const yours = !f.outcome && f.seat !== null && f.activeSeats.includes(f.seat);
-      finish({ yourTurn: yours, game, status: f.outcome ? 'Finished' : yours ? 'Your turn' : 'Waiting for others', rank: yours ? 0 : f.outcome ? 2 : 1 });
-    };
-  });
+      abortCtrl?.abort();
+      try { ws?.close(); } catch {}
+    },
+  };
 }
+
+const sortItems = (list: Item[]) => [...list].sort((a, b) => a.rank - b.rank || (a.turnDeadlineMs ?? Infinity) - (b.turnDeadlineMs ?? Infinity) || a.order - b.order);
 
 function Queue() {
   useDocumentTitle(formatShellTitle('Your Turn'));
-  const [items, setItems] = useState<Item[] | null>(null);
-  useEffect(() => {
-    Promise.all(Object.entries(seats()).map(([id, s]) => peek(id, s.token))).then((all) => setItems(all.sort((a, b) => a.rank - b.rank)));
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const tokensRef = useRef<Record<string, string>>({});
+  const probesRef = useRef<Map<string, () => void>>(new Map());
+  const dismissedRef = useRef<Set<string>>(new Set());
+  const pendingUpdatesRef = useRef<Map<string, PeekResult>>(new Map());
+  const flushTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  const [items, setItems] = useState<Item[]>(() => {
+    const entries = Object.entries(seats());
+    const map: Record<string, string> = {};
+    const initial = entries.map(([tableId, s], order): Item => {
+      map[tableId] = s.token;
+      return { tableId, yourTurn: false, game: s.game ?? '', status: 'Checking…', rank: 2, state: 'checking', order };
+    });
+    tokensRef.current = map;
+    return initial;
+  });
+
+  const flushPending = useCallback(() => {
+    clearTimeout(flushTimerRef.current);
+    flushTimerRef.current = undefined;
+    if (!pendingUpdatesRef.current.size) return;
+    const batch = new Map(pendingUpdatesRef.current);
+    pendingUpdatesRef.current.clear();
+    setItems((prev) => {
+      const next: Item[] = [];
+      for (const item of prev) {
+        if (dismissedRef.current.has(item.tableId)) continue;
+        const update = batch.get(item.tableId);
+        if (!update) {
+          next.push(item);
+        } else if ('missing' in update) {
+          removeSeat(item.tableId);
+          dismissedRef.current.add(item.tableId);
+        } else {
+          next.push({
+            ...item,
+            ...update,
+            game: update.game || item.game,
+          });
+        }
+      }
+      return sortItems(next);
+    });
   }, []);
-  const waiting = items?.filter((i) => i.yourTurn).length ?? 0;
+
+  const probeOne = useCallback((tableId: string, token: string, immediate = false) => {
+    probesRef.current.get(tableId)?.();
+    const { promise, cancel } = peek(tableId, token);
+    probesRef.current.set(tableId, cancel);
+    void promise.then((res) => {
+      if (probesRef.current.get(tableId) === cancel) probesRef.current.delete(tableId);
+      if (dismissedRef.current.has(tableId)) return;
+      pendingUpdatesRef.current.set(tableId, res);
+      if (immediate || probesRef.current.size === 0) {
+        flushPending();
+      } else if (!flushTimerRef.current) {
+        flushTimerRef.current = setTimeout(flushPending, FLUSH_COALESCE_MS);
+      }
+    });
+  }, [flushPending]);
+
+  useEffect(() => {
+    for (const [tableId, token] of Object.entries(tokensRef.current)) {
+      probeOne(tableId, token);
+    }
+    return () => {
+      clearTimeout(flushTimerRef.current);
+      for (const cancel of probesRef.current.values()) cancel();
+      probesRef.current.clear();
+    };
+  }, [probeOne]);
+
+  const dismiss = (tableId: string) => {
+    dismissedRef.current.add(tableId);
+    probesRef.current.get(tableId)?.();
+    probesRef.current.delete(tableId);
+    pendingUpdatesRef.current.delete(tableId);
+    removeSeat(tableId);
+    setItems((prev) => prev.filter((i) => i.tableId !== tableId));
+  };
+
+  const retry = (tableId: string) => {
+    const token = tokensRef.current[tableId];
+    if (!token) return;
+    setItems((prev) =>
+      sortItems(prev.map((i) => (i.tableId === tableId ? { ...i, yourTurn: false, status: 'Checking…', rank: 2, state: 'checking' } : i))),
+    );
+    probeOne(tableId, token, true);
+  };
+
+  const hasTimed = items.some((i) => typeof i.turnDeadlineMs === 'number');
+  useEffect(() => {
+    if (!hasTimed) return;
+    const id = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [hasTimed]);
+
+  const waiting = items.filter((i) => i.yourTurn).length;
+  const checking = items.filter((i) => i.state === 'checking').length;
+  const summary = !items.length
+    ? 'You have no tables on this device yet. Open a game link or an invite to join one.'
+    : waiting
+      ? `${waiting} ${waiting === 1 ? 'table waits' : 'tables wait'} on you.`
+      : checking
+        ? 'Checking your tables…'
+        : 'Nothing waits on you right now.';
+
   return (
     <section className="card">
       <h1>Your turn</h1>
-      {!items ? <p>Checking your tables…</p>
-        : !items.length ? <p>You have no tables on this device yet. Open a game link or an invite to join one.</p>
-        : <p>{waiting ? `${waiting} ${waiting === 1 ? 'table waits' : 'tables wait'} on you.` : 'Nothing waits on you right now.'}</p>}
+      <p className="queue-summary">{summary}</p>
       <ul className="queue">
-        {items?.map((i) => (
-          <li key={i.tableId}>
-            <a href={`/t/${i.tableId}`} data-testid="queue-item" data-table-id={i.tableId} data-your-turn={String(i.yourTurn)} className={i.yourTurn ? 'mine' : ''}>
-              <span className="game">{i.game}</span>
-              <span>Table {i.tableId.slice(0, 6)}</span>
-              <span className="status">{i.status}</span>
-            </a>
-          </li>
-        ))}
+        {items.map((i) => {
+          const shortId = i.tableId.slice(0, 6);
+          const rem = typeof i.turnDeadlineMs === 'number' ? remainingTurnMs(i.turnDeadlineMs, nowMs, i.skewMs ?? 0) : null;
+          const low = rem !== null && isLowTime(rem);
+          const timeText = rem !== null ? formatCountdown(rem) : null;
+          const dismissLabel = i.state === 'revoked' ? 'Remove' : 'Dismiss';
+          const rowClass = `queue-row${i.yourTurn ? ' mine' : ''}${i.state === 'unreachable' || i.state === 'revoked' ? ' unreachable' : ''}${i.state === 'checking' ? ' checking' : ''}`;
+          return (
+            <li key={i.tableId} className={rowClass} data-state={i.state}>
+              <a
+                href={`/t/${i.tableId}`}
+                data-testid="queue-item"
+                data-table-id={i.tableId}
+                data-your-turn={String(i.yourTurn)}
+                className={`queue-link${i.yourTurn ? ' mine' : ''}`}
+              >
+                <span className="queue-info">
+                  {i.game && <span className="game">{i.game}</span>}
+                  <span className="table-id">Table {shortId}</span>
+                </span>
+                <span className="status">{i.status}</span>
+                {timeText !== null && (
+                  <span
+                    className={`queue-timer${low ? ' low' : ''}`}
+                    data-testid="queue-timer"
+                    data-low={low || undefined}
+                    aria-label={`${low ? 'Low time remaining' : 'Time remaining'}: ${timeText}`}
+                  >
+                    <svg className="timer-icon" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <circle cx="8" cy="8" r="6" />
+                      <path d="M8 4.75V8l2.25 1.5" />
+                    </svg>
+                    <span>{timeText}</span>
+                  </span>
+                )}
+              </a>
+              <div className="queue-actions">
+                {i.state === 'unreachable' && (
+                  <button
+                    type="button"
+                    className="secondary queue-btn"
+                    onClick={() => retry(i.tableId)}
+                    aria-label={`Retry Table ${shortId}`}
+                  >
+                    Retry
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className={`${i.state === 'finished' || i.state === 'unreachable' || i.state === 'revoked' ? 'secondary' : 'quiet'} queue-btn`}
+                  data-testid={`dismiss-${i.tableId}`}
+                  onClick={() => dismiss(i.tableId)}
+                  aria-label={`${dismissLabel} Table ${shortId}`}
+                >
+                  {dismissLabel}
+                </button>
+              </div>
+            </li>
+          );
+        })}
       </ul>
     </section>
   );
 }
 
-// AccessibilitySettingsHub, minimal (PRD §9, T-8): text size and animation speed, kept per device.
+// AccessibilitySettingsHub, minimal (PRD §9, T-8): text size, animation speed, contrast and turn alerts, kept per device.
 function Settings() {
   const [s, setS] = useState(settings);
+  const [notifHint, setNotifHint] = useState('');
   const detailsRef = useRef<HTMLDetailsElement>(null);
   const summaryRef = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -316,8 +719,23 @@ function Settings() {
   useEffect(() => {
     applySettings(s);
     const cur = settings();
-    if (cur.text !== s.text || cur.motion !== s.motion || cur.contrast !== s.contrast || Boolean(cur.muted) !== Boolean(s.muted)) {
-      saveSettings({ ...cur, text: s.text, motion: s.motion, contrast: s.contrast, muted: Boolean(s.muted) });
+    if (
+      cur.text !== s.text ||
+      cur.motion !== s.motion ||
+      cur.contrast !== s.contrast ||
+      Boolean(cur.muted) !== Boolean(s.muted) ||
+      cur.turnSound !== s.turnSound ||
+      cur.notifications !== s.notifications
+    ) {
+      saveSettings({
+        ...cur,
+        text: s.text,
+        motion: s.motion,
+        contrast: s.contrast,
+        muted: Boolean(s.muted),
+        turnSound: s.turnSound,
+        notifications: s.notifications,
+      });
     }
   }, [s]);
   useEffect(() => {
@@ -343,6 +761,34 @@ function Settings() {
   }, []);
   const clearTooltipSuppression = () => summaryRef.current?.removeAttribute('data-tooltip-suppressed');
   const notifyPanel = () => window.dispatchEvent(new Event('bgc:panel'));
+  const turnSoundOn = s.turnSound !== false;
+  const notificationsOn = Boolean(s.notifications) && (typeof Notification === 'undefined' || Notification.permission === 'granted');
+  const toggleNotifications = async () => {
+    setNotifHint('');
+    if (notificationsOn) {
+      setS((cur) => ({ ...cur, notifications: false }));
+      return;
+    }
+    if (typeof Notification === 'undefined') {
+      setNotifHint('Notifications are not supported in this browser.');
+      return;
+    }
+    if (Notification.permission === 'granted') {
+      setS((cur) => ({ ...cur, notifications: true }));
+      return;
+    }
+    if (Notification.permission === 'denied') {
+      setNotifHint('Notifications are blocked in browser settings.');
+      return;
+    }
+    try {
+      const perm = await Notification.requestPermission();
+      if (perm === 'granted') setS((cur) => ({ ...cur, notifications: true }));
+      else setNotifHint('Browser notification permission was not granted.');
+    } catch {
+      setNotifHint('Could not request notification permission.');
+    }
+  };
   return (
     <details ref={detailsRef} className="settings" onToggle={notifyPanel}>
       <summary
@@ -382,6 +828,46 @@ function Settings() {
             <option value="on">On</option><option value="muted">Muted</option>
           </select>
         </label>
+        <hr className="settings-divider" />
+        <div className="settings-toggle">
+          <div className="settings-toggle-copy">
+            <span className="settings-toggle-label" id="setting-turn-sound-label">Turn sound</span>
+            <span className="settings-toggle-desc">Short chime on your turn</span>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={turnSoundOn}
+            aria-labelledby="setting-turn-sound-label"
+            className="toggle-switch"
+            data-testid="setting-turn-sound"
+            onClick={() => setS((cur) => ({ ...cur, turnSound: !(cur.turnSound !== false) }))}
+          >
+            <span className="toggle-track" aria-hidden="true">
+              <span className="toggle-thumb" />
+            </span>
+          </button>
+        </div>
+        <div className="settings-toggle">
+          <div className="settings-toggle-copy">
+            <span className="settings-toggle-label" id="setting-notifications-label">Browser notifications</span>
+            <span className="settings-toggle-desc">Alert when tab is in background</span>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={notificationsOn}
+            aria-labelledby="setting-notifications-label"
+            className="toggle-switch"
+            data-testid="setting-notifications"
+            onClick={() => void toggleNotifications()}
+          >
+            <span className="toggle-track" aria-hidden="true">
+              <span className="toggle-thumb" />
+            </span>
+          </button>
+        </div>
+        {notifHint && <p className="settings-hint" role="status">{notifHint}</p>}
       </div>
     </details>
   );
