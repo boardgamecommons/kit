@@ -1,0 +1,36 @@
+{
+  "commit": "f26c1be",
+  "sizeHeadroomPct": 5,
+  "perfHeadroomMultiplier": 4,
+  "tarballs": {
+    "core": { "bytes": 17258, "budgetBytes": 18121 },
+    "tabletop": { "bytes": 4421, "budgetBytes": 4643 },
+    "sandbox": { "bytes": 4379, "budgetBytes": 4598 },
+    "runtime": { "bytes": 148627, "budgetBytes": 156059 },
+    "cli": { "bytes": 63285, "budgetBytes": 66450 },
+    "presentation": { "bytes": 19975, "budgetBytes": 20974 },
+    "shell": { "bytes": 54751, "budgetBytes": 57489 },
+    "host": { "bytes": 4513, "budgetBytes": 4739 }
+  },
+  "tarballsTotal": { "bytes": 317209, "budgetBytes": 333070 },
+  "webDist": {
+    "app.css": { "rawBytes": 55302, "gzipBytes": 9219, "rawBudgetBytes": 58068, "gzipBudgetBytes": 9680 },
+    "app.js": { "rawBytes": 308154, "gzipBytes": 94253, "rawBudgetBytes": 323562, "gzipBudgetBytes": 98966 },
+    "generic-game/index.html": { "rawBytes": 288, "gzipBytes": 224, "rawBudgetBytes": 303, "gzipBudgetBytes": 236 },
+    "generic-game/main.js": { "rawBytes": 12425, "gzipBytes": 4327, "rawBudgetBytes": 13047, "gzipBudgetBytes": 4544 },
+    "icon.svg": { "rawBytes": 262, "gzipBytes": 186, "rawBudgetBytes": 276, "gzipBudgetBytes": 196 },
+    "index.html": { "rawBytes": 463, "gzipBytes": 293, "rawBudgetBytes": 487, "gzipBudgetBytes": 308 },
+    "manifest.webmanifest": { "rawBytes": 386, "gzipBytes": 233, "rawBudgetBytes": 406, "gzipBudgetBytes": 245 }
+  },
+  "webDistTotal": { "rawBytes": 377280, "gzipBytes": 108735, "rawBudgetBytes": 396144, "gzipBudgetBytes": 114172 },
+  "a1": { "shellJsCssGzipBytes": 103472, "shellJsCssGzipBudgetBytes": 108646, "tableJsCssGzipBytes": 260819, "tableJsCssGzipBudgetBytes": 273860 },
+  "perf": {
+    "sandboxNormalCallMs": { "p50": 0.833, "p95": 1.039, "opsPerSec": 1200.5, "p95Budget": 10 },
+    "sandboxLoopKillMs": { "p50": 26.603, "p95": 26.671, "opsPerSec": 37.6, "p95Budget": 150 },
+    "sandboxNeighbourMs": { "p50": 1.08, "p95": 1.386, "opsPerSec": 925.9, "p95Budget": 50 },
+    "sandboxBotCallMs": { "p50": 130.116, "p95": 131.192, "opsPerSec": 7.7, "p95Budget": 1500 },
+    "kernelTickUs": { "p50": 159.099, "p95": 417.804, "opsPerSec": 6285.4, "p95Budget": 5000 },
+    "mctsRolloutMs": { "p50": 79.845, "p95": 86.512, "opsPerSec": 12.5, "p95Budget": 346 },
+    "hearts1000MatchesMs": { "ms": 57786, "matchesPerSec": 17.3, "budgetMs": 231144 }
+  }
+}

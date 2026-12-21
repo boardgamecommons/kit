@@ -144,10 +144,15 @@ test('initial JS+CSS for a seated table is measured, and interactions stay under
     try {
       const page = await b.newPage({ viewport: { width: 375, height: 812 } });
       let bytes = 0;
+      let shellBytes = 0;
       const reads: Promise<unknown>[] = [];
       page.on('response', (res) => {
         const type = res.headers()['content-type'] ?? '';
-        if (/javascript|css/.test(type)) reads.push(res.body().then((b) => (bytes += gzipSync(b).length), () => {}));
+        if (/javascript|css/.test(type)) reads.push(res.body().then((b) => {
+          const gz = gzipSync(b).length;
+          bytes += gz;
+          if (res.url().startsWith(stack.shellUrl)) shellBytes += gz;
+        }, () => {}));
       });
       await page.goto(joinUrl);
       // Join the way a person does: after the page has loaded and painted. Playwright otherwise clicks Join about
@@ -165,8 +170,11 @@ test('initial JS+CSS for a seated table is measured, and interactions stay under
       // (A networkidle wait here hung intermittently in Playwright with no request in flight.)
       await page.frameLocator('iframe[data-testid=game-frame]').locator('[data-move-index]').first().waitFor();
       await Promise.all(reads);
-      console.log(`initial JS+CSS: ${(bytes / 1024).toFixed(1)} KB gzipped`);
+      const { a1 } = JSON.parse(readFileSync(join(root, 'scripts/size-perf.baseline.json'), 'utf8'));
+      console.log(`initial JS+CSS: ${(bytes / 1024).toFixed(1)} KB gzipped (${bytes}/${a1.tableJsCssGzipBudgetBytes} B; shell ${shellBytes}/${a1.shellJsCssGzipBudgetBytes} B)`);
       assert.ok(bytes > 0, 'the table loaded its JS and CSS');
+      assert.ok(shellBytes > 0 && shellBytes <= a1.shellJsCssGzipBudgetBytes, `shell JS+CSS gzipped ${shellBytes} B exceeds budget ${a1.shellJsCssGzipBudgetBytes} B`);
+      assert.ok(bytes <= a1.tableJsCssGzipBudgetBytes, `initial JS+CSS gzipped ${bytes} B exceeds budget ${a1.tableJsCssGzipBudgetBytes} B`);
 
       // Every event-timing entry that belongs to an interaction, with its phases, so a slow run names its culprit.
       const observe = (where: string) => {

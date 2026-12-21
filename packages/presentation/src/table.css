@@ -39,10 +39,10 @@ body { font-family: var(--bgc-font); background: var(--bgc-surface); color: var(
 
 /* The stage keeps the Scene's aspect and fits the space left (container units). A Scene with minWidth pans
    sideways inside this area on a narrow screen; the page itself never scrolls. */
-.stage-area { flex: 1; min-height: 0; container-type: size; display: flex; overflow: auto; overscroll-behavior: contain; }
-.stage { position: relative; margin: auto; flex: none; width: min(100cqw, 100cqh * var(--aspect)); min-width: var(--min-width-fine, 0); aspect-ratio: var(--aspect); border-radius: 18px; overflow: hidden; }
-.stage-canvas, .stage-svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-.stage-canvas canvas { display: block; }
+.stage-area { flex: 1; min-height: 0; container-type: size; display: flex; padding: 8px; overflow: auto; overscroll-behavior: contain; }
+.stage { position: relative; margin: auto; flex: none; width: min(100cqw, 100cqh * var(--aspect)); min-width: var(--min-width-fine, 0); aspect-ratio: var(--aspect); border-radius: 18px; overflow: visible; }
+.stage-canvas, .stage-svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; border-radius: 18px; overflow: hidden; }
+.stage-canvas canvas { display: block; border-radius: inherit; }
 .mirror { position: absolute; inset: 0; }
 .mirror-target, .mirror-zone {
   position: absolute; transform: translate(-50%, -50%); margin: 0; padding: 0; border: 0; border-radius: 12px;
@@ -55,7 +55,20 @@ body { font-family: var(--bgc-font); background: var(--bgc-surface); color: var(
   .stage { min-width: var(--min-width, var(--min-width-fine, 0)); }
 }
 .mirror-zone { pointer-events: none; }
-.mirror-target:focus-visible { outline: 4px solid var(--bgc-focus); outline-offset: 2px; }
+/* Two-colour focus ring (WCAG C40 / G195): dark inner and outer halo paired with a high-contrast ring. */
+.mirror-target:focus-visible {
+  z-index: 2;
+  outline: 3px solid var(--bgc-focus-ring, #ffd400);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--bgc-focus-halo, #000000), 0 0 0 7px var(--bgc-focus-halo, #000000);
+}
+@media (forced-colors: active) {
+  .mirror-target:focus-visible {
+    outline: 3px solid Highlight;
+    outline-offset: 2px;
+    box-shadow: 0 0 0 2px Canvas, 0 0 0 7px Canvas;
+  }
+}
 .mirror-target[data-legal=true]:hover { background: rgb(255 255 255 / 0.06); }
 .mirror-zone[data-over] { outline: 3px dashed #f0c060; outline-offset: -6px; }
 
