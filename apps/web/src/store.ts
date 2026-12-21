@@ -3,13 +3,32 @@ import type { Settings } from '@boardgamecommons/core';
 
 export type SeatEntry = { token: string; nickname: string; game?: string; status?: string };
 type Seats = Record<string, SeatEntry>;
+export type LocalSeat = { token: string; nickname: string; id?: string };
+
+let storageFailed = false;
+const memorySeats: Seats = {};
+
+export function isStorageFailed() {
+  return storageFailed;
+}
+
+function markStorageFailed() {
+  if (!storageFailed) {
+    storageFailed = true;
+    try {
+      dispatchEvent(new Event('bgc:storage'));
+    } catch {}
+  }
+}
 
 export function seats(): Seats {
+  let stored: Seats = {};
   try {
-    return JSON.parse(localStorage.getItem('bgc:seats') ?? '{}');
+    stored = JSON.parse(localStorage.getItem('bgc:seats') ?? '{}');
   } catch {
-    return {};
+    stored = {};
   }
+  return { ...stored, ...memorySeats };
 }
 
 export function saveSeat(tableId: string, token: string, nickname: string, game?: string) {
@@ -19,12 +38,61 @@ export function saveSeat(tableId: string, token: string, nickname: string, game?
     nickname,
     ...(game ? { game } : prev[tableId]?.game ? { game: prev[tableId].game } : {}),
   };
+  memorySeats[tableId] = entry;
   const all = { ...prev, [tableId]: entry };
   try {
     localStorage.setItem('bgc:seats', JSON.stringify(all));
     localStorage.setItem('bgc:nickname', nickname);
-  } catch {} // private mode: the seat lasts for this page only
-  return all[tableId];
+  } catch {
+    markStorageFailed();
+  }
+  return entry;
+}
+
+export function loadHotSeats(tableId: string): { seats: LocalSeat[]; persisted: boolean } {
+  const key = `bgc:shared:${tableId}`;
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) return { seats: parsed, persisted: true };
+    }
+  } catch {}
+  try {
+    const raw = sessionStorage.getItem(key);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return { seats: parsed, persisted: false };
+    }
+  } catch {}
+  return { seats: [], persisted: false };
+}
+
+export function saveHotSeats(tableId: string, list: LocalSeat[], persist: boolean): boolean {
+  const key = `bgc:shared:${tableId}`;
+  const json = JSON.stringify(list);
+  if (persist) {
+    try {
+      localStorage.setItem(key, json);
+      try { sessionStorage.removeItem(key); } catch {}
+      return true;
+    } catch {
+      markStorageFailed();
+    }
+  }
+  try {
+    sessionStorage.setItem(key, json);
+    try { localStorage.removeItem(key); } catch {}
+  } catch {
+    markStorageFailed();
+  }
+  return false;
+}
+
+export function clearHotSeats(tableId: string) {
+  const key = `bgc:shared:${tableId}`;
+  try { localStorage.removeItem(key); } catch {}
+  try { sessionStorage.removeItem(key); } catch {}
 }
 
 export function updateSeatMeta(tableId: string, patch: { game?: string; status?: string }) {
@@ -36,6 +104,7 @@ export function updateSeatMeta(tableId: string, patch: { game?: string; status?:
     ...(patch.game ? { game: patch.game } : {}),
     ...(patch.status ? { status: patch.status } : {}),
   };
+  if (tableId in memorySeats) memorySeats[tableId] = next;
   try {
     localStorage.setItem('bgc:seats', JSON.stringify({ ...prev, [tableId]: next }));
   } catch {}
@@ -43,6 +112,7 @@ export function updateSeatMeta(tableId: string, patch: { game?: string; status?:
 
 export function removeSeat(tableId: string) {
   const all = { ...seats() };
+  delete memorySeats[tableId];
   if (!(tableId in all)) return;
   delete all[tableId];
   try {

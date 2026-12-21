@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { CHAT_HISTORY_LIMIT, CHAT_MAX_LENGTH, HOST_PROTOCOL_VERSIONS, INIT, SEAT_SHAPES, agreeProtocol, legalIndex, type ChatMessage, type ClientMessage, type Frame, type GameEvent, type HudInfo, type HudTool, type Init, type Json, type Platform, type ReactionEvent, type ReactionId, type ServerMessage, type ToFrame, type ToShell } from '@boardgamecommons/core';
-import { api, apiUrl, joinTable, removeSeat, saveSettings, settings, updateSeatMeta, wsUrl } from './store.ts';
+import { api, apiUrl, isStorageFailed, joinTable, removeSeat, saveSettings, settings, updateSeatMeta, wsUrl } from './store.ts';
 import { computeSkewMs, formatCountdown, isLowTime, notifyTurn, playTurnChime, remainingTurnMs } from './turn-clock.ts';
 import { inviteAvailability, type TableSeatInfo } from './seats.ts';
 import { mergeFrameMessage, mergeSpectatorFrame, shouldAckMove } from './frame-sync.ts';
@@ -114,9 +114,14 @@ function useSeat(
           setRematch({ tableId: m.tableId, initiatedBy: m.initiatedBy });
         }
       };
-      ws.onclose = (e) => {
-        if (stopped || e.code === 4410) return;
+      ws.onclose = (ev) => {
+        if (stopped || ev.code === 4410) return;
         setOnline(false);
+        if (ev.code === 4403) {
+          stopped = true;
+          setMessage('Your seat link was rotated on another device. Use a recovery link to rejoin.');
+          return;
+        }
         timer = setTimeout(open, delay);
         delay = Math.min(delay * 2, 4000);
       };
@@ -292,6 +297,49 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
   const [hudInfo, setHudInfo] = useState<HudInfo | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
+  const [storageRestricted, setStorageRestricted] = useState(isStorageFailed);
+  const [recovery, setRecovery] = useState<{ seat: string; label: string; url: string; code: string; copied: boolean } | null>(null);
+  const [recoveryBusy, setRecoveryBusy] = useState<string | null>(null);
+  const [recoveryError, setRecoveryError] = useState('');
+
+  useEffect(() => {
+    const sync = () => setStorageRestricted(isStorageFailed());
+    window.addEventListener('bgc:storage', sync);
+    return () => window.removeEventListener('bgc:storage', sync);
+  }, []);
+
+  const copyText = async (text: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const mintOwnSeatLink = async () => {
+    if (!token) return;
+    setRecoveryBusy('self');
+    setRecoveryError('');
+    const r = await api('POST', `/tables/${tableId}/reclaim-token`, { token });
+    setRecoveryBusy(null);
+    if (r.error) return setRecoveryError(r.error);
+    const url = `${location.origin}/t/${encodeURIComponent(tableId)}?seat=${encodeURIComponent(r.reclaimToken)}`;
+    const copied = await copyText(url);
+    setRecovery({ seat: r.seat, label: nickname || 'your seat', url, code: r.code, copied });
+  };
+
+  const reissueSeatLink = async (targetSeat: string, label: string) => {
+    if (!token) return;
+    setRecoveryBusy(targetSeat);
+    setRecoveryError('');
+    const r = await api('POST', `/tables/${tableId}/seats/${encodeURIComponent(targetSeat)}/reissue`, { token });
+    setRecoveryBusy(null);
+    if (r.error) return setRecoveryError(r.error);
+    const url = `${location.origin}/t/${encodeURIComponent(tableId)}?seat=${encodeURIComponent(r.reclaimToken)}`;
+    const copied = await copyText(url);
+    setRecovery({ seat: targetSeat, label, url, code: r.code, copied });
+  };
   const [textPct, setTextPct] = useState(() => settings().text);
   const [leaveConfirm, setLeaveConfirm] = useState(false);
   const [leaving, setLeaving] = useState(false);
@@ -1176,6 +1224,8 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
                   {(frame?.seats ?? []).map((seat, i) => {
                     const bot = effectiveBots.includes(seat);
                     const custom = hudInfo?.seatNames?.[seat];
+                    const infoSeat = info?.seats.find((s) => s.seat === seat);
+                    const occupied = Boolean(infoSeat?.nickname);
                     const isTimedOut = !bot && !frame!.outcome && timedOutSeats.includes(seat);
                     const canExpelSeat = isTimedOut && canLeave && seat !== frame!.seat;
                     const seatLabel = bot
@@ -1183,6 +1233,8 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
                       : seat === frame!.seat
                         ? `${nickname} (you)`
                         : name(seat);
+                    const isSelf = !bot && seat === frame!.seat && token !== null && !shared;
+                    const canReissue = !bot && frame!.seat === 's0' && seat !== frame!.seat && occupied && token !== null && !shared;
                     return (
                       <li
                         key={seat}
@@ -1201,6 +1253,28 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
                           ) : frame!.activeSeats.includes(seat) && !frame!.outcome ? (
                             <span className="tag">to move</span>
                           ) : null}
+                          {isSelf && (
+                            <button
+                              type="button"
+                              className="quiet seat-action"
+                              data-testid="copy-seat-link"
+                              disabled={recoveryBusy === 'self'}
+                              onClick={mintOwnSeatLink}
+                            >
+                              {recoveryBusy === 'self' ? 'Creating…' : 'Copy seat link'}
+                            </button>
+                          )}
+                          {canReissue && (
+                            <button
+                              type="button"
+                              className="quiet seat-action"
+                              data-testid={`reissue-seat-${seat}`}
+                              disabled={recoveryBusy === seat}
+                              onClick={() => reissueSeatLink(seat, infoSeat?.nickname ?? seatLabel)}
+                            >
+                              {recoveryBusy === seat ? 'Reissuing…' : 'Reissue seat link'}
+                            </button>
+                          )}
                         </div>
                         {canExpelSeat && (
                           <div className="seat-expel">
@@ -1243,6 +1317,30 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
                     );
                   })}
                 </ul>
+                {recoveryError && <p className="msg" role="alert">{recoveryError}</p>}
+                {recovery && (
+                  <div className="recovery-box" data-testid="seat-recovery-notice" role="status">
+                    <p className="recovery-title">
+                      {recovery.copied
+                        ? `One-time link for ${recovery.label} copied (expires in 15 min)`
+                        : `One-time link for ${recovery.label} ready (expires in 15 min)`}
+                    </p>
+                    <div className="recovery-row">
+                      <code className="recovery-code" data-testid="recovery-code-badge">{recovery.code}</code>
+                      <button
+                        type="button"
+                        className="secondary"
+                        onClick={async () => {
+                          const copied = await copyText(recovery.url);
+                          setRecovery((prev) => (prev ? { ...prev, copied } : null));
+                        }}
+                      >
+                        {recovery.copied ? 'Copied' : 'Copy link'}
+                      </button>
+                      <button type="button" className="quiet" onClick={() => setRecovery(null)}>Dismiss</button>
+                    </div>
+                  </div>
+                )}
               </section>
               {leftTable ? (
                 <section className="leave-card leave-done" data-testid="left-table-notice" role="status">
@@ -1492,6 +1590,14 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
             </div>
           )}
           {!message && timeoutNotice && <p className="msg notice" data-testid="timeout-notice" role="alert">{timeoutNotice}</p>}
+          {storageRestricted && token !== null && !shared && (
+            <div className="storage-warn" data-testid="storage-warning" role="alert">
+              <p>Browser storage is restricted in this window. Copy your seat link before closing this tab so you keep your seat.</p>
+              <button type="button" className="primary" onClick={mintOwnSeatLink} disabled={recoveryBusy === 'self'}>
+                {recoveryBusy === 'self' ? 'Creating link…' : recovery && recovery.seat === frame?.seat && recovery.copied ? `Copied (${recovery.code})` : 'Copy seat link'}
+              </button>
+            </div>
+          )}
         </div>
         {reactionToast && !chatMuted && (
           <div className="reaction-toast-wrap" id="reaction-toast" data-testid="reaction-toast" role="status" aria-live="polite">

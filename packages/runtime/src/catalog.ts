@@ -37,6 +37,8 @@ export function catalogOn(db: Db) {
     CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS feedback (table_id TEXT NOT NULL, seat TEXT NOT NULL, rating INTEGER NOT NULL, comment TEXT, submitted INTEGER NOT NULL,
       PRIMARY KEY (table_id, seat));
+    CREATE TABLE IF NOT EXISTS reclaim_tokens (token_hash TEXT PRIMARY KEY, code_hash TEXT NOT NULL, table_id TEXT NOT NULL, seat TEXT NOT NULL,
+      expires INTEGER NOT NULL, redeemed INTEGER);
     CREATE TABLE IF NOT EXISTS issue_reports (id INTEGER PRIMARY KEY AUTOINCREMENT, table_id TEXT NOT NULL, seat TEXT NOT NULL,
       category TEXT NOT NULL, note TEXT NOT NULL, seq INTEGER NOT NULL, submitted INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS idx_versions_game_created ON versions(game_id, created);
@@ -150,11 +152,38 @@ export function catalogOn(db: Db) {
     table: (id: string) => one<Table>('SELECT * FROM tables WHERE table_id = ?', id),
     tablesOn: (versionId: string) => all<{ table_id: string }>('SELECT table_id FROM tables WHERE version_id = ?', versionId),
     seatsAt: (tableId: string) => all<{ seat: string; nickname: string }>('SELECT seat, nickname FROM seats WHERE table_id = ?', tableId),
+    seatInfoBySeat: (tableId: string, seat: string) => one<{ token: string; nickname: string }>('SELECT token, nickname FROM seats WHERE table_id = ? AND seat = ?', tableId, seat),
     seatFor: (tableId: string, token: string) => one<{ seat: string }>('SELECT seat FROM seats WHERE table_id = ? AND token = ?', tableId, token)?.seat,
     seatInfo: (tableId: string, token: string) => one<{ seat: string; nickname: string }>('SELECT seat, nickname FROM seats WHERE table_id = ? AND token = ?', tableId, token),
     testers: (linkToken: string) => one<{ n: number }>('SELECT COUNT(*) AS n FROM seats WHERE link_token = ?', linkToken)!.n,
     addSeat: (s: { token: string; table_id: string; seat: string; nickname: string; link_token: string }) =>
       run('INSERT INTO seats (token, table_id, seat, nickname, link_token, joined) VALUES (?, ?, ?, ?, ?, ?)', s.token, s.table_id, s.seat, s.nickname, s.link_token, Date.now()),
+    rotateSeatToken: (tableId: string, seat: string, newToken: string) =>
+      run('UPDATE seats SET token = ? WHERE table_id = ? AND seat = ?', newToken, tableId, seat).changes === 1,
+    addReclaimToken(r: { token_hash: string; code_hash: string; table_id: string; seat: string; expires: number; now?: number }) {
+      const now = r.now ?? Date.now();
+      db.transaction(() => {
+        run('DELETE FROM reclaim_tokens WHERE expires <= ?', now);
+        run('INSERT INTO reclaim_tokens (token_hash, code_hash, table_id, seat, expires, redeemed) VALUES (?, ?, ?, ?, ?, NULL)',
+          r.token_hash, r.code_hash, r.table_id, r.seat, r.expires);
+      });
+    },
+    redeemReclaimToken(tableId: string, hash: string, kind: 'token' | 'code', now: number, newSeatToken: string) {
+      return db.transaction(() => {
+        const col = kind === 'token' ? 'token_hash' : 'code_hash';
+        const row = one<{ token_hash: string; seat: string }>(
+          `SELECT token_hash, seat FROM reclaim_tokens WHERE table_id = ? AND ${col} = ? AND redeemed IS NULL AND expires > ?`,
+          tableId, hash, now,
+        );
+        if (!row) return null;
+        if (run('UPDATE reclaim_tokens SET redeemed = ? WHERE token_hash = ? AND redeemed IS NULL', now, row.token_hash).changes !== 1) return null;
+        run('DELETE FROM reclaim_tokens WHERE table_id = ? AND seat = ? AND redeemed IS NULL', tableId, row.seat);
+        if (run('UPDATE seats SET token = ? WHERE table_id = ? AND seat = ?', newSeatToken, tableId, row.seat).changes !== 1) return null;
+        const seatRow = one<{ nickname: string }>('SELECT nickname FROM seats WHERE table_id = ? AND seat = ?', tableId, row.seat);
+        if (!seatRow) return null;
+        return { seat: row.seat, nickname: seatRow.nickname, token: newSeatToken };
+      });
+    },
   };
 }
 

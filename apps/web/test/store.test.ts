@@ -48,6 +48,32 @@ test('removeSeat deletes individual entries from localStorage[bgc:seats] safely'
   }
 });
 
+test('saveSeat surfaces private-mode storage failures and keeps an in-memory fallback', async () => {
+  const prevStorage = (globalThis as any).localStorage;
+  const prevDispatch = (globalThis as any).dispatchEvent;
+  let warned = false;
+  (globalThis as any).dispatchEvent = (ev: Event) => {
+    if (ev.type === 'bgc:storage') warned = true;
+    return true;
+  };
+  (globalThis as any).localStorage = {
+    getItem: () => null,
+    setItem: () => { throw new Error('QuotaExceededError'); },
+    removeItem: () => {},
+  };
+  try {
+    const { isStorageFailed, saveSeat, seats } = await import('../src/store.ts');
+    const saved = saveSeat('tbl-private', 'tok-1', 'Maya');
+    assert.deepEqual(saved, { token: 'tok-1', nickname: 'Maya' });
+    assert.equal(isStorageFailed(), true);
+    assert.equal(warned, true);
+    assert.deepEqual(seats()['tbl-private'], { token: 'tok-1', nickname: 'Maya' });
+  } finally {
+    (globalThis as any).dispatchEvent = prevDispatch;
+    (globalThis as any).localStorage = prevStorage;
+  }
+});
+
 test('settings defaults muted to false, persists bgc:settings, and dispatches bgc:settings', async () => {
   const bag = new Map<string, string>();
   const prevStorage = (globalThis as any).localStorage;
