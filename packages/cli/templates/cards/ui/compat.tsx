@@ -1,5 +1,6 @@
 // Suit Streak's Compatibility renderer: the same Scene as draw.ts, as SVG, for devices without usable WebGL.
 // It draws; it never decides. Anything the game shows is decided in model.ts.
+import { SEAT_SHAPES } from '@boardgamecommons/core';
 import { HC_MARK, token } from '@boardgamecommons/presentation';
 import type { Drag } from '@boardgamecommons/presentation';
 import { suitOf, type CardData, type TableScene, type Thing } from './model.ts';
@@ -47,7 +48,7 @@ function ThingSvg({ t, drag, contrast }: { t: Thing; drag: Drag; contrast: boole
   if (t.kind === 'seat')
     return (
       <g transform={`translate(${t.x} ${t.y})`}>
-        <rect width={t.w} height={t.h} rx={16} fill="#1b120c" fillOpacity={0.55} stroke={t.active ? '#f0c060' : token(`--bgc-seat-${t.index % 4}`)} strokeWidth={t.active ? 4 : 2} />
+        <rect width={t.w} height={t.h} rx={16} fill="#1b120c" fillOpacity={0.55} stroke={t.active ? '#f0c060' : token(`--bgc-seat-${t.index % SEAT_SHAPES.length}`)} strokeWidth={t.active ? 4 : 2} />
         <text x={14} y={30} fontSize={18} fontWeight="bold" fill="#f8f1e3">{t.name}</text>
         <text x={t.w - 14} y={36} fontSize={30} fontWeight="bold" textAnchor="end" fill="#f0c060">{t.score}</text>
         <text x={14} y={t.h - 18} fontSize={16} fill="#f1e6cf">{t.cards} cards</text>
