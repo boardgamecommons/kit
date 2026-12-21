@@ -67,6 +67,11 @@ export function catalogOn(db: Db) {
       PRIMARY KEY (table_id, seat));
     CREATE TABLE IF NOT EXISTS issue_reports (id INTEGER PRIMARY KEY AUTOINCREMENT, table_id TEXT NOT NULL, seat TEXT NOT NULL,
       category TEXT NOT NULL, note TEXT NOT NULL, seq INTEGER NOT NULL, submitted INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS idx_versions_game_created ON versions(game_id, created);
+    CREATE INDEX IF NOT EXISTS idx_tables_version_created ON tables(version_id, created);
+    CREATE INDEX IF NOT EXISTS idx_tables_created ON tables(created);
+    CREATE INDEX IF NOT EXISTS idx_seats_link_token ON seats(link_token);
+    CREATE INDEX IF NOT EXISTS idx_issue_reports_table_seat_submitted ON issue_reports(table_id, seat, submitted);
   `);
   if (!db.all<{ name: string }>('PRAGMA table_info(versions)').some((c) => c.name === 'ai'))
     db.exec('ALTER TABLE versions ADD COLUMN ai TEXT;');
@@ -126,11 +131,19 @@ export function catalogOn(db: Db) {
     issueReportsOn: (versionId: string) =>
       all<IssueReport>(
         'SELECT r.id, r.table_id, r.seat, r.category, r.note, r.seq, r.submitted FROM issue_reports r JOIN tables t ON t.table_id = r.table_id WHERE t.version_id = ? ORDER BY r.submitted DESC, r.id DESC', versionId),
+    issueReportsForGame: (gameId: string) =>
+      all<IssueReport & { version_id: string }>(
+        'SELECT t.version_id, r.id, r.table_id, r.seat, r.category, r.note, r.seq, r.submitted FROM issue_reports r JOIN tables t ON t.table_id = r.table_id JOIN versions v ON v.version_id = t.version_id WHERE v.game_id = ? ORDER BY r.submitted DESC, r.id DESC', gameId),
     versionsOf: (gameId: string) => all<Version>('SELECT * FROM versions WHERE game_id = ? ORDER BY created DESC, rowid DESC', gameId),
     tablesFor: (versionId: string) => all<Table>('SELECT * FROM tables WHERE version_id = ? ORDER BY created', versionId),
+    tablesForGame: (gameId: string) =>
+      all<Table>('SELECT t.* FROM tables t JOIN versions v ON v.version_id = t.version_id WHERE v.game_id = ? ORDER BY t.created', gameId),
     feedbackOn: (versionId: string) =>
       all<{ seat: string; rating: number; comment: string | null; submitted: number }>(
         'SELECT f.seat, f.rating, f.comment, f.submitted FROM feedback f JOIN tables t ON t.table_id = f.table_id WHERE t.version_id = ? ORDER BY f.submitted DESC, f.rowid DESC', versionId),
+    feedbackForGame: (gameId: string) =>
+      all<{ version_id: string; seat: string; rating: number; comment: string | null; submitted: number }>(
+        'SELECT t.version_id, f.seat, f.rating, f.comment, f.submitted FROM feedback f JOIN tables t ON t.table_id = f.table_id JOIN versions v ON v.version_id = t.version_id WHERE v.game_id = ? ORDER BY f.submitted DESC, f.rowid DESC', gameId),
     table: (id: string) => one<Table>('SELECT * FROM tables WHERE table_id = ?', id),
     tablesOn: (versionId: string) => all<{ table_id: string }>('SELECT table_id FROM tables WHERE version_id = ?', versionId),
     seatsAt: (tableId: string) => all<{ seat: string; nickname: string }>('SELECT seat, nickname FROM seats WHERE table_id = ?', tableId),
