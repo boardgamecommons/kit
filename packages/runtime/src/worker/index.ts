@@ -1,9 +1,10 @@
+/// <reference path="./workerd.d.ts" />
 // Runs inside workerd. One MatchRoom Durable Object per table: it owns the MatchRecord, persists it to its
 // own SQLite storage after every accepted action, talks to seats over hibernatable WebSockets, and runs the
 // rules through env.SANDBOX (a Node function in the control plane). No timers: the turn clock is an alarm.
 import { DurableObject } from 'cloudflare:workers';
-import { act, botMove, frameFor, playBots, startMatch, stateHash } from '@boardgamecommons/core';
-import type { Action, ClientMessage, GameEvent, GameHost, Json, MatchRecord, SeatId, ServerMessage } from '@boardgamecommons/core';
+import { CHAT_HISTORY_LIMIT, CHAT_MAX_LENGTH, REACTION_IDS, act, botMove, frameFor, playBots, startMatch, stateHash } from '@boardgamecommons/core';
+import type { Action, ChatMessage, ClientMessage, GameEvent, GameHost, Json, MatchRecord, ReactionId, SeatId, ServerMessage } from '@boardgamecommons/core';
 
 interface Env {
   ROOMS: any;
@@ -11,11 +12,15 @@ interface Env {
   TELEMETRY: { fetch(url: string, init: object): Promise<Response> };
   INTERNAL_KEY: string;
 }
-type Meta = { tableId?: string; turnSeconds?: number; revoked?: string };
+type Meta = { tableId?: string; turnSeconds?: number; turnDeadlineMs?: number; timerPhase?: string; timerSeconds?: number | null; revoked?: string };
 
 const BOT_CPU_MS = 1000;
 // One room action may chain this many bot moves; a game whose bots never yield stalls instead of hogging the room.
 const MAX_BOT_MOVES = 5000;
+const CHAT_RATE_LIMIT = 5;
+const CHAT_RATE_WINDOW_MS = 10_000;
+const REACTION_RATE_WINDOW_MS = 2_000;
+const REACTION_SET = new Set<string>(REACTION_IDS);
 
 class RulesError extends Error {}
 
@@ -23,11 +28,13 @@ export class MatchRoom extends DurableObject<Env> {
   rec: MatchRecord | null | undefined;
   meta: Meta | undefined;
   chain: Promise<unknown> = Promise.resolve();
+  reactionTimes = new Map<SeatId, number>();
 
   constructor(ctx: any, env: Env) {
     super(ctx, env);
     this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS actions (n INTEGER PRIMARY KEY AUTOINCREMENT, seq INTEGER NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL);`);
+      CREATE TABLE IF NOT EXISTS actions (n INTEGER PRIMARY KEY AUTOINCREMENT, seq INTEGER NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS chat (n INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, seat TEXT NOT NULL, text TEXT NOT NULL, ts INTEGER NOT NULL);`);
   }
 
   /** Room work runs one job at a time: sandbox calls are awaits, and two moves must not interleave. */
@@ -53,7 +60,7 @@ export class MatchRoom extends DurableObject<Env> {
       if (this.rec) {
         const log: MatchRecord['log'] = [];
         for (const r of this.ctx.storage.sql.exec('SELECT kind, body FROM actions ORDER BY n').toArray())
-          r.kind === 'move' ? log.push(JSON.parse(r.body as string)) : log.pop();
+          r.kind === 'undo' ? log.pop() : log.push(JSON.parse(r.body as string));
         this.rec.log = log;
       }
     }
@@ -92,19 +99,48 @@ export class MatchRoom extends DurableObject<Env> {
   /** Persists `next` (new action rows plus a log-free snapshot) in one synchronous block, so it commits atomically,
    * then reports it to the playtest analytics (R-6). Only a commit reports, so an idle room still writes nothing. */
   async commit(host: GameHost, prev: MatchRecord | null, next: MatchRecord) {
-    const { outcome } = await host.status(next.state);
+    const status = await host.status(next.state);
+    const { outcome } = status;
     const over = !!outcome;
     const sql = this.ctx.storage.sql;
     const old = prev?.log ?? [];
     let k = 0;
     while (k < old.length && k < next.log.length && old[k] === next.log[k]) k++;
     for (const e of old.slice(k).reverse()) sql.exec('INSERT INTO actions (seq, kind, body) VALUES (?, ?, ?)', e.seq, 'undo', JSON.stringify({ seat: e.seat }));
-    for (const e of next.log.slice(k)) sql.exec('INSERT INTO actions (seq, kind, body) VALUES (?, ?, ?)', e.seq, 'move', JSON.stringify(e));
+    for (const e of next.log.slice(k)) sql.exec('INSERT INTO actions (seq, kind, body) VALUES (?, ?, ?)', e.seq, e.kind ?? 'move', JSON.stringify(e));
     this.put('rec', { ...next, log: [] }); // the log is already in the action rows above
     this.rec = next;
-    if (this.meta!.turnSeconds) {
-      if (over) await this.ctx.storage.deleteAlarm();
-      else await this.ctx.storage.setAlarm(Date.now() + this.meta!.turnSeconds * 1000);
+    const effectiveTurnSeconds = status.turnSeconds !== undefined ? status.turnSeconds : (this.meta!.turnSeconds ?? null);
+    const nextPhase = status.phaseKey;
+    if (over || !effectiveTurnSeconds) {
+      await this.ctx.storage.deleteAlarm();
+      if (this.meta!.timerPhase !== undefined || this.meta!.timerSeconds !== null || this.meta!.turnDeadlineMs !== undefined) {
+        this.meta = { ...this.meta, timerPhase: undefined, timerSeconds: null, turnDeadlineMs: undefined };
+        this.put('meta', this.meta);
+      }
+    } else {
+      const currentAlarm = await this.ctx.storage.getAlarm();
+      const hasRunningAlarm = currentAlarm !== null && currentAlarm > Date.now();
+      let preserve = false;
+      if (prev && hasRunningAlarm && this.meta!.timerSeconds === effectiveTurnSeconds) {
+        if (nextPhase !== undefined) {
+          preserve = this.meta!.timerPhase === nextPhase;
+        } else if (next.log.length > prev.log.length) {
+          const prevStatus = await host.status(prev.state);
+          preserve =
+            status.activeSeats.length > 0 &&
+            status.activeSeats.length < prevStatus.activeSeats.length &&
+            status.activeSeats.every((s) => prevStatus.activeSeats.includes(s));
+        }
+      }
+      const deadline = preserve && currentAlarm !== null ? currentAlarm : Date.now() + effectiveTurnSeconds * 1000;
+      if (!preserve) {
+        await this.ctx.storage.setAlarm(deadline);
+      }
+      if (this.meta!.timerPhase !== nextPhase || this.meta!.timerSeconds !== effectiveTurnSeconds || this.meta!.turnDeadlineMs !== deadline) {
+        this.meta = { ...this.meta, timerPhase: nextPhase, timerSeconds: effectiveTurnSeconds, turnDeadlineMs: deadline };
+        this.put('meta', this.meta);
+      }
     }
     try {
       const body = JSON.stringify({ tableId: this.meta!.tableId, moves: next.log.length, winners: outcome?.winners ?? null });
@@ -120,15 +156,62 @@ export class MatchRoom extends DurableObject<Env> {
     } catch {} // the socket closed while the room was working
   }
 
-  async broadcast(host: GameHost, rec: MatchRecord) {
-    const frames = new Map<SeatId, string>();
+  makeFrame(host: GameHost, rec: MatchRecord, seat: SeatId | null, serverNowMs = Date.now(), opts?: { logAfterSeq?: number }) {
+    const turnDeadlineMs = this.meta?.turnDeadlineMs;
+    if (turnDeadlineMs === undefined) return frameFor(host, rec, seat, opts);
+    return frameFor(host, rec, seat, { ...opts, serverNowMs, turnDeadlineMs });
+  }
+
+  broadcastMessage(msg: ServerMessage) {
+    const payload = JSON.stringify(msg);
     for (const ws of this.ctx.getWebSockets() as WebSocket[]) {
-      const { seat } = (ws as any).deserializeAttachment() as { seat: SeatId };
-      if (!frames.has(seat)) frames.set(seat, JSON.stringify({ t: 'frame', frame: await frameFor(host, rec, seat) }));
       try {
-        ws.send(frames.get(seat)!);
+        ws.send(payload);
       } catch {}
     }
+  }
+
+  chatHistory(): ChatMessage[] {
+    return this.ctx.storage.sql
+      .exec(`SELECT id, seat, text, ts FROM (SELECT n, id, seat, text, ts FROM chat ORDER BY n DESC LIMIT ?) ORDER BY n ASC`, CHAT_HISTORY_LIMIT)
+      .toArray()
+      .map((r: any) => ({ id: String(r.id), seat: String(r.seat), text: String(r.text), ts: Number(r.ts) }));
+  }
+
+  async broadcast(host: GameHost, prev: MatchRecord, next: MatchRecord) {
+    const bySeat = new Map<SeatId, WebSocket[]>();
+    for (const ws of this.ctx.getWebSockets() as WebSocket[]) {
+      const { seat } = (ws as any).deserializeAttachment() as { seat: SeatId };
+      const sockets = bySeat.get(seat);
+      if (sockets) sockets.push(ws);
+      else bySeat.set(seat, [ws]);
+    }
+    if (!bySeat.size) return;
+    const serverNowMs = Date.now();
+    const delta = next.seq > prev.seq;
+    const results = await Promise.allSettled(
+      Array.from(bySeat, async ([seat, sockets]) => {
+        const msg: ServerMessage = delta
+          ? { t: 'frame', frame: await this.makeFrame(host, next, seat, serverNowMs, { logAfterSeq: prev.seq }), logFromSeq: prev.seq }
+          : { t: 'frame', frame: await this.makeFrame(host, next, seat, serverNowMs) };
+        return { sockets, payload: JSON.stringify(msg) };
+      }),
+    );
+    let firstError: unknown;
+    let hasError = false;
+    for (const result of results) {
+      if (result.status === 'fulfilled') {
+        for (const ws of result.value.sockets) {
+          try {
+            ws.send(result.value.payload);
+          } catch {}
+        }
+      } else if (!hasError) {
+        firstError = result.reason;
+        hasError = true;
+      }
+    }
+    if (hasError) throw firstError;
   }
 
   revokedMessage(): ServerMessage {
@@ -151,7 +234,9 @@ export class MatchRoom extends DurableObject<Env> {
           this.send(server, this.revokedMessage());
           return server.close(4410, 'revoked');
         }
-        this.send(server, { t: 'frame', frame: await frameFor(this.host(rec.version), rec, seat) });
+        this.send(server, { t: 'frame', frame: await this.makeFrame(this.host(rec.version), rec, seat) });
+        const history = this.chatHistory();
+        if (history.length > 0) this.send(server, { t: 'chat-history', messages: history });
       }).catch((e) => this.send(server, { t: 'error', error: (e as Error).message }));
       return new Response(null, { status: 101, webSocket: client } as ResponseInit);
     }
@@ -196,10 +281,31 @@ export class MatchRoom extends DurableObject<Env> {
         }
         next = await this.bots(host, next);
         await this.commit(host, rec, next);
-        await this.broadcast(host, next);
+        await this.broadcast(host, rec, next);
         return Response.json({ seq: next.seq });
       }
-      if (op === 'spectate') return Response.json(await frameFor(host, rec, null));
+      if (op === 'abandon') {
+        if (this.meta!.revoked) return Response.json({ error: `This game version was withdrawn: ${this.meta!.revoked}` }, { status: 410 });
+        const { seat } = (await req.json()) as { seat: SeatId };
+        if (typeof seat !== 'string' || !rec.seats.includes(seat)) return Response.json({ error: 'No such seat at this table.' }, { status: 400 });
+        let res;
+        try {
+          res = await act(host, rec, seat, { kind: 'abandon' });
+        } catch (e) {
+          return Response.json({ error: (e as Error).message }, { status: 422 });
+        }
+        if (!res.ok) return Response.json({ error: res.error }, { status: 409 });
+        const next = await this.bots(host, res.rec);
+        await this.commit(host, rec, next);
+        await this.broadcast(host, rec, next);
+        return Response.json({ seq: next.seq, seat });
+      }
+      if (op === 'spectate') {
+        const raw = new URL(req.url).searchParams.get('afterSeq');
+        const afterSeq = raw !== null && /^\d+$/.test(raw) ? Number(raw) : undefined;
+        const opts = afterSeq !== undefined && Number.isSafeInteger(afterSeq) && rec.seq >= afterSeq ? { logAfterSeq: afterSeq } : undefined;
+        return Response.json(await this.makeFrame(host, rec, null, Date.now(), opts));
+      }
       if (op === 'log') {
         const visible = (events: GameEvent[]) => events.filter((e) => !e.visibleTo);
         return Response.json({ log: rec.log.map((e) => ({ seq: e.seq, seat: e.seat, events: visible(e.events), clientMoveId: e.clientMoveId })) });
@@ -213,6 +319,7 @@ export class MatchRoom extends DurableObject<Env> {
       if (op === 'revoke') {
         const { reason } = (await req.json()) as { reason: string };
         this.meta = { ...this.meta, revoked: reason };
+        delete this.meta.turnDeadlineMs;
         this.put('meta', this.meta);
         await this.ctx.storage.deleteAlarm();
         for (const ws of this.ctx.getWebSockets() as WebSocket[]) {
@@ -236,16 +343,69 @@ export class MatchRoom extends DurableObject<Env> {
       return this.send(ws, { t: 'error', error: 'That message was not valid JSON.' });
     }
     const clientMoveId = msg && msg.t === 'move' && typeof msg.clientMoveId === 'string' ? msg.clientMoveId : undefined;
+    const clientMessageId = msg && msg.t === 'chat' && typeof msg.clientMessageId === 'string' ? msg.clientMessageId.trim() : undefined;
     await this.run(async () => {
       const rec = this.load();
       if (!rec) return;
       if (this.meta!.revoked) return this.send(ws, this.revokedMessage());
       const host = this.host(rec.version);
-      if (msg?.t === 'sync') return this.send(ws, { t: 'frame', frame: await frameFor(host, rec, seat) });
+      if (msg?.t === 'sync') {
+        this.send(ws, { t: 'frame', frame: await this.makeFrame(host, rec, seat) });
+        this.send(ws, { t: 'chat-history', messages: this.chatHistory() });
+        return;
+      }
+      if (msg?.t === 'chat') {
+        if (!rec.seats.includes(seat)) return this.send(ws, { t: 'error', error: 'You are not seated at this table.', clientMessageId });
+        if (!clientMessageId || clientMessageId.length > 128) {
+          return this.send(ws, { t: 'error', error: 'Chat messages need a valid message id.', clientMessageId });
+        }
+        const text = typeof msg.text === 'string' ? msg.text.trim() : '';
+        if (!text) return this.send(ws, { t: 'error', error: 'Write a message before sending.', clientMessageId });
+        if (text.length > CHAT_MAX_LENGTH) {
+          return this.send(ws, { t: 'error', error: `Chat messages must be ${CHAT_MAX_LENGTH} characters or fewer.`, clientMessageId });
+        }
+        const sql = this.ctx.storage.sql;
+        const existing = sql.exec('SELECT id, seat, text, ts FROM chat WHERE id = ?', clientMessageId).toArray()[0] as any;
+        if (existing) {
+          return this.send(ws, {
+            t: 'chat',
+            message: { id: String(existing.id), seat: String(existing.seat), text: String(existing.text), ts: Number(existing.ts) },
+          });
+        }
+        const now = Date.now();
+        const recent = sql.exec('SELECT COUNT(*) AS count FROM chat WHERE seat = ? AND ts >= ?', seat, now - CHAT_RATE_WINDOW_MS).toArray()[0] as any;
+        if (Number(recent?.count ?? 0) >= CHAT_RATE_LIMIT) {
+          return this.send(ws, { t: 'error', error: 'You are sending chat messages too quickly. Wait a few seconds and try again.', clientMessageId });
+        }
+        sql.exec('INSERT INTO chat (id, seat, text, ts) VALUES (?, ?, ?, ?)', clientMessageId, seat, text, now);
+        sql.exec('DELETE FROM chat WHERE n NOT IN (SELECT n FROM chat ORDER BY n DESC LIMIT ?)', CHAT_HISTORY_LIMIT);
+        const message: ChatMessage = { id: clientMessageId, seat, text, ts: now };
+        this.broadcastMessage({ t: 'chat', message });
+        return;
+      }
+      if (msg?.t === 'reaction') {
+        if (!rec.seats.includes(seat)) return this.send(ws, { t: 'error', error: 'You are not seated at this table.' });
+        if (typeof msg.reaction !== 'string' || !REACTION_SET.has(msg.reaction)) {
+          return this.send(ws, { t: 'error', error: 'Choose one of the quick reactions.' });
+        }
+        const now = Date.now();
+        const last = this.reactionTimes.get(seat);
+        if (last !== undefined && now - last < REACTION_RATE_WINDOW_MS) {
+          return this.send(ws, { t: 'error', error: 'Wait a moment before sending another reaction.' });
+        }
+        this.reactionTimes.set(seat, now);
+        this.broadcastMessage({
+          t: 'reaction',
+          event: { id: crypto.randomUUID(), seat, reaction: msg.reaction as ReactionId, ts: now },
+        });
+        return;
+      }
+      if (rec.bots.includes(seat)) return this.send(ws, { t: 'error', error: 'You have left this table.', clientMoveId });
       let action: Action;
       if (msg?.t === 'undo') action = { kind: 'undo' };
+      else if (msg?.t === 'abandon') action = { kind: 'abandon' };
       else if (msg?.t === 'move' && 'move' in msg) action = { kind: 'move', move: msg.move as Json, clientMoveId };
-      else return this.send(ws, { t: 'error', error: 'Send a move, an undo or a sync message.' });
+      else return this.send(ws, { t: 'error', error: 'Send a move, an undo, an abandon, a sync, a chat or a reaction message.' });
       let res;
       try {
         res = await act(host, rec, seat, action);
@@ -253,10 +413,10 @@ export class MatchRoom extends DurableObject<Env> {
         return this.send(ws, { t: 'error', error: (e as Error).message, clientMoveId });
       }
       if (!res.ok) return this.send(ws, { t: 'error', error: res.error, clientMoveId });
-      if (res.duplicate) return this.send(ws, { t: 'frame', frame: await frameFor(host, rec, seat) });
+      if (res.duplicate) return this.send(ws, { t: 'frame', frame: await this.makeFrame(host, rec, seat) });
       const next = await this.bots(host, res.rec);
       await this.commit(host, rec, next);
-      await this.broadcast(host, next);
+      await this.broadcast(host, rec, next);
     }).catch((e) => this.send(ws, { t: 'error', error: (e as Error).message, clientMoveId }));
   }
 
@@ -270,15 +430,16 @@ export class MatchRoom extends DurableObject<Env> {
   async alarm() {
     await this.run(async () => {
       const rec = this.load();
-      if (!rec || this.meta!.revoked || !this.meta!.turnSeconds) return;
+      if (!rec || this.meta!.revoked) return;
       // This job may have queued behind a commit that reset the clock; then the turn it fired for is over.
       const due = await this.ctx.storage.getAlarm();
       if (due !== null && due > Date.now()) return;
       const host = this.host(rec.version);
       let next = rec;
-      const { activeSeats, outcome } = await host.status(rec.state);
-      if (outcome) return;
-      for (const seat of activeSeats.filter((s) => !rec.bots.includes(s))) {
+      const status = await host.status(rec.state);
+      const effectiveTurnSeconds = status.turnSeconds !== undefined ? status.turnSeconds : (this.meta!.turnSeconds ?? null);
+      if (status.outcome || !effectiveTurnSeconds) return;
+      for (const seat of status.activeSeats.filter((s) => !rec.bots.includes(s))) {
         if (!(await host.status(next.state)).activeSeats.includes(seat)) continue;
         const timeout: GameEvent = { type: 'turn-timeout', seat };
         const res = await act(host, next, seat, { kind: 'move', move: await botMove(host, next, seat) }, [timeout]);
@@ -286,7 +447,7 @@ export class MatchRoom extends DurableObject<Env> {
       }
       next = await this.bots(host, next);
       await this.commit(host, rec, next);
-      await this.broadcast(host, next);
+      await this.broadcast(host, rec, next);
     });
   }
 }

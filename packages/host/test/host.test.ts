@@ -8,6 +8,7 @@ import { build } from 'esbuild';
 import { Miniflare, Response as MfResponse } from 'miniflare';
 import { createSandboxPool } from '@boardgamecommons/sandbox';
 import { bundleGame } from '../../cli/src/bundle.ts';
+import framesWorker from '../src/frames.ts';
 
 const root = resolve(import.meta.dirname, '../../..');
 const worker = async (entry: string) =>
@@ -32,7 +33,7 @@ test('the hosted host publishes, seats and plays a table, and serves frames with
         r2Buckets: ['BUNDLES'],
         bindings: { SHELL_URL, FRAMES_URL, ADMIN_SECRET: 'admin-secret' },
         serviceBindings: {
-          TELEMETRY: 'bgc-host-api',
+          TELEMETRY: { name: 'bgc-host-api', entrypoint: 'TelemetryEntrypoint' },
           ASSETS: async () => new MfResponse('shell'),
           async SANDBOX(req: any) {
             const { version, rules, op, args, cpuMs } = await req.json();
@@ -104,6 +105,17 @@ test('the hosted host publishes, seats and plays a table, and serves frames with
     ws.send(JSON.stringify({ t: 'move', move: { kind: 'ok' }, clientMoveId: 'm1' }));
     assert.equal((await next()).frame.seq, 1);
 
+    // Spoofed Host: telemetry requests on the public fetch handler must never reach /internal/commit.
+    const spoofed = await mf.dispatchFetch('http://telemetry/commit', {
+      method: 'POST',
+      body: JSON.stringify({ tableId: table.tableId, moves: 99, winners: ['s0'] }),
+    });
+    assert.equal(await spoofed.text(), 'shell', 'spoofed telemetry request falls through to public assets, not /internal/commit');
+    assert.equal((await call('POST', `/api/v1/tables/${table.tableId}/feedback`, { token: seat.body.token, rating: 5 })).status, 409, 'spoofed commit did not mark table ended');
+    const analytics = (await call('GET', `/api/v1/games/${manifest.id}/analytics`, undefined, pub.body.linkToken)).body;
+    assert.equal(analytics.versions[0].matches.completed, 0);
+    assert.equal(analytics.versions[0].matches.inProgress, 1);
+
     // Operations (ticket 72): the admin's monthly table limit refuses new tables, and status reports it.
     assert.equal((await call('POST', '/api/v1/limits', { monthlyTables: 1 })).status, 403);
     assert.equal((await call('POST', '/api/v1/limits', { monthlyTables: 1 }, 'admin-secret')).status, 200);
@@ -149,5 +161,205 @@ test('the hosted host publishes, seats and plays a table, and serves frames with
   } finally {
     await mf.dispose();
     await pool.close();
+  }
+});
+
+test('telemetry commit is isolated behind TelemetryEntrypoint and validates payloads', async () => {
+  const pool = createSandboxPool({ size: 2 });
+  let bucket: any;
+  const SHELL_URL = 'https://play.test';
+  const FRAMES_URL = 'https://frames.test';
+  const mf = new Miniflare({
+    host: '127.0.0.1',
+    port: 0,
+    workers: [
+      {
+        name: 'bgc-host-api',
+        modules: true,
+        script: await worker('api.ts'),
+        compatibilityDate: '2026-07-01',
+        compatibilityFlags: ['nodejs_compat'],
+        durableObjects: { CATALOG: { className: 'Catalog', useSQLite: true }, ROOMS: { className: 'MatchRoom', useSQLite: true } },
+        r2Buckets: ['BUNDLES'],
+        bindings: { SHELL_URL, FRAMES_URL, ADMIN_SECRET: 'admin-secret' },
+        serviceBindings: {
+          TELEMETRY: { name: 'bgc-host-api', entrypoint: 'TelemetryEntrypoint' },
+          ASSETS: async () => new MfResponse('shell'),
+          async SANDBOX(req: any) {
+            const { version, rules, op, args, cpuMs } = await req.json();
+            try {
+              const code = rules ?? (await (await bucket.get(`bundle/${version}/rules.js`)).text());
+              return new MfResponse(JSON.stringify({ value: await pool.run(code, op, args, { cpuMs: Math.max(cpuMs ?? 0, 1000) }) }));
+            } catch (e) {
+              return new MfResponse(JSON.stringify({ error: (e as Error).message }), { status: 422 });
+            }
+          },
+        },
+      },
+    ],
+  });
+  try {
+    const url = await mf.ready;
+    bucket = await mf.getR2Bucket('BUNDLES');
+    const call = async (method: string, path: string, body?: unknown, bearer?: string) => {
+      const headers: Record<string, string> = bearer ? { authorization: `Bearer ${bearer}` } : {};
+      const res = await fetch(new URL(path, url), { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
+      return { status: res.status, body: (await res.json()) as any };
+    };
+
+    const quickWinRules = (
+      await build({
+        stdin: {
+          contents: `import { callGame } from '@boardgamecommons/core';
+const game = {
+  id: 'quick-win',
+  name: 'Quick win',
+  minSeats: 2,
+  maxSeats: 2,
+  setup: ({ seats }) => ({ done: false, seats: [...seats] }),
+  activeSeats: (s) => (s.done ? [] : [s.seats[0]]),
+  getLegalMoves: (s) => (s.done ? [] : [{ kind: 'win' }]),
+  applyMove: (s, _seat, move) => (move && move.kind === 'win' ? { ok: true, state: { ...s, done: true }, events: [] } : { ok: false, error: 'bad move' }),
+  projectView: (s) => ({ done: s.done }),
+  computeBotMove: () => ({ kind: 'win' }),
+  handleAbandon: (s) => s,
+  outcome: (s) => (s.done ? { winners: [s.seats[0]] } : null),
+};
+globalThis.__bgc = (op, a) => JSON.stringify(callGame(game, op, JSON.parse(a)));`,
+          resolveDir: root,
+          loader: 'ts',
+        },
+        bundle: true,
+        write: false,
+        format: 'iife',
+        platform: 'neutral',
+        target: 'es2020',
+        logLevel: 'silent',
+      })
+    ).outputFiles[0].contents;
+    const ada = (await call('POST', '/api/v1/designers', { name: 'Ada' }, 'admin-secret')).body;
+    const manifest = { id: 'quick-win', name: 'Quick win', version: '1.0.0', minSeats: 2, maxSeats: 2, ui: 'ui/index.html', licence: 'MIT', assetLicences: ['CC0-1.0'], hostProtocol: 1, ai: { art: 'none', audio: 'none', text: 'none', code: 'none' } };
+    const pub = await call('POST', '/api/v1/publish', {
+      manifest,
+      files: {
+        'rules.js': Buffer.from(quickWinRules).toString('base64'),
+        'ui/index.html': Buffer.from('<p>hi</p>').toString('base64'),
+      },
+    }, ada.token);
+    assert.equal(pub.status, 200, JSON.stringify(pub.body));
+
+    const { body: table } = await call('POST', '/api/v1/tables', { linkToken: pub.body.linkToken, seats: 2 });
+    const seat = await call('POST', `/api/v1/tables/${table.tableId}/join`, { nickname: 'a' });
+
+    // Public spoofed Host: telemetry request cannot mutate the table.
+    const spoofed = await mf.dispatchFetch('http://telemetry/commit', {
+      method: 'POST',
+      body: JSON.stringify({ tableId: table.tableId, moves: 42, winners: ['s1'] }),
+    });
+    assert.equal(await spoofed.text(), 'shell');
+    const preFeedback = await call('POST', `/api/v1/tables/${table.tableId}/feedback`, { token: seat.body.token, rating: 5 });
+    assert.equal(preFeedback.status, 409);
+    assert.match(preFeedback.body.error, /not finished/);
+
+    // Direct TelemetryEntrypoint enforces method, path, and payload validation.
+    const { TELEMETRY } = (await mf.getBindings('bgc-host-api')) as { TELEMETRY: { fetch(input: string, init?: RequestInit): Promise<Response> } };
+    assert.equal((await TELEMETRY.fetch('http://telemetry/other', { method: 'POST', body: '{}' })).status, 404);
+    assert.equal((await TELEMETRY.fetch('http://telemetry/commit', { method: 'GET' })).status, 405);
+    for (const badBody of [
+      'not-json',
+      '[]',
+      JSON.stringify({ tableId: 123, moves: 1, winners: null }),
+      JSON.stringify({ tableId: table.tableId, moves: -1, winners: null }),
+      JSON.stringify({ tableId: table.tableId, moves: 1.5, winners: null }),
+      JSON.stringify({ tableId: table.tableId, moves: '1', winners: null }),
+      JSON.stringify({ tableId: table.tableId, moves: 1, winners: 's0' }),
+      JSON.stringify({ tableId: table.tableId, moves: 1, winners: ['s0', 42] }),
+    ]) {
+      const res = await TELEMETRY.fetch('http://telemetry/commit', { method: 'POST', body: badBody });
+      assert.equal(res.status, 400, `expected 400 for payload: ${badBody}`);
+    }
+
+    // Normal MatchRoom move still records telemetry through TelemetryEntrypoint.
+    const ws = new WebSocket(`${String(url).replace('http', 'ws')}api/v1/tables/${table.tableId}/ws?token=${seat.body.token}`);
+    const inbox: any[] = [];
+    const waiting: ((m: any) => void)[] = [];
+    ws.addEventListener('message', (e) => (waiting.length ? waiting.shift()!(JSON.parse(String(e.data))) : inbox.push(JSON.parse(String(e.data)))));
+    const next = () => new Promise<any>((done) => (inbox.length ? done(inbox.shift()) : waiting.push(done)));
+    assert.equal((await next()).frame.seq, 0);
+    ws.send(JSON.stringify({ t: 'move', move: { kind: 'win' }, clientMoveId: 'win-1' }));
+    assert.equal((await next()).frame.seq, 1);
+    ws.close();
+
+    const analytics = (await call('GET', `/api/v1/games/${manifest.id}/analytics`, undefined, pub.body.linkToken)).body;
+    assert.equal(analytics.versions[0].matches.completed, 1);
+    assert.equal(analytics.versions[0].matches.inProgress, 0);
+    assert.equal(analytics.versions[0].matchLength.avgMoves, 1);
+    assert.equal(analytics.versions[0].winRateBySeat[0].seat, 's0');
+    assert.equal(analytics.versions[0].winRateBySeat[0].winRate, 1);
+  } finally {
+    await mf.dispose();
+    await pool.close();
+  }
+});
+
+test('frames Worker rejects traversal, backslashes, dot segments, and malformed percent-encoding for generic UI', async () => {
+  let assetRequests: string[] = [];
+  const files: Record<string, string> = {
+    '/index.html': '<p>shell-secret</p>',
+    '/generic-game/index.html': '<p>generic-ui</p>',
+  };
+  const env = {
+    SHELL_URL: 'https://play.example',
+    FRAMES_URL: 'https://frames.example',
+    CATALOG: {
+      idFromName: (name: string) => name,
+      get: () => ({
+        fetch: async () => new Response(JSON.stringify({ ui: null, revoked: null }), { headers: { 'content-type': 'application/json' } }),
+      }),
+    },
+    BUNDLES: {
+      get: async () => null,
+    },
+    ASSETS: {
+      fetch: async (input: string | Request) => {
+        const pathname = new URL(typeof input === 'string' ? input : input.url).pathname;
+        assetRequests.push(pathname);
+        const body = files[pathname];
+        return body === undefined ? new Response('Not found', { status: 404 }) : new Response(body, { status: 200 });
+      },
+    },
+  };
+
+  const valid = await framesWorker.fetch(new Request('https://frames.example/bundle/v1/ui/index.html'), env);
+  assert.equal(valid.status, 200);
+  assert.equal(await valid.text(), '<p>generic-ui</p>');
+  assert.equal(valid.headers.get('content-type'), 'text/html; charset=utf-8');
+  assert.equal(valid.headers.get('cache-control'), 'no-cache');
+  assert.deepEqual(assetRequests, ['/generic-game/index.html']);
+
+  assetRequests = [];
+  const rejectedPaths = [
+    '/bundle/v1/ui/..%5Cindex.html',
+    '/bundle/v1/ui/..%5cindex.html',
+    '/bundle/v1/ui/..%2Findex.html',
+    '/bundle/v1/ui/.%2Findex.html',
+    '/bundle/v1/ui/index.html%5C',
+    '/bundle/v1/ui/index.html%00',
+    '/bundle/v1/ui/%E0%A4%A',
+    '/bundle/%E0%A4%A/ui/index.html',
+  ];
+  for (const path of rejectedPaths) {
+    const res = await framesWorker.fetch(new Request(`https://frames.example${path}`), env);
+    // Malformed percent-encoding is a 400 (#64); every other rejected path is a 404.
+    const expected = path.includes('%E0%A4%A') ? 400 : 404;
+    assert.equal(res.status, expected, `expected ${expected} for ${path}`);
+  }
+  assert.equal(assetRequests.length, 0, 'ASSETS.fetch must not be called for rejected paths');
+
+  const doubleEncoded = await framesWorker.fetch(new Request('https://frames.example/bundle/v1/ui/..%255Cindex.html'), env);
+  assert.equal(doubleEncoded.status, 404);
+  for (const pathname of assetRequests) {
+    assert.ok(pathname.startsWith('/generic-game/'), `expected asset pathname to stay under /generic-game/, got ${pathname}`);
+    assert.notEqual(pathname, '/index.html');
   }
 });

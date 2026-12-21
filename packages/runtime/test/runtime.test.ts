@@ -160,6 +160,132 @@ test('a finished match can keep its seed and raw actions private', async () => {
   }
 });
 
+test('WebSocket broadcasts send incremental log deltas, full snapshots on undo/sync/reconnect, and spectator afterSeq deltas', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'bgc-deltas-'));
+  const stack = await startStack({ dataDir });
+  const call = async (method: string, path: string, body?: unknown) => {
+    const res = await fetch(`${stack.apiUrl}${path}`, {
+      method,
+      headers: { 'content-type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    return { status: res.status, body: await res.json() as any };
+  };
+  const open = (tableId: string, token: string) => {
+    const ws = new WebSocket(`${stack.apiUrl.replace('http', 'ws')}/api/v1/tables/${tableId}/ws?token=${token}`);
+    const inbox: any[] = [];
+    const waiting: ((m: any) => void)[] = [];
+    ws.addEventListener('message', (e) => (waiting.length ? waiting.shift()!(JSON.parse(String(e.data))) : inbox.push(JSON.parse(String(e.data)))));
+    const next = () => new Promise<any>((done) => (inbox.length ? done(inbox.shift()) : waiting.push(done)));
+    return { ws, next };
+  };
+  try {
+    const bundled = await bundleGame(join(root, 'checks/fixtures/hostile'));
+    const pub = await call('POST', '/api/v1/publish', {
+      manifest: { ...bundled.manifest, minSeats: 2, maxSeats: 2 },
+      files: Object.fromEntries(Object.entries(bundled.files).map(([p, b]) => [p, Buffer.from(b).toString('base64')])),
+    });
+    assert.equal(pub.status, 200);
+    const { body: table } = await call('POST', '/api/v1/tables', { linkToken: pub.body.linkToken, seats: 2 });
+    const s0 = await call('POST', `/api/v1/tables/${table.tableId}/join`, { nickname: 'Alice' });
+    const s1 = await call('POST', `/api/v1/tables/${table.tableId}/join`, { nickname: 'Bob' });
+
+    const a = open(table.tableId, s0.body.token);
+    const b = open(table.tableId, s1.body.token);
+
+    // Initial connect returns full snapshot without logFromSeq.
+    const initA = await a.next();
+    const initB = await b.next();
+    assert.equal(initA.t, 'frame');
+    assert.equal(initA.logFromSeq, undefined);
+    assert.equal(initA.frame.seq, 0);
+    assert.deepEqual(initA.frame.log, []);
+    assert.equal(initB.logFromSeq, undefined);
+    assert.equal(initB.frame.seq, 0);
+
+    // Move 1 -> delta from seq 0 with only seq 1.
+    a.ws.send(JSON.stringify({ t: 'move', move: { kind: 'ok' }, clientMoveId: 'd1' }));
+    const m1A = await a.next();
+    const m1B = await b.next();
+    assert.equal(m1A.logFromSeq, 0);
+    assert.equal(m1A.frame.seq, 1);
+    assert.deepEqual(m1A.frame.log.map((e: any) => e.seq), [1]);
+    assert.equal(m1B.logFromSeq, 0);
+    assert.deepEqual(m1B.frame.log.map((e: any) => e.seq), [1]);
+
+    // Move 2 -> delta from seq 1 with ONLY seq 2 (not [1, 2]).
+    b.ws.send(JSON.stringify({ t: 'move', move: { kind: 'ok' }, clientMoveId: 'd2' }));
+    const m2A = await a.next();
+    const m2B = await b.next();
+    assert.equal(m2A.logFromSeq, 1);
+    assert.equal(m2A.frame.seq, 2);
+    assert.deepEqual(m2A.frame.log.map((e: any) => e.seq), [2]);
+    assert.equal(m2B.logFromSeq, 1);
+    assert.deepEqual(m2B.frame.log.map((e: any) => e.seq), [2]);
+
+    // Move 3 -> delta from seq 2 with ONLY seq 3.
+    a.ws.send(JSON.stringify({ t: 'move', move: { kind: 'ok' }, clientMoveId: 'd3' }));
+    const m3A = await a.next();
+    const m3B = await b.next();
+    assert.equal(m3A.logFromSeq, 2);
+    assert.equal(m3A.frame.seq, 3);
+    assert.deepEqual(m3A.frame.log.map((e: any) => e.seq), [3]);
+    assert.equal(m3B.logFromSeq, 2);
+    assert.deepEqual(m3B.frame.log.map((e: any) => e.seq), [3]);
+
+    // Spectator endpoint: full without afterSeq, delta with afterSeq=1, empty with afterSeq=3.
+    const specFull = await call('GET', `/api/v1/tables/${table.tableId}/public-frame`);
+    assert.equal(specFull.status, 200);
+    assert.deepEqual(specFull.body.log.map((e: any) => e.seq), [1, 2, 3]);
+    const specDelta = await call('GET', `/api/v1/tables/${table.tableId}/public-frame?afterSeq=1`);
+    assert.equal(specDelta.status, 200);
+    assert.equal(specDelta.body.seq, 3);
+    assert.deepEqual(specDelta.body.log.map((e: any) => e.seq), [2, 3]);
+    const specSame = await call('GET', `/api/v1/tables/${table.tableId}/public-frame?afterSeq=3`);
+    assert.equal(specSame.status, 200);
+    assert.equal(specSame.body.seq, 3);
+    assert.deepEqual(specSame.body.log, []);
+
+    // Undo move 3 -> full snapshot without logFromSeq, log has [1, 2].
+    a.ws.send(JSON.stringify({ t: 'undo' }));
+    const undoA = await a.next();
+    const undoB = await b.next();
+    assert.equal(undoA.logFromSeq, undefined);
+    assert.equal(undoA.frame.seq, 2);
+    assert.deepEqual(undoA.frame.log.map((e: any) => e.seq), [1, 2]);
+    assert.equal(undoB.logFromSeq, undefined);
+    assert.equal(undoB.frame.seq, 2);
+    assert.deepEqual(undoB.frame.log.map((e: any) => e.seq), [1, 2]);
+
+    // Spectator with stale afterSeq=3 after undo -> falls back to full snapshot [1, 2].
+    const specAfterUndo = await call('GET', `/api/v1/tables/${table.tableId}/public-frame?afterSeq=3`);
+    assert.equal(specAfterUndo.status, 200);
+    assert.equal(specAfterUndo.body.seq, 2);
+    assert.deepEqual(specAfterUndo.body.log.map((e: any) => e.seq), [1, 2]);
+
+    // Sync returns full snapshot without logFromSeq.
+    a.ws.send(JSON.stringify({ t: 'sync' }));
+    const synced = await a.next();
+    assert.equal(synced.logFromSeq, undefined);
+    assert.equal(synced.frame.seq, 2);
+    assert.deepEqual(synced.frame.log.map((e: any) => e.seq), [1, 2]);
+
+    // Reconnect returns full snapshot without logFromSeq matching all prior moves.
+    const a2 = open(table.tableId, s0.body.token);
+    const reconnected = await a2.next();
+    assert.equal(reconnected.logFromSeq, undefined);
+    assert.equal(reconnected.frame.seq, 2);
+    assert.deepEqual(reconnected.frame.log.map((e: any) => e.seq), [1, 2]);
+
+    a.ws.close();
+    b.ws.close();
+    a2.ws.close();
+  } finally {
+    await stack.stop();
+    rmSync(dataDir, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
+
 test('shell assets, generic UI frames, traversal rejection, and concurrent API requests', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'bgc-async-fs-'));
   const stack = await startStack({ dataDir });
