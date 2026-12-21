@@ -17,8 +17,8 @@
   "services": [
     // The hosted rules sandbox is spike S-1; until it lands, this names the Worker that will run it.
     { "binding": "SANDBOX", "service": "bgc-host-sandbox" },
-    // MatchRoom reports each commit here; the API Worker routes http://telemetry/commit to the Catalog.
-    { "binding": "TELEMETRY", "service": "bgc-host-api" }
+    // MatchRoom reports each commit here; TelemetryEntrypoint routes POST /commit to the Catalog.
+    { "binding": "TELEMETRY", "service": "bgc-host-api", "entrypoint": "TelemetryEntrypoint" }
   ],
   "vars": { "SHELL_URL": "https://play.example", "FRAMES_URL": "https://frames.example" }
 }
