@@ -25,6 +25,7 @@ export interface DrawContext {
 export type Draw<S extends Scene> = (layer: Container, scene: S, ctx: DrawContext) => void;
 
 const textures = new Map<string, Texture | Promise<void>>();
+let loadedTextureCount = 0;
 
 /** Images become textures without the Assets loader, which fetches and so breaks under connect-src 'none'. */
 function load(src: string, done: () => void): Texture | null {
@@ -36,7 +37,22 @@ function load(src: string, done: () => void): Texture | null {
     // loaded with CORS ("contains cross-origin data"); the Reference host answers with access-control-allow-origin: *.
     img.crossOrigin = 'anonymous';
     img.src = src;
-    textures.set(src, img.decode().then(() => void textures.set(src, Texture.from(img)), () => void textures.delete(src)).then(done));
+    textures.set(
+      src,
+      img
+        .decode()
+        .then(
+          () => {
+            if (!(textures.get(src) instanceof Texture)) loadedTextureCount++;
+            textures.set(src, Texture.from(img));
+          },
+          () => {
+            if (textures.get(src) instanceof Texture) loadedTextureCount--;
+            textures.delete(src);
+          },
+        )
+        .then(done),
+    );
   }
   return null;
 }
@@ -75,7 +91,7 @@ export interface StageProps<S extends Scene> { scene: S; draw: Draw<S>; tier: Dr
 /** Draws `scene` with `draw` into a canvas the size of its parent. `onSlower` hears when frames call for a lower tier. */
 export function PixiStage<S extends Scene>({ scene, draw, tier, drag, contrast, onSlower }: StageProps<S>) {
   const host = useRef<HTMLDivElement>(null);
-  const live = useRef<{ app: Application; layer: Container } | null>(null);
+  const live = useRef<{ app: Application; layer: Container; scheduleTextureSync: () => void } | null>(null);
   const latest = useRef({ scene, draw, drag, contrast, onSlower });
   latest.current = { scene, draw, drag, contrast, onSlower };
   const slower = (t: Tier) => latest.current.onSlower(t);
@@ -88,6 +104,7 @@ export function PixiStage<S extends Scene>({ scene, draw, tier, drag, contrast, 
     l.layer.scale.set(l.app.screen.width / scene.width);
     const textScale = parseFloat(getComputedStyle(document.documentElement).fontSize) / 16;
     draw(l.layer, scene, { tier, drag, texture: (src) => load(src, redraw), textScale, contrast });
+    l.scheduleTextureSync();
   };
 
   useEffect(() => {
@@ -95,6 +112,25 @@ export function PixiStage<S extends Scene>({ scene, draw, tier, drag, contrast, 
     let gone = false;
     let started = false;
     let dot: Texture | null = null;
+    let lastWritten: number | null = null;
+    let syncQueued = false;
+    // How many image textures the last frame drew with: checks read it to prove assets/ upload to the GPU.
+    const scheduleTextureSync = () => {
+      if (gone || syncQueued || loadedTextureCount === lastWritten) return;
+      syncQueued = true;
+      app.ticker.addOnce(
+        () => {
+          syncQueued = false;
+          if (gone || !host.current) return;
+          if (loadedTextureCount !== lastWritten) {
+            host.current.dataset.textures = String(loadedTextureCount);
+            lastWritten = loadedTextureCount;
+          }
+        },
+        null,
+        UPDATE_PRIORITY.UTILITY,
+      );
+    };
     const ready = app
       .init({ resizeTo: host.current!, backgroundAlpha: 0, antialias: tier !== 'low', resolution: Math.min(devicePixelRatio, DPR[tier]), autoDensity: true, preference: 'webgl' })
       .then(() => {
@@ -105,12 +141,10 @@ export function PixiStage<S extends Scene>({ scene, draw, tier, drag, contrast, 
         host.current!.append(app.canvas);
         const layer = new Container();
         app.stage.addChild(layer);
-        live.current = { app, layer };
+        live.current = { app, layer, scheduleTextureSync };
         dot = ambient(app, tier, () => app.screen.width, () => app.screen.height);
         const watch = frameWatch(tier, slower);
         app.ticker.add((t) => watch(t.deltaMS));
-        // How many image textures the last frame drew with: checks read it to prove assets/ upload to the GPU.
-        app.ticker.add(() => (host.current!.dataset.textures = String([...textures.values()].filter((t) => t instanceof Texture).length)), null, UPDATE_PRIORITY.UTILITY);
         app.renderer.on('resize', redraw);
         redraw();
       })
@@ -130,6 +164,19 @@ export function PixiStage<S extends Scene>({ scene, draw, tier, drag, contrast, 
   }, [tier]);
 
   useEffect(redraw, [scene, draw, drag, contrast]);
+
+  useEffect(() => {
+    const scheme = matchMedia('(prefers-color-scheme: dark)');
+    const more = matchMedia('(prefers-contrast: more)');
+    scheme.addEventListener('change', redraw);
+    more.addEventListener('change', redraw);
+    window.addEventListener('bgc:settings', redraw);
+    return () => {
+      scheme.removeEventListener('change', redraw);
+      more.removeEventListener('change', redraw);
+      window.removeEventListener('bgc:settings', redraw);
+    };
+  }, [tier]);
 
   return <div ref={host} className="stage-canvas" />;
 }
