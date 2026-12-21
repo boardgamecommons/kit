@@ -238,6 +238,15 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         const r = await ctx.room(t.table_id, 'ballot', { key, entries });
         return send(r.status, r.body);
       }
+      case 'POST tables/:id/abandon': {
+        const t = table(parts[1]);
+        liveVersion(t.version_id);
+        const { token: seatToken } = await readJson(req, 10_000);
+        const seat = typeof seatToken === 'string' ? catalog.seatFor(t.table_id, seatToken) : undefined;
+        if (!seat) throw new HttpError(403, 'Only a player seated at this table can abandon it.');
+        const r = await ctx.room(t.table_id, 'abandon', { seat });
+        return send(r.status, r.body);
+      }
       case 'GET tables/:id/public-frame': {
         const t = table(parts[1]);
         liveVersion(t.version_id);

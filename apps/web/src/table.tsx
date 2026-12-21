@@ -3,7 +3,7 @@
 // The table fills the viewport and never scrolls (ADR 0005 (b)5); seats, moves and invite live in a drawer.
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { HOST_PROTOCOL_VERSIONS, INIT, SEAT_SHAPES, agreeProtocol, legalIndex, type Init, type ClientMessage, type Frame, type GameEvent, type HudInfo, type HudTool, type Json, type Platform, type ServerMessage, type ToFrame, type ToShell } from '@boardgamecommons/core';
+import { HOST_PROTOCOL_VERSIONS, INIT, SEAT_SHAPES, agreeProtocol, legalIndex, type ChatMessage, type Init, type ClientMessage, type Frame, type GameEvent, type HudInfo, type HudTool, type Json, type Platform, type ServerMessage, type ToFrame, type ToShell } from '@boardgamecommons/core';
 import { api, apiUrl, saveSettings, settings, startTable, wsUrl } from './store.ts';
 
 const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
@@ -12,6 +12,7 @@ const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).sli
  * and is resent with the same clientMoveId on every reconnect; the room applies an id once (T-5). */
 function useSeat(tableId: string, token: string | null) {
   const [frame, setFrame] = useState<Frame | null>(null);
+  const [chat, setChat] = useState<ChatMessage[]>([]);
   const [message, setMessage] = useState('');
   const [revoked, setRevoked] = useState('');
   const [online, setOnline] = useState(true);
@@ -59,6 +60,10 @@ function useSeat(tableId: string, token: string | null) {
           if (u && m.frame.log.some((x) => x.seq > u.seq && x.seat === m.frame.seat)) ack();
           st.frame = m.frame;
           setFrame(m.frame);
+        } else if (m.t === 'chat') {
+          setChat((old) => [...old.slice(-99), { seat: m.seat, text: m.text, ts: m.ts }]);
+        } else if (m.t === 'chat-history') {
+          setChat(m.messages);
         } else if (m.t === 'error') {
           if (st.unacked && st.unacked.msg.clientMoveId === m.clientMoveId) ack();
           setMessage(m.error);
@@ -91,7 +96,7 @@ function useSeat(tableId: string, token: string | null) {
     }
     if (st.ws?.readyState === WebSocket.OPEN) st.ws.send(JSON.stringify(msg));
   }, []);
-  return { frame, message, setMessage, revoked, online, busy, send };
+  return { frame, chat, message, setMessage, revoked, online, busy, send };
 }
 
 type Info = { versionId: string; linkToken: string; frameUrl: string; turnSeconds: number | null; seats: { seat: string; bot: boolean; nickname: string | null }[] };
@@ -146,7 +151,8 @@ function ToolIcon({ icon }: { icon?: HudTool['icon'] }) {
 export function Table({ tableId, token, nickname, sharedAction, shared, onGameName }: {
   tableId: string; token: string | null; nickname: string; sharedAction?: (frame: Frame | null) => ReactNode; shared?: boolean; onGameName?: (name: string) => void;
 }) {
-  const { frame, message, setMessage, revoked, online, busy, send } = useSeat(tableId, token);
+  const { frame, chat, message, setMessage, revoked, online, busy, send } = useSeat(tableId, token);
+  const [chatDraft, setChatDraft] = useState('');
   const [info, setInfo] = useState<Info | null>(null);
   useEffect(() => {
     const raw = (info?.versionId ?? frame?.version)?.split('@')[0]?.trim();
@@ -684,6 +690,50 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onGameNa
               </ol>
             )}
           </section>
+          <details className="chat" data-testid="table-chat">
+            <summary>
+              <span>Table chat</span>
+              {chat.length > 0 && <span className="chat-count">{chat.length}</span>}
+            </summary>
+            <div className="chat-body">
+              {chat.length === 0 ? (
+                <p className="log-empty">No messages yet.</p>
+              ) : (
+                <ol className="chat-list" data-testid="chat-messages" tabIndex={0} aria-label="Table chat messages">
+                  {chat.map((m, i) => (
+                    <li key={`${m.ts}-${i}`}>
+                      <b>{name(m.seat)}</b> {m.text}
+                    </li>
+                  ))}
+                </ol>
+              )}
+              {token !== null && !revoked && (
+                <form
+                  className="chat-form"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const text = chatDraft.trim();
+                    if (!text || !online) return;
+                    send({ t: 'chat', text });
+                    setChatDraft('');
+                  }}
+                >
+                  <input
+                    type="text"
+                    data-testid="chat-input"
+                    aria-label="Table chat message"
+                    placeholder="Message the table…"
+                    maxLength={500}
+                    value={chatDraft}
+                    onChange={(e) => setChatDraft(e.target.value)}
+                  />
+                  <button type="submit" className="secondary" data-testid="chat-send" disabled={!chatDraft.trim() || !online}>
+                    Send
+                  </button>
+                </form>
+              )}
+            </div>
+          </details>
           <Invite tableId={tableId} />
         </aside>
         {info && (
