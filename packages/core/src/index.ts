@@ -16,6 +16,10 @@ export interface Status {
   activeSeats: SeatId[];
   outcome: Outcome | null;
   publicReplay?: false;
+  /** Effective per-phase turn limit from Game.turnSecondsFor, or null when the phase pauses the clock. */
+  turnSeconds?: number | null;
+  /** Optional phase key for the turn clock; unchanged keys across partial simultaneous moves keep the deadline. */
+  phaseKey?: string;
 }
 
 /** The async face of a Game. Seeds cross the boundary as strings; the host builds the Rng. */
@@ -35,11 +39,25 @@ const NOT_LEGAL = 'That move is not one of your legal moves right now.';
 
 /** One synchronous entry point per host operation. The sandbox bundle calls this same function. */
 export function callGame(game: Game, op: string, a: any): Json {
-  const status = (state: Json): Status => ({
-    activeSeats: game.activeSeats(state),
-    outcome: game.outcome(state),
-    ...(game.publicReplay === false ? { publicReplay: false } : {}),
-  });
+  const status = (state: Json): Status => {
+    const res: Status = {
+      activeSeats: game.activeSeats(state),
+      outcome: game.outcome(state),
+      ...(game.publicReplay === false ? { publicReplay: false } : {}),
+    };
+    if (game.turnSecondsFor) {
+      const secs = game.turnSecondsFor(state);
+      if (secs !== null && (typeof secs !== 'number' || !Number.isFinite(secs) || !(secs > 0) || secs > 30 * 86_400)) {
+        throw new Error('turnSecondsFor must return a positive number of seconds (at most 30 days) or null.');
+      }
+      res.turnSeconds = secs;
+    }
+    if (game.phaseKey) {
+      const key = game.phaseKey(state);
+      if (typeof key === 'string' && key.length > 0) res.phaseKey = key;
+    }
+    return res;
+  };
   switch (op) {
     case 'setup':
       return game.setup({ seats: a.seats, rng: createRng(a.rngSeed), options: a.options });
@@ -126,9 +144,9 @@ export async function act(host: GameHost, rec: MatchRecord, seat: SeatId, action
   if (!rec.seats.includes(seat)) return { ok: false, error: 'You are not seated at this table.' };
   if (action.kind === 'undo') return undo(host, rec, seat);
   if (action.kind === 'abandon') {
+    if (rec.bots.includes(seat)) return { ok: false, error: 'That seat has already left the table.' };
     const status = await host.status(rec.state);
-    if (status.outcome) return { ok: false, error: 'The game is over, so no more moves can be made.' };
-    if (rec.bots.includes(seat)) return { ok: false, error: 'That seat is already controlled by a bot.' };
+    if (status.outcome) return { ok: false, error: 'The game is over, so you cannot abandon it.' };
     const seq = rec.seq + 1;
     const state = await host.abandon(rec.state, seat);
     const events = extraEvents.length ? extraEvents : [{ type: 'seat-abandoned', seat }];
@@ -156,6 +174,7 @@ export async function act(host: GameHost, rec: MatchRecord, seat: SeatId, action
 function undoBlocker(rec: MatchRecord, seat: SeatId | null): string | null {
   const last = rec.log.at(-1);
   if (!last) return 'There is no move to undo.';
+  if (last.kind === 'abandon') return 'An abandoned seat cannot be undone.';
   if (last.seat !== seat) return 'Only the player who made the last move can undo it.';
   if (last.seq <= rec.revealBarrierSeq) return 'That move revealed hidden information, so it cannot be undone.';
   return null;

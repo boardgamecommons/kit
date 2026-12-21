@@ -81,34 +81,91 @@ test('licenceProblem allows ADR 0006 (c) licences and names the first one outsid
   assert.match(licenceProblem({ licence: 'MIT OR GPL-3.0-only', assetLicences: ['CC0-1.0'] })!, /"licence"/);
 });
 
-test('abandon records a log entry, raises revealBarrierSeq, adds seat to bots, and replays deterministically', async () => {
-  const withAbandon: Game<S & { abandoned: string[] }, M, any> = {
-    ...race,
-    setup: (ctx) => ({ ...race.setup(ctx), abandoned: [] }),
-    applyMove(s, seat, m, rng) {
-      const r = race.applyMove(s, seat, m, rng);
-      return r.ok ? { ...r, state: { ...r.state, abandoned: s.abandoned } } : r;
-    },
-    handleAbandon: (s, seat) => ({ ...s, abandoned: [...s.abandoned, seat] }),
+test('turnSecondsFor and phaseKey surface on Status and omit cleanly when undefined', async () => {
+  const baseRec = await startMatch(host, init);
+  const baseStatus = await host.status(baseRec.state);
+  assert.equal('turnSeconds' in baseStatus, false);
+  assert.equal('phaseKey' in baseStatus, false);
+
+  type PS = { phase: 'vote' | 'discuss' | 'bad'; round: number };
+  const phased: Game<PS, string, PS> = {
+    id: 'phased',
+    name: 'Phased',
+    minSeats: 2,
+    maxSeats: 2,
+    setup: () => ({ phase: 'vote', round: 1 }),
+    activeSeats: () => ['s0', 's1'],
+    getLegalMoves: () => ['ok'],
+    applyMove: (s) => ({ ok: true, state: { ...s, phase: 'discuss' }, events: [] }),
+    projectView: (s) => s,
+    computeBotMove: () => 'ok',
+    handleAbandon: (s) => s,
+    outcome: () => null,
+    turnSecondsFor: (s) => (s.phase === 'vote' ? 15 : s.phase === 'discuss' ? null : -5),
+    phaseKey: (s) => `${s.phase}:${s.round}`,
   };
-  const h = hostOf(withAbandon as unknown as Game);
-  let rec = await startMatch(h, init);
-  rec = ((await act(h, rec, 's0', { kind: 'move', move: { kind: 'step' } })) as any).rec;
-  const ab = await act(h, rec, 's0', { kind: 'abandon' }, [{ type: 'seat-left', seat: 's0' }]);
+  const phasedHost = hostOf(phased as unknown as Game);
+  const voteStatus = await phasedHost.status({ phase: 'vote', round: 1 });
+  assert.equal(voteStatus.turnSeconds, 15);
+  assert.equal(voteStatus.phaseKey, 'vote:1');
+
+  const discussStatus = await phasedHost.status({ phase: 'discuss', round: 1 });
+  assert.equal(discussStatus.turnSeconds, null);
+  assert.equal(discussStatus.phaseKey, 'discuss:1');
+
+  await assert.rejects(() => phasedHost.status({ phase: 'bad', round: 1 }), /turnSecondsFor/);
+});
+
+test('abandon invokes handleAbandon, logs an abandon entry, blocks undo, exposes timedOutSeats, and replays to the exact hash', async () => {
+  type AS = { turn: number; seats: string[]; points: Record<string, number>; abandoned: string[] };
+  const game: Game<AS, 'step', AS> = {
+    id: 'abandon-race',
+    name: 'Abandon Race',
+    minSeats: 2,
+    maxSeats: 2,
+    setup: ({ seats }) => ({ turn: 0, seats: [...seats], points: { s0: 0, s1: 0 }, abandoned: [] }),
+    activeSeats: (s) => (Object.values(s.points).some((p) => p >= 3) ? [] : [s.seats[s.turn % 2]]),
+    getLegalMoves: () => ['step'],
+    applyMove: (s, seat) => ({
+      ok: true,
+      state: { ...s, turn: s.turn + 1, points: { ...s.points, [seat]: s.points[seat] + 1 } },
+      events: [{ type: 'stepped', seat }],
+    }),
+    projectView: (s) => s,
+    computeBotMove: () => 'step',
+    handleAbandon: (s, seat) => ({ ...s, abandoned: [...s.abandoned, seat] }),
+    outcome: (s) => (Object.values(s.points).some((p) => p >= 3) ? { winners: Object.keys(s.points).filter((k) => s.points[k] >= 3) } : null),
+  };
+  const h = hostOf(game as unknown as Game);
+  let rec = await startMatch(h, { ...init, version: 'abandon-race@0.0.0+t' });
+  const m1 = await act(h, rec, 's0', { kind: 'move', move: 'step' });
+  assert.ok(m1.ok);
+  rec = m1.rec;
+
+  // s0 abandons even though it is currently s1's turn.
+  const ab = await act(h, rec, 's0', { kind: 'abandon' });
   assert.ok(ab.ok);
   rec = ab.rec;
-  assert.deepEqual(rec.bots, ['s0']);
+  assert.deepEqual((rec.state as AS).abandoned, ['s0']);
+  assert.ok(rec.bots.includes('s0'));
   assert.equal(rec.revealBarrierSeq, rec.seq);
   assert.equal(rec.log.at(-1)?.kind, 'abandon');
-  assert.deepEqual((rec.state as any).abandoned, ['s0']);
-  // Cannot undo across an abandon event.
-  assert.equal((await act(h, rec, 's0', { kind: 'undo' })).ok, false);
-  // Cannot abandon a seat that is already a bot.
-  assert.equal((await act(h, rec, 's0', { kind: 'abandon' })).ok, false);
-  // Subsequent moves + bot turns still replay deterministically to the same final hash.
-  rec = ((await act(h, rec, 's1', { kind: 'move', move: { kind: 'step' } })) as any).rec;
-  rec = await playBots(h, rec);
-  assert.equal((await replay(h, rec, rec.log)).hash, stateHash(rec.state));
+  assert.equal((await act(h, rec, 's0', { kind: 'undo' })).ok, false, 'abandon cannot be undone');
+  assert.equal((await act(h, rec, 's0', { kind: 'abandon' })).ok, false, 'seat cannot abandon twice');
+
+  // s1 moves, then bot plays for abandoned s0 until the match ends.
+  const m2 = await act(h, rec, 's1', { kind: 'move', move: 'step' });
+  assert.ok(m2.ok);
+  rec = await playBots(h, m2.rec);
+  const m3 = await act(h, rec, 's1', { kind: 'move', move: 'step' });
+  assert.ok(m3.ok);
+  rec = await playBots(h, m3.rec);
+  assert.ok(game.outcome(rec.state as AS));
+
+  const replayed = await replay(h, rec, rec.log);
+  assert.equal(replayed.hash, stateHash(rec.state));
+  assert.deepEqual((replayed.state as AS).abandoned, ['s0']);
+
   // frameFor exposes timedOutSeats when provided.
   const f = await frameFor(h, rec, 's1', ['s1']);
   assert.deepEqual(f.timedOutSeats, ['s1']);
