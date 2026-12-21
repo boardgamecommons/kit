@@ -76,8 +76,15 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
   const send = (status: number, body: unknown) =>
     new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
   try {
-    const url = new URL(req.url);
-    const parts = url.pathname.replace(/^\/api\/v1\//, '').split('/').map(decodeURIComponent);
+    let url: URL;
+    let parts: string[];
+    try {
+      url = new URL(req.url);
+      parts = url.pathname.replace(/^\/api\/v1\//, '').split('/').map(decodeURIComponent);
+    } catch (e) {
+      if (e instanceof URIError || e instanceof TypeError) throw new HttpError(400, 'Bad request.');
+      throw e;
+    }
     const route = `${req.method} ${parts[0]}${parts.length > 1 ? '/:id' : ''}${parts.slice(2).map((p) => `/${p}`).join('')}`;
     const { catalog } = ctx;
     const linkOf = (t: string) => `${ctx.shellUrl}/g/${t}`;
@@ -250,14 +257,16 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
       case 'GET tables/:id/public-frame': {
         const t = table(parts[1]);
         liveVersion(t.version_id);
-        const r = await ctx.room(t.table_id, 'spectate');
+        const afterSeq = url.searchParams.get('afterSeq');
+        const op = afterSeq !== null ? `spectate?afterSeq=${encodeURIComponent(afterSeq)}` : 'spectate';
+        const r = await ctx.room(t.table_id, op);
         return send(r.status, r.body);
       }
       case 'GET tables/:id/log':
       case 'GET tables/:id/replay': {
         const t = table(parts[1]);
-        // A revoked version's replays stop being served; its bundle is kept, and only the admin reaches them (ticket 66).
-        const revoked = parts[2] === 'replay' && catalog.version(t.version_id)?.revoked;
+        // A revoked version's logs and replays stop being served; its bundle is kept, and only the admin reaches them (ticket 66).
+        const revoked = catalog.version(t.version_id)?.revoked;
         if (revoked && !isAdmin) throw new HttpError(410, `This game version was withdrawn: ${revoked}`);
         const r = await ctx.room(t.table_id, parts[2]);
         return send(r.status, r.body);
