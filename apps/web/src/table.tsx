@@ -3,13 +3,44 @@
 // The table fills the viewport and never scrolls (ADR 0005 (b)5); seats, moves and invite live in a drawer.
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { HOST_PROTOCOL_VERSIONS, INIT, SEAT_SHAPES, agreeProtocol, legalIndex, type ChatMessage, type Init, type ClientMessage, type Frame, type GameEvent, type HudInfo, type HudTool, type Json, type Platform, type ServerMessage, type ToFrame, type ToShell } from '@boardgamecommons/core';
-import { api, apiUrl, saveSettings, settings, startTable, wsUrl } from './store.ts';
+import { CHAT_HISTORY_LIMIT, CHAT_MAX_LENGTH, HOST_PROTOCOL_VERSIONS, INIT, SEAT_SHAPES, agreeProtocol, legalIndex, type ChatMessage, type ClientMessage, type Frame, type GameEvent, type HudInfo, type HudTool, type Init, type Json, type Platform, type ReactionEvent, type ReactionId, type ServerMessage, type ToFrame, type ToShell } from '@boardgamecommons/core';
+import { api, apiUrl, removeSeat, saveSettings, settings, startTable, updateSeatMeta, wsUrl } from './store.ts';
 import { computeSkewMs, formatCountdown, isLowTime, notifyTurn, playTurnChime, remainingTurnMs } from './turn-clock.ts';
 import { inviteAvailability, type TableSeatInfo } from './seats.ts';
 import { mergeFrameMessage, mergeSpectatorFrame, shouldAckMove } from './frame-sync.ts';
 
 const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+const REACTION_TOAST_MS = 3000;
+const CHAT_MUTE_STORAGE_KEY = 'bgc:chat-muted';
+
+const QUICK_REACTIONS: readonly { id: ReactionId; label: string; phrase: string; tone?: 'warn' }[] = [
+  { id: 'thumbs-up', label: 'Thumbs up', phrase: 'thumbs up' },
+  { id: 'suspicious', label: 'Suspicious eyes', phrase: 'suspicious eyes' },
+  { id: 'clap', label: 'Clap', phrase: 'clap' },
+  { id: 'laugh', label: 'Laugh', phrase: 'laugh' },
+  { id: 'shrug', label: 'Shrug', phrase: 'shrug' },
+  { id: 'alert', label: 'Alert', phrase: 'alert', tone: 'warn' },
+];
+
+const REACTION_BY_ID = Object.fromEntries(QUICK_REACTIONS.map((r) => [r.id, r])) as Record<ReactionId, (typeof QUICK_REACTIONS)[number]>;
+
+function readSessionMute(): boolean {
+  try {
+    return sessionStorage.getItem(CHAT_MUTE_STORAGE_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function writeSessionMute(muted: boolean) {
+  try {
+    sessionStorage.setItem(CHAT_MUTE_STORAGE_KEY, muted ? '1' : '0');
+  } catch {}
+}
+
+function formatChatTime(ts: number): string {
+  return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
+}
 
 type RematchOffer = { fromTableId: string; tableId: string; url: string; by: string; at: number };
 const REMATCH_CHANNEL = 'bgc:rematch';
@@ -50,49 +81,27 @@ function announceRematch(offer: RematchOffer) {
 
 /** The seat's live frame. A move stays unacknowledged until the log shows it or the server refuses it,
  * and is resent with the same clientMoveId on every reconnect; the room applies an id once (T-5). */
-function useSeat(tableId: string, token: string | null) {
+function useSeat(
+  tableId: string,
+  token: string | null,
+  handlers?: { onChat?: (msg: ChatMessage) => void; onReaction?: (event: ReactionEvent) => void },
+) {
   const [frame, setFrame] = useState<Frame | null>(null);
   const [skewMs, setSkewMs] = useState(0);
-  const [chat, setChat] = useState<ChatMessage[]>([]);
   const [message, setMessage] = useState('');
+  const [chatError, setChatError] = useState('');
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [revoked, setRevoked] = useState('');
   const [online, setOnline] = useState(true);
   const [busy, setBusy] = useState(false);
+  const handlersRef = useRef(handlers);
+  handlersRef.current = handlers;
   const s = useRef({ ws: null as WebSocket | null, unacked: null as null | { msg: ClientMessage & { t: 'move' }; seq: number }, frame: null as Frame | null });
 
   useEffect(() => {
     let stopped = false;
-    if (token === null) {
-      let timer: ReturnType<typeof setTimeout>;
-      let current: Frame | null = null;
-      const refresh = async (full = false) => {
-        const afterSeq = full || current === null ? null : current.seq;
-        const query = afterSeq === null ? '' : `?afterSeq=${afterSeq}`;
-        const result = await api('GET', `/tables/${tableId}/public-frame${query}`);
-        if (stopped) return;
-        const ok = Number.isInteger(result.seq);
-        setOnline(ok);
-        setMessage(ok ? '' : result.error);
-        if (ok) {
-          if (typeof result.serverNowMs === 'number') setSkewMs(computeSkewMs(result.serverNowMs));
-          const merged = mergeSpectatorFrame(current, result, afterSeq);
-          if (merged.resync) {
-            void refresh(true);
-            return;
-          }
-          if (merged.frame !== current) {
-            current = merged.frame;
-            setFrame(current);
-          }
-        }
-        timer = setTimeout(() => void refresh(), 1000);
-      };
-      void refresh();
-      return () => {
-        stopped = true;
-        clearTimeout(timer);
-      };
-    }
+    setChatMessages([]);
+    setChatError('');
     const st = s.current;
     let delay = 250;
     let timer: ReturnType<typeof setTimeout>;
@@ -120,20 +129,24 @@ function useSeat(tableId: string, token: string | null) {
           }
           st.frame = merged.frame;
           setFrame(merged.frame);
-        } else if (m.t === 'chat') {
-          setChat((old) => [...old.slice(-99), { seat: m.seat, text: m.text, ts: m.ts }]);
         } else if (m.t === 'chat-history') {
-          setChat(m.messages);
+          setChatMessages(m.messages.slice(-CHAT_HISTORY_LIMIT));
+        } else if (m.t === 'chat') {
+          setChatMessages((prev) => (prev.some((x) => x.id === m.message.id) ? prev : [...prev, m.message].slice(-CHAT_HISTORY_LIMIT)));
+          handlersRef.current?.onChat?.(m.message);
+        } else if (m.t === 'reaction') {
+          handlersRef.current?.onReaction?.(m.event);
         } else if (m.t === 'error') {
           if (st.unacked && st.unacked.msg.clientMoveId === m.clientMoveId) ack();
-          setMessage(m.error);
+          if (m.clientMessageId) setChatError(m.error);
+          else setMessage(m.error);
         } else if (m.t === 'revoked') {
           stopped = true;
           setRevoked(m.reason);
         }
       };
-      ws.onclose = () => {
-        if (stopped) return;
+      ws.onclose = (e) => {
+        if (stopped || e.code === 4410) return;
         setOnline(false);
         timer = setTimeout(open, delay);
         delay = Math.min(delay * 2, 4000);
@@ -148,18 +161,20 @@ function useSeat(tableId: string, token: string | null) {
   }, [tableId, token]);
 
   const send = useCallback((msg: ClientMessage) => {
+    if (token === null && msg.t !== 'sync') return;
     const st = s.current;
-    setMessage('');
+    if (msg.t === 'chat') setChatError('');
+    else setMessage('');
     if (msg.t === 'move') {
       st.unacked = { msg, seq: st.frame?.seq ?? 0 };
       setBusy(true);
     }
     if (st.ws?.readyState === WebSocket.OPEN) st.ws.send(JSON.stringify(msg));
-  }, []);
-  return { frame, chat, skewMs, message, setMessage, revoked, online, busy, send };
+  }, [token]);
+  return { frame, skewMs, message, setMessage, chatMessages, chatError, setChatError, revoked, online, busy, send };
 }
 
-type Info = { versionId: string; linkToken: string; frameUrl: string; turnSeconds: number | null; seats: TableSeatInfo[] };
+type Info = { versionId: string; gameName?: string | null; linkToken: string; frameUrl: string; turnSeconds: number | null; revoked?: string | null; seats: TableSeatInfo[] };
 
 /** Plain text for a structured event: "hearts.play-card" {card: "QS"} reads "play card QS". The mover is shown already. */
 const describe = (e: GameEvent, mover: string, name: (seat: string) => string) =>
@@ -208,11 +223,93 @@ function ToolIcon({ icon }: { icon?: HudTool['icon'] }) {
   }
 }
 
-export function Table({ tableId, token, nickname, sharedAction, shared, onGameName }: {
-  tableId: string; token: string | null; nickname: string; sharedAction?: (frame: Frame | null) => ReactNode; shared?: boolean; onGameName?: (name: string) => void;
+function ReactionIcon({ reaction }: { reaction: ReactionId }) {
+  switch (reaction) {
+    case 'thumbs-up':
+      return (
+        <svg className="btn-icon" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M6.5 9.5V16.5H3.5V9.5H6.5Z" />
+          <path d="M6.5 9.5L9.5 3.5C10.8 3.5 11.5 4.4 11.5 5.6V8H15.2C16.3 8 17.1 9 16.9 10.1L16 14.9C15.8 15.8 15 16.5 14 16.5H6.5" />
+        </svg>
+      );
+    case 'suspicious':
+      return (
+        <svg className="btn-icon" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M2.2 10C4.1 6.7 6.8 5 10 5C13.2 5 15.9 6.7 17.8 10C15.9 13.3 13.2 15 10 15C6.8 15 4.1 13.3 2.2 10Z" />
+          <circle cx="10" cy="10" r="2.3" />
+        </svg>
+      );
+    case 'clap':
+      return (
+        <svg className="btn-icon" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M3.5 16.5L7.2 7.2L12.8 12.8L3.5 16.5Z" />
+          <path d="M11 4.5L12 3M14.5 6.5L16.5 5.5M14 10L16 10.5" />
+        </svg>
+      );
+    case 'laugh':
+      return (
+        <svg className="btn-icon" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <circle cx="10" cy="10" r="7.5" />
+          <path d="M7 8.5H7.01M13 8.5H13.01" strokeWidth="2.2" />
+          <path d="M6.8 11.5C7.4 13.3 8.6 14.2 10 14.2C11.4 14.2 12.6 13.3 13.2 11.5H6.8Z" />
+        </svg>
+      );
+    case 'shrug':
+      return (
+        <svg className="btn-icon" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <circle cx="10" cy="10" r="7.5" />
+          <path d="M8.1 7.8C8.3 6.7 9.1 6.1 10.1 6.1C11.2 6.1 12 6.8 12 7.8C12 8.7 11.4 9.1 10.7 9.6C10.2 9.9 10 10.3 10 11" />
+          <circle cx="10" cy="13.7" r="0.6" fill="currentColor" />
+        </svg>
+      );
+    case 'alert':
+      return (
+        <svg className="btn-icon" viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M10 3.2L17.4 16H2.6L10 3.2Z" />
+          <path d="M10 8V11.5" />
+          <circle cx="10" cy="13.9" r="0.6" fill="currentColor" />
+        </svg>
+      );
+  }
+}
+
+export function Table({ tableId, token, nickname, sharedAction, shared, onTakeSeat, onGameName }: {
+  tableId: string; token: string | null; nickname: string; sharedAction?: (frame: Frame | null) => ReactNode; shared?: boolean; onTakeSeat?: () => void; onGameName?: (name: string) => void;
 }) {
-  const { frame, chat, skewMs, message, setMessage, revoked, online, busy, send } = useSeat(tableId, token);
+  const [drawerTab, setDrawerTab] = useState<'table' | 'chat'>('table');
+  const [unreadCount, setUnreadCount] = useState(0);
+  const [chatMuted, setChatMuted] = useState<boolean>(() => readSessionMute());
   const [chatDraft, setChatDraft] = useState('');
+  const [reactionToast, setReactionToast] = useState<ReactionEvent | null>(null);
+  const reactionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const chatFeedRef = useRef<HTMLDivElement>(null);
+  const chatViewStateRef = useRef({ drawerOpen: false, drawerTab: 'table' as 'table' | 'chat', chatMuted: false, mySeat: null as string | null });
+
+  const handleIncomingChat = useCallback((msg: ChatMessage) => {
+    const st = chatViewStateRef.current;
+    if (!(st.drawerOpen && st.drawerTab === 'chat') && msg.seat !== st.mySeat) {
+      setUnreadCount((c) => c + 1);
+    }
+  }, []);
+
+  const handleIncomingReaction = useCallback((event: ReactionEvent) => {
+    if (chatViewStateRef.current.chatMuted) return;
+    setReactionToast(event);
+    if (reactionTimerRef.current) clearTimeout(reactionTimerRef.current);
+    reactionTimerRef.current = setTimeout(() => {
+      reactionTimerRef.current = null;
+      setReactionToast(null);
+    }, REACTION_TOAST_MS);
+  }, []);
+
+  useEffect(() => () => {
+    if (reactionTimerRef.current) clearTimeout(reactionTimerRef.current);
+  }, []);
+
+  const { frame, skewMs, message, setMessage, chatMessages, chatError, setChatError, revoked, online, busy, send } = useSeat(tableId, token, {
+    onChat: handleIncomingChat,
+    onReaction: handleIncomingReaction,
+  });
   const [info, setInfo] = useState<Info | null>(null);
   const rawGame = (info?.versionId ?? frame?.version)?.split('@')[0]?.trim();
   const gameTitle = rawGame ? rawGame.split(/[-_]+/).filter(Boolean).map((p) => p[0].toUpperCase() + p.slice(1)).join(' ') : null;
@@ -237,6 +334,12 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onGameNa
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
   const [textPct, setTextPct] = useState(() => settings().text);
+  const [leaveConfirm, setLeaveConfirm] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+  const [leftTable, setLeftTable] = useState(false);
+  const [leftBots, setLeftBots] = useState<string[] | null>(null);
+  const [expelConfirm, setExpelConfirm] = useState<string | null>(null);
+  const [expelling, setExpelling] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [timeoutNotice, setTimeoutNotice] = useState('');
   const prevYourTurnRef = useRef<boolean | null>(null);
@@ -272,6 +375,7 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onGameNa
       } else {
         setLoadError('');
         setInfo(r);
+        if (!shared && token !== null && r.gameName) updateSeatMeta(tableId, { game: r.gameName });
         const open = (r.seats ?? []).filter((x: { bot: boolean; nickname: string | null }) => !x.bot && x.nickname === null).length;
         if (open > 0) timer = setTimeout(fetchInfo, 2000);
       }
@@ -335,6 +439,51 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onGameNa
   // At the end the game shows its own result: open the drawer only where it leaves the table in view.
   const drawerOpen = drawer ?? (!shared && (openSeats > 0 || (!!frame?.outcome && roomy)));
   const overlayDrawer = drawerOpen && !wideDrawer;
+  chatViewStateRef.current = { drawerOpen, drawerTab, chatMuted, mySeat: frame?.seat ?? null };
+  useEffect(() => {
+    if (drawerOpen && drawerTab === 'chat') setUnreadCount(0);
+  }, [drawerOpen, drawerTab]);
+  useEffect(() => {
+    if (drawerOpen && drawerTab === 'chat' && chatFeedRef.current) {
+      chatFeedRef.current.scrollTop = chatFeedRef.current.scrollHeight;
+    }
+  }, [drawerOpen, drawerTab, chatMessages.length]);
+  const toggleChatMute = () => {
+    setChatMuted((prev) => {
+      const next = !prev;
+      writeSessionMute(next);
+      if (next) {
+        if (reactionTimerRef.current) {
+          clearTimeout(reactionTimerRef.current);
+          reactionTimerRef.current = null;
+        }
+        setReactionToast(null);
+      }
+      return next;
+    });
+  };
+  const submitChat = (e: FormEvent) => {
+    e.preventDefault();
+    const text = chatDraft.trim();
+    if (!text || token === null) return;
+    if (text.length > CHAT_MAX_LENGTH) {
+      setChatError(`Chat messages must be ${CHAT_MAX_LENGTH} characters or fewer.`);
+      return;
+    }
+    send({ t: 'chat', text, clientMessageId: newId() });
+    setChatDraft('');
+  };
+  const sendReaction = (reaction: ReactionId) => {
+    if (token === null) return;
+    send({ t: 'reaction', reaction });
+  };
+  const dismissReactionToast = () => {
+    if (reactionTimerRef.current) {
+      clearTimeout(reactionTimerRef.current);
+      reactionTimerRef.current = null;
+    }
+    setReactionToast(null);
+  };
   const shellPanelOpen = drawerOpen || settingsOpen || toolsOpen;
   const latest = useRef({ frame, pending, busy, shellPanelOpen });
   latest.current = { frame, pending, busy, shellPanelOpen };
@@ -427,19 +576,22 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onGameNa
   const drawerCloseRef = useRef<HTMLButtonElement>(null);
   const drawerRef = useRef<HTMLElement>(null);
   const drawerWasOpen = useRef(false);
+  const effectiveBots = leftBots ?? frame?.bots ?? [];
+  const timedOutSeats = frame?.timedOutSeats ?? [];
+  const canLeave = token !== null && !shared && !leftTable && !revoked && !!frame && !frame.outcome && frame.seat !== null && !effectiveBots.includes(frame.seat);
   const botNumber = (seat: string) => {
-    const idx = frame?.bots.indexOf(seat) ?? -1;
+    const idx = effectiveBots.indexOf(seat);
     return idx >= 0 ? idx + 1 : Number(seat.slice(1)) || 1;
   };
   const name = (seat: string) => {
-    if (seat === frame?.seat) return 'You';
+    if (seat === frame?.seat && !effectiveBots.includes(seat)) return 'You';
     const custom = hudInfo?.seatNames?.[seat];
-    if (frame?.bots.includes(seat)) return custom ? `${custom} (Bot)` : `Bot ${botNumber(seat)}`;
+    if (effectiveBots.includes(seat)) return custom ? `${custom} (Bot)` : `Bot ${botNumber(seat)}`;
     const place = info?.seats.find((x) => x.seat === seat);
     return place ? (place.nickname ?? 'Open seat') : (custom ?? 'Open seat');
   };
   const shown = frame && shownSeq === frame.seq ? frame : null; // seq and turn show once the game frame has drawn this frame (T-5)
-  const yourTurn = !!shown && !shown.outcome && shown.seat !== null && shown.activeSeats.includes(shown.seat);
+  const yourTurn = !!shown && !shown.outcome && !leftTable && shown.seat !== null && shown.activeSeats.includes(shown.seat);
   const hasTimer = Boolean(frame && !frame.outcome && !revoked && typeof frame.turnDeadlineMs === 'number');
   const remainingMs = hasTimer ? remainingTurnMs(frame!.turnDeadlineMs!, nowMs, skewMs) : null;
   const lowTime = remainingMs !== null && isLowTime(remainingMs, info?.turnSeconds);
@@ -517,7 +669,10 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onGameNa
     if (names.every((n) => n === 'Open seat')) return names.length === 1 ? 'an open seat' : `${names.length} open seats`;
     return names.join(', ');
   };
-  const banner = revoked ? `Withdrawn: ${revoked}`
+  const revokedReason = revoked || info?.revoked || '';
+  const spectating = token === null && !shared;
+  const banner = leftTable ? 'You left this table · Bot took over'
+    : revokedReason ? `Withdrawn: ${revokedReason}`
     : outdated ? 'This game needs an update to play on this table.'
     : loadError && !info ? 'Could not load table'
     : !frame ? 'Connecting…'
@@ -525,6 +680,35 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onGameNa
     : hudInfo?.status ? hudInfo.status
     : yourTurn ? (pending ? 'Your turn · confirm move' : 'Your turn')
     : `Waiting for ${waitingLabel()}`;
+
+  const confirmLeave = async () => {
+    if (!token || leaving) return;
+    setLeaving(true);
+    setMessage('');
+    const r = await api('POST', `/tables/${tableId}/leave`, { token });
+    setLeaving(false);
+    if (r.error) {
+      setMessage(r.error);
+      return;
+    }
+    removeSeat(tableId);
+    setLeftTable(true);
+    setLeaveConfirm(false);
+    if (Array.isArray(r.bots)) setLeftBots(r.bots);
+  };
+
+  const confirmExpel = async (targetSeat: string) => {
+    if (!token || expelling) return;
+    setExpelling(targetSeat);
+    setMessage('');
+    const r = await api('POST', `/tables/${tableId}/expel`, { token, seat: targetSeat });
+    setExpelling(null);
+    if (r.error) {
+      setMessage(r.error);
+      return;
+    }
+    setExpelConfirm(null);
+  };
 
   const retryLoad = () => {
     if (retryingLoad) return;
@@ -632,10 +816,21 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onGameNa
       }
     }
   }, [drawerOpen, drawer, overlayDrawer]);
-  const canRate = !!frame?.outcome && !revoked && token !== null;
-  const drawerLabel = drawerOpen ? 'Close table menu' : canRate ? 'Rate this game' : openSeats ? `Table ${openSeats} open` : 'Table menu';
+  const canRate = !!frame?.outcome && !revokedReason && token !== null;
+  const canRematch = !!frame?.outcome && (token !== null || Boolean(shared));
+  const showTurnControls = token !== null || canRematch;
+  const visibleUnread = !chatMuted ? unreadCount : 0;
+  const drawerLabel = drawerOpen
+    ? 'Close table menu'
+    : canRate
+      ? 'Rate this game'
+      : visibleUnread > 0
+        ? `Table, ${visibleUnread} unread ${visibleUnread === 1 ? 'message' : 'messages'}`
+        : openSeats
+          ? `Table ${openSeats} open`
+          : 'Table menu';
   const sharedBar = sharedAction?.(shown);
-  const showBottomBar = (!actionsUp && (token !== null || !!frame?.outcome)) || Boolean(sharedBar);
+  const showBottomBar = (!actionsUp && showTurnControls) || Boolean(sharedBar);
 
   const confirmReady = pending !== null && !busy && yourTurn;
   const isMac = document.documentElement.dataset.platform === 'macos';
@@ -663,7 +858,7 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onGameNa
 
   const confirmLabel = hudInfo?.confirmLabel?.trim() || 'Confirm move';
   const hasCustomConfirmLabel = Boolean(hudInfo?.confirmLabel?.trim());
-  const turnButtons = (token !== null || frame?.outcome) && (
+  const turnButtons = showTurnControls && (
     <>
       {frame?.outcome ? (
         <button
@@ -750,19 +945,25 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onGameNa
   const bar = (
     <>
       <h1
-        className={`banner${yourTurn ? ' mine' : ''}${confirmReady ? ' ready' : ''}`}
+        className={`banner${yourTurn ? ' mine' : ''}${confirmReady ? ' ready' : ''}${spectating ? ' spectating' : ''}`}
         data-testid="seated"
+        data-spectating={spectating || undefined}
         data-header-actions={headerActions || undefined}
         data-large-text={textPct >= 200 || undefined}
         aria-live="polite"
       >
         <span className="banner-dot" aria-hidden="true" />
-        {hudInfo?.badge && !revoked && frame && !frame.outcome && (
+        {spectating && (
+          <span className="banner-badge spectator-badge" data-testid="spectating-badge">
+            {online && !revokedReason ? 'Spectating · Live' : 'Spectating'}
+          </span>
+        )}
+        {hudInfo?.badge && !revokedReason && frame && !frame.outcome && (
           <span className="banner-badge">{hudInfo.badge}</span>
         )}
         <span className="banner-text">
           {banner}
-          {!online && !revoked && !(loadError && !info) && <span className="sub"> Reconnecting…</span>}
+          {!online && !revokedReason && !(loadError && !info) && <span className="sub"> Reconnecting…</span>}
         </span>
       </h1>
       {hasTimer && (
@@ -852,6 +1053,11 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onGameNa
         </div>
       ))}
       {actionsUp && turnButtons && <div className="actionbar" data-compact-actions={headerActions || undefined} role="toolbar" aria-label="Turn actions">{turnButtons}</div>}
+      {spectating && openSeats > 0 && onTakeSeat && !revokedReason && !frame?.outcome && (
+        <button type="button" className="primary take-seat-btn" data-testid="take-seat" onClick={onTakeSeat}>
+          Take a seat
+        </button>
+      )}
       <button
         ref={drawerToggleRef}
         type="button"
@@ -873,7 +1079,8 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onGameNa
         )}
         <span className="icon-btn-label">{drawerOpen ? 'Close' : canRate ? 'Rate' : 'Table'}</span>
         {!drawerOpen && canRate && <> <span className="toggle-pill" aria-hidden="true">Rate</span></>}
-        {!drawerOpen && !canRate && openSeats > 0 && <> <span className="toggle-badge" aria-hidden="true">{openSeats}</span></>}
+        {!drawerOpen && !canRate && visibleUnread > 0 && <> <span className="toggle-badge chat-unread-badge" data-testid="chat-unread-badge" aria-hidden="true">{visibleUnread > 99 ? '99+' : visibleUnread}</span></>}
+        {!drawerOpen && !canRate && visibleUnread === 0 && openSeats > 0 && <> <span className="toggle-badge" aria-hidden="true">{openSeats}</span></>}
       </button>
     </>
   );
@@ -894,109 +1101,306 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onGameNa
           aria-modal={overlayDrawer || undefined}
           data-open={String(drawerOpen)}
           data-overlay={overlayDrawer ? 'true' : undefined}
+          data-tab={drawerTab}
           aria-label="Table"
           hidden={!drawerOpen}
         >
           <div className="side-head">
-            <h2>Table</h2>
-            <a className="btn quiet side-queue" href="/queue" title="Leave this table and open your queue">Your turn queue</a>
+            <div className="side-title">
+              <h2>Table</h2>
+              {frame?.seats.length ? <p className="side-subtitle">{frame.seats.length} {frame.seats.length === 1 ? 'Player' : 'Players'}</p> : null}
+            </div>
+            <div className="drawer-tabs" role="tablist" aria-label="Table drawer sections">
+              <button
+                type="button"
+                role="tab"
+                id="tab-table"
+                data-testid="tab-table"
+                className={`quiet drawer-tab${drawerTab === 'table' ? ' active' : ''}`}
+                aria-selected={drawerTab === 'table'}
+                aria-controls="panel-table"
+                onClick={() => setDrawerTab('table')}
+              >
+                <svg className="btn-icon" viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <circle cx="7.5" cy="7" r="2.5" />
+                  <path d="M3 15.5C3.5 13 5.2 11.8 7.5 11.8C9.8 11.8 11.5 13 12 15.5" />
+                  <circle cx="13.5" cy="7.5" r="2" />
+                  <path d="M13.5 11.8C15.2 11.9 16.5 13 17 15" />
+                </svg>
+                <span>Table</span>
+              </button>
+              <button
+                type="button"
+                role="tab"
+                id="tab-chat"
+                data-testid="tab-chat"
+                className={`quiet drawer-tab${drawerTab === 'chat' ? ' active' : ''}`}
+                aria-selected={drawerTab === 'chat'}
+                aria-controls="panel-chat"
+                onClick={() => setDrawerTab('chat')}
+              >
+                <svg className="btn-icon" viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M3.5 5.5A2 2 0 0 1 5.5 3.5H14.5A2 2 0 0 1 16.5 5.5V12A2 2 0 0 1 14.5 14H8L4.2 16.8C3.8 17.1 3.5 16.9 3.5 16.4V5.5Z" />
+                </svg>
+                <span>Chat</span>
+                {drawerTab !== 'chat' && visibleUnread > 0 && (
+                  <span className="tab-unread-badge" data-testid="tab-unread-badge" aria-hidden="true">{visibleUnread > 99 ? '99+' : visibleUnread}</span>
+                )}
+              </button>
+            </div>
             <button ref={drawerCloseRef} type="button" className="secondary side-close" onClick={() => setDrawer(false)}>Close</button>
           </div>
-          {frame?.outcome && !revoked && token !== null && <Feedback tableId={tableId} token={token} />}
-          <section className="seats" aria-label="Seats">
-            <h2>Seats</h2>
-            {openSeats > 0 && !frame?.outcome && (
-              <p className="lobby-status" data-testid="open-seats-banner" role="status">
-                Waiting for {openSeats === 1 ? '1 player' : `${openSeats} players`} to join. Share the invite below.
-              </p>
-            )}
-            <ul>
-              {(frame?.seats ?? info?.seats.map((x) => x.seat) ?? []).map((seat, i) => {
-                const place = info?.seats.find((x) => x.seat === seat);
-                const bot = frame ? frame.bots.includes(seat) : Boolean(place?.bot);
-                const isOpen = !bot && place?.nickname === null && seat !== frame?.seat;
-                const custom = hudInfo?.seatNames?.[seat];
-                const seatLabel = bot
-                  ? (custom ? `${custom} (Bot)` : `Bot ${botNumber(seat)}`)
-                  : seat === frame?.seat
-                    ? `${nickname} (you)`
-                    : name(seat);
-                return (
-                  <li key={seat} data-testid="seat" data-bot={String(bot)} data-open={String(isOpen)} style={{ '--seat': `var(--bgc-seat-${i % SEAT_SHAPES.length})` } as CSSProperties}>
-                    <span className="shape" aria-hidden="true">{SEAT_SHAPES[i % SEAT_SHAPES.length]}</span>
-                    <span className="who">{seatLabel}</span>
-                    {frame && frame.activeSeats.includes(seat) && !frame.outcome && <span className="tag">to move</span>}
-                  </li>
-                );
-              })}
-            </ul>
-          </section>
-          <section className="log" aria-label="Moves so far">
-            <h2>Moves</h2>
-            {(frame?.log?.length ?? 0) === 0 ? (
-              <p className="log-empty">No moves yet.</p>
-            ) : (
-              <ol tabIndex={0} aria-label="Move log, newest first">
-                {[...(frame?.log ?? [])].reverse().slice(0, 50).map((e) => (
-                  <li key={e.seq}>
-                    <b>{name(e.seat)}</b> {e.events.map((ev) => describe(ev, e.seat, name)).join('; ') || 'acted'}
-                  </li>
-                ))}
-              </ol>
-            )}
-          </section>
-          <details className="chat" data-testid="table-chat">
-            <summary>
-              <span>Table chat</span>
-              {chat.length > 0 && <span className="chat-count">{chat.length}</span>}
-            </summary>
-            <div className="chat-body">
-              {chat.length === 0 ? (
-                <p className="log-empty">No messages yet.</p>
+          {drawerTab === 'table' ? (
+            <div id="panel-table" role="tabpanel" aria-labelledby="tab-table" className="drawer-panel drawer-panel-table">
+              {frame?.outcome && !revokedReason && token !== null && <Feedback tableId={tableId} token={token} />}
+              <section className="seats" aria-label="Seats">
+                <h2>Seats</h2>
+                {openSeats > 0 && !frame?.outcome && (
+                  <p className="lobby-status" data-testid="open-seats-banner" role="status">
+                    Waiting for {openSeats === 1 ? '1 player' : `${openSeats} players`} to join. Share the invite below.
+                  </p>
+                )}
+                <ul>
+                  {(frame?.seats ?? info?.seats.map((x) => x.seat) ?? []).map((seat, i) => {
+                    const place = info?.seats.find((x) => x.seat === seat);
+                    const bot = frame ? effectiveBots.includes(seat) : Boolean(place?.bot);
+                    const isOpen = !bot && place?.nickname === null && seat !== frame?.seat;
+                    const custom = hudInfo?.seatNames?.[seat];
+                    const isTimedOut = !bot && !!frame && !frame.outcome && timedOutSeats.includes(seat);
+                    const canExpelSeat = isTimedOut && canLeave && seat !== frame?.seat;
+                    const seatLabel = bot
+                      ? (custom ? `${custom} (Bot)` : `Bot ${botNumber(seat)}`)
+                      : seat === frame?.seat
+                        ? `${nickname} (you)`
+                        : name(seat);
+                    return (
+                      <li
+                        key={seat}
+                        className={`seat-card${isTimedOut ? ' seat-timed-out' : ''}`}
+                        data-testid="seat"
+                        data-seat={seat}
+                        data-bot={String(bot)}
+                        data-open={String(isOpen)}
+                        data-timed-out={String(isTimedOut)}
+                        style={{ '--seat': `var(--bgc-seat-${i % SEAT_SHAPES.length})` } as CSSProperties}
+                      >
+                        <div className="seat-head">
+                          <span className="shape" aria-hidden="true">{SEAT_SHAPES[i % SEAT_SHAPES.length]}</span>
+                          <span className="who">{seatLabel}</span>
+                          {isTimedOut ? (
+                            <span className="tag tag-afk" data-testid={`afk-${seat}`}>Timed out</span>
+                          ) : frame && frame.activeSeats.includes(seat) && !frame.outcome ? (
+                            <span className="tag">to move</span>
+                          ) : null}
+                        </div>
+                        {canExpelSeat && (
+                          <div className="seat-expel">
+                            <p className="seat-note">Missed turn clock. Any player can hand this seat to a bot.</p>
+                            {expelConfirm === seat ? (
+                              <div className="expel-actions">
+                                <button
+                                  type="button"
+                                  className="danger"
+                                  data-testid={`confirm-expel-${seat}`}
+                                  aria-busy={expelling === seat || undefined}
+                                  disabled={expelling === seat}
+                                  onClick={() => confirmExpel(seat)}
+                                >
+                                  {expelling === seat ? 'Expelling…' : 'Confirm expel'}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="secondary"
+                                  data-testid={`cancel-expel-${seat}`}
+                                  disabled={expelling === seat}
+                                  onClick={() => setExpelConfirm(null)}
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                className="danger expel-btn"
+                                data-testid={`expel-${seat}`}
+                                onClick={() => setExpelConfirm(seat)}
+                              >
+                                Expel to bot
+                              </button>
+                            )}
+                          </div>
+                        )}
+                      </li>
+                    );
+                  })}
+                </ul>
+              </section>
+              {leftTable ? (
+                <section className="leave-card leave-done" data-testid="left-table-notice" role="status">
+                  <p className="leave-note">You left this table. A bot has taken over your seat and this table was removed from your queue.</p>
+                  <a className="btn secondary" href="/queue">Back to your queue</a>
+                </section>
+              ) : canLeave ? (
+                <section className="leave-card" aria-label="Leave table">
+                  {leaveConfirm ? (
+                    <>
+                      <p className="leave-confirm-title">Leave this table? A bot will take over your seat.</p>
+                      <div className="leave-actions">
+                        <button
+                          type="button"
+                          className="danger"
+                          data-testid="confirm-leave"
+                          aria-busy={leaving || undefined}
+                          disabled={leaving}
+                          onClick={confirmLeave}
+                        >
+                          {leaving ? 'Leaving…' : 'Confirm leave'}
+                        </button>
+                        <button
+                          type="button"
+                          className="secondary"
+                          data-testid="cancel-leave"
+                          disabled={leaving}
+                          onClick={() => setLeaveConfirm(false)}
+                        >
+                          Stay at table
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        className="leave-btn"
+                        data-testid="leave-table"
+                        onClick={() => setLeaveConfirm(true)}
+                      >
+                        Leave table
+                      </button>
+                      <p className="leave-note">A bot will finish your seat and remove this table from your queue.</p>
+                    </>
+                  )}
+                </section>
+              ) : null}
+              <section className="log" aria-label="Moves so far">
+                <h2>Moves</h2>
+                {(frame?.log?.length ?? 0) === 0 ? (
+                  <p className="log-empty">No moves yet.</p>
+                ) : (
+                  <ol tabIndex={0} aria-label="Move log, newest first">
+                    {[...(frame?.log ?? [])].reverse().slice(0, 50).map((e) => (
+                      <li key={e.seq}>
+                        <b>{name(e.seat)}</b> {e.events.map((ev) => describe(ev, e.seat, name)).join('; ') || 'acted'}
+                      </li>
+                    ))}
+                  </ol>
+                )}
+              </section>
+              {info && (openSeats > 0 ? (
+                <Invite tableId={tableId} info={info} />
               ) : (
-                <ol className="chat-list" data-testid="chat-messages" tabIndex={0} aria-label="Table chat messages">
-                  {chat.map((m, i) => (
-                    <li key={`${m.ts}-${i}`}>
-                      <b>{name(m.seat)}</b> {m.text}
-                    </li>
-                  ))}
-                </ol>
-              )}
-              {token !== null && !revoked && (
-                <form
-                  className="chat-form"
-                  onSubmit={(e) => {
-                    e.preventDefault();
-                    const text = chatDraft.trim();
-                    if (!text || !online) return;
-                    send({ t: 'chat', text });
-                    setChatDraft('');
-                  }}
+                <section className="card invite-full" data-testid="table-full">
+                  <h2>Table full</h2>
+                  <p data-testid="invite-status">{inviteAvailability(info.seats).message}</p>
+                </section>
+              ))}
+              <a className="btn quiet side-queue" href="/queue" title="Leave this table and open your queue">Your turn queue</a>
+            </div>
+          ) : (
+            <div id="panel-chat" role="tabpanel" aria-labelledby="tab-chat" className="drawer-panel drawer-panel-chat">
+              <div className="chat-bar">
+                <span className="chat-bar-title">Table Chat</span>
+                <button
+                  type="button"
+                  id="mute-toggle"
+                  data-testid="chat-mute-toggle"
+                  className={`quiet chat-mute-btn${chatMuted ? ' muted' : ''}`}
+                  aria-pressed={chatMuted}
+                  onClick={toggleChatMute}
                 >
+                  <svg className="btn-icon" viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <path d="M3.5 8H6.5L10.5 4.8V15.2L6.5 12H3.5V8Z" />
+                    {chatMuted ? (
+                      <path d="M13 8L17 12M17 8L13 12" />
+                    ) : (
+                      <path d="M13.5 7.5C14.7 8.8 14.7 11.2 13.5 12.5M15.8 5.8C17.8 8.1 17.8 11.9 15.8 14.2" />
+                    )}
+                  </svg>
+                  <span>{chatMuted ? 'Table chat muted' : 'Mute table chat'}</span>
+                </button>
+              </div>
+              <div ref={chatFeedRef} id="chat-feed" className="chat-feed" data-testid="chat-feed" role="log" aria-live="polite" aria-label="Table chat messages">
+                {token === null ? (
+                  <p className="chat-empty">Join a seat to use table chat and quick reactions.</p>
+                ) : chatMessages.length === 0 ? (
+                  <p className="chat-empty">No messages yet. Say hello to the table.</p>
+                ) : (
+                  chatMessages.map((m) => {
+                    const seatIndex = Math.max(0, frame?.seats.indexOf(m.seat) ?? 0);
+                    const mine = m.seat === frame?.seat;
+                    return (
+                      <article
+                        key={m.id}
+                        className={`chat-msg${mine ? ' mine' : ''}`}
+                        data-testid="chat-message"
+                        data-seat={m.seat}
+                        style={{ '--seat': `var(--bgc-seat-${seatIndex % SEAT_SHAPES.length})` } as CSSProperties}
+                      >
+                        <div className="chat-msg-head">
+                          <span className="chat-msg-author">
+                            <span className="shape" aria-hidden="true">{SEAT_SHAPES[seatIndex % SEAT_SHAPES.length]}</span>
+                            <span className="chat-msg-name">{name(m.seat)}</span>
+                          </span>
+                          <time className="chat-msg-time" dateTime={new Date(m.ts).toISOString()}>{formatChatTime(m.ts)}</time>
+                        </div>
+                        <p className="chat-msg-text">{m.text}</p>
+                      </article>
+                    );
+                  })
+                )}
+              </div>
+              {chatError && <p className="msg chat-error" data-testid="chat-error" role="alert">{chatError}</p>}
+              <div className="chat-footer">
+                <div className="reaction-strip" role="group" aria-label="Quick reactions">
+                  {QUICK_REACTIONS.map((r) => (
+                    <button
+                      key={r.id}
+                      type="button"
+                      className={`reaction-pill${r.tone === 'warn' ? ' warn' : ''}`}
+                      data-testid={`reaction-${r.id}`}
+                      aria-label={r.label}
+                      title={r.label}
+                      disabled={token === null || !online || Boolean(revoked)}
+                      onClick={() => sendReaction(r.id)}
+                    >
+                      <ReactionIcon reaction={r.id} />
+                    </button>
+                  ))}
+                </div>
+                <form id="chat-form" className="chat-form" data-testid="chat-form" onSubmit={submitChat}>
                   <input
-                    type="text"
+                    id="chat-input"
                     data-testid="chat-input"
-                    aria-label="Table chat message"
-                    placeholder="Message the table…"
-                    maxLength={500}
+                    type="text"
+                    maxLength={CHAT_MAX_LENGTH}
                     value={chatDraft}
                     onChange={(e) => setChatDraft(e.target.value)}
+                    placeholder="Write to the table…"
+                    aria-label="Table chat message"
+                    disabled={token === null || !online || Boolean(revoked)}
                   />
-                  <button type="submit" className="secondary" data-testid="chat-send" disabled={!chatDraft.trim() || !online}>
+                  <button
+                    type="submit"
+                    className="primary chat-send"
+                    data-testid="chat-send"
+                    disabled={token === null || !online || Boolean(revoked) || !chatDraft.trim()}
+                  >
                     Send
                   </button>
                 </form>
-              )}
+              </div>
             </div>
-          </details>
-          {info && (openSeats > 0 ? (
-            <Invite tableId={tableId} info={info} />
-          ) : (
-            <section className="card invite-full" data-testid="table-full">
-              <h2>Table full</h2>
-              <p data-testid="invite-status">{inviteAvailability(info.seats).message}</p>
-            </section>
-          ))}
+          )}
         </aside>
         {info ? (
           <iframe ref={frameEl} className="game" data-testid="game-frame" title="Game board" sandbox="allow-scripts" src={info.frameUrl} onLoad={onFrameLoad}
@@ -1044,6 +1448,23 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onGameNa
             </div>
           )}
         </div>
+        {reactionToast && !chatMuted && (
+          <div className="reaction-toast-wrap" id="reaction-toast" data-testid="reaction-toast" role="status" aria-live="polite">
+            <div className="reaction-toast">
+              <span className={`reaction-toast-icon${REACTION_BY_ID[reactionToast.reaction]?.tone === 'warn' ? ' warn' : ''}`} aria-hidden="true">
+                <ReactionIcon reaction={reactionToast.reaction} />
+              </span>
+              <span className="reaction-toast-text">
+                {name(reactionToast.seat)} reacted with {REACTION_BY_ID[reactionToast.reaction]?.phrase ?? reactionToast.reaction}
+              </span>
+              <button type="button" className="quiet reaction-toast-close" aria-label="Dismiss reaction" onClick={dismissReactionToast}>
+                <svg className="btn-icon" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                  <path d="M4 4l8 8M12 4L4 12" />
+                </svg>
+              </button>
+            </div>
+          </div>
+        )}
       </div>
       {showBottomBar && (
         <div className="actionbar" role="toolbar" aria-label="Turn actions" inert={overlayDrawer}>
