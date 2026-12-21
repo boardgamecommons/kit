@@ -1,0 +1,264 @@
+// Tests concurrent seat frame projection in MatchRoom.broadcast under Miniflare with a stubbed SANDBOX binding.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { resolve } from 'node:path';
+import { build } from 'esbuild';
+import { Miniflare, Response as MfResponse } from 'miniflare';
+
+const workerEntry = resolve(import.meta.dirname, '../src/worker/index.ts');
+const KEY = 'test-internal-key';
+
+let workerScript: Promise<string> | undefined;
+const bundleWorker = () =>
+  (workerScript ??= build({
+    entryPoints: [workerEntry],
+    bundle: true,
+    write: false,
+    format: 'esm',
+    platform: 'browser',
+    target: 'es2022',
+    external: ['cloudflare:workers'],
+    logLevel: 'silent',
+  }).then((r) => r.outputFiles[0].text));
+
+interface SandboxControl {
+  viewDelayMs: number;
+  inFlight: number;
+  maxInFlight: number;
+  viewCalls: { seat: string | null; seq: number }[];
+  failViewForSeat: string | null;
+  onViewStart?: (seat: string | null, seq: number) => void;
+  resetMetrics(): void;
+}
+
+async function startRoomHarness() {
+  const control: SandboxControl = {
+    viewDelayMs: 0,
+    inFlight: 0,
+    maxInFlight: 0,
+    viewCalls: [],
+    failViewForSeat: null,
+    onViewStart: undefined,
+    resetMetrics() {
+      this.inFlight = 0;
+      this.maxInFlight = 0;
+      this.viewCalls = [];
+    },
+  };
+
+  const mf = new Miniflare({
+    modules: true,
+    script: await bundleWorker(),
+    compatibilityDate: '2026-07-01',
+    durableObjects: { ROOMS: { className: 'MatchRoom', useSQLite: true } },
+    bindings: { INTERNAL_KEY: KEY },
+    serviceBindings: {
+      async SANDBOX(req: any) {
+        const { op, args: rawArgs } = await req.json();
+        const args = JSON.parse(rawArgs);
+        if (op === 'setup') {
+          return new MfResponse(JSON.stringify({ value: JSON.stringify({ seq: 0, seats: args.seats, moves: [] }) }));
+        }
+        if (op === 'status') {
+          return new MfResponse(JSON.stringify({ value: JSON.stringify({ activeSeats: args.state.seats, outcome: null }) }));
+        }
+        if (op === 'apply') {
+          const next = {
+            ...args.state,
+            seq: args.state.seq + 1,
+            moves: [...args.state.moves, { seat: args.seat, move: args.move }],
+          };
+          return new MfResponse(
+            JSON.stringify({ value: JSON.stringify({ ok: true, state: next, events: [{ type: 'step', seat: args.seat }] }) }),
+          );
+        }
+        if (op === 'view') {
+          control.inFlight++;
+          if (control.inFlight > control.maxInFlight) control.maxInFlight = control.inFlight;
+          control.viewCalls.push({ seat: args.seat, seq: args.state.seq });
+          control.onViewStart?.(args.seat, args.state.seq);
+          try {
+            if (control.viewDelayMs > 0) {
+              await new Promise((r) => setTimeout(r, control.viewDelayMs));
+            }
+            if (control.failViewForSeat !== null && args.seat === control.failViewForSeat) {
+              return new MfResponse(JSON.stringify({ error: `view failed for ${args.seat}` }), { status: 422 });
+            }
+            const value = {
+              activeSeats: args.state.seats,
+              view: {
+                seat: args.seat,
+                seq: args.state.seq,
+                secret: `secret-${args.seat}-${args.state.seq}`,
+                moveCount: args.state.moves.length,
+              },
+              legalMoves: [{ kind: 'step' }],
+              outcome: null,
+            };
+            return new MfResponse(JSON.stringify({ value: JSON.stringify(value) }));
+          } finally {
+            control.inFlight--;
+          }
+        }
+        return new MfResponse(JSON.stringify({ error: `unsupported op ${op}` }), { status: 422 });
+      },
+      async TELEMETRY() {
+        return new MfResponse('{}');
+      },
+    },
+  });
+
+  await mf.ready;
+
+  async function initTable(tableId: string, seats: string[]) {
+    const res = await mf.dispatchFetch(`http://room/room/${tableId}/init`, {
+      method: 'POST',
+      headers: { 'x-bgc-key': KEY, 'content-type': 'application/json' },
+      body: JSON.stringify({ version: 'stub@1.0.0', seats, bots: [], seed: 'seed-1' }),
+    });
+    assert.equal(res.status, 200);
+    return res.json();
+  }
+
+  async function connectSeat(tableId: string, seat: string) {
+    const res = await mf.dispatchFetch(`http://room/room/${tableId}/ws`, {
+      headers: { Upgrade: 'websocket', 'x-bgc-key': KEY, 'x-bgc-seat': seat },
+    });
+    assert.equal(res.status, 101);
+    const ws = res.webSocket!;
+    const inbox: string[] = [];
+    const waiting: ((raw: string) => void)[] = [];
+    ws.addEventListener('message', (e: any) => {
+      const raw = String(e.data);
+      if (waiting.length) waiting.shift()!(raw);
+      else inbox.push(raw);
+    });
+    ws.accept();
+    const nextRaw = () => new Promise<string>((done) => (inbox.length ? done(inbox.shift()!) : waiting.push(done)));
+    const next = async () => JSON.parse(await nextRaw());
+    return { ws, nextRaw, next };
+  }
+
+  return { mf, control, initTable, connectSeat };
+}
+
+test('broadcast projects distinct seats concurrently, deduplicates duplicate sockets, and tolerates closed sockets', async () => {
+  const { mf, control, initTable, connectSeat } = await startRoomHarness();
+  try {
+    const seats = ['s0', 's1', 's2', 's3'];
+    await initTable('t1', seats);
+
+    // Connect all 4 seats plus a duplicate socket for s0 and an extra socket for s1 that will close mid-broadcast.
+    const s0a = await connectSeat('t1', 's0');
+    const s0b = await connectSeat('t1', 's0');
+    const s1a = await connectSeat('t1', 's1');
+    const s1Closing = await connectSeat('t1', 's1');
+    const s2 = await connectSeat('t1', 's2');
+    const s3 = await connectSeat('t1', 's3');
+
+    const initialFrames = await Promise.all([s0a.next(), s0b.next(), s1a.next(), s1Closing.next(), s2.next(), s3.next()]);
+    for (const msg of initialFrames) {
+      assert.equal(msg.t, 'frame');
+      assert.equal(msg.frame.seq, 0);
+    }
+
+    // Reset metrics, add artificial view latency, and close s1Closing while view calls are in flight.
+    control.resetMetrics();
+    control.viewDelayMs = 40;
+    let closedDuringBroadcast = false;
+    control.onViewStart = (_seat, seq) => {
+      if (seq === 1 && !closedDuringBroadcast) {
+        closedDuringBroadcast = true;
+        s1Closing.ws.close(1000, 'closing mid-broadcast');
+      }
+    };
+
+    s0a.ws.send(JSON.stringify({ t: 'move', move: { kind: 'step' }, clientMoveId: 'm1' }));
+
+    const [raw0a, raw0b, raw1a, raw2, raw3] = await Promise.all([
+      s0a.nextRaw(),
+      s0b.nextRaw(),
+      s1a.nextRaw(),
+      s2.nextRaw(),
+      s3.nextRaw(),
+    ]);
+
+    assert.ok(control.maxInFlight > 1, `expected concurrent view calls (maxInFlight > 1), got ${control.maxInFlight}`);
+    assert.equal(control.viewCalls.length, seats.length, 'view should run once per distinct connected seat');
+    assert.deepEqual(
+      control.viewCalls.map((c) => c.seat).sort(),
+      [...seats].sort(),
+      'every distinct connected seat should be projected once',
+    );
+
+    // Duplicate sockets for the same seat receive identical serialized payloads.
+    assert.equal(raw0a, raw0b, 'duplicate sockets for the same seat should receive identical payloads');
+
+    // Every surviving socket receives its own seat-specific frame at seq 1.
+    for (const [seat, raw] of [
+      ['s0', raw0a],
+      ['s1', raw1a],
+      ['s2', raw2],
+      ['s3', raw3],
+    ] as const) {
+      const msg = JSON.parse(raw);
+      assert.equal(msg.t, 'frame');
+      assert.equal(msg.frame.seq, 1);
+      assert.equal(msg.frame.seat, seat);
+      assert.equal(msg.frame.view.secret, `secret-${seat}-1`);
+    }
+
+    for (const client of [s0a, s0b, s1a, s2, s3]) client.ws.close();
+  } finally {
+    await mf.dispose();
+  }
+});
+
+test('broadcast propagates RulesError without stalling this.chain', async () => {
+  const { mf, control, initTable, connectSeat } = await startRoomHarness();
+  try {
+    const seats = ['s0', 's1', 's2'];
+    await initTable('t2', seats);
+
+    const s0 = await connectSeat('t2', 's0');
+    const s1 = await connectSeat('t2', 's1');
+    const s2 = await connectSeat('t2', 's2');
+
+    await Promise.all([s0.next(), s1.next(), s2.next()]);
+
+    control.resetMetrics();
+    control.viewDelayMs = 25;
+    control.failViewForSeat = 's1';
+
+    s0.ws.send(JSON.stringify({ t: 'move', move: { kind: 'step' }, clientMoveId: 'm-err' }));
+
+    // s0 gets its fulfilled frame AND the error message for the failed broadcast; s2 gets its fulfilled frame.
+    const s0Messages = [await s0.next(), await s0.next()];
+    const s2Msg = await s2.next();
+
+    const s0Frame = s0Messages.find((m) => m.t === 'frame');
+    const s0Error = s0Messages.find((m) => m.t === 'error');
+    assert.ok(s0Frame, 's0 should receive its fulfilled frame');
+    assert.equal(s0Frame.frame.seq, 1);
+    assert.ok(s0Error, 'sender should receive the propagated RulesError');
+    assert.equal(s0Error.clientMoveId, 'm-err');
+    assert.match(s0Error.error, /view failed for s1/);
+
+    assert.equal(s2Msg.t, 'frame');
+    assert.equal(s2Msg.frame.seq, 1);
+    assert.equal(s2Msg.frame.seat, 's2');
+
+    // Subsequent room work on this.chain must still run after the error.
+    control.failViewForSeat = null;
+    control.viewDelayMs = 0;
+    s1.ws.send(JSON.stringify({ t: 'sync' }));
+    const synced = await s1.next();
+    assert.equal(synced.t, 'frame');
+    assert.equal(synced.frame.seq, 1);
+    assert.equal(synced.frame.seat, 's1');
+
+    for (const client of [s0, s1, s2]) client.ws.close();
+  } finally {
+    await mf.dispose();
+  }
+});

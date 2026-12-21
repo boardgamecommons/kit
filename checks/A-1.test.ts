@@ -34,7 +34,8 @@ async function audit(frame: any, mobile: boolean, where: string) {
       const scroller = el.closest('[data-scroll-x]');
       if (!scroller && (r.right > w + 1 || r.left < -1)) problems.push(`clipped: ${el.tagName}.${el.className} ${Math.round(r.left)}..${Math.round(r.right)} of ${w}`);
       const target = el.matches('button, a[href], input, select, [role=button], [data-move-index]');
-      if (mobile && target && (r.width < 44 || r.height < 44)) problems.push(`small target: ${el.tagName} ${el.textContent?.trim().slice(0, 20)} ${Math.round(r.width)}x${Math.round(r.height)}`);
+      const minTarget = mobile ? 44 : 24;
+      if (target && (r.width < minTarget || r.height < minTarget)) problems.push(`small target: ${el.tagName} ${el.textContent?.trim().slice(0, 20)} ${Math.round(r.width)}x${Math.round(r.height)}`);
     }
     return problems.slice(0, 10);
   }, mobile);
@@ -69,6 +70,14 @@ test('join page, a seated table of every reference game, and the queue pass Tier
           // The shell sizes the frame from the frame's own report, a message or two after the first paint.
           await game.waitForFunction(() => document.documentElement.scrollHeight <= innerHeight + 1, null, { timeout: 3000 }).catch(() => {});
           await audit(game, vp.mobile, `${t.game} frame ${vp.width}`);
+          if (vp.width === 1440 && vp.height === 900) {
+            const overflow = await game.evaluate(() => {
+              const area = document.querySelector<HTMLElement>('.stage-area');
+              if (!area) return null;
+              return { x: area.scrollWidth - area.clientWidth, y: area.scrollHeight - area.clientHeight };
+            });
+            assert.ok(overflow && overflow.x <= 1 && overflow.y <= 1, `${t.game} 1440x900 stage-area overflow: ${JSON.stringify(overflow)}`);
+          }
           // Seated Hearts starts in the passing phase, so a hand card is labelled Pass, not Play (decisions.tsv row 42).
           if (t.game === 'hearts') {
             await game.locator('.card-tag', { hasText: 'Pass' }).first().waitFor({ timeout: 5000 });
@@ -226,6 +235,62 @@ test('initial JS+CSS for a seated table is measured, and interactions stay under
         console.log(`long animation frames: ${JSON.stringify(loafs)}`);
       }
       assert.ok(inp <= 200);
+    } finally {
+      await b.close();
+    }
+  });
+});
+
+test('fine-pointer targets stay at least 24x24 CSS px without overlap on zoomed and drawer-split desktop viewports', async () => {
+  await withStack(async (stack) => {
+    const hex = (await push(stack, `${root}/packages/games/hex`)).linkToken;
+    const b = await browser();
+    try {
+      const cases = [
+        { name: '200% zoom (720x450)', width: 720, height: 450, openDrawer: false },
+        { name: '400% zoom (360x225)', width: 360, height: 225, openDrawer: false },
+        { name: '1024x500 with drawer open', width: 1024, height: 500, openDrawer: true },
+      ];
+      for (const c of cases) {
+        const ctx = await b.newContext({ viewport: { width: c.width, height: c.height }, isMobile: false, hasTouch: false, bypassCSP: true });
+        const page = await ctx.newPage();
+        const { joinUrl } = await createTable(stack, hex, 2, [1]);
+        await page.goto(joinUrl);
+        await page.locator('input[name=nickname]').fill('fine');
+        await page.locator('[data-testid=join]').click();
+        await page.locator('[data-testid=seat-view][data-your-turn=true]').waitFor();
+        if (c.openDrawer) {
+          await page.locator('.drawer-toggle').click();
+          await page.locator('#table-drawer[data-open=true]').waitFor();
+        }
+        const game = page.frames().find((f) => f !== page.mainFrame())!;
+        await game.locator('.mirror-target').first().waitFor();
+        await audit(game, false, `hex ${c.name}`);
+        const check = await game.evaluate(() => {
+          const rects = [...document.querySelectorAll<HTMLElement>('.mirror-target')].map((el) => {
+            const r = el.getBoundingClientRect();
+            return { label: el.getAttribute('aria-label') ?? '', left: r.left, top: r.top, right: r.right, bottom: r.bottom, width: r.width, height: r.height };
+          });
+          const small = rects.filter((r) => r.width < 24 || r.height < 24);
+          const overlaps: string[] = [];
+          for (let i = 0; i < rects.length; i++) {
+            for (let j = i + 1; j < rects.length; j++) {
+              const a = rects[i];
+              const b = rects[j];
+              if (a.left < b.right - 0.5 && b.left < a.right - 0.5 && a.top < b.bottom - 0.5 && b.top < a.bottom - 0.5) {
+                overlaps.push(`${a.label} overlaps ${b.label}`);
+                if (overlaps.length >= 5) break;
+              }
+            }
+            if (overlaps.length >= 5) break;
+          }
+          return { count: rects.length, small, overlaps };
+        });
+        assert.ok(check.count === 121, `${c.name}: expected 121 hex cells, got ${check.count}`);
+        assert.deepEqual(check.small, [], `${c.name}: small targets`);
+        assert.deepEqual(check.overlaps, [], `${c.name}: overlapping targets`);
+        await ctx.close();
+      }
     } finally {
       await b.close();
     }

@@ -11,7 +11,7 @@
     "node": ">=26"
   },
   "scripts": {
-    "check": "node scripts/check-names.ts && node scripts/check-boundaries.ts && node scripts/check-size-perf-baseline.ts && node --test packages/*/test/ packages/games/*/test/ apps/*/test/ && node scripts/mvp-check",
+    "check": "node scripts/check-names.ts && node scripts/check-boundaries.ts && node scripts/check-api-surface.ts && node scripts/check-size-perf-baseline.ts && node --test packages/*/test/ packages/games/*/test/ apps/*/test/ && node scripts/mvp-check",
     "bench": "node scripts/check-size-perf-baseline.ts --bench --json",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
