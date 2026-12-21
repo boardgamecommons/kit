@@ -13,6 +13,9 @@ test('init makes a folder that fuzzes clean', async () => {
     // bgc is on the PATH only once the new folder's own install has run, so the next steps say so.
     assert.match(made.stdout, /Next: cd demo && npm install, then npx bgc fuzz \./);
     assert.ok(existsSync(join(cwd, 'demo/assets/card-01.png')));
+    assert.ok(existsSync(join(cwd, 'demo/tsconfig.json')), 'init writes tsconfig.json');
+    const pkg = JSON.parse(readFileSync(join(cwd, 'demo/package.json'), 'utf8'));
+    assert.equal(pkg.scripts.typecheck, 'tsc --noEmit', 'init adds a typecheck script');
     const fuzzed = await cli(['fuzz', 'demo', '--seeds', '10', '--json'], { cwd });
     assert.equal(fuzzed.code, 0, fuzzed.stderr);
     assert.deepEqual(jsonOut(fuzzed), { leaks: 0, nondeterministic: 0 });
