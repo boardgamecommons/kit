@@ -1,5 +1,6 @@
-// The rules sandbox (PRD R-2, ADR 0001 D-1): creator code runs in QuickJS-in-WASM, one fresh runtime per
-// call, inside a warm pool of worker threads. A hung or crashed slot is terminated and respawned alone.
+// The rules sandbox (PRD R-2, ADR 0001 D-1): creator code runs in QuickJS-in-WASM inside a warm pool of worker
+// threads, caching one isolated runtime per bundle digest with LRU recycling. A hung or crashed slot respawns alone.
+import { createHash } from 'node:crypto';
 import { Worker } from 'node:worker_threads';
 import type { Call, Reply } from './worker.ts';
 
@@ -15,7 +16,7 @@ export class SandboxError extends Error {
 }
 
 export type SandboxPool = {
-  run(bundle: string, op: string, argsJson: string, opts?: { cpuMs?: number }): Promise<string>;
+  run(bundle: string, op: string, argsJson: string, opts?: { cpuMs?: number; fresh?: boolean }): Promise<string>;
   close(): Promise<void>;
 };
 
@@ -23,15 +24,39 @@ const MiB = 1024 * 1024;
 // QuickJS checks its interrupt only between bytecodes, so one long builtin call (a huge Array.fill) can
 // overrun the deadline. Past it by this much, the host terminates the whole slot and respawns it.
 const WATCHDOG_GRACE_MS = 50;
+const DIGEST_CACHE_LIMIT = 16;
 
-type Job = { call: Call; resolve: (v: string) => void; reject: (e: SandboxError) => void };
-type Slot = { worker: Worker; ready: boolean; job: Job | null; timer: NodeJS.Timeout | null };
+type Job = {
+  id: number;
+  digest: string;
+  bundle: string;
+  op: string;
+  argsJson: string;
+  cpuMs: number;
+  fresh: boolean;
+  resolve: (v: string) => void;
+  reject: (e: SandboxError) => void;
+};
+type Slot = { worker: Worker; ready: boolean; job: Job | null; timer: NodeJS.Timeout | null; digests: Set<string> };
 
 export function createSandboxPool(opts: { size?: number; cpuMs?: number; memoryBytes?: number; stackBytes?: number } = {}): SandboxPool {
   const { size = 4, cpuMs = 25, memoryBytes = 32 * MiB, stackBytes = 256 * 1024 } = opts;
   const queue: Job[] = [];
+  const digestCache = new Map<string, string>();
   let nextId = 1;
   let closed = false;
+
+  function digestOf(bundle: string): string {
+    const cached = digestCache.get(bundle);
+    if (cached !== undefined) return cached;
+    const digest = createHash('sha256').update(bundle).digest('hex');
+    if (digestCache.size >= DIGEST_CACHE_LIMIT) {
+      const oldest = digestCache.keys().next().value;
+      if (oldest !== undefined) digestCache.delete(oldest);
+    }
+    digestCache.set(bundle, digest);
+    return digest;
+  }
 
   const limitMessage = (code: SandboxErrorCode, ms: number) =>
     code === 'cpu' ? `The game's rules ran past their ${ms} ms time limit and were stopped.`
@@ -53,17 +78,20 @@ export function createSandboxPool(opts: { size?: number; cpuMs?: number; memoryB
       workerData: { memoryBytes, stackBytes },
       resourceLimits: { maxOldGenerationSizeMb: 64, maxYoungGenerationSizeMb: 16 },
     });
-    const slot: Slot = { worker, ready: false, job: null, timer: null };
+    const slot: Slot = { worker, ready: false, job: null, timer: null, digests: new Set() };
     worker.on('message', (m: 'ready' | Reply) => {
       if (m === 'ready') slot.ready = true;
-      else if (slot.job?.call.id === m.id) {
-        finish(slot, m.ok ? { value: m.value } : { error: new SandboxError(m.code, m.code === 'error' ? m.message : limitMessage(m.code, slot.job.call.cpuMs)) });
+      else {
+        if (m.digests) slot.digests = new Set(m.digests);
+        if (slot.job?.id === m.id) {
+          finish(slot, m.ok ? { value: m.value } : { error: new SandboxError(m.code, m.code === 'error' ? m.message : limitMessage(m.code, slot.job.cpuMs)) });
+        }
       }
       pump();
     });
     worker.on('error', (e: Error & { code?: string }) => {
       const code = e.code === 'ERR_WORKER_OUT_OF_MEMORY' ? 'memory' : 'crash';
-      finish(slot, { error: new SandboxError(code, limitMessage(code, slot.job?.call.cpuMs ?? cpuMs)) });
+      finish(slot, { error: new SandboxError(code, limitMessage(code, slot.job?.cpuMs ?? cpuMs)) });
     });
     worker.on('exit', () => {
       // Covers terminate() by the watchdog, a V8 out-of-memory, a WASM abort and a slot that failed to free.
@@ -75,18 +103,32 @@ export function createSandboxPool(opts: { size?: number; cpuMs?: number; memoryB
     return slot;
   }
 
-  function pump() {
+  function pickSlot(job: Job): Slot | undefined {
+    let fallback: Slot | undefined;
     for (const slot of slots) {
-      if (!queue.length) return;
       if (!slot.ready || slot.job) continue;
+      if (!job.fresh && slot.digests.has(job.digest)) return slot;
+      if (!fallback || slot.digests.size < fallback.digests.size) fallback = slot;
+    }
+    return fallback;
+  }
+
+  function pump() {
+    while (queue.length) {
+      const slot = pickSlot(queue[0]);
+      if (!slot) return;
       const job = queue.shift()!;
       slot.job = job;
+      const hit = !job.fresh && slot.digests.has(job.digest);
+      const call: Call = hit
+        ? { id: job.id, digest: job.digest, op: job.op, argsJson: job.argsJson, cpuMs: job.cpuMs, fresh: false }
+        : { id: job.id, digest: job.digest, bundle: job.bundle, op: job.op, argsJson: job.argsJson, cpuMs: job.cpuMs, fresh: job.fresh };
       slot.timer = setTimeout(() => {
         slot.ready = false; // no new job may land on a slot that is being terminated
-        finish(slot, { error: new SandboxError('cpu', limitMessage('cpu', job.call.cpuMs)) });
+        finish(slot, { error: new SandboxError('cpu', limitMessage('cpu', job.cpuMs)) });
         void slot.worker.terminate();
-      }, job.call.cpuMs + WATCHDOG_GRACE_MS);
-      slot.worker.postMessage(job.call);
+      }, job.cpuMs + WATCHDOG_GRACE_MS);
+      slot.worker.postMessage(call);
     }
   }
 
@@ -96,8 +138,9 @@ export function createSandboxPool(opts: { size?: number; cpuMs?: number; memoryB
   return {
     run(bundle, op, argsJson, runOpts = {}) {
       if (closed) return Promise.reject(new SandboxError('crash', 'The rules sandbox has shut down.'));
+      const digest = digestOf(bundle);
       return new Promise((resolve, reject) => {
-        queue.push({ call: { id: nextId++, bundle, op, argsJson, cpuMs: runOpts.cpuMs ?? cpuMs }, resolve, reject });
+        queue.push({ id: nextId++, digest, bundle, op, argsJson, cpuMs: runOpts.cpuMs ?? cpuMs, fresh: !!runOpts.fresh, resolve, reject });
         pump();
       });
     },

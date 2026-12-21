@@ -462,11 +462,13 @@ html.immersive .top .settings-label { display: none; }
 @media (min-width: 720px) {
   html.immersive .drawer-toggle .icon-btn-label { display: inline; }
   html.immersive .drawer-toggle .toggle-pill { display: none; }
-  html.immersive .side-close { display: none; }
   html.immersive .top .settings summary { width: auto; padding: 0 12px; }
   html.immersive .top .settings-label { display: inline; }
   html.immersive .icon-btn[data-tooltip]:hover::after,
   html.immersive .icon-btn[data-tooltip]:focus-visible::after { display: none; }
+}
+@media (min-width: 1024px) {
+  html.immersive .side-close { display: none; }
 }
 html.immersive .settings-body, html.shared-cover .settings-body {
   background: var(--bgc-sheet-bg, var(--shell-surface));
@@ -521,6 +523,8 @@ html.immersive .settings-body select, html.shared-cover .settings-body select {
 }
 .rematch-text { flex: 1 1 10rem; min-width: 0; }
 .rematch-actions { display: flex; flex: none; align-items: center; gap: var(--bgc-space-2); }
+.side-scrim { position: absolute; inset: 0; z-index: 3; background: rgb(0 0 0 / 0.52); }
+html.immersive[data-contrast="more"] .side-scrim { background: rgb(0 0 0 / 0.72); }
 .side { position: absolute; z-index: 4; display: flex; flex-direction: column; gap: var(--bgc-space-4); overflow-y: auto; touch-action: pan-y; overscroll-behavior: contain;
   padding: var(--bgc-space-4); padding-bottom: max(var(--bgc-space-4), env(safe-area-inset-bottom));
   background: var(--bgc-sheet-bg, var(--shell-bg, var(--bgc-bg)));
