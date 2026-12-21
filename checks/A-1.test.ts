@@ -215,7 +215,12 @@ test('initial JS+CSS for a seated table is measured, and interactions stay under
       for (let i = 0; i < 3; i++) {
         await page.locator('[data-testid=seat-view][data-your-turn=true]').waitFor();
         await step(`pick ${i}`);
-        await page.frameLocator('iframe[data-testid=game-frame]').locator('[data-move-index]').first().click();
+        const cards = page.frameLocator('iframe[data-testid=game-frame]').locator('[data-move-index]');
+        await cards.first().click();
+        // Batch pass stages three cards locally before enabling the shell Confirm button.
+        for (let k = 1; k < 3 && (await page.locator('[data-testid=confirm-move]').isDisabled()); k++) {
+          await cards.first().click();
+        }
         await step(`confirm ${i}`);
         const seq = await page.locator('[data-testid=seat-view]').getAttribute('data-seq');
         await page.locator('[data-testid=confirm-move]').click();

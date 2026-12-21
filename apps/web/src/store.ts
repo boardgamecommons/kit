@@ -185,12 +185,21 @@ export const wsUrl = (tableId: string, token: string | null = null) => {
   return at.href;
 };
 
+/** Joins an existing table with `nickname`, saves the seat token, and returns `{ token }` or `{ error }`. */
+export async function joinTable(tableId: string, nickname: string) {
+  const existing = seats()[tableId];
+  if (existing) return { token: existing.token };
+  const j = await api('POST', `/tables/${tableId}/join`, { nickname });
+  if (j.error) return j as { error: string };
+  saveSeat(tableId, j.token, nickname, j.gameName);
+  return { token: j.token as string };
+}
+
 /** Starts a table on a private link with bots in `bots`, seats this browser, and returns the table id. */
 export async function startTable(linkToken: string, seatCount: number, bots: number[], nickname: string, turnSeconds?: number) {
   const t = await api('POST', '/tables', { linkToken, seats: seatCount, bots, turnSeconds });
   if (t.error) return t as { error: string };
-  const j = await api('POST', `/tables/${t.tableId}/join`, { nickname });
-  if (j.error) return j as { error: string };
-  saveSeat(t.tableId, j.token, nickname, j.gameName);
+  const j = await joinTable(t.tableId, nickname);
+  if ('error' in j) return j;
   return { tableId: t.tableId as string };
 }

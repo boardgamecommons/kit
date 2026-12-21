@@ -110,6 +110,8 @@ export interface Frame {
   seat: SeatId | null;
   seats: SeatId[];
   bots: SeatId[];
+  /** Optional display names per seat (nicknames from the room). Never passed to game rules. */
+  seatNames?: Record<SeatId, string>;
   activeSeats: SeatId[];
   /** Human seats that have missed a turn clock and may be expelled into a bot. */
   timedOutSeats?: SeatId[];
@@ -161,4 +163,5 @@ export type ServerMessage =
   | { t: 'revoked'; reason: string }
   | { t: 'chat'; message: ChatMessage }
   | { t: 'chat-history'; messages: ChatMessage[] }
-  | { t: 'reaction'; event: ReactionEvent };
+  | { t: 'reaction'; event: ReactionEvent }
+  | { t: 'rematch'; tableId: string; initiatedBy: string };
