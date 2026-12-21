@@ -93,3 +93,138 @@ test('1,000 sequential normal calls', async () => {
   console.log(`1000 sequential calls: ${mean.toFixed(3)} ms per call`);
   assert.ok(mean < 5, `mean ${mean} ms`);
 });
+
+test('two different bundles mutating globalThis stay isolated on the same worker slot', async () => {
+  const single = createSandboxPool({ size: 1 });
+  try {
+    const bundleA = bundle(`if (op === 'set') globalThis.secret = 'from-A'; return String(globalThis.secret ?? 'none');`);
+    const bundleB = bundle(`return String(globalThis.secret ?? 'none');`);
+    assert.equal(await single.run(bundleA, 'set', '{}'), 'from-A');
+    assert.equal(await single.run(bundleB, 'get', '{}'), 'none');
+    assert.equal(await single.run(bundleA, 'get', '{}'), 'from-A');
+  } finally {
+    await single.close();
+  }
+});
+
+test('fresh option runs in a clean context without reading or writing cached state', async () => {
+  const single = createSandboxPool({ size: 1 });
+  try {
+    const stateful = bundle(`globalThis.count = (globalThis.count ?? 0) + 1; return String(globalThis.count);`);
+    assert.equal(await single.run(stateful, 'inc', '{}'), '1');
+    assert.equal(await single.run(stateful, 'inc', '{}'), '2');
+    assert.equal(await single.run(stateful, 'inc', '{}', { fresh: true }), '1');
+    assert.equal(await single.run(stateful, 'inc', '{}'), '3');
+  } finally {
+    await single.close();
+  }
+});
+
+test('faulting calls evict the affected cache entry immediately', async () => {
+  const single = createSandboxPool({ size: 1 });
+  try {
+    const cases: Array<[string, string, string[]]> = [
+      ['loop', `for (;;) {}`, ['cpu']],
+      ['memory', `const hoard = []; for (;;) hoard.push(new Array(1000000).fill(hoard.length));`, ['cpu', 'memory']],
+      ['typed', `const hoard = []; for (;;) hoard.push(new Uint8Array(1 << 20));`, ['cpu', 'memory']],
+      ['string', `let s = 'x'; for (;;) s += s;`, ['memory']],
+      ['stack', `const dive = (d) => dive(d + 1) + 1; return String(dive(0));`, ['stack']],
+    ];
+    for (const [name, faultCode, expectedCodes] of cases) {
+      const src = bundle(`
+        if (op === 'mark') { globalThis.marker = '${name}'; return globalThis.marker; }
+        if (op === 'fault') { ${faultCode} }
+        return String(globalThis.marker ?? 'evicted');
+      `);
+      assert.equal(await single.run(src, 'mark', '{}'), name);
+      assert.equal(await single.run(src, 'check', '{}'), name);
+      const failed = await timed(single.run(src, 'fault', '{}'));
+      assert.ok(failed.error instanceof SandboxError, `${name} should fail`);
+      assert.ok(expectedCodes.includes(failed.error.code), `${name}: unexpected code ${failed.error.code}`);
+      assert.ok(failed.ms < 100, `${name} failed in ${failed.ms} ms`);
+      assert.equal(await single.run(src, 'check', '{}'), 'evicted', `${name} fault must evict cached runtime`);
+    }
+  } finally {
+    await single.close();
+  }
+});
+
+test('frozen built-in prototypes resist cross-call mutation', async () => {
+  const single = createSandboxPool({ size: 1 });
+  try {
+    const mutator = bundle(`
+      if (op === 'mutate') {
+        try { Object.prototype.polluted = 'yes'; } catch {}
+        try { Array.prototype.polluted = 'yes'; } catch {}
+        try { Math.floor = () => 999; } catch {}
+        try { JSON.stringify = () => '"hijacked"'; } catch {}
+        return 'done';
+      }
+      return JSON.stringify({
+        obj: ({}).polluted ?? null,
+        arr: ([]).polluted ?? null,
+        floor: Math.floor(3.9),
+      });
+    `);
+    assert.equal(await single.run(mutator, 'mutate', '{}'), 'done');
+    assert.deepEqual(JSON.parse(await single.run(mutator, 'check', '{}')), { obj: null, arr: null, floor: 3 });
+  } finally {
+    await single.close();
+  }
+});
+
+test('persistent heap growth past the high-water mark recycles the cached runtime', async () => {
+  const single = createSandboxPool({ size: 1, memoryBytes: 8 * 1024 * 1024 });
+  try {
+    const leaker = bundle(`
+      if (op === 'mark') { globalThis.gen = (globalThis.gen ?? 0) + 1; return String(globalThis.gen); }
+      if (op === 'leak') {
+        globalThis.hoard = globalThis.hoard ?? [];
+        globalThis.hoard.push(new Uint8Array(5 * 1024 * 1024));
+        return String(globalThis.hoard.length);
+      }
+      return String(globalThis.gen ?? 0);
+    `);
+    assert.equal(await single.run(leaker, 'mark', '{}'), '1');
+    assert.equal(await single.run(leaker, 'check', '{}'), '1');
+    assert.equal(await single.run(leaker, 'leak', '{}'), '1');
+    assert.equal(await single.run(leaker, 'check', '{}'), '0', 'runtime should have been evicted after crossing 50% memory high-water mark');
+  } finally {
+    await single.close();
+  }
+});
+
+test('LRU cache evicts the least-recently-used bundle cleanly beyond capacity', async () => {
+  const single = createSandboxPool({ size: 1 });
+  try {
+    const make = (n: number) => bundle(`
+      if (op === 'mark') { globalThis.tag = 'b${n}'; return globalThis.tag; }
+      return String(globalThis.tag ?? 'cold');
+    `);
+    const bundles = [0, 1, 2, 3, 4].map(make);
+    for (let i = 0; i < 4; i++) assert.equal(await single.run(bundles[i], 'mark', '{}'), `b${i}`);
+    // Touch bundle 0 so bundle 1 becomes the least-recently-used entry.
+    assert.equal(await single.run(bundles[0], 'check', '{}'), 'b0');
+    // Loading bundle 4 should evict bundle 1 while keeping bundle 0 warm.
+    assert.equal(await single.run(bundles[4], 'mark', '{}'), 'b4');
+    assert.equal(await single.run(bundles[0], 'check', '{}'), 'b0');
+    assert.equal(await single.run(bundles[1], 'check', '{}'), 'cold');
+  } finally {
+    await single.close();
+  }
+});
+
+test('200 sequential calls on a >= 30 KiB bundle stay fast via context caching', async () => {
+  const padding = Array.from({ length: 800 }, (_, i) => `function helper_${i}(x) { return (x + ${i}) ^ ${(i * 31) & 0xff}; }`).join('\n');
+  const largeBundle = `${padding}\nglobalThis.__bgc = (op, argsJson) => JSON.stringify({ op, v: helper_799(JSON.parse(argsJson).n) });`;
+  assert.ok(Buffer.byteLength(largeBundle, 'utf8') >= 30 * 1024, 'bundle must be at least 30 KiB');
+  // One warm-up call to populate the cache, then 200 sequential calls.
+  assert.equal(await pool.run(largeBundle, 'step', '{"n":1}'), JSON.stringify({ op: 'step', v: (1 + 799) ^ ((799 * 31) & 0xff) }));
+  const t = performance.now();
+  for (let i = 0; i < 200; i++) {
+    await pool.run(largeBundle, 'step', JSON.stringify({ n: i }));
+  }
+  const mean = (performance.now() - t) / 200;
+  console.log(`200 sequential calls (${(Buffer.byteLength(largeBundle, 'utf8') / 1024).toFixed(1)} KiB bundle): ${mean.toFixed(3)} ms per call`);
+  assert.ok(mean < 1.5, `expected mean < 1.5 ms, got ${mean.toFixed(3)} ms`);
+});
