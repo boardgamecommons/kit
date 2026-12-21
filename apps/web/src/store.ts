@@ -20,6 +20,15 @@ export function saveSeat(tableId: string, token: string, nickname: string) {
   return all[tableId];
 }
 
+export function removeSeat(tableId: string) {
+  const all = { ...seats() };
+  if (!(tableId in all)) return;
+  delete all[tableId];
+  try {
+    localStorage.setItem('bgc:seats', JSON.stringify(all));
+  } catch {} // private mode: ignore storage errors
+}
+
 export const lastNickname = () => {
   try {
     return localStorage.getItem('bgc:nickname') ?? '';

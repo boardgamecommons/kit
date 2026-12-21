@@ -10,6 +10,43 @@ import { mergeFrameMessage, mergeSpectatorFrame, shouldAckMove } from './frame-s
 
 const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
+type RematchOffer = { fromTableId: string; tableId: string; url: string; by: string; at: number };
+const REMATCH_CHANNEL = 'bgc:rematch';
+const REMATCH_TTL_MS = 15 * 60_000;
+const rematchKey = (tableId: string) => `bgc:rematch:${tableId}`;
+
+function readRematchOffer(tableId: string): RematchOffer | null {
+  try {
+    const raw = localStorage.getItem(rematchKey(tableId));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<RematchOffer>;
+    if (
+      parsed.fromTableId === tableId &&
+      typeof parsed.tableId === 'string' &&
+      typeof parsed.url === 'string' &&
+      typeof parsed.by === 'string' &&
+      typeof parsed.at === 'number' &&
+      Date.now() - parsed.at < REMATCH_TTL_MS
+    ) {
+      return parsed as RematchOffer;
+    }
+  } catch {}
+  return null;
+}
+
+function announceRematch(offer: RematchOffer) {
+  try {
+    localStorage.setItem(rematchKey(offer.fromTableId), JSON.stringify(offer));
+  } catch {}
+  try {
+    if (typeof BroadcastChannel !== 'undefined') {
+      const ch = new BroadcastChannel(REMATCH_CHANNEL);
+      ch.postMessage(offer);
+      ch.close();
+    }
+  } catch {}
+}
+
 /** The seat's live frame. A move stays unacknowledged until the log shows it or the server refuses it,
  * and is resent with the same clientMoveId on every reconnect; the room applies an id once (T-5). */
 function useSeat(tableId: string, token: string | null) {
@@ -173,6 +210,14 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onGameNa
   const { frame, chat, message, setMessage, revoked, online, busy, send } = useSeat(tableId, token);
   const [chatDraft, setChatDraft] = useState('');
   const [info, setInfo] = useState<Info | null>(null);
+  const infoRef = useRef<Info | null>(null);
+  infoRef.current = info;
+  const [loadError, setLoadError] = useState('');
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const [retryingLoad, setRetryingLoad] = useState(false);
+  const [rematchBusy, setRematchBusy] = useState(false);
+  const rematchLock = useRef(false);
+  const [rematchOffer, setRematchOffer] = useState<RematchOffer | null>(() => readRematchOffer(tableId));
   useEffect(() => {
     const raw = (info?.versionId ?? frame?.version)?.split('@')[0]?.trim();
     if (!raw || !onGameName) return;
@@ -210,8 +255,12 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onGameNa
     const fetchInfo = async () => {
       const r = await api('GET', `/tables/${tableId}`);
       if (stopped) return;
-      if (r.error) setMessage(r.error);
-      else {
+      setRetryingLoad(false);
+      if (r.error) {
+        if (!infoRef.current) setLoadError(r.error);
+        else setMessage(r.error);
+      } else {
+        setLoadError('');
         setInfo(r);
         const open = (r.seats ?? []).filter((x: { bot: boolean; nickname: string | null }) => !x.bot && x.nickname === null).length;
         if (open > 0) timer = setTimeout(fetchInfo, 2000);
@@ -222,7 +271,31 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onGameNa
       stopped = true;
       if (timer) clearTimeout(timer);
     };
-  }, [tableId, frame?.seq, setMessage]);
+  }, [tableId, frame?.seq, loadAttempt, setMessage]);
+
+  useEffect(() => {
+    setRematchOffer(readRematchOffer(tableId));
+    const accept = (offer: RematchOffer | null) => {
+      if (offer && offer.fromTableId === tableId && offer.tableId !== tableId) {
+        setRematchOffer(offer);
+      }
+    };
+    let ch: BroadcastChannel | null = null;
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        ch = new BroadcastChannel(REMATCH_CHANNEL);
+        ch.onmessage = (e: MessageEvent<RematchOffer>) => accept(e.data);
+      }
+    } catch {}
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === rematchKey(tableId)) accept(readRematchOffer(tableId));
+    };
+    window.addEventListener('storage', onStorage);
+    return () => {
+      ch?.close();
+      window.removeEventListener('storage', onStorage);
+    };
+  }, [tableId]);
 
   // Full viewport (ADR 0005 (b)5): the game frame fills the play area and the page never scrolls. A game whose
   // document is taller than that area (one not yet laid out for the viewport) gets the old flow instead: the frame
@@ -365,11 +438,18 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onGameNa
   };
   const banner = revoked ? `Withdrawn: ${revoked}`
     : outdated ? 'This game needs an update to play on this table.'
+    : loadError && !info ? 'Could not load table'
     : !frame ? 'Connecting…'
     : frame.outcome ? (hudInfo?.status ? hudInfo.status : `Game over · ${frame.outcome.winners.length ? `Winner: ${frame.outcome.winners.map(name).join(', ')}` : 'No winner'}`)
     : hudInfo?.status ? hudInfo.status
     : yourTurn ? (pending ? 'Your turn · confirm move' : 'Your turn')
     : `Waiting for ${waitingLabel()}`;
+
+  const retryLoad = () => {
+    if (retryingLoad) return;
+    setRetryingLoad(true);
+    setLoadAttempt((n) => n + 1);
+  };
 
   const confirm = useCallback(() => {
     if (pending === null) return;
@@ -377,14 +457,49 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onGameNa
     send({ t: 'move', move: pending, clientMoveId: newId() });
   }, [pending, send]);
   const rematch = async () => {
-    if (!frame || !info) return;
-    const bots = frame.bots.map((b) => frame.seats.indexOf(b)).filter((i) => i >= 0);
-    const r = shared
-      ? await api('POST', '/tables', { linkToken: info.linkToken, seats: frame.seats.length, bots, turnSeconds: info.turnSeconds ?? undefined })
-      : await startTable(info.linkToken, frame.seats.length, bots, nickname, info.turnSeconds ?? undefined);
-    if (r.tableId) location.assign(`/t/${r.tableId}${shared ? '?shared=1' : ''}`);
-    else setMessage(r.error);
+    if (!frame || !info || rematchLock.current) return;
+    rematchLock.current = true;
+    setRematchBusy(true);
+    setMessage('');
+    try {
+      const bots = frame.bots.map((b) => frame.seats.indexOf(b)).filter((i) => i >= 0);
+      const r = shared
+        ? await api('POST', '/tables', { linkToken: info.linkToken, seats: frame.seats.length, bots, turnSeconds: info.turnSeconds ?? undefined })
+        : await startTable(info.linkToken, frame.seats.length, bots, nickname, info.turnSeconds ?? undefined);
+      if (r.tableId) {
+        const nextUrl = `/t/${r.tableId}${shared ? '?shared=1' : ''}`;
+        announceRematch({ fromTableId: tableId, tableId: r.tableId, url: nextUrl, by: nickname || 'A player', at: Date.now() });
+        location.assign(nextUrl);
+      } else {
+        rematchLock.current = false;
+        setRematchBusy(false);
+        setMessage(r.error);
+      }
+    } catch {
+      rematchLock.current = false;
+      setRematchBusy(false);
+      setMessage('Could not start a rematch. Check your connection and try again.');
+    }
   };
+
+  // Auto-clear transient non-blocking notices while the table is active, and allow Escape to dismiss floating alerts.
+  useEffect(() => {
+    if (!message || !frame || !online || revoked) return;
+    const timer = setTimeout(() => setMessage(''), 6000);
+    return () => clearTimeout(timer);
+  }, [message, frame, online, revoked, setMessage]);
+
+  useEffect(() => {
+    if (!message) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !drawerOpen && !toolsOpen && !settingsOpen) {
+        e.preventDefault();
+        setMessage('');
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [message, drawerOpen, toolsOpen, settingsOpen, setMessage]);
 
   useEffect(() => {
     if (drawerOpen) {
@@ -469,7 +584,16 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onGameNa
   const turnButtons = (token !== null || frame?.outcome) && (
     <>
       {frame?.outcome ? (
-        <button type="button" className="primary" data-testid="rematch" onClick={rematch}>Rematch</button>
+        <button
+          type="button"
+          className="primary"
+          data-testid="rematch"
+          aria-busy={rematchBusy || undefined}
+          disabled={rematchBusy}
+          onClick={rematch}
+        >
+          {rematchBusy ? 'Starting rematch…' : 'Rematch'}
+        </button>
       ) : !frameConfirm && (
         <button
           type="button"
@@ -556,7 +680,7 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onGameNa
         )}
         <span className="banner-text">
           {banner}
-          {!online && !revoked && <span className="sub"> Reconnecting…</span>}
+          {!online && !revoked && !(loadError && !info) && <span className="sub"> Reconnecting…</span>}
         </span>
       </h1>
       {gameTools.length > 0 && (inlineTools ? (
@@ -755,12 +879,51 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onGameNa
           </details>
           <Invite tableId={tableId} info={info} />
         </aside>
-        {info && (
+        {info ? (
           <iframe ref={frameEl} className="game" data-testid="game-frame" title="Game board" sandbox="allow-scripts" src={info.frameUrl} onLoad={onFrameLoad}
             inert={overlayDrawer}
             style={fits ? undefined : { height: content }} />
-        )}
-        <div className="live" aria-live="assertive">{message && <p className="msg" data-testid="message" role="alert">{message}</p>}</div>
+        ) : loadError ? (
+          <div className="load-error-wrap" inert={overlayDrawer}>
+            <section className="card load-error" data-testid="table-load-error" role="alert">
+              <h2>Could not load this table</h2>
+              <p>{loadError}</p>
+              <div className="load-error-actions">
+                <button
+                  type="button"
+                  className="primary"
+                  aria-busy={retryingLoad || undefined}
+                  disabled={retryingLoad}
+                  onClick={retryLoad}
+                >
+                  {retryingLoad ? 'Retrying…' : 'Retry'}
+                </button>
+                <a className="btn secondary" href="/queue">Your turn queue</a>
+              </div>
+            </section>
+          </div>
+        ) : null}
+        <div className="live" aria-live="assertive">
+          {message && (
+            <div className="msg" data-testid="message" role="alert">
+              <span className="msg-text">{message}</span>
+              <button type="button" className="quiet msg-dismiss" aria-label="Dismiss message" onClick={() => setMessage('')}>
+                Dismiss
+              </button>
+            </div>
+          )}
+          {rematchOffer && (
+            <div className="rematch-banner" data-testid="rematch-banner" role="status">
+              <span className="rematch-text">{rematchOffer.by} started a rematch.</span>
+              <div className="rematch-actions">
+                <a className="btn primary" href={rematchOffer.url}>Join rematch</a>
+                <button type="button" className="quiet" aria-label="Dismiss rematch notice" onClick={() => setRematchOffer(null)}>
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
       </div>
       {showBottomBar && (
         <div className="actionbar" role="toolbar" aria-label="Turn actions" inert={overlayDrawer}>
@@ -827,6 +990,37 @@ function Feedback({ tableId, token }: { tableId: string; token: string }) {
 export function Invite({ tableId, info }: { tableId: string; info?: { seats: TableSeatInfo[] } | null }) {
   const url = `${location.origin}/t/${tableId}`;
   const [copied, setCopied] = useState(false);
+  const [copyFallback, setCopyFallback] = useState(false);
+  const urlInputRef = useRef<HTMLInputElement>(null);
+  const resetTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  useEffect(() => () => clearTimeout(resetTimer.current), []);
+
+  const showFallback = () => {
+    setCopied(false);
+    setCopyFallback(true);
+    requestAnimationFrame(() => {
+      urlInputRef.current?.focus();
+      urlInputRef.current?.select();
+    });
+  };
+
+  const copyLink = async () => {
+    clearTimeout(resetTimer.current);
+    if (!navigator.clipboard?.writeText) {
+      showFallback();
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopyFallback(false);
+      setCopied(true);
+      resetTimer.current = setTimeout(() => setCopied(false), 2000);
+    } catch {
+      showFallback();
+    }
+  };
+
   const [fetchedSeats, setFetchedSeats] = useState<TableSeatInfo[] | null>(null);
   const [loadError, setLoadError] = useState('');
 
@@ -859,8 +1053,23 @@ export function Invite({ tableId, info }: { tableId: string; info?: { seats: Tab
           {availability.canInvite && (
             <>
               <img data-testid="invite-qr" src={apiUrl(`/qr?data=${encodeURIComponent(url)}`)} width={168} height={168} alt="QR code of the invite link" />
-              <p className="url">{url}</p>
-              <button type="button" data-testid="invite-copy" onClick={() => navigator.clipboard?.writeText(url).then(() => setCopied(true))}>
+              {copyFallback ? (
+                <div className="invite-fallback">
+                  <input
+                    ref={urlInputRef}
+                    type="text"
+                    readOnly
+                    value={url}
+                    aria-label="Invite link"
+                    className="invite-url-input"
+                    onFocus={(e) => e.currentTarget.select()}
+                  />
+                  <p className="invite-hint" role="status">Clipboard unavailable. Copy the selected link above.</p>
+                </div>
+              ) : (
+                <p className="url">{url}</p>
+              )}
+              <button type="button" data-testid="invite-copy" onClick={copyLink}>
                 {copied ? 'Copied' : 'Copy link'}
               </button>
             </>
