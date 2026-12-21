@@ -94,7 +94,8 @@
         "default": "{ fetch(req: Request, env: Env): Promise<Response>; }",
         "Env": "interface Env { CATALOG: Namespace; ROOMS: Namespace; BUNDLES: { put(key: string, value: Uint8Array): Promise<unknown>; }; SANDBOX: Fetcher; ASSETS: Fetcher; SHELL_URL: string; FRAMES_URL: string; MAX_ROOMS?: string; ADMIN_SECRET?: string; }",
         "MatchRoom": "class MatchRoom { constructor(ctx: any, env: Env); alarm: () => Promise<void>; bots: (host: GameHost, rec: MatchRecord) => Promise<MatchRecord>; broadcast: (host: GameHost, prev: MatchRecord, next: MatchRecord) => Promise<void>; broadcastMessage: (msg: ServerMessage) => void; chain: Promise<unknown>; chatHistory: () => ChatMessage[]; commit: (host: GameHost, prev: MatchRecord | null, next: MatchRecord) => Promise<void>; fetch: (req: Request) => Promise<Response>; get: (k: string) => any; host: (version: string) => GameHost; load: () => MatchRecord | null; makeFrame: (host: GameHost, rec: MatchRecord, seat: string | null, serverNowMs?: number, opts?: { logAfterSeq?: number | undefined; } | undefined) => Promise<Frame>; meta: Meta | undefined; put: (k: string, v: unknown) => void; reactionTimes: Map<string, number>; rec: MatchRecord | null | undefined; revokedMessage: () => ServerMessage; run: <T>(job: () => Promise<T>) => Promise<T>; send: (ws: WebSocket, msg: ServerMessage) => void; webSocketClose: (ws: WebSocket, code: number, reason: string) => Promise<void>; webSocketMessage: (ws: WebSocket, data: string | ArrayBuffer) => Promise<void> }",
-        "sqlDb": "(ctx: any) => Db"
+        "sqlDb": "(ctx: any) => Db",
+        "TelemetryEntrypoint": "class TelemetryEntrypoint { constructor(); fetch: (req: Request) => Promise<Response> }"
       },
       "./frames": {
         "default": "{ fetch(req: Request, env: Env): Promise<Response>; }"
