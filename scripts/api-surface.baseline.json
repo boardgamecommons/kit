@@ -1,0 +1,236 @@
+{
+  "@boardgamecommons/cli": {
+    "bin": {
+      "bgc": "./dist/main.js"
+    }
+  },
+  "@boardgamecommons/core": {
+    "exports": {
+      ".": {
+        "default": "./dist/index.js",
+        "types": "./dist/index.d.ts"
+      }
+    },
+    "symbols": {
+      ".": {
+        "act": "(host: GameHost, rec: MatchRecord, seat: string, action: Action, extraEvents?: GameEvent[] | undefined) => Promise<ActResult>",
+        "Action": "type Action = { kind: 'move'; move: Json; clientMoveId?: string; } | { kind: 'undo'; } | { kind: 'abandon'; };",
+        "ActResult": "type ActResult = { ok: true; rec: MatchRecord; duplicate?: boolean; } | { ok: false; error: string; };",
+        "admit": "(host: GameHost, seats: string[], { matches, moves, first: from }?: { first?: number | undefined; matches?: number | undefined; moves?: number | undefined; } | undefined) => Promise<{ problems: Problem[]; moves: number; matches: number; }>",
+        "agreeProtocol": "(ours: readonly number[], theirs: readonly number[] | undefined) => number | null",
+        "AI_KINDS": "readonly [\"art\", \"audio\", \"text\", \"code\"]",
+        "AI_LEVELS": "readonly [\"none\", \"assisted\", \"generated\"]",
+        "applySettings": "({ text, motion, contrast }: Settings, doc?: Document | undefined) => void",
+        "AudioSettings": "type AudioSettings = Pick<Settings, 'muted' | 'ambient' | 'volume'>;",
+        "botMove": "(host: GameHost, rec: MatchRecord, seat: string) => Promise<Json>",
+        "callGame": "(game: Game<Json, Json, Json>, op: string, a: any) => Json",
+        "canonicalJson": "(value: Json) => string",
+        "CHAT_HISTORY_LIMIT": "100",
+        "CHAT_MAX_LENGTH": "280",
+        "ChatMessage": "interface ChatMessage { id: string; seat: SeatId; text: string; ts: number; }",
+        "ClientMessage": "type ClientMessage = { t: 'move'; move: Json; clientMoveId: string; } | { t: 'undo'; } | { t: 'sync'; } | { t: 'abandon'; } | { t: 'chat'; text: string; clientMessageId: string; } | { t: 'reaction'; reaction: ReactionId; };",
+        "connectToShell": "(onFrame: (msg: ToGame) => void) => Promise<ShellBridge>",
+        "createRng": "(seed: string) => Rng",
+        "describeProblem": "(p: Problem) => string",
+        "Frame": "interface Frame { seq: number; version: string; seat: SeatId | null; seats: SeatId[]; bots: SeatId[]; activeSeats: SeatId[]; view: Json; legalMoves: Json[]; tableBallot?: PublicBallot; log: { seq: number; seat: SeatId; events: GameEvent[]; }[]; canUndo: boolean; outcome: Outcome | null; }",
+        "frameFor": "(host: GameHost, rec: MatchRecord, seat: string | null, opts?: { logAfterSeq?: number | undefined; } | undefined) => Promise<Frame>",
+        "Game": "interface Game<S extends Json = Json, M extends Json = Json, V extends Json = Json> { id: string; name: string; minSeats: number; maxSeats: number; publicReplay?: boolean; tableBallot?(state: S): TableBallot<M> | null; turnSecondsFor?(state: S): number | null; phaseKey?(state: S): string | null; setup(ctx: SetupCtx): S; activeSeats(state: S): SeatId[]; getLegalMoves(state: S, seat: SeatId): M[]; applyMove(state: S, seat: SeatId, move: M, rng: Rng): MoveResult<S>; projectView(state: S, seat: SeatId | null): V; computeBotMove(state: S, seat: SeatId, rng: Rng): M; handleAbandon(state: S, seat: SeatId): S; outcome(state: S): Outcome | null; secretsFor?(state: S, viewer: SeatId | null): string[]; secretAudiences?(state: S): Record<string, SeatId[]>; }",
+        "GameEvent": "interface GameEvent { type: string; summary?: string; visibleTo?: SeatId[]; [key: string]: Json | undefined; }",
+        "GameHost": "interface GameHost { setup(seats: SeatId[], rngSeed: string, options?: Json): Promise<Json>; apply(state: Json, seat: SeatId, move: Json, rngSeed: string): Promise<MoveResult<Json> & { legal: boolean; }>; view(state: Json, seat: SeatId | null): Promise<Status & { view: Json; legalMoves: Json[]; tableBallot?: TableBallot; }>; status(state: Json): Promise<Status>; bot(state: Json, seat: SeatId, rngSeed: string): Promise<Json>; abandon(state: Json, seat: SeatId): Promise<Json>; secrets?(state: Json, seat: SeatId | null): Promise<string[]>; secretAudiences?(state: Json): Promise<Record<string, SeatId[]>>; }",
+        "HOST_PROTOCOL_VERSIONS": "readonly number[]",
+        "hostOf": "(game: Game<Json, Json, Json>) => GameHost",
+        "HudInfo": "type HudInfo = { status?: string; badge?: string; actions?: 'header' | 'header-with-frame-confirm'; confirmLabel?: string; tools?: HudTool[]; seatNames?: Record<string, string>; };",
+        "HudTool": "type HudTool = { id: string; label: string; shortLabel?: string; icon?: 'dossier' | 'report' | 'ledger' | 'display'; badge?: string; emphasis?: 'accent' | 'default'; };",
+        "Init": "type Init = { t: typeof INIT; versions?: number[]; };",
+        "INIT": "\"bgc-init\"",
+        "Json": "type Json = null | boolean | number | string | Json[] | { [key: string]: Json; };",
+        "legalIndex": "(frame: Frame, move: Json) => number",
+        "licenceAllowed": "(spdx: unknown) => boolean",
+        "licenceProblem": "(m: any) => string | null",
+        "LogEntry": "interface LogEntry { seq: number; seat: SeatId; kind?: 'move' | 'abandon'; move: Json; events: GameEvent[]; reveal: boolean; clientMoveId?: string; }",
+        "manifestProblem": "(m: any) => string | null",
+        "MatchInit": "interface MatchInit { version: string; seats: SeatId[]; bots: SeatId[]; seed: string; options?: Json; }",
+        "MatchRecord": "interface MatchRecord { version: string; seats: SeatId[]; bots: SeatId[]; seed: string; options?: Json; seq: number; state: Json; log: LogEntry[]; revealBarrierSeq: number; }",
+        "mcts": "<S extends Json, M extends Json>(game: Game<S, M, any>, state: S, seat: string, rng: Rng, opts: MctsOptions<S>) => M",
+        "MctsOptions": "interface MctsOptions<S extends Json> { iterations: number; exploration?: number; rollout?: (state: S, rng: Rng) => SeatId[]; }",
+        "MoveResult": "type MoveResult<S> = { ok: true; state: S; events: GameEvent[]; reveal?: boolean; } | { ok: false; error: string; };",
+        "Outcome": "interface Outcome { winners: SeatId[]; scores?: Record<SeatId, number>; }",
+        "Platform": "type Platform = 'ios' | 'macos' | 'windows' | 'android' | 'other';",
+        "playBots": "(host: GameHost, rec: MatchRecord, maxMoves?: number | undefined) => Promise<MatchRecord>",
+        "Problem": "type Problem = { kind: 'leak' | 'nondeterministic' | 'stuck'; message: string; seed: number; seq: number; };",
+        "PublicBallot": "type PublicBallot = { key: string; title: string; choices: { label: string; }[]; };",
+        "REACTION_IDS": "readonly [\"thumbs-up\", \"suspicious\", \"clap\", \"laugh\", \"shrug\", \"alert\"]",
+        "ReactionEvent": "interface ReactionEvent { id: string; seat: SeatId; reaction: ReactionId; ts: number; }",
+        "ReactionId": "type ReactionId = (typeof REACTION_IDS)[number];",
+        "replay": "(host: GameHost, init: MatchInit, log: LogEntry[]) => Promise<{ state: Json; hash: string; }>",
+        "Rng": "interface Rng { next(): number; int(n: number): number; shuffle<T>(items: readonly T[]): T[]; }",
+        "SEAT_SHAPES": "readonly [\"●\", \"■\", \"▲\", \"◆\", \"★\", \"✦\", \"✚\", \"▼\"]",
+        "SeatId": "type SeatId = string;",
+        "ServerMessage": "type ServerMessage = { t: 'frame'; frame: Frame; logFromSeq?: number; } | { t: 'error'; error: string; clientMoveId?: string; clientMessageId?: string; } | { t: 'revoked'; reason: string; } | { t: 'chat'; message: ChatMessage; } | { t: 'chat-history'; messages: ChatMessage[]; } | { t: 'reaction'; event: ReactionEvent; };",
+        "Settings": "type Settings = { text: number; motion: '1x' | '2x' | 'off'; contrast?: 'auto' | 'more' | 'standard'; muted?: boolean; ambient?: boolean; volume?: number; };",
+        "SetupCtx": "interface SetupCtx { seats: readonly SeatId[]; rng: Rng; options?: Json; }",
+        "sha256Hex": "(text: string) => string",
+        "ShellBridge": "type ShellBridge = { propose(move: Json): void; cancel(): void; confirm(): void; undo(): void; hud(hud: HudInfo): void; toolClosed(id: string): void; onTool(handler: (id: string) => void): () => void; setContrast(contrast: 'more' | 'standard'): void; saveAudio(audio: AudioSettings): void; };",
+        "startMatch": "(host: GameHost, init: MatchInit) => Promise<MatchRecord>",
+        "stateHash": "(state: Json) => string",
+        "Status": "interface Status { activeSeats: SeatId[]; outcome: Outcome | null; publicReplay?: false; turnSeconds?: number | null; phaseKey?: string; }",
+        "TableBallot": "type TableBallot<M extends Json = Json> = { title: string; choices: { label: string; move: M; }[]; };",
+        "ToFrame": "type ToFrame = ToGame | { t: 'settings'; settings: Settings; } | { t: 'platform'; platform: Platform; } | { t: 'panel-open'; open: boolean; } | { t: 'tool'; id: string; };",
+        "ToGame": "type ToGame = { t: 'frame'; frame: Frame; pending: Json | null; };",
+        "TOKENS_CSS": "string",
+        "ToShell": "type ToShell = { t: 'propose'; move: Json; } | { t: 'cancel'; } | { t: 'confirm'; } | { t: 'undo'; } | { t: 'hud'; hud: HudInfo; } | { t: 'tool-closed'; id: string; } | { t: 'contrast'; contrast: 'more' | 'standard'; } | { t: 'audio'; audio: AudioSettings; } | { t: 'ready'; v?: number; } | { t: 'shown'; seq: number; } | { t: 'size'; height: number; viewport?: number; };",
+        "useTokens": "(doc?: Document | undefined) => void"
+      }
+    }
+  },
+  "@boardgamecommons/host": {
+    "exports": {
+      "./api": "./src/api.ts",
+      "./frames": "./src/frames.ts"
+    },
+    "symbols": {
+      "./api": {
+        "Catalog": "class Catalog { constructor(); catalog: { version: (id: string) => Version | undefined; versionBySemver: (gameId: string, semver: string) => Version | undefined; game: (gameId: string) => { game_id: string; link_token: string; latest: string; owner: string | null; } | undefined; gameByLink: (token: string) => { game_id: string; link_token: string; latest: string; } | undefined; addVersion(v: Omit<Version, \"created\" | \"host_protocol\" | \"revoked\"> & { host_protocol?: number | undefined; }, newLinkToken: string, owner?: string | null): void; addDesigner: (id: string, name: string, tokenHash: string) => { changes: number; }; designerByHash: (tokenHash: string) => { designer_id: string; name: string; } | undefined; withdrawDesigner: (id: string) => boolean; revoke: (versionId: string, reason: string) => { changes: number; }; tableCount: () => number; tablesSince: (since: number) => number; liveProtocols: () => number[]; setting: (k: string) => string | undefined; setSetting: (k: string, v: string) => { changes: number; }; addTable: (t: Omit<Table, \"created\" | \"ended\" | \"last_move\" | \"moves\" | \"winners\">) => { changes: number; }; dropTable: (id: string) => { changes: number; }; recordMoves: (id: string, moves: number, winners: string[] | null, now: number) => { changes: number; }; addFeedback: (f: { table_id: string; seat: string; rating: number; comment: string | null; }) => boolean; versionsOf: (gameId: string) => Version[]; tablesFor: (versionId: string) => Table[]; tablesForGame: (gameId: string) => Table[]; feedbackOn: (versionId: string) => { seat: string; rating: number; comment: string | null; submitted: number; }[]; feedbackForGame: (gameId: string) => { version_id: string; seat: string; rating: number; comment: string | null; submitted: number; }[]; table: (id: string) => Table | undefined; tablesOn: (versionId: string) => { table_id: string; }[]; seatsAt: (tableId: string) => { seat: string; nickname: string; }[]; seatFor: (tableId: string, token: string) => string | undefined; testers: (linkToken: string) => number; addSeat: (s: { token: string; table_id: string; seat: string; nickname: string; link_token: string; }) => { changes: number; }; }; fetch: (req: Request) => Promise<Response> }",
+        "default": "{ fetch(req: Request, env: Env): Promise<Response>; }",
+        "Env": "interface Env { CATALOG: Namespace; ROOMS: Namespace; BUNDLES: { put(key: string, value: Uint8Array): Promise<unknown>; }; SANDBOX: Fetcher; ASSETS: Fetcher; SHELL_URL: string; FRAMES_URL: string; MAX_ROOMS?: string; ADMIN_SECRET?: string; }",
+        "MatchRoom": "class MatchRoom { constructor(ctx: any, env: Env); alarm: () => Promise<void>; bots: (host: GameHost, rec: MatchRecord) => Promise<MatchRecord>; broadcast: (host: GameHost, prev: MatchRecord, next: MatchRecord) => Promise<void>; broadcastMessage: (msg: ServerMessage) => void; chain: Promise<unknown>; chatHistory: () => ChatMessage[]; commit: (host: GameHost, prev: MatchRecord | null, next: MatchRecord) => Promise<void>; fetch: (req: Request) => Promise<Response>; get: (k: string) => any; host: (version: string) => GameHost; load: () => MatchRecord | null; meta: Meta | undefined; put: (k: string, v: unknown) => void; reactionTimes: Map<string, number>; rec: MatchRecord | null | undefined; revokedMessage: () => ServerMessage; run: <T>(job: () => Promise<T>) => Promise<T>; send: (ws: WebSocket, msg: ServerMessage) => void; webSocketClose: (ws: WebSocket, code: number, reason: string) => Promise<void>; webSocketMessage: (ws: WebSocket, data: string | ArrayBuffer) => Promise<void> }",
+        "sqlDb": "(ctx: any) => Db"
+      },
+      "./frames": {
+        "default": "{ fetch(req: Request, env: Env): Promise<Response>; }"
+      }
+    }
+  },
+  "@boardgamecommons/presentation": {
+    "exports": {
+      ".": "./src/index.ts"
+    },
+    "peerDependencies": {
+      "@base-ui/react": "^1.9.0",
+      "@dnd-kit/core": "^6.3.1",
+      "howler": "^2.2.4",
+      "pixi.js": "^8.23.0",
+      "react": "^19.3.1",
+      "react-dom": "^19.3.1"
+    },
+    "symbols": {
+      ".": {
+        "detectTier": "() => Tier",
+        "DPR": "Record<\"low\" | \"standard\" | \"ultra\", number>",
+        "Drag": "type Drag = { id: string; dx: number; dy: number; } | null;",
+        "Draw": "type Draw<S extends Scene> = (layer: Container, scene: S, ctx: DrawContext) => void;",
+        "DrawContext": "interface DrawContext { tier: Exclude<Tier, 'compatibility'>; drag: Drag; texture(src: string): Texture | null; textScale: number; contrast: boolean; }",
+        "frameWatch": "(current: Tier, onSlower: (t: Tier) => void) => (deltaMs: number) => void",
+        "GameUi": "interface GameUi<S extends Scene> { model(msg: ToGame, narrow: boolean, local: string | null): S; stage(): Promise<{ draw: Draw<S>; }>; Compat(props: { scene: S; drag: Drag; contrast: boolean; }): ReactNode; board: string; Hud?(props: { scene: S; msg: ToGame; }): ReactNode; Tray?(props: { scene: S; msg: ToGame; propose: (m: Json) => void; }): ReactNode; onFrame?(next: ToGame, prev: ToGame | null): void; }",
+        "HC_MARK": "{ readonly legal: \"#ffffff\"; readonly chosen: \"#ffd400\"; readonly halo: \"#000000\"; }",
+        "indexOf": "(legal: Json[], move: Json) => number | undefined",
+        "Item": "interface Item { id: string; kind: string; x: number; y: number; w: number; h: number; label: string; move?: Json; select?: string; moveIndex?: number; selected?: boolean; tag?: string; data?: Record<string, string>; dropTarget?: boolean; draggable?: boolean; }",
+        "minWidthFine": "(scene: Scene<Item>) => number | undefined",
+        "mount": "<S extends Scene>(ui: GameUi<S>) => void",
+        "play": "(step?: number, src?: string | undefined, format?: string | undefined) => void",
+        "Scene": "interface Scene<I extends Item = Item> { width: number; height: number; minWidth?: number; minWidthFine?: number; status: string; items: I[]; }",
+        "Tier": "type Tier = 'ultra' | 'standard' | 'low' | 'compatibility';",
+        "tierFor": "(medianMs: number) => Tier",
+        "TIERS": "Tier[]",
+        "token": "(name: string) => string"
+      }
+    }
+  },
+  "@boardgamecommons/runtime": {
+    "exports": {
+      ".": {
+        "default": "./dist/stack.js",
+        "types": "./dist/stack.d.ts"
+      },
+      "./api": "./src/api.ts",
+      "./catalog": "./src/catalog.ts",
+      "./room": "./src/worker/index.ts"
+    },
+    "symbols": {
+      ".": {
+        "StackOptions": "interface StackOptions { dataDir: string; budget?: Partial<Budget>; analyticsStaleMs?: number; }",
+        "startStack": "(opts: StackOptions) => Promise<{ readonly apiUrl: string; readonly shellUrl: string; readonly sandboxUrl: string; dataDir: string; restart(): Promise<void>; stop(): Promise<void>; }>"
+      },
+      "./api": {
+        "ApiCtx": "type ApiCtx = { catalog: Catalog; bucket: { put(key: string, value: Uint8Array): Promise<unknown>; }; room(tableId: string, op: string, body?: unknown): Promise<{ status: number; body: any; }>; admit(rules: string, seats: string[]): Promise<{ problems: Problem[]; moves: number; matches: number; }>; shellUrl: string; sandboxUrl: string; budget: Budget; analyticsStaleMs: number; hosted?: { adminSecret: string; }; };",
+        "Budget": "type Budget = { maxRooms: number; maxBundleBytes: number; };",
+        "digestOf": "(files: Record<string, Uint8Array<ArrayBufferLike>>) => string",
+        "handleApi": "(req: Request, ctx: ApiCtx) => Promise<Response>"
+      },
+      "./catalog": {
+        "Catalog": "type Catalog = ReturnType<typeof catalogOn>;",
+        "catalogOn": "(db: Db) => { version: (id: string) => Version | undefined; versionBySemver: (gameId: string, semver: string) => Version | undefined; game: (gameId: string) => { game_id: string; link_token: string; latest: string; owner: string | null; } | undefined; gameByLink: (token: string) => { game_id: string; link_token: string; latest: string; } | undefined; addVersion(v: Omit<Version, \"created\" | \"host_protocol\" | \"revoked\"> & { host_protocol?: number | undefined; }, newLinkToken: string, owner?: string | null): void; addDesigner: (id: string, name: string, tokenHash: string) => { changes: number; }; designerByHash: (tokenHash: string) => { designer_id: string; name: string; } | undefined; withdrawDesigner: (id: string) => boolean; revoke: (versionId: string, reason: string) => { changes: number; }; tableCount: () => number; tablesSince: (since: number) => number; liveProtocols: () => number[]; setting: (k: string) => string | undefined; setSetting: (k: string, v: string) => { changes: number; }; addTable: (t: Omit<Table, \"created\" | \"ended\" | \"last_move\" | \"moves\" | \"winners\">) => { changes: number; }; dropTable: (id: string) => { changes: number; }; recordMoves: (id: string, moves: number, winners: string[] | null, now: number) => { changes: number; }; addFeedback: (f: { table_id: string; seat: string; rating: number; comment: string | null; }) => boolean; versionsOf: (gameId: string) => Version[]; tablesFor: (versionId: string) => Table[]; tablesForGame: (gameId: string) => Table[]; feedbackOn: (versionId: string) => { seat: string; rating: number; comment: string | null; submitted: number; }[]; feedbackForGame: (gameId: string) => { version_id: string; seat: string; rating: number; comment: string | null; submitted: number; }[]; table: (id: string) => Table | undefined; tablesOn: (versionId: string) => { table_id: string; }[]; seatsAt: (tableId: string) => { seat: string; nickname: string; }[]; seatFor: (tableId: string, token: string) => string | undefined; testers: (linkToken: string) => number; addSeat: (s: { token: string; table_id: string; seat: string; nickname: string; link_token: string; }) => { changes: number; }; }",
+        "Db": "type Db = { exec(sql: string): void; one<T>(sql: string, ...args: Arg[]): T | undefined; all<T>(sql: string, ...args: Arg[]): T[]; run(sql: string, ...args: Arg[]): { changes: number; }; transaction<T>(fn: () => T): T; };",
+        "nodeDb": "(file: string) => Db & { close(): void; }",
+        "openCatalog": "(file: string) => { close: () => void; version: (id: string) => Version | undefined; versionBySemver: (gameId: string, semver: string) => Version | undefined; game: (gameId: string) => { game_id: string; link_token: string; latest: string; owner: string | null; } | undefined; gameByLink: (token: string) => { game_id: string; link_token: string; latest: string; } | undefined; addVersion(v: Omit<Version, \"created\" | \"host_protocol\" | \"revoked\"> & { host_protocol?: number | undefined; }, newLinkToken: string, owner?: string | null): void; addDesigner: (id: string, name: string, tokenHash: string) => { changes: number; }; designerByHash: (tokenHash: string) => { designer_id: string; name: string; } | undefined; withdrawDesigner: (id: string) => boolean; revoke: (versionId: string, reason: string) => { changes: number; }; tableCount: () => number; tablesSince: (since: number) => number; liveProtocols: () => number[]; setting: (k: string) => string | undefined; setSetting: (k: string, v: string) => { changes: number; }; addTable: (t: Omit<Table, \"created\" | \"ended\" | \"last_move\" | \"moves\" | \"winners\">) => { changes: number; }; dropTable: (id: string) => { changes: number; }; recordMoves: (id: string, moves: number, winners: string[] | null, now: number) => { changes: number; }; addFeedback: (f: { table_id: string; seat: string; rating: number; comment: string | null; }) => boolean; versionsOf: (gameId: string) => Version[]; tablesFor: (versionId: string) => Table[]; tablesForGame: (gameId: string) => Table[]; feedbackOn: (versionId: string) => { seat: string; rating: number; comment: string | null; submitted: number; }[]; feedbackForGame: (gameId: string) => { version_id: string; seat: string; rating: number; comment: string | null; submitted: number; }[]; table: (id: string) => Table | undefined; tablesOn: (versionId: string) => { table_id: string; }[]; seatsAt: (tableId: string) => { seat: string; nickname: string; }[]; seatFor: (tableId: string, token: string) => string | undefined; testers: (linkToken: string) => number; addSeat: (s: { token: string; table_id: string; seat: string; nickname: string; link_token: string; }) => { changes: number; }; }",
+        "Table": "type Table = { table_id: string; version_id: string; link_token: string; seats: number; bots: string; turn_seconds: number | null; created: number; moves: number; last_move: number | null; ended: number | null; winners: string | null; };",
+        "Version": "type Version = { version_id: string; game_id: string; semver: string; name: string; digest: string; ui: string | null; min_seats: number; max_seats: number; ai: string | null; host_protocol: number; revoked: string | null; created: number; };"
+      },
+      "./room": {
+        "default": "{ fetch(req: Request, env: Env): Promise<Response>; }",
+        "MatchRoom": "class MatchRoom { constructor(ctx: any, env: Env); alarm: () => Promise<void>; bots: (host: GameHost, rec: MatchRecord) => Promise<MatchRecord>; broadcast: (host: GameHost, prev: MatchRecord, next: MatchRecord) => Promise<void>; broadcastMessage: (msg: ServerMessage) => void; chain: Promise<unknown>; chatHistory: () => ChatMessage[]; commit: (host: GameHost, prev: MatchRecord | null, next: MatchRecord) => Promise<void>; fetch: (req: Request) => Promise<Response>; get: (k: string) => any; host: (version: string) => GameHost; load: () => MatchRecord | null; meta: Meta | undefined; put: (k: string, v: unknown) => void; reactionTimes: Map<string, number>; rec: MatchRecord | null | undefined; revokedMessage: () => ServerMessage; run: <T>(job: () => Promise<T>) => Promise<T>; send: (ws: WebSocket, msg: ServerMessage) => void; webSocketClose: (ws: WebSocket, code: number, reason: string) => Promise<void>; webSocketMessage: (ws: WebSocket, data: string | ArrayBuffer) => Promise<void> }"
+      }
+    }
+  },
+  "@boardgamecommons/sandbox": {
+    "exports": {
+      ".": {
+        "default": "./dist/index.js",
+        "types": "./dist/index.d.ts"
+      }
+    },
+    "symbols": {
+      ".": {
+        "createSandboxPool": "(opts?: { size?: number | undefined; cpuMs?: number | undefined; memoryBytes?: number | undefined; stackBytes?: number | undefined; } | undefined) => SandboxPool",
+        "SandboxError": "class SandboxError extends Error { constructor(code: SandboxErrorCode, message: string); code: SandboxErrorCode }",
+        "SandboxErrorCode": "type SandboxErrorCode = 'cpu' | 'memory' | 'stack' | 'crash' | 'error';",
+        "SandboxPool": "type SandboxPool = { run(bundle: string, op: string, argsJson: string, opts?: { cpuMs?: number; fresh?: boolean; }): Promise<string>; close(): Promise<void>; };"
+      }
+    }
+  },
+  "@boardgamecommons/shell": {
+    "exports": {
+      ".": "./src/index.ts",
+      "./shell.css": "./dist/app.css"
+    },
+    "peerDependencies": {
+      "react": "^19.3.1",
+      "react-dom": "^19.3.1"
+    },
+    "symbols": {
+      ".": {
+        "Shell": "({ apiBase }: { apiBase?: string | undefined; }) => Element"
+      }
+    }
+  },
+  "@boardgamecommons/tabletop": {
+    "exports": {
+      ".": {
+        "default": "./dist/index.js",
+        "types": "./dist/index.d.ts"
+      }
+    },
+    "symbols": {
+      ".": {
+        "Component": "type Component = { id: string; image: string; fields: { [column: string]: string; }; };",
+        "counters": "{ create: (keys?: readonly string[] | undefined, initial?: number | undefined) => Counters; add: (c: Counters, key: string, n?: number | undefined) => Counters; get: (c: Counters, key: string) => number; }",
+        "Counters": "type Counters = { [key: string]: number; };",
+        "deck": "{ create: (ids: readonly string[]) => Deck; shuffle: (d: Deck, rng: Rng) => Deck; draw: (d: Deck, n: number) => { deck: Deck; drawn: string[]; }; size: (d: Deck) => number; add: (d: Deck, ids: readonly string[]) => Deck; }",
+        "Deck": "type Deck = { cards: string[]; };",
+        "graphMap": "{ create: (nodes: readonly string[], edges: readonly (readonly [string, string])[]) => GraphMap; neighbours: (g: GraphMap, node: string) => string[]; shortestPath: (g: GraphMap, from: string, to: string) => string[] | null; }",
+        "GraphMap": "type GraphMap = { nodes: string[]; edges: [ string, string ][]; };",
+        "hand": "{ add: (h: Hand, ...ids: string[]) => Hand; remove: (h: Hand, id: string) => Hand; has: (h: Hand, id: string) => boolean; }",
+        "Hand": "type Hand = string[];",
+        "HexEdge": "type HexEdge = 'top' | 'bottom' | 'left' | 'right';",
+        "hexGrid": "{ create: (n: number, fill?: Json | undefined) => HexGrid; inBounds: (g: HexGrid, q: number, r: number) => boolean; get: (g: HexGrid, q: number, r: number) => Json; set: (g: HexGrid, q: number, r: number, v: Json) => HexGrid; neighbours: (g: HexGrid, q: number, r: number) => Pos[]; connected: (g: HexGrid, owner: Json, a: HexEdge, b: HexEdge) => boolean; }",
+        "HexGrid": "type HexGrid = { n: number; cells: Json[]; };",
+        "importComponents": "({ csv, images }: { csv: string; images: string; }) => Promise<{ components: Component[]; }>",
+        "Pos": "type Pos = [ number, number ];",
+        "squareGrid": "{ create: (w: number, h: number, fill?: Json | undefined) => SquareGrid; inBounds: (g: SquareGrid, x: number, y: number) => boolean; get: (g: SquareGrid, x: number, y: number) => Json; set: (g: SquareGrid, x: number, y: number, v: Json) => SquareGrid; neighbours: (g: SquareGrid, x: number, y: number, diagonal?: boolean | undefined) => Pos[]; groups: (g: SquareGrid, skip?: Json | undefined) => { value: Json; cells: Pos[]; }[]; }",
+        "SquareGrid": "type SquareGrid = { w: number; h: number; cells: Json[]; };",
+        "zones": "{ create: (names: readonly string[]) => Zones; where: (z: Zones, id: string) => string | undefined; move: (z: Zones, id: string, to: string) => Zones; }",
+        "Zones": "type Zones = { [zone: string]: string[]; };"
+      }
+    }
+  }
+}

@@ -58,11 +58,9 @@ test('room chat and quick reactions broadcast, validate, rate-limit, persist acr
     const a = openSocket(stack.apiUrl, table.tableId, s0.token);
     const b = openSocket(stack.apiUrl, table.tableId, s1.token);
 
-    // Initial connect sends frame followed by chat-history.
+    // Initial connect sends frame (and omits chat-history when empty).
     assert.equal((await a.next((m) => m.t === 'frame') as Extract<ServerMessage, { t: 'frame' }>).frame.seq, 0);
-    assert.deepEqual(await a.next((m) => m.t === 'chat-history'), { t: 'chat-history', messages: [] });
     assert.equal((await b.next((m) => m.t === 'frame') as Extract<ServerMessage, { t: 'frame' }>).frame.seq, 0);
-    assert.deepEqual(await b.next((m) => m.t === 'chat-history'), { t: 'chat-history', messages: [] });
 
     // 1. Live chat broadcast + trimming + plain-text preservation.
     a.ws.send(JSON.stringify({ t: 'chat', text: '  <b>Suspicious crate!</b>  ', clientMessageId: 'c1' }));
@@ -182,7 +180,7 @@ test('room chat history is capped at the 100 most recent messages in SQLite', as
       for (const tok of tokens) {
         const client = openSocket(stack.apiUrl, table.tableId, tok);
         await client.next((m) => m.t === 'frame');
-        await client.next((m) => m.t === 'chat-history');
+        if (seq > 0) await client.next((m) => m.t === 'chat-history');
         for (let k = 0; k < 5; k++) {
           seq++;
           const id = `m-${seq}`;

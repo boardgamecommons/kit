@@ -55,6 +55,10 @@ export interface Game<S extends Json = Json, M extends Json = Json, V extends Js
   publicReplay?: boolean;
   /** Public choices for a simultaneous ballot, or null outside the voting phase. */
   tableBallot?(state: S): TableBallot<M> | null;
+  /** Per-phase turn time limit in seconds, or null to pause the clock. Omit to use the table's turnSeconds. */
+  turnSecondsFor?(state: S): number | null;
+  /** Optional phase key for the turn clock; partial simultaneous moves with the same key keep the running deadline. */
+  phaseKey?(state: S): string | null;
   setup(ctx: SetupCtx): S;
   /** Seats that may move now. Empty when the game is over. */
   activeSeats(state: S): SeatId[];
@@ -76,6 +80,8 @@ export interface Game<S extends Json = Json, M extends Json = Json, V extends Js
 export interface LogEntry {
   seq: number;
   seat: SeatId;
+  /** 'move' when omitted (backward-compatible with existing logs). */
+  kind?: 'move' | 'abandon';
   move: Json;
   events: GameEvent[];
   reveal: boolean;
@@ -113,7 +119,7 @@ export interface Frame {
   outcome: Outcome | null;
 }
 
-export type Action = { kind: 'move'; move: Json; clientMoveId?: string } | { kind: 'undo' };
+export type Action = { kind: 'move'; move: Json; clientMoveId?: string } | { kind: 'undo' } | { kind: 'abandon' };
 
 export const REACTION_IDS = ['thumbs-up', 'suspicious', 'clap', 'laugh', 'shrug', 'alert'] as const;
 export type ReactionId = (typeof REACTION_IDS)[number];
@@ -121,6 +127,7 @@ export type ReactionId = (typeof REACTION_IDS)[number];
 export const CHAT_MAX_LENGTH = 280;
 export const CHAT_HISTORY_LIMIT = 100;
 
+/** One out-of-band table chat message. Stored outside MatchRecord so it never affects replay hashes. */
 export interface ChatMessage {
   id: string;
   seat: SeatId;
@@ -140,11 +147,12 @@ export type ClientMessage =
   | { t: 'move'; move: Json; clientMoveId: string }
   | { t: 'undo' }
   | { t: 'sync' }
+  | { t: 'abandon' }
   | { t: 'chat'; text: string; clientMessageId: string }
   | { t: 'reaction'; reaction: ReactionId };
 
 export type ServerMessage =
-  | { t: 'frame'; frame: Frame }
+  | { t: 'frame'; frame: Frame; logFromSeq?: number }
   | { t: 'error'; error: string; clientMoveId?: string; clientMessageId?: string }
   | { t: 'revoked'; reason: string }
   | { t: 'chat'; message: ChatMessage }

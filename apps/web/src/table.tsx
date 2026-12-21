@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties, type Form
 import { createPortal } from 'react-dom';
 import { CHAT_HISTORY_LIMIT, CHAT_MAX_LENGTH, HOST_PROTOCOL_VERSIONS, INIT, SEAT_SHAPES, agreeProtocol, legalIndex, type ChatMessage, type ClientMessage, type Frame, type GameEvent, type HudInfo, type HudTool, type Init, type Json, type Platform, type ReactionEvent, type ReactionId, type ServerMessage, type ToFrame, type ToShell } from '@boardgamecommons/core';
 import { api, apiUrl, saveSettings, settings, startTable, wsUrl } from './store.ts';
+import { mergeFrameMessage, mergeSpectatorFrame, shouldAckMove } from './frame-sync.ts';
 
 const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 const REACTION_TOAST_MS = 3000;
@@ -63,14 +64,27 @@ function useSeat(
     setChatError('');
     if (token === null) {
       let timer: ReturnType<typeof setTimeout>;
-      const refresh = async () => {
-        const result = await api('GET', `/tables/${tableId}/public-frame`);
+      let current: Frame | null = null;
+      const refresh = async (full = false) => {
+        const afterSeq = full || current === null ? null : current.seq;
+        const query = afterSeq === null ? '' : `?afterSeq=${afterSeq}`;
+        const result = await api('GET', `/tables/${tableId}/public-frame${query}`);
         if (stopped) return;
         const ok = Number.isInteger(result.seq);
         setOnline(ok);
         setMessage(ok ? '' : result.error);
-        if (ok) setFrame(old => old?.seq === result.seq ? old : result);
-        timer = setTimeout(refresh, 1000);
+        if (ok) {
+          const merged = mergeSpectatorFrame(current, result, afterSeq);
+          if (merged.resync) {
+            void refresh(true);
+            return;
+          }
+          if (merged.frame !== current) {
+            current = merged.frame;
+            setFrame(current);
+          }
+        }
+        timer = setTimeout(() => void refresh(), 1000);
       };
       void refresh();
       return () => {
@@ -96,10 +110,14 @@ function useSeat(
       ws.onmessage = (e) => {
         const m = JSON.parse(e.data) as ServerMessage;
         if (m.t === 'frame') {
-          const u = st.unacked;
-          if (u && m.frame.log.some((x) => x.seq > u.seq && x.seat === m.frame.seat)) ack();
-          st.frame = m.frame;
-          setFrame(m.frame);
+          if (shouldAckMove(st.unacked, m.frame)) ack();
+          const merged = mergeFrameMessage(st.frame, m);
+          if (merged.resync) {
+            if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: 'sync' }));
+            return;
+          }
+          st.frame = merged.frame;
+          setFrame(merged.frame);
         } else if (m.t === 'chat-history') {
           setChatMessages(m.messages.slice(-CHAT_HISTORY_LIMIT));
         } else if (m.t === 'chat') {
@@ -145,8 +163,6 @@ function useSeat(
 }
 
 type Info = { versionId: string; linkToken: string; frameUrl: string; turnSeconds: number | null; seats: { seat: string; bot: boolean; nickname: string | null }[] };
-
-const EXTENDED_SHAPES = [...SEAT_SHAPES, '★', '✦', '✚', '⬟', '⬢', '▼'] as const;
 
 /** Plain text for a structured event: "hearts.play-card" {card: "QS"} reads "play card QS". The mover is shown already. */
 const describe = (e: GameEvent, mover: string, name: (seat: string) => string) =>
@@ -894,8 +910,8 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onGameNa
                         ? `${nickname} (you)`
                         : name(seat);
                     return (
-                      <li key={seat} data-testid="seat" data-bot={String(bot)} style={{ '--seat': `var(--bgc-seat-${i % 4})` } as CSSProperties}>
-                        <span className="shape" aria-hidden="true">{EXTENDED_SHAPES[i % EXTENDED_SHAPES.length]}</span>
+                      <li key={seat} data-testid="seat" data-bot={String(bot)} style={{ '--seat': `var(--bgc-seat-${i % SEAT_SHAPES.length})` } as CSSProperties}>
+                        <span className="shape" aria-hidden="true">{SEAT_SHAPES[i % SEAT_SHAPES.length]}</span>
                         <span className="who">{seatLabel}</span>
                         {frame!.activeSeats.includes(seat) && !frame!.outcome && <span className="tag">to move</span>}
                       </li>
@@ -958,11 +974,11 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onGameNa
                         className={`chat-msg${mine ? ' mine' : ''}`}
                         data-testid="chat-message"
                         data-seat={m.seat}
-                        style={{ '--seat': `var(--bgc-seat-${seatIndex % 4})` } as CSSProperties}
+                        style={{ '--seat': `var(--bgc-seat-${seatIndex % SEAT_SHAPES.length})` } as CSSProperties}
                       >
                         <div className="chat-msg-head">
                           <span className="chat-msg-author">
-                            <span className="shape" aria-hidden="true">{EXTENDED_SHAPES[seatIndex % EXTENDED_SHAPES.length]}</span>
+                            <span className="shape" aria-hidden="true">{SEAT_SHAPES[seatIndex % SEAT_SHAPES.length]}</span>
                             <span className="chat-msg-name">{name(m.seat)}</span>
                           </span>
                           <time className="chat-msg-time" dateTime={new Date(m.ts).toISOString()}>{formatChatTime(m.ts)}</time>

@@ -8,6 +8,7 @@ const HC_LIGHT = `--bgc-bg: #ffffff; --bgc-surface: #ffffff; --bgc-ink: #000000;
   --bgc-accent: #0b3d91; --bgc-on-accent: #ffffff; --bgc-focus: #9a3a00;
   --bgc-legal: #0b4d24; --bgc-legal-bg: #ffffff; --bgc-danger: #7d0f0a; --bgc-danger-bg: #ffffff;
   --bgc-seat-0: #0b3d91; --bgc-seat-1: #7d0f0a; --bgc-seat-2: #0b4d24; --bgc-seat-3: #4a1f80;
+  --bgc-seat-4: #064d54; --bgc-seat-5: #7a3400; --bgc-seat-6: #750e47; --bgc-seat-7: #4f3b00;
   --bgc-red-suit: #8f0f0a; --bgc-black-suit: #000000;
   --bgc-btn-primary-bg: #0b3d91; --bgc-btn-primary-hover: #072b68; --bgc-btn-primary-fg: #ffffff; --bgc-btn-primary-border: #0b3d91;
   --bgc-btn-secondary-bg: #ffffff; --bgc-btn-secondary-hover: #e6e6e6; --bgc-btn-secondary-fg: #000000; --bgc-btn-secondary-border: #000000;
@@ -19,6 +20,7 @@ const HC_DARK = `--bgc-bg: #000000; --bgc-surface: #000000; --bgc-ink: #ffffff; 
   --bgc-accent: #9cc8ff; --bgc-on-accent: #000000; --bgc-focus: #ffb35c;
   --bgc-legal: #9ff0b8; --bgc-legal-bg: #000000; --bgc-danger: #ffaaa3; --bgc-danger-bg: #000000;
   --bgc-seat-0: #9cc8ff; --bgc-seat-1: #ffaaa3; --bgc-seat-2: #9ff0b8; --bgc-seat-3: #dcc2ff;
+  --bgc-seat-4: #8ae8f0; --bgc-seat-5: #ffc078; --bgc-seat-6: #ffa8d6; --bgc-seat-7: #f0dc82;
   --bgc-red-suit: #ffaaa3; --bgc-black-suit: #ffffff;
   --bgc-btn-primary-bg: #9cc8ff; --bgc-btn-primary-hover: #c4dfff; --bgc-btn-primary-fg: #000000; --bgc-btn-primary-border: #ffffff;
   --bgc-btn-secondary-bg: #000000; --bgc-btn-secondary-hover: #222222; --bgc-btn-secondary-fg: #ffffff; --bgc-btn-secondary-border: #ffffff;
@@ -54,6 +56,7 @@ export const TOKENS_CSS = `:root {
   --bgc-accent: #1f5fa8; --bgc-on-accent: #ffffff; --bgc-focus: #b4500f;
   --bgc-legal: #1d6b3a; --bgc-legal-bg: #e3f3e8; --bgc-danger: #a3221b; --bgc-danger-bg: #fbe7e5;
   --bgc-seat-0: #1f5fa8; --bgc-seat-1: #a3221b; --bgc-seat-2: #1d6b3a; --bgc-seat-3: #6b3fa0;
+  --bgc-seat-4: #0e6b73; --bgc-seat-5: #a34900; --bgc-seat-6: #9e1f63; --bgc-seat-7: #6d5210;
   --bgc-red-suit: #b0201a; --bgc-black-suit: #1d1b18;
   --bgc-btn-primary-bg: #1f5fa8; --bgc-btn-primary-hover: #184d8a; --bgc-btn-primary-fg: #ffffff; --bgc-btn-primary-border: #1f5fa8;
   --bgc-btn-secondary-bg: #ffffff; --bgc-btn-secondary-hover: #eeebe4; --bgc-btn-secondary-fg: #1d1b18; --bgc-btn-secondary-border: #6e6860;
@@ -93,6 +96,7 @@ export const TOKENS_CSS = `:root {
   --bgc-accent: #7fb0ec; --bgc-on-accent: #0d1a2b; --bgc-focus: #f0a35e;
   --bgc-legal: #7fd29b; --bgc-legal-bg: #1c3325; --bgc-danger: #f2918a; --bgc-danger-bg: #3a1f1d;
   --bgc-seat-0: #7fb0ec; --bgc-seat-1: #f2918a; --bgc-seat-2: #7fd29b; --bgc-seat-3: #c5a3ee;
+  --bgc-seat-4: #66d1d9; --bgc-seat-5: #f0a860; --bgc-seat-6: #f28ec2; --bgc-seat-7: #d9c46c;
   --bgc-red-suit: #f2918a; --bgc-black-suit: #f1eee8;
   --bgc-btn-primary-bg: #7fb0ec; --bgc-btn-primary-hover: #9bc3f3; --bgc-btn-primary-fg: #0d1a2b; --bgc-btn-primary-border: #7fb0ec;
   --bgc-btn-secondary-bg: #262a30; --bgc-btn-secondary-hover: #32373f; --bgc-btn-secondary-fg: #f1eee8; --bgc-btn-secondary-border: #5a606a;
@@ -111,7 +115,7 @@ ${highContrast(':root[data-contrast="more"]')}
 `;
 
 /** Shapes that pair with --bgc-seat-N, so a seat never depends on colour alone. */
-export const SEAT_SHAPES = ['●', '■', '▲', '◆'] as const;
+export const SEAT_SHAPES = ['●', '■', '▲', '◆', '★', '✦', '✚', '▼'] as const;
 
 /** Adds the tokens to a game frame's document. Call once at start-up. */
 export function useTokens(doc: Document = document): void {

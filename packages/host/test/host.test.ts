@@ -8,6 +8,7 @@ import { build } from 'esbuild';
 import { Miniflare, Response as MfResponse } from 'miniflare';
 import { createSandboxPool } from '@boardgamecommons/sandbox';
 import { bundleGame } from '../../cli/src/bundle.ts';
+import framesWorker from '../src/frames.ts';
 
 const root = resolve(import.meta.dirname, '../../..');
 const worker = async (entry: string) =>
@@ -101,7 +102,6 @@ test('the hosted host publishes, seats and plays a table, and serves frames with
     ws.addEventListener('message', (e) => (waiting.length ? waiting.shift()!(JSON.parse(String(e.data))) : inbox.push(JSON.parse(String(e.data)))));
     const next = () => new Promise<any>((done) => (inbox.length ? done(inbox.shift()) : waiting.push(done)));
     assert.equal((await next()).frame.seq, 0);
-    assert.deepEqual(await next(), { t: 'chat-history', messages: [] });
     ws.send(JSON.stringify({ t: 'move', move: { kind: 'ok' }, clientMoveId: 'm1' }));
     assert.equal((await next()).frame.seq, 1);
 
@@ -150,5 +150,65 @@ test('the hosted host publishes, seats and plays a table, and serves frames with
   } finally {
     await mf.dispose();
     await pool.close();
+  }
+});
+
+test('frames Worker rejects traversal, backslashes, dot segments, and malformed percent-encoding for generic UI', async () => {
+  let assetRequests: string[] = [];
+  const files: Record<string, string> = {
+    '/index.html': '<p>shell-secret</p>',
+    '/generic-game/index.html': '<p>generic-ui</p>',
+  };
+  const env = {
+    SHELL_URL: 'https://play.example',
+    FRAMES_URL: 'https://frames.example',
+    CATALOG: {
+      idFromName: (name: string) => name,
+      get: () => ({
+        fetch: async () => new Response(JSON.stringify({ ui: null, revoked: null }), { headers: { 'content-type': 'application/json' } }),
+      }),
+    },
+    BUNDLES: {
+      get: async () => null,
+    },
+    ASSETS: {
+      fetch: async (input: string | Request) => {
+        const pathname = new URL(typeof input === 'string' ? input : input.url).pathname;
+        assetRequests.push(pathname);
+        const body = files[pathname];
+        return body === undefined ? new Response('Not found', { status: 404 }) : new Response(body, { status: 200 });
+      },
+    },
+  };
+
+  const valid = await framesWorker.fetch(new Request('https://frames.example/bundle/v1/ui/index.html'), env);
+  assert.equal(valid.status, 200);
+  assert.equal(await valid.text(), '<p>generic-ui</p>');
+  assert.equal(valid.headers.get('content-type'), 'text/html; charset=utf-8');
+  assert.equal(valid.headers.get('cache-control'), 'no-cache');
+  assert.deepEqual(assetRequests, ['/generic-game/index.html']);
+
+  assetRequests = [];
+  const rejectedPaths = [
+    '/bundle/v1/ui/..%5Cindex.html',
+    '/bundle/v1/ui/..%5cindex.html',
+    '/bundle/v1/ui/..%2Findex.html',
+    '/bundle/v1/ui/.%2Findex.html',
+    '/bundle/v1/ui/index.html%5C',
+    '/bundle/v1/ui/index.html%00',
+    '/bundle/v1/ui/%E0%A4%A',
+    '/bundle/%E0%A4%A/ui/index.html',
+  ];
+  for (const path of rejectedPaths) {
+    const res = await framesWorker.fetch(new Request(`https://frames.example${path}`), env);
+    assert.equal(res.status, 404, `expected 404 for ${path}`);
+  }
+  assert.equal(assetRequests.length, 0, 'ASSETS.fetch must not be called for rejected paths');
+
+  const doubleEncoded = await framesWorker.fetch(new Request('https://frames.example/bundle/v1/ui/..%255Cindex.html'), env);
+  assert.equal(doubleEncoded.status, 404);
+  for (const pathname of assetRequests) {
+    assert.ok(pathname.startsWith('/generic-game/'), `expected asset pathname to stay under /generic-game/, got ${pathname}`);
+    assert.notEqual(pathname, '/index.html');
   }
 });
