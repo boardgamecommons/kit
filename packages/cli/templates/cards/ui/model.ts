@@ -32,30 +32,41 @@ function status(f: Frame, v: View): string {
 
 export function model({ frame: f, pending }: ToGame, narrow: boolean): TableScene {
   const v = f.view as unknown as View;
-  const [W, H] = narrow ? [420, 620] : [960, 600];
+  const W = narrow ? 420 : 960;
   const items: Thing[] = [];
   const others = f.seats.filter((s) => s !== f.seat);
-  const plate = narrow ? { w: 170, h: 88 } : { w: 220, h: 104 };
-  const gap = (W - others.length * plate.w) / (others.length + 1);
-  others.forEach((seat, i) =>
-    items.push({
-      id: `seat:${seat}`,
-      kind: 'seat',
-      x: gap + i * (plate.w + gap),
-      y: 24,
-      ...plate,
-      label: `${seatName(f, seat)}: ${v.handSizes[seat]} cards, ${v.scores[seat]} points`,
-      seat,
-      index: f.seats.indexOf(seat),
-      name: seatName(f, seat),
-      cards: v.handSizes[seat] ?? 0,
-      score: v.scores[seat] ?? 0,
-      active: f.activeSeats.includes(seat),
-    }),
-  );
+  const maxCols = narrow ? 2 : 4;
+  const rows = others.length ? Math.ceil(others.length / maxCols) : 0;
+  const cols = rows ? Math.ceil(others.length / rows) : 0;
+  const plate = narrow ? { w: 170, h: rows > 1 ? 84 : 88 } : { w: 220, h: rows > 1 ? 88 : 104 };
+  const topY = rows > 1 ? 16 : 24;
+  const rowGap = 8;
+  for (let r = 0; r < rows; r++) {
+    const rowSeats = others.slice(r * cols, (r + 1) * cols);
+    const gap = (W - rowSeats.length * plate.w) / (rowSeats.length + 1);
+    const y = topY + r * (plate.h + rowGap);
+    rowSeats.forEach((seat, c) =>
+      items.push({
+        id: `seat:${seat}`,
+        kind: 'seat',
+        x: gap + c * (plate.w + gap),
+        y,
+        ...plate,
+        label: `${seatName(f, seat)}: ${v.handSizes[seat]} cards, ${v.scores[seat]} points`,
+        seat,
+        index: f.seats.indexOf(seat),
+        name: seatName(f, seat),
+        cards: v.handSizes[seat] ?? 0,
+        score: v.scores[seat] ?? 0,
+        active: f.activeSeats.includes(seat),
+      }),
+    );
+  }
 
   const card = narrow ? { w: 126, h: 180 } : { w: 150, h: 210 };
-  const midY = narrow ? 136 : 136;
+  const platesBottom = rows ? topY + rows * plate.h + (rows - 1) * rowGap : 0;
+  const midY = Math.max(136, platesBottom + 24);
+  const H = Math.max(narrow ? 620 : 600, midY + card.h + 24 + card.h + 24);
   items.push({ id: 'deck', kind: 'deck', x: W / 2 - card.w - 20, y: midY, ...card, label: `Deck, ${v.deckSize} cards`, count: v.deckSize });
   items.push({ id: 'played', kind: 'played', x: W / 2 + 20, y: midY, ...card, label: v.last ? `Last played: ${data(v.last).name}` : 'No card played yet', card: v.last ? data(v.last) : null });
 

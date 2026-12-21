@@ -83,3 +83,57 @@ test('a public ballot shows only its title and labels, and is checked by admissi
   const { problems } = await admit(leaking, seats);
   assert.ok(problems.some(problem => problem.kind === 'leak' && problem.message.includes('spectator')));
 });
+
+test('a newly minted deterministic secret leaked into a public log event is caught by admission', async () => {
+  const voter = 'ally-a';
+  const minted = 'secret-ballot-ally-a';
+  const host = hostOf({
+    ...teamGame(),
+    setup: () => ({ cast: false, ballot: null as string | null }),
+    activeSeats: state => (state as { cast: boolean }).cast ? [] : [voter],
+    getLegalMoves: (state, seat) => !(state as { cast: boolean }).cast && seat === voter ? [{ kind: 'vote' }] : [],
+    applyMove: () => ({ ok: true, state: { cast: true, ballot: minted }, events: [{ type: 'vote.cast', ballot: minted }] }),
+    projectView: (state, seat) => {
+      const s = state as { cast: boolean; ballot: string | null };
+      return s.cast && seat === voter ? { ballot: s.ballot } : null;
+    },
+    outcome: state => (state as { cast: boolean }).cast ? { winners: [voter] } : null,
+    secretAudiences: state => {
+      const s = state as { ballot: string | null };
+      return s.ballot ? { [s.ballot]: [voter] } : {};
+    },
+  });
+  const { problems } = await admit(host, seats, { matches: 1, moves: 1 });
+  assert.ok(problems.some(problem => problem.kind === 'leak' && problem.message.includes("other's log")), JSON.stringify(problems));
+  assert.ok(problems.some(problem => problem.kind === 'leak' && problem.message.includes("ally-b's log")), JSON.stringify(problems));
+  assert.ok(problems.some(problem => problem.kind === 'leak' && problem.message.includes("a spectator's log")), JSON.stringify(problems));
+});
+
+test('a reveal move recycling a previously public token into a secret does not trigger a false positive', async () => {
+  const actor = 'ally-a';
+  const recycled = 'public-card-7D';
+  const host = hostOf({
+    ...teamGame(),
+    setup: () => ({ phase: 'trick', table: [recycled], hidden: null as string | null }),
+    activeSeats: state => (state as { phase: string }).phase === 'trick' ? [actor] : [],
+    getLegalMoves: (state, seat) => (state as { phase: string }).phase === 'trick' && seat === actor ? [{ kind: 'score' }] : [],
+    applyMove: () => ({
+      ok: true,
+      state: { phase: 'done', table: [], hidden: recycled },
+      events: [{ type: 'trick.won', cards: [recycled] }],
+      reveal: true,
+    }),
+    projectView: (state, seat) => {
+      const s = state as { phase: string; table: string[]; hidden: string | null };
+      return { table: s.table, hidden: seat === actor ? s.hidden : null };
+    },
+    outcome: state => (state as { phase: string }).phase === 'done' ? { winners: [actor] } : null,
+    secretAudiences: () => ({}),
+    secretsFor: (state, viewer) => {
+      const s = state as { hidden: string | null };
+      return s.hidden && viewer !== actor ? [s.hidden] : [];
+    },
+  });
+  const { problems } = await admit(host, seats, { matches: 1, moves: 1 });
+  assert.deepEqual(problems, []);
+});
