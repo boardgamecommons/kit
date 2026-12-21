@@ -142,7 +142,6 @@ export type ActResult = { ok: true; rec: MatchRecord; duplicate?: boolean } | { 
 /** Applies one action for `seat`. `extraEvents` lets the runtime log why a move happened (a turn timeout). */
 export async function act(host: GameHost, rec: MatchRecord, seat: SeatId, action: Action, extraEvents: GameEvent[] = []): Promise<ActResult> {
   if (!rec.seats.includes(seat)) return { ok: false, error: 'You are not seated at this table.' };
-  if (action.kind === 'undo') return undo(host, rec, seat);
   if (action.kind === 'abandon') {
     if (rec.bots.includes(seat)) return { ok: false, error: 'That seat has already left the table.' };
     const status = await host.status(rec.state);
@@ -156,9 +155,10 @@ export async function act(host: GameHost, rec: MatchRecord, seat: SeatId, action
       rec: { ...rec, bots: [...rec.bots, seat], seq, state, log: [...rec.log, entry], revealBarrierSeq: seq },
     };
   }
-  if (action.clientMoveId && rec.log.some((e) => e.clientMoveId === action.clientMoveId)) return { ok: true, rec, duplicate: true };
+  if (action.kind === 'move' && action.clientMoveId && rec.log.some((e) => e.clientMoveId === action.clientMoveId)) return { ok: true, rec, duplicate: true };
   const status = await host.status(rec.state);
   if (status.outcome) return { ok: false, error: 'The game is over, so no more moves can be made.' };
+  if (action.kind === 'undo') return undo(host, rec, seat);
   if (!status.activeSeats.includes(seat)) return { ok: false, error: 'It is not your turn yet.' };
   const seq = rec.seq + 1;
   const res = await host.apply(rec.state, seat, action.move, moveSeed(rec.seed, seq));
