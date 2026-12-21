@@ -1,5 +1,5 @@
 // Playtest analytics per version (PRD R-6, ADR 0003), computed at read time from the catalog.
-import type { Catalog, Table, Version } from './catalog.ts';
+import type { Catalog, IssueReport, Table, Version } from './catalog.ts';
 
 const round = (x: number, dp: number) => Math.round(x * 10 ** dp) / 10 ** dp;
 const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length;
@@ -17,7 +17,7 @@ function statusOf(t: Table, v: Version, now: number, staleMs: number) {
 
 type FeedbackEntry = { seat: string; rating: number; comment: string | null; submitted: number };
 
-function buildVersionAnalytics(v: Version, tables: Table[], feedback: FeedbackEntry[], now: number, staleMs: number) {
+function buildVersionAnalytics(v: Version, tables: Table[], feedback: FeedbackEntry[], issueReports: IssueReport[], now: number, staleMs: number) {
   const matches = { total: tables.length, completed: 0, abandoned: 0, inProgress: 0, revoked: 0 };
   for (const t of tables) matches[statusOf(t, v, now, staleMs)]++;
   const done = tables.filter((t) => t.ended !== null);
@@ -59,11 +59,23 @@ function buildVersionAnalytics(v: Version, tables: Table[], feedback: FeedbackEn
       avgRating: feedback.length ? round(mean(feedback.map((f) => f.rating)), 2) : null,
       entries: feedback,
     },
+    issueReports: {
+      count: issueReports.length,
+      entries: issueReports.map((r) => ({
+        id: r.id,
+        tableId: r.table_id,
+        seat: r.seat,
+        category: r.category,
+        note: r.note,
+        seq: r.seq,
+        submitted: r.submitted,
+      })),
+    },
   };
 }
 
 export function versionAnalytics(catalog: Catalog, v: Version, now: number, staleMs: number) {
-  return buildVersionAnalytics(v, catalog.tablesFor(v.version_id), catalog.feedbackOn(v.version_id), now, staleMs);
+  return buildVersionAnalytics(v, catalog.tablesFor(v.version_id), catalog.feedbackOn(v.version_id), catalog.issueReportsOn(v.version_id), now, staleMs);
 }
 
 export function gameAnalytics(catalog: Catalog, gameId: string, versions: Version[], now: number, staleMs: number) {
@@ -80,7 +92,20 @@ export function gameAnalytics(catalog: Catalog, gameId: string, versions: Versio
     if (!list) feedbackByVersion.set(version_id, (list = []));
     list.push(entry);
   }
+  const issueReportsByVersion = new Map<string, IssueReport[]>();
+  for (const { version_id, ...entry } of catalog.issueReportsForGame(gameId)) {
+    let list = issueReportsByVersion.get(version_id);
+    if (!list) issueReportsByVersion.set(version_id, (list = []));
+    list.push(entry);
+  }
   return versions.map((v) =>
-    buildVersionAnalytics(v, tablesByVersion.get(v.version_id) ?? [], feedbackByVersion.get(v.version_id) ?? [], now, staleMs),
+    buildVersionAnalytics(
+      v,
+      tablesByVersion.get(v.version_id) ?? [],
+      feedbackByVersion.get(v.version_id) ?? [],
+      issueReportsByVersion.get(v.version_id) ?? [],
+      now,
+      staleMs,
+    ),
   );
 }

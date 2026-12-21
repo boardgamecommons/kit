@@ -3,6 +3,7 @@
 import { mount } from '@boardgamecommons/presentation';
 import { play } from '@boardgamecommons/presentation';
 import { Compat } from './compat.tsx';
+import { describeEvent } from './events.ts';
 import { Hud, Tray } from './hud.tsx';
 import { model } from './model.ts';
 
@@ -15,6 +16,7 @@ mount({
   Hud,
   Tray,
   board: 'Garden terrace 6 by 6 board',
+  describeEvent,
   onFrame(next, prev) {
     if (!prev) return;
     const gained = score(next.frame.view, next.frame.seat) - score(prev.frame.view, prev.frame.seat);

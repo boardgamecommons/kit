@@ -93,6 +93,38 @@ test('bots play to the end and replay reproduces the final hash', async () => {
   assert.equal((await act(host, rec, 's0', { kind: 'move', move: { kind: 'step' } })).ok, false);
 });
 
+test('undo is rejected after a match outcome while winning clientMoveId deduplication and mid-game undo still work', async () => {
+  let rec = await startMatch(host, init);
+  // Mid-game non-revealing move still undoes cleanly even though the turn has passed to s1.
+  const first = await act(host, rec, 's0', { kind: 'move', move: { kind: 'step' } });
+  assert.ok(first.ok);
+  assert.deepEqual((await host.status(first.rec.state)).activeSeats, ['s1']);
+  const undone = await act(host, first.rec, 's0', { kind: 'undo' });
+  assert.ok(undone.ok);
+  assert.equal(undone.rec.seq, 0);
+
+  // Play to a non-revealing win for s0 (9 alternating step moves: s0 reaches 5 points).
+  for (let i = 0; i < 8; i++) {
+    const seat = i % 2 === 0 ? 's0' : 's1';
+    const step = await act(host, rec, seat, { kind: 'move', move: { kind: 'step' } });
+    assert.ok(step.ok);
+    rec = step.rec;
+  }
+  const win = await act(host, rec, 's0', { kind: 'move', move: { kind: 'step' }, clientMoveId: 'win-1' });
+  assert.ok(win.ok);
+  rec = win.rec;
+
+  const frame = await frameFor(host, rec, 's0');
+  assert.deepEqual(frame.outcome, { winners: ['s0'] });
+  assert.equal(frame.canUndo, false);
+
+  const undoAfterOutcome = await act(host, rec, 's0', { kind: 'undo' });
+  assert.equal(undoAfterOutcome.ok, false);
+
+  const dupWin = await act(host, rec, 's0', { kind: 'move', move: { kind: 'step' }, clientMoveId: 'win-1' });
+  assert.ok(dupWin.ok && dupWin.duplicate && dupWin.rec.seq === rec.seq);
+});
+
 test('Host protocol v1: the newest common version is agreed, and a side naming none speaks v1', async () => {
   const { agreeProtocol } = await import('../src/index.ts');
   assert.equal(agreeProtocol([1], undefined), 1, 'a shell from before the handshake sends no versions');
@@ -171,7 +203,7 @@ test('turnSecondsFor and phaseKey surface on Status and omit cleanly when undefi
   await assert.rejects(() => phasedHost.status({ phase: 'bad', round: 1 }), /turnSecondsFor/);
 });
 
-test('abandon invokes handleAbandon, logs an abandon entry, blocks undo, and replays to the exact hash', async () => {
+test('abandon invokes handleAbandon, logs an abandon entry, blocks undo, exposes timedOutSeats, and replays to the exact hash', async () => {
   type AS = { turn: number; seats: string[]; points: Record<string, number>; abandoned: string[] };
   const game: Game<AS, 'step', AS> = {
     id: 'abandon-race',
@@ -203,6 +235,7 @@ test('abandon invokes handleAbandon, logs an abandon entry, blocks undo, and rep
   rec = ab.rec;
   assert.deepEqual((rec.state as AS).abandoned, ['s0']);
   assert.ok(rec.bots.includes('s0'));
+  assert.equal(rec.revealBarrierSeq, rec.seq);
   assert.equal(rec.log.at(-1)?.kind, 'abandon');
   assert.equal((await act(h, rec, 's0', { kind: 'undo' })).ok, false, 'abandon cannot be undone');
   assert.equal((await act(h, rec, 's0', { kind: 'abandon' })).ok, false, 'seat cannot abandon twice');
@@ -219,4 +252,8 @@ test('abandon invokes handleAbandon, logs an abandon entry, blocks undo, and rep
   const replayed = await replay(h, rec, rec.log);
   assert.equal(replayed.hash, stateHash(rec.state));
   assert.deepEqual((replayed.state as AS).abandoned, ['s0']);
+
+  // frameFor exposes timedOutSeats when provided.
+  const f = await frameFor(h, rec, 's1', { timedOutSeats: ['s1'] });
+  assert.deepEqual(f.timedOutSeats, ['s1']);
 });

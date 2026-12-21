@@ -7,9 +7,12 @@ test('apiUrl and wsUrl follow apiBase, and default to this origin', async () => 
   const { apiUrl, setApiBase, wsUrl } = await import('../src/store.ts');
   assert.equal(apiUrl('/tables/t1'), '/api/v1/tables/t1');
   assert.equal(wsUrl('t1', 'a b'), 'wss://play.example/api/v1/tables/t1/ws?token=a%20b');
+  assert.equal(wsUrl('t1', null), 'wss://play.example/api/v1/tables/t1/ws');
+  assert.equal(wsUrl('t1'), 'wss://play.example/api/v1/tables/t1/ws');
   setApiBase('http://host.test:8787/');
   assert.equal(apiUrl('/qr?data=x'), 'http://host.test:8787/api/v1/qr?data=x');
   assert.equal(wsUrl('t1', 'k'), 'ws://host.test:8787/api/v1/tables/t1/ws?token=k');
+  assert.equal(wsUrl('t1', null), 'ws://host.test:8787/api/v1/tables/t1/ws');
 });
 
 test('testerId persists in localStorage and api() preserves status, code, resetsAt, and openTableId', async () => {
@@ -82,6 +85,32 @@ test('removeSeat deletes individual entries from localStorage[bgc:seats] safely'
     failWrites = true;
     assert.doesNotThrow(() => removeSeat('table-b'));
   } finally {
+    (globalThis as any).localStorage = prevStorage;
+  }
+});
+
+test('saveSeat surfaces private-mode storage failures and keeps an in-memory fallback', async () => {
+  const prevStorage = (globalThis as any).localStorage;
+  const prevDispatch = (globalThis as any).dispatchEvent;
+  let warned = false;
+  (globalThis as any).dispatchEvent = (ev: Event) => {
+    if (ev.type === 'bgc:storage') warned = true;
+    return true;
+  };
+  (globalThis as any).localStorage = {
+    getItem: () => null,
+    setItem: () => { throw new Error('QuotaExceededError'); },
+    removeItem: () => {},
+  };
+  try {
+    const { isStorageFailed, saveSeat, seats } = await import('../src/store.ts');
+    const saved = saveSeat('tbl-private', 'tok-1', 'Maya');
+    assert.deepEqual(saved, { token: 'tok-1', nickname: 'Maya' });
+    assert.equal(isStorageFailed(), true);
+    assert.equal(warned, true);
+    assert.deepEqual(seats()['tbl-private'], { token: 'tok-1', nickname: 'Maya' });
+  } finally {
+    (globalThis as any).dispatchEvent = prevDispatch;
     (globalThis as any).localStorage = prevStorage;
   }
 });
