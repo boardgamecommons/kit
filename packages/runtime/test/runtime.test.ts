@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
+import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { bundleGame } from '../../cli/src/bundle.ts';
@@ -153,4 +154,85 @@ test('a finished match can keep its seed and raw actions private', async () => {
     await stack.stop();
     rmSync(dataDir, { recursive: true, force: true, maxRetries: 5 });
   }
+});
+
+test('shell assets, generic UI frames, traversal rejection, and concurrent API requests', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'bgc-async-fs-'));
+  const stack = await startStack({ dataDir });
+  try {
+    const spa = await fetch(`${stack.shellUrl}/`);
+    assert.equal(spa.status, 200);
+    assert.equal(spa.headers.get('content-type'), 'text/html; charset=utf-8');
+    assert.equal(spa.headers.get('cache-control'), 'no-cache');
+    assert.ok((await spa.text()).length > 0);
+
+    const asset = await fetch(`${stack.shellUrl}/app.js`);
+    assert.equal(asset.status, 200);
+    assert.equal(asset.headers.get('content-type'), 'text/javascript; charset=utf-8');
+    assert.equal(asset.headers.get('cache-control'), 'no-cache');
+    assert.ok((await asset.arrayBuffer()).byteLength > 0);
+
+    assert.equal((await fetch(`${stack.shellUrl}/does-not-exist.js`)).status, 404);
+    assert.equal((await fetch(`${stack.shellUrl}/%2e%2e/package.json`)).status, 404, 'shell rejects path traversal');
+    assert.equal((await fetch(`${stack.shellUrl}/%E0%A4%A`)).status, 400, 'shell handles malformed URI cleanly');
+
+    // Publish a game without a custom UI so serveFrame serves files from generic-game/.
+    const bundled = await bundleGame(join(root, 'checks/fixtures/hostile'));
+    const rules = `globalThis.__bgc = (op) => JSON.stringify({
+      setup: {}, view: { view: {}, legalMoves: [], activeSeats: [], outcome: { winners: [] } },
+      status: { activeSeats: [], outcome: { winners: [] } },
+      secrets: [], secretAudiences: {},
+    }[op]);`;
+    const files = { ...bundled.files, 'rules.js': Buffer.from(rules) };
+    const manifest = { ...bundled.manifest, minSeats: 2, maxSeats: 2 };
+    delete (manifest as Record<string, unknown>).ui;
+    const pubRes = await fetch(`${stack.apiUrl}/api/v1/publish`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        manifest,
+        files: Object.fromEntries(Object.entries(files).map(([path, bytes]) => [path, Buffer.from(bytes).toString('base64')])),
+      }),
+    });
+    assert.equal(pubRes.status, 200);
+    const pub = await pubRes.json() as { versionId: string };
+    const encodedVersion = encodeURIComponent(pub.versionId);
+
+    const genericHtml = await fetch(`${stack.sandboxUrl}/bundle/${encodedVersion}/ui/index.html`);
+    assert.equal(genericHtml.status, 200);
+    assert.equal(genericHtml.headers.get('content-type'), 'text/html; charset=utf-8');
+    assert.equal(genericHtml.headers.get('cache-control'), 'no-cache');
+    assert.match(genericHtml.headers.get('content-security-policy') ?? '', /connect-src 'none'/);
+    assert.ok((await genericHtml.text()).length > 0);
+
+    const genericJs = await fetch(`${stack.sandboxUrl}/bundle/${encodedVersion}/ui/main.js`);
+    assert.equal(genericJs.status, 200);
+    assert.equal(genericJs.headers.get('content-type'), 'text/javascript; charset=utf-8');
+    assert.equal(genericJs.headers.get('cache-control'), 'no-cache');
+    assert.ok((await genericJs.arrayBuffer()).byteLength > 0);
+
+    assert.equal((await fetch(`${stack.sandboxUrl}/bundle/${encodedVersion}/ui/%2e%2e/index.html`)).status, 404, 'frame rejects path traversal');
+    assert.equal((await fetch(`${stack.sandboxUrl}/bundle/${encodedVersion}/ui/missing.js`)).status, 404);
+    assert.equal((await fetch(`${stack.sandboxUrl}/bundle/${encodedVersion}/ui/%E0%A4%A`)).status, 400, 'frame handles malformed URI cleanly');
+
+    // Concurrent shell asset, generic frame, and API requests should all complete cleanly.
+    const results = await Promise.all([
+      ...Array.from({ length: 16 }, () => fetch(`${stack.shellUrl}/app.js`).then(async (r) => ({ status: r.status, len: (await r.arrayBuffer()).byteLength }))),
+      ...Array.from({ length: 16 }, () => fetch(`${stack.sandboxUrl}/bundle/${encodedVersion}/ui/main.js`).then(async (r) => ({ status: r.status, len: (await r.arrayBuffer()).byteLength }))),
+      ...Array.from({ length: 16 }, () => fetch(`${stack.apiUrl}/api/v1/versions/${encodedVersion}`).then(async (r) => ({ status: r.status, len: (await r.text()).length }))),
+    ]);
+    for (const r of results) {
+      assert.equal(r.status, 200);
+      assert.ok(r.len > 0);
+    }
+  } finally {
+    await stack.stop();
+    rmSync(dataDir, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
+
+test('stack.ts does not use synchronous readFileSync or statSync', async () => {
+  const source = await readFile(resolve(import.meta.dirname, '../src/stack.ts'), 'utf8');
+  assert.doesNotMatch(source, /\breadFileSync\b/, 'packages/runtime/src/stack.ts must not use readFileSync');
+  assert.doesNotMatch(source, /\bstatSync\b/, 'packages/runtime/src/stack.ts must not use statSync');
 });

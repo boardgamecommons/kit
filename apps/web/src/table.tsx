@@ -245,8 +245,8 @@ function ReactionIcon({ reaction }: { reaction: ReactionId }) {
   }
 }
 
-export function Table({ tableId, token, nickname, sharedAction, shared }: {
-  tableId: string; token: string | null; nickname: string; sharedAction?: (frame: Frame | null) => ReactNode; shared?: boolean;
+export function Table({ tableId, token, nickname, sharedAction, shared, onGameName }: {
+  tableId: string; token: string | null; nickname: string; sharedAction?: (frame: Frame | null) => ReactNode; shared?: boolean; onGameName?: (name: string) => void;
 }) {
   const [drawerTab, setDrawerTab] = useState<'table' | 'chat'>('table');
   const [unreadCount, setUnreadCount] = useState(0);
@@ -283,6 +283,11 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
     onReaction: handleIncomingReaction,
   });
   const [info, setInfo] = useState<Info | null>(null);
+  useEffect(() => {
+    const raw = (info?.versionId ?? frame?.version)?.split('@')[0]?.trim();
+    if (!raw || !onGameName) return;
+    onGameName(raw.split(/[-_]+/).filter(Boolean).map((p) => p[0].toUpperCase() + p.slice(1)).join(' '));
+  }, [info?.versionId, frame?.version, onGameName]);
   const [picked, setPicked] = useState<{ seq: number; move: Json } | null>(null);
   const [shownSeq, setShownSeq] = useState<number | null>(null); // the seq the game frame last drew
   const [outdated, setOutdated] = useState(false); // the game speaks no Host protocol version this shell does
@@ -341,6 +346,7 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
   // Game over drops the frame's header actions, so Rematch goes back to the thumb bar on compact portrait.
   const actionsUp = wideActions || (headerActions && !frame?.outcome);
   const roomy = useMedia('(min-width: 1024px) and (min-height: 600px)');
+  const wideDrawer = useMedia('(min-width: 1024px)');
   const wideTools = useMedia('(min-width: 960px) and (min-height: 500px)');
   const inlineTools = wideTools && textPct <= 100;
   const fits = !flow;
@@ -355,6 +361,7 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
   const openSeats = info?.seats.filter((x) => !x.bot && x.nickname === null).length ?? 0;
   // At the end the game shows its own result: open the drawer only where it leaves the table in view.
   const drawerOpen = drawer ?? (!shared && (openSeats > 0 || (!!frame?.outcome && roomy)));
+  const overlayDrawer = drawerOpen && !wideDrawer;
   chatViewStateRef.current = { drawerOpen, drawerTab, chatMuted, mySeat: frame?.seat ?? null };
   useEffect(() => {
     if (drawerOpen && drawerTab === 'chat') setUnreadCount(0);
@@ -536,25 +543,53 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
 
   useEffect(() => {
     if (drawerOpen) {
-      if (drawer === true) {
+      const container = drawerRef.current;
+      if ((overlayDrawer || drawer === true) && container && !container.contains(document.activeElement)) {
         if (drawerCloseRef.current && drawerCloseRef.current.offsetParent !== null) drawerCloseRef.current.focus();
-        else drawerRef.current?.focus();
+        else container.focus();
       }
       const onKey = (e: KeyboardEvent) => {
         if (e.key === 'Escape') {
+          if (document.querySelector('details.settings[open], dialog[open]')) return;
           e.preventDefault();
           setDrawer(false);
+          return;
+        }
+        if (overlayDrawer && e.key === 'Tab' && drawerRef.current) {
+          const focusables = getFocusable(drawerRef.current);
+          if (!focusables.length) {
+            e.preventDefault();
+            drawerRef.current.focus();
+            return;
+          }
+          const first = focusables[0];
+          const last = focusables[focusables.length - 1];
+          const active = document.activeElement as HTMLElement | null;
+          if (!active || !drawerRef.current.contains(active)) {
+            e.preventDefault();
+            (e.shiftKey ? last : first).focus();
+          } else if (e.shiftKey) {
+            if (active === first || active === drawerRef.current) {
+              e.preventDefault();
+              last.focus();
+            }
+          } else if (active === last) {
+            e.preventDefault();
+            first.focus();
+          }
         }
       };
       window.addEventListener('keydown', onKey);
       drawerWasOpen.current = true;
       return () => window.removeEventListener('keydown', onKey);
     }
-    if (drawerWasOpen.current && drawer === false) {
+    if (drawerWasOpen.current) {
       drawerWasOpen.current = false;
-      drawerToggleRef.current?.focus();
+      if (drawer === false || drawerRef.current?.contains(document.activeElement)) {
+        drawerToggleRef.current?.focus();
+      }
     }
-  }, [drawerOpen, drawer]);
+  }, [drawerOpen, drawer, overlayDrawer]);
   const canRate = !!frame?.outcome && !revoked && token !== null;
   const visibleUnread = !chatMuted ? unreadCount : 0;
   const drawerLabel = drawerOpen
@@ -783,29 +818,22 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
     <div className={`table${fits ? '' : ' flow'}`} data-testid="seat-view" data-seq={shown?.seq} data-your-turn={String(yourTurn)}>
       {slot && createPortal(bar, slot)}
       <div className="stagebox">
-        {info && (
-          <iframe ref={frameEl} className="game" data-testid="game-frame" title="Game board" sandbox="allow-scripts" src={info.frameUrl} onLoad={onFrameLoad}
-            style={fits ? undefined : { height: content }} />
+        {overlayDrawer && (
+          <div className="side-scrim" data-testid="drawer-scrim" aria-hidden="true" onClick={() => setDrawer(false)} />
         )}
-        <div className="live" aria-live="assertive">{message && <p className="msg" data-testid="message" role="alert">{message}</p>}</div>
-        {reactionToast && !chatMuted && (
-          <div className="reaction-toast-wrap" id="reaction-toast" data-testid="reaction-toast" role="status" aria-live="polite">
-            <div className="reaction-toast">
-              <span className={`reaction-toast-icon${REACTION_BY_ID[reactionToast.reaction]?.tone === 'warn' ? ' warn' : ''}`} aria-hidden="true">
-                <ReactionIcon reaction={reactionToast.reaction} />
-              </span>
-              <span className="reaction-toast-text">
-                {name(reactionToast.seat)} reacted with {REACTION_BY_ID[reactionToast.reaction]?.phrase ?? reactionToast.reaction}
-              </span>
-              <button type="button" className="quiet reaction-toast-close" aria-label="Dismiss reaction" onClick={dismissReactionToast}>
-                <svg className="btn-icon" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
-                  <path d="M4 4l8 8M12 4L4 12" />
-                </svg>
-              </button>
-            </div>
-          </div>
-        )}
-        <aside ref={drawerRef} tabIndex={-1} id="table-drawer" className="side" data-open={String(drawerOpen)} data-tab={drawerTab} aria-label="Table" hidden={!drawerOpen}>
+        <aside
+          ref={drawerRef}
+          tabIndex={-1}
+          id="table-drawer"
+          className="side"
+          role={overlayDrawer ? 'dialog' : undefined}
+          aria-modal={overlayDrawer || undefined}
+          data-open={String(drawerOpen)}
+          data-overlay={overlayDrawer ? 'true' : undefined}
+          data-tab={drawerTab}
+          aria-label="Table"
+          hidden={!drawerOpen}
+        >
           <div className="side-head">
             <div className="side-title">
               <h2>Table</h2>
@@ -988,15 +1016,50 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
             </div>
           )}
         </aside>
+        {info && (
+          <iframe ref={frameEl} className="game" data-testid="game-frame" title="Game board" sandbox="allow-scripts" src={info.frameUrl} onLoad={onFrameLoad}
+            inert={overlayDrawer}
+            style={fits ? undefined : { height: content }} />
+        )}
+        <div className="live" aria-live="assertive">{message && <p className="msg" data-testid="message" role="alert">{message}</p>}</div>
+        {reactionToast && !chatMuted && (
+          <div className="reaction-toast-wrap" id="reaction-toast" data-testid="reaction-toast" role="status" aria-live="polite">
+            <div className="reaction-toast">
+              <span className={`reaction-toast-icon${REACTION_BY_ID[reactionToast.reaction]?.tone === 'warn' ? ' warn' : ''}`} aria-hidden="true">
+                <ReactionIcon reaction={reactionToast.reaction} />
+              </span>
+              <span className="reaction-toast-text">
+                {name(reactionToast.seat)} reacted with {REACTION_BY_ID[reactionToast.reaction]?.phrase ?? reactionToast.reaction}
+              </span>
+              <button type="button" className="quiet reaction-toast-close" aria-label="Dismiss reaction" onClick={dismissReactionToast}>
+                <svg className="btn-icon" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true">
+                  <path d="M4 4l8 8M12 4L4 12" />
+                </svg>
+              </button>
+            </div>
+          </div>
+        )}
       </div>
       {showBottomBar && (
-        <div className="actionbar" role="toolbar" aria-label="Turn actions">
+        <div className="actionbar" role="toolbar" aria-label="Turn actions" inert={overlayDrawer}>
           {sharedBar}
           {!actionsUp && turnButtons}
         </div>
       )}
     </div>
   );
+}
+
+function getFocusable(container: HTMLElement): HTMLElement[] {
+  return Array.from(
+    container.querySelectorAll<HTMLElement>(
+      'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
+    ),
+  ).filter((el) => {
+    if (el.hasAttribute('hidden') || el.closest('[hidden], [inert]')) return false;
+    const style = getComputedStyle(el);
+    return style.display !== 'none' && style.visibility !== 'hidden' && el.getClientRects().length > 0;
+  });
 }
 
 function useMedia(query: string) {
