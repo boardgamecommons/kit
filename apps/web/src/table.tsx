@@ -223,6 +223,8 @@ function ToolIcon({ icon }: { icon?: HudTool['icon'] }) {
   }
 }
 
+declare const __BGC_TEST_HOOKS__: boolean | undefined;
+
 function ReactionIcon({ reaction }: { reaction: ReactionId }) {
   switch (reaction) {
     case 'thumbs-up':
@@ -350,8 +352,10 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onTakeSe
   const inlineToolRefs = useRef<Record<string, HTMLButtonElement | null>>({});
   const port = useRef<MessagePort | null>(null);
   useEffect(() => {
-    (window as any).__bgcToken = token;
-    return () => { delete (window as any).__bgcToken; };
+    if (typeof __BGC_TEST_HOOKS__ !== 'undefined' && __BGC_TEST_HOOKS__) {
+      (window as any).__bgcToken = token;
+      return () => { delete (window as any).__bgcToken; };
+    }
   }, [token]);
   useEffect(() => () => port.current?.close(), []);
   useEffect(() => {

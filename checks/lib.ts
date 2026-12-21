@@ -64,7 +64,7 @@ export async function withStack<T>(
 ): Promise<T> {
   // Build the shell from source once per test process, so a check never runs against a stale apps/web/dist.
   if (!webBuilt) {
-    const web = spawnSync(process.execPath, [pathJoin(root, 'apps/web/build.ts')], { encoding: 'utf8' });
+    const web = spawnSync(process.execPath, [pathJoin(root, 'apps/web/build.ts'), '--test-hooks'], { encoding: 'utf8' });
     if (web.status !== 0) throw new Error(`apps/web build failed: ${web.stderr || web.stdout}`);
     webBuilt = true;
   }

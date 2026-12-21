@@ -153,10 +153,12 @@
       },
       "./api": "./src/api.ts",
       "./catalog": "./src/catalog.ts",
-      "./room": "./src/worker/index.ts"
+      "./room": "./src/worker/index.ts",
+      "./security": "./src/security.ts"
     },
     "symbols": {
       ".": {
+        "shellSecurityHeaders": "(framesOrigin?: string | undefined, opts?: ShellSecurityHeaderOptions | undefined) => Record<string, string>",
         "StackOptions": "interface StackOptions { dataDir: string; budget?: Partial<Budget>; analyticsStaleMs?: number; }",
         "startStack": "(opts: StackOptions) => Promise<{ readonly apiUrl: string; readonly shellUrl: string; readonly sandboxUrl: string; dataDir: string; restart(): Promise<void>; stop(): Promise<void>; }>"
       },
@@ -177,6 +179,10 @@
       "./room": {
         "default": "{ fetch(req: Request, env: Env): Promise<Response>; }",
         "MatchRoom": "class MatchRoom extends DurableObject<Env> { constructor(ctx: any, env: Env); abandonSeat: (host: GameHost, rec: MatchRecord, seat: string, events: GameEvent[], closeReason: string) => Promise<{ ok: false; status: number; error: string; seq?: undefined; bots?: undefined; } | { status?: undefined; error?: undefined; ok: true; seq: number; bots: string[]; }>; alarm: () => Promise<void>; bots: (host: GameHost, rec: MatchRecord) => Promise<MatchRecord>; broadcast: (host: GameHost, prev: MatchRecord, next: MatchRecord) => Promise<void>; broadcastMessage: (msg: ServerMessage) => void; chain: Promise<unknown>; chatHistory: () => ChatMessage[]; clearTimeout: (seat: string) => void; commit: (host: GameHost, prev: MatchRecord | null, next: MatchRecord) => Promise<void>; fetch: (req: Request) => Promise<Response>; get: (k: string) => any; host: (version: string) => GameHost; load: () => MatchRecord | null; makeFrame: (host: GameHost, rec: MatchRecord, seat: string | null, serverNowMs?: number, opts?: { logAfterSeq?: number | undefined; } | undefined) => Promise<Frame>; meta: Meta | undefined; pendingJobs: number; put: (k: string, v: unknown) => void; reactionTimes: Map<string, number>; rec: MatchRecord | null | undefined; recordTimeout: (seat: string) => void; revokedMessage: () => ServerMessage; run: <T>(job: () => Promise<T>) => Promise<T>; seatMessageTimes: Map<string | null, number[]>; send: (ws: WebSocket, msg: ServerMessage) => void; timedOutSeats: (rec: MatchRecord) => string[]; webSocketClose: (ws: WebSocket, code: number, reason: string) => Promise<void>; webSocketMessage: (ws: WebSocket, data: string | ArrayBuffer) => Promise<void> }"
+      },
+      "./security": {
+        "ShellSecurityHeaderOptions": "interface ShellSecurityHeaderOptions { scriptNonce?: string; }",
+        "shellSecurityHeaders": "(framesOrigin?: string | undefined, opts?: ShellSecurityHeaderOptions) => Record<string, string>"
       }
     }
   },
