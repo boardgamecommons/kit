@@ -38,7 +38,7 @@ npx bgc bots .               # many bot matches; deadlocks fail
 npx bgc push . --registry <url>
 \`\`\`
 
-The cards are in \`cards.csv\` (images in \`images/\`); the rules are \`src/index.ts\`, the table is \`ui/\`.
+The cards are in \`src/cards.ts\` (images in \`assets/\`); the rules are \`src/index.ts\`, the table is \`ui/\`.
 Agent skills are in \`.agents/skills/\` (Claude Code reads the same folder as \`.claude/skills\`). Start with \`bgc-brief\`.
 `;
 
