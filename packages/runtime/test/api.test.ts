@@ -5,8 +5,22 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { gameAnalytics, versionAnalytics } from '../src/analytics.ts';
 import { handleApi, type ApiCtx } from '../src/api.ts';
-import { catalogOn, nodeDb } from '../src/catalog.ts';
+import { catalogOn, nodeDb, type Db } from '../src/catalog.ts';
+
+function makeCtx(catalog: ReturnType<typeof catalogOn>, analyticsStaleMs = 60_000): ApiCtx {
+  return {
+    catalog,
+    bucket: { put: async () => {} },
+    room: async () => ({ status: 200, body: {} }),
+    admit: async () => ({ problems: [], moves: 0, matches: 0 }),
+    shellUrl: 'https://shell.example',
+    sandboxUrl: 'https://frames.example',
+    budget: { maxRooms: 1, maxBundleBytes: 100 },
+    analyticsStaleMs,
+  };
+}
 
 test('handleApi answers a fetch Request from a catalogue on any Db', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'bgc-api-'));
@@ -14,16 +28,7 @@ test('handleApi answers a fetch Request from a catalogue on any Db', async () =>
   try {
     const catalog = catalogOn(db);
     catalog.addVersion({ version_id: 'g@1.0.0+d', game_id: 'g', semver: '1.0.0', name: 'G', digest: 'd', ui: null, min_seats: 2, max_seats: 2, ai: null }, 'link1');
-    const ctx: ApiCtx = {
-      catalog,
-      bucket: { put: async () => {} },
-      room: async () => ({ status: 200, body: {} }),
-      admit: async () => ({ problems: [], moves: 0, matches: 0 }),
-      shellUrl: 'https://shell.example',
-      sandboxUrl: 'https://frames.example',
-      budget: { maxRooms: 1, maxBundleBytes: 100 },
-      analyticsStaleMs: 1,
-    };
+    const ctx = makeCtx(catalog, 1);
     const call = (method: string, path: string, body?: string) => handleApi(new Request(`https://shell.example/api/v1/${path}`, { method, body }), ctx);
 
     const link = await call('GET', 'links/link1');
@@ -103,6 +108,213 @@ test('handleApi blocks non-admin reads on a revoked table log while allowing adm
     // In local unhosted mode (no hosted.adminSecret), revoked table logs return 410.
     const unhostedLogRes = await call('GET', `tables/${tableId}/log`, undefined, undefined, { ...ctx, hosted: undefined });
     assert.equal(unhostedLogRes.status, 410);
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('GET games/:id/analytics matches versionAnalytics across versions, empty versions, and feedback ordering', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bgc-analytics-'));
+  const db = nodeDb(join(dir, 'catalog.sqlite'));
+  try {
+    const catalog = catalogOn(db);
+    // Re-running catalogOn on an existing database is idempotent.
+    catalogOn(db);
+
+    const now = Date.now();
+    const staleMs = 60_000;
+    const insertVersion = (vid: string, gid: string, semver: string, name: string, link: string, created: number, revoked: string | null = null) => {
+      db.run(
+        'INSERT INTO versions (version_id, game_id, semver, name, digest, ui, min_seats, max_seats, ai, host_protocol, revoked, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+        vid, gid, semver, name, 'd', null, 2, 2, null, 1, revoked, created,
+      );
+      db.run(
+        'INSERT INTO games (game_id, link_token, latest, owner) VALUES (?, ?, ?, ?) ON CONFLICT (game_id) DO UPDATE SET latest = excluded.latest',
+        gid, link, vid, null,
+      );
+    };
+
+    // Three versions for target game 'g': v1 (revoked + unfinished table), v2 (rich matches + feedback), v3 (empty).
+    insertVersion('g@1.0.0+a', 'g', '1.0.0', 'Game G', 'link-g', now - 300_000, 'superseded');
+    insertVersion('g@1.1.0+b', 'g', '1.1.0', 'Game G', 'link-g', now - 200_000);
+    insertVersion('g@1.2.0+c', 'g', '1.2.0', 'Game G', 'link-g', now - 100_000);
+    // Unrelated game 'other' to confirm cross-game isolation.
+    insertVersion('other@1.0.0+x', 'other', '1.0.0', 'Other', 'link-other', now - 150_000);
+
+    // v1: one unfinished table (counts as revoked)
+    db.run(
+      'INSERT INTO tables (table_id, version_id, link_token, seats, bots, turn_seconds, created, moves, last_move, ended, winners) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      't-v1-1', 'g@1.0.0+a', 'link-g', 2, '[]', null, now - 290_000, 3, now - 280_000, null, null,
+    );
+
+    // v2: completed solo win, completed shared tie, abandoned table, and in-progress table
+    db.run(
+      'INSERT INTO tables (table_id, version_id, link_token, seats, bots, turn_seconds, created, moves, last_move, ended, winners) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      't-v2-1', 'g@1.1.0+b', 'link-g', 2, '[]', null, now - 180_000, 10, now - 170_000, now - 170_000, JSON.stringify(['s0']),
+    );
+    db.run(
+      'INSERT INTO tables (table_id, version_id, link_token, seats, bots, turn_seconds, created, moves, last_move, ended, winners) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      't-v2-2', 'g@1.1.0+b', 'link-g', 2, '[]', null, now - 160_000, 14, now - 140_000, now - 140_000, JSON.stringify(['s0', 's1']),
+    );
+    db.run(
+      'INSERT INTO tables (table_id, version_id, link_token, seats, bots, turn_seconds, created, moves, last_move, ended, winners) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      't-v2-3', 'g@1.1.0+b', 'link-g', 2, '[]', null, now - 150_000, 2, now - 120_000, null, null,
+    );
+    db.run(
+      'INSERT INTO tables (table_id, version_id, link_token, seats, bots, turn_seconds, created, moves, last_move, ended, winners) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      't-v2-4', 'g@1.1.0+b', 'link-g', 2, '[]', null, now - 10_000, 1, now - 5_000, null, null,
+    );
+
+    // Feedback on v2 with explicit timestamps including a tie to verify submitted DESC, rowid DESC ordering.
+    db.run('INSERT INTO feedback (table_id, seat, rating, comment, submitted) VALUES (?, ?, ?, ?, ?)', 't-v2-1', 's0', 3, 'first', now - 100_000);
+    db.run('INSERT INTO feedback (table_id, seat, rating, comment, submitted) VALUES (?, ?, ?, ?, ?)', 't-v2-1', 's1', 4, 'tie-older-rowid', now - 50_000);
+    db.run('INSERT INTO feedback (table_id, seat, rating, comment, submitted) VALUES (?, ?, ?, ?, ?)', 't-v2-2', 's0', 5, 'tie-newer-rowid', now - 50_000);
+
+    // Unrelated game table and feedback
+    db.run(
+      'INSERT INTO tables (table_id, version_id, link_token, seats, bots, turn_seconds, created, moves, last_move, ended, winners) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      't-other-1', 'other@1.0.0+x', 'link-other', 2, '[]', null, now - 140_000, 99, now - 130_000, now - 130_000, JSON.stringify(['s1']),
+    );
+    db.run('INSERT INTO feedback (table_id, seat, rating, comment, submitted) VALUES (?, ?, ?, ?, ?)', 't-other-1', 's0', 1, 'other game', now - 10_000);
+
+    // Direct gameAnalytics matches per-version versionAnalytics identically (normalising node:sqlite null-prototype rows).
+    const versions = catalog.versionsOf('g');
+    const batched = gameAnalytics(catalog, 'g', versions, now, staleMs);
+    const perVersion = JSON.parse(JSON.stringify(versions.map((v) => versionAnalytics(catalog, v, now, staleMs))));
+    assert.deepEqual(batched, perVersion);
+
+    // Empty versions list returns an empty array.
+    assert.deepEqual(gameAnalytics(catalog, 'g', [], now, staleMs), []);
+
+    // HTTP endpoint returns the exact same payload and never leaks version_id on feedback entries.
+    const res = await handleApi(
+      new Request('https://shell.example/api/v1/games/g/analytics', { headers: { authorization: 'Bearer link-g' } }),
+      makeCtx(catalog, staleMs),
+    );
+    assert.equal(res.status, 200);
+    const body = (await res.json()) as { gameId: string; name: string; versions: typeof batched };
+    assert.equal(body.gameId, 'g');
+    assert.equal(body.name, 'Game G');
+    assert.deepEqual(body.versions, perVersion);
+
+    // Verify empty version (v3, newest first) has zeroed stats and empty arrays.
+    assert.equal(body.versions[0].versionId, 'g@1.2.0+c');
+    assert.deepEqual(body.versions[0].matches, { total: 0, completed: 0, abandoned: 0, inProgress: 0, revoked: 0 });
+    assert.deepEqual(body.versions[0].winRateBySeat, []);
+    assert.deepEqual(body.versions[0].feedback, { count: 0, avgRating: null, entries: [] });
+
+    // Verify v2 feedback ordering and exact entry keys (no version_id).
+    const v2Entries = body.versions[1].feedback.entries;
+    assert.deepEqual(v2Entries.map((e) => e.comment), ['tie-newer-rowid', 'tie-older-rowid', 'first']);
+    for (const entry of v2Entries) {
+      assert.deepEqual(Object.keys(entry).sort(), ['comment', 'rating', 'seat', 'submitted']);
+    }
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('GET games/:id/analytics runs constant analytics queries regardless of version count', async () => {
+  for (const versionCount of [5, 25]) {
+    const dir = mkdtempSync(join(tmpdir(), 'bgc-qcount-'));
+    const rawDb = nodeDb(join(dir, 'catalog.sqlite'));
+    const queries: string[] = [];
+    const instrumentedDb: Db = {
+      exec: (sql) => rawDb.exec(sql),
+      one: <T>(sql: string, ...args: (string | number | null)[]) => {
+        queries.push(sql);
+        return rawDb.one<T>(sql, ...args);
+      },
+      all: <T>(sql: string, ...args: (string | number | null)[]) => {
+        queries.push(sql);
+        return rawDb.all<T>(sql, ...args);
+      },
+      run: (sql, ...args) => rawDb.run(sql, ...args),
+      transaction: (fn) => rawDb.transaction(fn),
+    };
+    try {
+      const catalog = catalogOn(instrumentedDb);
+      const now = Date.now();
+      rawDb.transaction(() => {
+        for (let i = 0; i < versionCount; i++) {
+          const vid = `g@1.0.${i}+d`;
+          rawDb.run(
+            'INSERT INTO versions (version_id, game_id, semver, name, digest, ui, min_seats, max_seats, ai, host_protocol, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            vid, 'g', `1.0.${i}`, 'Game G', 'd', null, 2, 2, null, 1, now + i,
+          );
+          rawDb.run(
+            'INSERT INTO games (game_id, link_token, latest, owner) VALUES (?, ?, ?, ?) ON CONFLICT (game_id) DO UPDATE SET latest = excluded.latest',
+            'g', 'link-g', vid, null,
+          );
+          rawDb.run(
+            'INSERT INTO tables (table_id, version_id, link_token, seats, bots, turn_seconds, created, moves, last_move, ended, winners) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            `t-${i}`, vid, 'link-g', 2, '[]', null, now + i, 5, now + i + 1000, now + i + 1000, JSON.stringify(['s0']),
+          );
+          rawDb.run('INSERT INTO feedback (table_id, seat, rating, comment, submitted) VALUES (?, ?, ?, ?, ?)', `t-${i}`, 's0', 5, 'great', now + i + 2000);
+        }
+      });
+
+      queries.length = 0;
+      const res = await handleApi(
+        new Request('https://shell.example/api/v1/games/g/analytics', { headers: { authorization: 'Bearer link-g' } }),
+        makeCtx(catalog),
+      );
+      assert.equal(res.status, 200);
+      const body = (await res.json()) as { versions: unknown[] };
+      assert.equal(body.versions.length, versionCount);
+
+      // Auth lookup (gameByLink) + latest version name lookup + 3 analytics queries (versionsOf, tablesForGame, feedbackForGame).
+      const analyticsQueries = queries.filter((sql) => !sql.includes('FROM games WHERE link_token = ?') && !sql.includes('FROM versions WHERE version_id = ?'));
+      assert.ok(analyticsQueries.length <= 3, `Expected at most 3 analytics queries for ${versionCount} versions, got ${analyticsQueries.length}: ${analyticsQueries.join(' | ')}`);
+      assert.equal(queries.length, 5, `Expected 5 total queries for ${versionCount} versions, got ${queries.length}`);
+    } finally {
+      rawDb.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+});
+
+test('catalog read queries use secondary indexes without full table scans', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bgc-eqp-'));
+  const db = nodeDb(join(dir, 'catalog.sqlite'));
+  try {
+    const catalog = catalogOn(db);
+    const now = Date.now();
+    catalog.addVersion({ version_id: 'g@1.0.0+d', game_id: 'g', semver: '1.0.0', name: 'G', digest: 'd', ui: null, min_seats: 2, max_seats: 2, ai: null }, 'link-g');
+    catalog.addTable({ table_id: 't1', version_id: 'g@1.0.0+d', link_token: 'link-g', seats: 2, bots: '[]', turn_seconds: null });
+    catalog.addSeat({ token: 'seat-tok', table_id: 't1', seat: 's0', nickname: 'Alice', link_token: 'link-g' });
+    catalog.addFeedback({ table_id: 't1', seat: 's0', rating: 5, comment: 'fun' });
+
+    const cases: { name: string; sql: string; args: (string | number)[]; noTempBTree?: boolean }[] = [
+      { name: 'versionsOf', sql: 'SELECT * FROM versions WHERE game_id = ? ORDER BY created DESC, rowid DESC', args: ['g'], noTempBTree: true },
+      { name: 'tablesFor', sql: 'SELECT * FROM tables WHERE version_id = ? ORDER BY created', args: ['g@1.0.0+d'], noTempBTree: true },
+      { name: 'tablesOn', sql: 'SELECT table_id FROM tables WHERE version_id = ?', args: ['g@1.0.0+d'] },
+      { name: 'tablesSince', sql: 'SELECT COUNT(*) AS n FROM tables WHERE created >= ?', args: [now - 1000] },
+      { name: 'testers', sql: 'SELECT COUNT(*) AS n FROM seats WHERE link_token = ?', args: ['link-g'] },
+      { name: 'tablesForGame', sql: 'SELECT t.* FROM tables t JOIN versions v ON v.version_id = t.version_id WHERE v.game_id = ? ORDER BY t.created', args: ['g'] },
+      {
+        name: 'feedbackForGame',
+        sql: 'SELECT t.version_id, f.seat, f.rating, f.comment, f.submitted FROM feedback f JOIN tables t ON t.table_id = f.table_id JOIN versions v ON v.version_id = t.version_id WHERE v.game_id = ? ORDER BY f.submitted DESC, f.rowid DESC',
+        args: ['g'],
+      },
+      {
+        name: 'feedbackOn',
+        sql: 'SELECT f.seat, f.rating, f.comment, f.submitted FROM feedback f JOIN tables t ON t.table_id = f.table_id WHERE t.version_id = ? ORDER BY f.submitted DESC, f.rowid DESC',
+        args: ['g@1.0.0+d'],
+      },
+    ];
+
+    for (const c of cases) {
+      const plan = db.all<{ detail: string }>(`EXPLAIN QUERY PLAN ${c.sql}`, ...c.args).map((r) => r.detail);
+      for (const detail of plan) {
+        assert.doesNotMatch(detail, /\bSCAN\b/, `${c.name} performed a full table scan: ${plan.join(' ; ')}`);
+        if (c.noTempBTree) {
+          assert.doesNotMatch(detail, /USE TEMP B-TREE FOR ORDER BY/, `${c.name} used a temp B-tree for ORDER BY: ${plan.join(' ; ')}`);
+        }
+      }
+    }
   } finally {
     db.close();
     rmSync(dir, { recursive: true, force: true });

@@ -15,9 +15,12 @@ type VersionStats = {
 const pct = (x: number) => `${Math.round(x * 1000) / 10}%`;
 const or = (x: number | null, unit = '') => (x === null ? '–' : `${x}${unit}`);
 
-export function Dashboard({ linkToken }: { linkToken: string }) {
+export function Dashboard({ linkToken, onGameName }: { linkToken: string; onGameName?: (name: string) => void }) {
   const [data, setData] = useState<{ gameId: string; name: string; versions: VersionStats[] } | null>(null);
   const [error, setError] = useState('');
+  useEffect(() => {
+    if (data?.name) onGameName?.(data.name);
+  }, [data?.name, onGameName]);
   useEffect(() => {
     (async () => {
       const link = await api('GET', `/links/${linkToken}`);
