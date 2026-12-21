@@ -1,5 +1,6 @@
 // Suit Streak on the PixiJS stage. Draws only what model.ts put in the Scene.
 import { BlurFilter, Container, FillGradient, Graphics, Sprite, Text } from 'pixi.js';
+import { SEAT_SHAPES } from '@boardgamecommons/core';
 import { HC_MARK, token } from '@boardgamecommons/presentation';
 import type { DrawContext } from '@boardgamecommons/presentation';
 import { suitOf, type CardData, type TableScene, type Thing } from './model.ts';
@@ -84,7 +85,7 @@ function thing(t: Thing, ctx: DrawContext): Container {
     n.position.set(t.w / 2, t.h / 2);
     c.addChild(n);
   } else if (t.kind === 'seat') {
-    const colour = token(`--bgc-seat-${t.index % 4}`) || '#1f5fa8';
+    const colour = token(`--bgc-seat-${t.index % SEAT_SHAPES.length}`) || '#1f5fa8';
     c.addChild(new Graphics().roundRect(0, 0, t.w, t.h, 16).fill({ color: '#1b120c', alpha: 0.55 }).stroke({ width: t.active ? 4 : 2, color: t.active ? '#f0c060' : colour }));
     const fan = Math.min(t.cards, 6);
     for (let i = 0; i < fan; i++) {

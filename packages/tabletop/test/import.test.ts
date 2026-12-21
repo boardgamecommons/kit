@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import { importComponents } from '../src/index.ts';
@@ -54,5 +54,53 @@ test('row numbers count blank lines, and bad rows are refused', async () => {
     await assert.rejects(importComponents(noId), /no "id" column/);
   } finally {
     noId.done();
+  }
+});
+
+test('rejects relative traversal, absolute paths, symlinks escaping images, and sibling prefix collisions', async () => {
+  const base = mkdtempSync(join(tmpdir(), 'bgc-import-sec-'));
+  try {
+    const images = join(base, 'images');
+    const sibling = join(base, 'images-other');
+    mkdirSync(images);
+    mkdirSync(sibling);
+    const outside = join(base, 'marker.txt');
+    const siblingFile = join(sibling, 'a.png');
+    writeFileSync(outside, 'outside');
+    writeFileSync(siblingFile, 'sibling');
+    symlinkSync(outside, join(images, 'escape-link.png'));
+    symlinkSync(siblingFile, join(images, 'sibling-link.png'));
+
+    const writeCsv = (name: string, image: string) => {
+      const csv = join(base, name);
+      writeFileSync(csv, `id,image\nc1,${image}\n`);
+      return csv;
+    };
+
+    await assert.rejects(importComponents({ csv: writeCsv('rel.csv', '../marker.txt'), images }), /row 2.*must stay inside/);
+    await assert.rejects(importComponents({ csv: writeCsv('abs.csv', outside), images }), /row 2.*must stay inside/);
+    await assert.rejects(importComponents({ csv: writeCsv('link.csv', 'escape-link.png'), images }), /row 2.*must stay inside/);
+    await assert.rejects(importComponents({ csv: writeCsv('sib-rel.csv', '../images-other/a.png'), images }), /row 2.*must stay inside/);
+    await assert.rejects(importComponents({ csv: writeCsv('sib-link.csv', 'sibling-link.png'), images }), /row 2.*must stay inside/);
+    await assert.rejects(importComponents({ csv: writeCsv('missing-dir.csv', 'a.png'), images: join(base, 'no-such-dir') }), /images directory.*not found/);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test('accepts valid nested relative paths inside images', async () => {
+  const base = mkdtempSync(join(tmpdir(), 'bgc-import-nested-'));
+  try {
+    const images = join(base, 'images');
+    mkdirSync(join(images, 'suits/ember'), { recursive: true });
+    writeFileSync(join(images, 'suits/ember/a.png'), 'png');
+    const csv = join(base, 'cards.csv');
+    writeFileSync(csv, 'id,image\nc1,suits/ember/a.png\n');
+
+    const { components } = await importComponents({ csv, images });
+    assert.equal(components.length, 1);
+    assert.ok(isAbsolute(components[0].image) && components[0].image.endsWith(join('suits', 'ember', 'a.png')));
+  } finally {
+    rmSync(base, { recursive: true, force: true });
   }
 });

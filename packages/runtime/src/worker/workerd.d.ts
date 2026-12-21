@@ -20,6 +20,11 @@ declare module 'cloudflare:workers' {
     env: Env;
     constructor(ctx: DurableObjectState, env: Env);
   }
+  export class WorkerEntrypoint<Env = unknown> {
+    ctx: unknown;
+    env: Env;
+    constructor(ctx: unknown, env: Env);
+  }
 }
 
 declare class WebSocketPair {

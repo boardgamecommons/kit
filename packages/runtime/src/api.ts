@@ -79,8 +79,15 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
   const send = (status: number, body: unknown) =>
     new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
   try {
-    const url = new URL(req.url);
-    const parts = url.pathname.replace(/^\/api\/v1\//, '').split('/').map(decodeURIComponent);
+    let url: URL;
+    let parts: string[];
+    try {
+      url = new URL(req.url);
+      parts = url.pathname.replace(/^\/api\/v1\//, '').split('/').map(decodeURIComponent);
+    } catch (e) {
+      if (e instanceof URIError || e instanceof TypeError) throw new HttpError(400, 'Bad request.');
+      throw e;
+    }
     const route = `${req.method} ${parts[0]}${parts.length > 1 ? '/:id' : ''}${parts.slice(2).map((p) => `/${p}`).join('')}`;
     const { catalog } = ctx;
     const linkOf = (t: string) => `${ctx.shellUrl}/g/${t}`;
@@ -204,15 +211,16 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
       }
       case 'GET tables/:id': {
         const t = table(parts[1]);
+        const v = catalog.version(t.version_id);
         const bots = new Set<number>(JSON.parse(t.bots));
         const taken = new Map(catalog.seatsAt(t.table_id).map((s) => [s.seat, s.nickname]));
         const seats = Array.from({ length: t.seats }, (_, i) => ({ seat: `s${i}`, bot: bots.has(i), nickname: taken.get(`s${i}`) ?? null }));
         // linkToken lets the shell start a rematch through POST tables; whoever has the table id was invited already.
-        return send(200, { tableId: t.table_id, versionId: t.version_id, ranked: false, seats, linkToken: t.link_token, turnSeconds: t.turn_seconds, frameUrl: frameUrl(t.version_id), revoked: catalog.version(t.version_id)?.revoked ?? null });
+        return send(200, { tableId: t.table_id, versionId: t.version_id, gameName: v?.name ?? null, ended: t.ended !== null, ranked: false, seats, linkToken: t.link_token, turnSeconds: t.turn_seconds, frameUrl: frameUrl(t.version_id), revoked: v?.revoked ?? null });
       }
       case 'POST tables/:id/join': {
         const t = table(parts[1]);
-        liveVersion(t.version_id);
+        const v = liveVersion(t.version_id);
         const { nickname } = await readJson(req, 10_000);
         const name = typeof nickname === 'string' ? nickname.trim().slice(0, 40) : '';
         if (!name) throw new HttpError(400, 'Choose a nickname to join.');
@@ -223,7 +231,29 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         if (free === undefined) throw new HttpError(409, 'Every seat at this table is taken.');
         const seatToken = token();
         catalog.addSeat({ token: seatToken, table_id: t.table_id, seat: `s${free}`, nickname: name, link_token: t.link_token });
-        return send(200, { seat: `s${free}`, token: seatToken });
+        await ctx.room(t.table_id, 'seatname', { seat: `s${free}`, nickname: name });
+        return send(200, { seat: `s${free}`, token: seatToken, gameName: v.name });
+      }
+      case 'POST tables/:id/leave': {
+        const t = table(parts[1]);
+        liveVersion(t.version_id);
+        const { token: seatToken } = await readJson(req, 10_000);
+        const seat = typeof seatToken === 'string' ? catalog.seatFor(t.table_id, seatToken) : undefined;
+        if (!seat) throw new HttpError(403, 'Only a player seated at this table can leave it.');
+        const r = await ctx.room(t.table_id, 'leave', { seat });
+        if (r.status === 200) catalog.addBot(t.table_id, Number(seat.slice(1)));
+        return send(r.status, r.body);
+      }
+      case 'POST tables/:id/expel': {
+        const t = table(parts[1]);
+        liveVersion(t.version_id);
+        const { token: seatToken, seat: targetSeat } = await readJson(req, 10_000);
+        const by = typeof seatToken === 'string' ? catalog.seatFor(t.table_id, seatToken) : undefined;
+        if (!by) throw new HttpError(403, 'Only a player seated at this table can expel a timed-out opponent.');
+        if (typeof targetSeat !== 'string' || !targetSeat) throw new HttpError(400, 'Choose the seat to expel.');
+        const r = await ctx.room(t.table_id, 'expel', { by, seat: targetSeat });
+        if (r.status === 200) catalog.addBot(t.table_id, Number(targetSeat.slice(1)));
+        return send(r.status, r.body);
       }
       case 'POST tables/:id/ballot': {
         const t = table(parts[1]);
@@ -241,17 +271,28 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         const r = await ctx.room(t.table_id, 'ballot', { key, entries });
         return send(r.status, r.body);
       }
+      case 'POST tables/:id/abandon': {
+        const t = table(parts[1]);
+        liveVersion(t.version_id);
+        const { token: seatToken } = await readJson(req, 10_000);
+        const seat = typeof seatToken === 'string' ? catalog.seatFor(t.table_id, seatToken) : undefined;
+        if (!seat) throw new HttpError(403, 'Only a player seated at this table can abandon it.');
+        const r = await ctx.room(t.table_id, 'abandon', { seat });
+        return send(r.status, r.body);
+      }
       case 'GET tables/:id/public-frame': {
         const t = table(parts[1]);
         liveVersion(t.version_id);
-        const r = await ctx.room(t.table_id, 'spectate');
+        const afterSeq = url.searchParams.get('afterSeq');
+        const op = afterSeq !== null ? `spectate?afterSeq=${encodeURIComponent(afterSeq)}` : 'spectate';
+        const r = await ctx.room(t.table_id, op);
         return send(r.status, r.body);
       }
       case 'GET tables/:id/log':
       case 'GET tables/:id/replay': {
         const t = table(parts[1]);
-        // A revoked version's replays stop being served; its bundle is kept, and only the admin reaches them (ticket 66).
-        const revoked = parts[2] === 'replay' && catalog.version(t.version_id)?.revoked;
+        // A revoked version's logs and replays stop being served; its bundle is kept, and only the admin reaches them (ticket 66).
+        const revoked = catalog.version(t.version_id)?.revoked;
         if (revoked && !isAdmin) throw new HttpError(410, `This game version was withdrawn: ${revoked}`);
         const r = await ctx.room(t.table_id, parts[2]);
         return send(r.status, r.body);

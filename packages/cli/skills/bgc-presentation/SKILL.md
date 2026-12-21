@@ -55,11 +55,13 @@ it routes you to. Don't copy it here.
 
 ```
 bgc fuzz <game folder> --seeds 20 --json
+bgc dev <game folder>
 bgc push <game folder> --registry <url> --json
 ```
 
-Open the link, take a seat and play a move. Then check the Compatibility renderer: run the browser with
-`--disable-webgl`, or choose Compatibility in the Display menu.
+`bgc dev` starts a local Reference host, pushes the game, seats bots, and prints a table link; use `bgc push` when
+targeting an existing host. Open the link, take a seat and play a move. Then check the Compatibility renderer: run the
+browser with `--disable-webgl`, or choose Compatibility in the Display menu.
 
 ## Done when
 

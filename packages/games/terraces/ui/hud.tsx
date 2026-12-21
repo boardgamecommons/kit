@@ -1,6 +1,7 @@
 // Scores and the bag as text, and the Draw action in the thumb-zone tray.
 import { SEAT_SHAPES, type Json, type ToGame } from '@boardgamecommons/core';
-import { seatLabel, type GardenScene } from './model.ts';
+import { formatSeat } from '@boardgamecommons/presentation';
+import type { GardenScene } from './model.ts';
 
 export function Hud({ scene, msg }: { scene: GardenScene; msg: ToGame }) {
   const f = msg.frame;
@@ -10,7 +11,7 @@ export function Hud({ scene, msg }: { scene: GardenScene; msg: ToGame }) {
       {f.seats.map((s, i) => (
         <li key={s} className={!f.outcome && f.activeSeats.includes(s) ? 'is-active' : ''}>
           <span aria-hidden="true" style={{ color: `var(--bgc-seat-${i % 4})` }}>{SEAT_SHAPES[i % 4]} </span>
-          {seatLabel(f, s)} <b>{v.scores[s] ?? 0}</b> · {v.handSizes[s] ?? 0} tiles
+          {formatSeat(f, s)} <b>{v.scores[s] ?? 0}</b> · {v.handSizes[s] ?? 0} tiles
         </li>
       ))}
       <li>Bag: {scene.bag}</li>

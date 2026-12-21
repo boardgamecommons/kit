@@ -26,6 +26,8 @@ export type HudInfo = {
   tools?: HudTool[];
   /** Optional in-world display names per seat id for the shell's table drawer and move log. */
   seatNames?: Record<string, string>;
+  /** Optional game-formatted plain-text log summaries per log entry `seq` (one entry per visible event). */
+  logSummaries?: Record<number, (string | null)[]>;
 };
 /** Shell to game frame. `pending` is a chosen legal move awaiting the player's confirm. */
 export type ToGame = { t: 'frame'; frame: Frame; pending: Json | null };
@@ -37,6 +39,8 @@ export type Settings = {
   muted?: boolean;
   ambient?: boolean;
   volume?: number;
+  turnSound?: boolean;
+  notifications?: boolean;
 };
 export type AudioSettings = Pick<Settings, 'muted' | 'ambient' | 'volume'>;
 /** Everything the shell sends on the port. connectToShell applies `settings`, `platform` and `panel-open` itself; the game UI sees only ToGame. */

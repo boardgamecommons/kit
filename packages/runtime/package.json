@@ -7,13 +7,16 @@
     ".": "./src/stack.ts",
     "./api": "./src/api.ts",
     "./catalog": "./src/catalog.ts",
-    "./room": "./src/worker/index.ts"
+    "./room": "./src/worker/index.ts",
+    "./security": "./src/security.ts"
   },
   "dependencies": {
     "@boardgamecommons/core": "*",
+    "qrcode": "*"
+  },
+  "optionalDependencies": {
     "@boardgamecommons/sandbox": "*",
     "miniflare": "*",
-    "esbuild": "*",
-    "qrcode": "*"
+    "esbuild": "*"
   }
 }
