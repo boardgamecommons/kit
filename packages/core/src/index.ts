@@ -149,14 +149,8 @@ export async function act(host: GameHost, rec: MatchRecord, seat: SeatId, action
     if (status.outcome) return { ok: false, error: 'The game is over, so you cannot abandon it.' };
     const seq = rec.seq + 1;
     const state = await host.abandon(rec.state, seat);
-    const entry: LogEntry = {
-      seq,
-      seat,
-      kind: 'abandon',
-      move: null,
-      events: [...extraEvents, { type: 'seat-abandoned', seat }],
-      reveal: true,
-    };
+    const events = extraEvents.length ? extraEvents : [{ type: 'seat-abandoned', seat }];
+    const entry: LogEntry = { seq, seat, kind: 'abandon', move: null, events, reveal: true };
     return {
       ok: true,
       rec: { ...rec, bots: [...rec.bots, seat], seq, state, log: [...rec.log, entry], revealBarrierSeq: seq },
@@ -203,7 +197,7 @@ export async function frameFor(
   host: GameHost,
   rec: MatchRecord,
   seat: SeatId | null,
-  opts?: { logAfterSeq?: number; turnDeadlineMs?: number; serverNowMs?: number },
+  opts?: { logAfterSeq?: number; turnDeadlineMs?: number; serverNowMs?: number; timedOutSeats?: SeatId[] },
 ): Promise<Frame> {
   const v = await host.view(rec.state, seat);
   const entries = opts?.logAfterSeq === undefined ? rec.log : rec.log.filter((e) => e.seq > opts.logAfterSeq!);
@@ -214,6 +208,7 @@ export async function frameFor(
     seats: rec.seats,
     bots: rec.bots,
     activeSeats: v.activeSeats,
+    ...(opts?.timedOutSeats?.length ? { timedOutSeats: opts.timedOutSeats } : {}),
     view: v.view,
     legalMoves: v.legalMoves,
     // Allowlist the public fields, so nothing else a game puts on its ballot (moves, tallies) reaches the table.

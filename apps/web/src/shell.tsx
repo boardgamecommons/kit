@@ -3,7 +3,7 @@
 // @boardgamecommons/shell (ticket 62): a host mounts <Shell />; the Reference host's own page is main.tsx.
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { applySettings, type Frame, type Platform, type ServerMessage, type Settings } from '@boardgamecommons/core';
-import { api, apiUrl, lastNickname, removeSeat, saveSeat, saveSettings, seats, setApiBase, settings, startTable, wsUrl } from './store.ts';
+import { api, apiUrl, lastNickname, removeSeat, saveSeat, saveSettings, seats, setApiBase, settings, startTable, updateSeatMeta, wsUrl } from './store.ts';
 import { TURN_TIMER_PRESETS, computeSkewMs, formatCountdown, isLowTime, remainingTurnMs } from './turn-clock.ts';
 import { Dashboard } from './dashboard.tsx';
 import { clampBotCount, landingSeatSummary, seatPreviewEntries, trailingBotIndices } from './seats.ts';
@@ -108,7 +108,7 @@ function Join({ tableId, onSeated, shared = false }: { tableId: string; onSeated
     const r = await api('POST', `/tables/${tableId}/join`, { nickname: nickname.trim() });
     setBusy(false);
     if (r.error) setError(r.error);
-    else onSeated(shared ? { token: r.token, nickname: nickname.trim(), id: r.seat } : saveSeat(tableId, r.token, nickname.trim()));
+    else onSeated(shared ? { token: r.token, nickname: nickname.trim(), id: r.seat } : saveSeat(tableId, r.token, nickname.trim(), r.gameName));
   };
   return (
     <div className="join">
@@ -387,6 +387,7 @@ function peek(tableId: string, token: string): { promise: Promise<PeekResult>; c
   let timer: ReturnType<typeof setTimeout> | undefined;
   let abortCtrl: AbortController | null = null;
   let finished = false;
+  const savedGame = seats()[tableId]?.game;
   let resolveDone!: (res: PeekResult) => void;
 
   const finish = (res: PeekResult) => {
@@ -443,16 +444,21 @@ function peek(tableId: string, token: string): { promise: Promise<PeekResult>; c
       if (finished) return;
       let m: ServerMessage;
       try { m = JSON.parse(e.data) as ServerMessage; } catch { return; }
-      if (m.t === 'revoked') return finish({ yourTurn: false, game: '', status: 'Withdrawn by its creator', rank: 4, state: 'revoked' });
+      if (m.t === 'revoked') {
+        updateSeatMeta(tableId, { status: m.reason || 'Withdrawn by its creator' });
+        return finish({ yourTurn: false, game: savedGame ?? '', status: 'Withdrawn by its creator', rank: 4, state: 'revoked' });
+      }
       if (m.t !== 'frame') return;
       const f: Frame = m.frame;
-      const game = f.version.split('@')[0];
+      const game = savedGame || f.version.split('@')[0];
       const yours = !f.outcome && f.seat !== null && f.activeSeats.includes(f.seat);
       const hasTimer = !f.outcome && typeof f.turnDeadlineMs === 'number';
+      const status = f.outcome ? 'Finished' : yours ? 'Your turn' : 'Waiting for others';
+      updateSeatMeta(tableId, { game, status });
       finish({
         yourTurn: yours,
         game,
-        status: f.outcome ? 'Finished' : yours ? 'Your turn' : 'Waiting for others',
+        status,
         rank: yours ? 0 : f.outcome ? 3 : 1,
         state: f.outcome ? 'finished' : 'live',
         ...(hasTimer ? { turnDeadlineMs: f.turnDeadlineMs, skewMs: computeSkewMs(f.serverNowMs) } : {}),
@@ -488,7 +494,7 @@ function Queue() {
     const map: Record<string, string> = {};
     const initial = entries.map(([tableId, s], order): Item => {
       map[tableId] = s.token;
-      return { tableId, yourTurn: false, game: '', status: 'Checking…', rank: 2, state: 'checking', order };
+      return { tableId, yourTurn: false, game: s.game ?? '', status: 'Checking…', rank: 2, state: 'checking', order };
     });
     tokensRef.current = map;
     return initial;
@@ -639,6 +645,7 @@ function Queue() {
                 <button
                   type="button"
                   className={`${i.state === 'finished' || i.state === 'unreachable' || i.state === 'revoked' ? 'secondary' : 'quiet'} queue-btn`}
+                  data-testid={`dismiss-${i.tableId}`}
                   onClick={() => dismiss(i.tableId)}
                   aria-label={`${dismissLabel} Table ${shortId}`}
                 >

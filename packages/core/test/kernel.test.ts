@@ -171,7 +171,7 @@ test('turnSecondsFor and phaseKey surface on Status and omit cleanly when undefi
   await assert.rejects(() => phasedHost.status({ phase: 'bad', round: 1 }), /turnSecondsFor/);
 });
 
-test('abandon invokes handleAbandon, logs an abandon entry, blocks undo, and replays to the exact hash', async () => {
+test('abandon invokes handleAbandon, logs an abandon entry, blocks undo, exposes timedOutSeats, and replays to the exact hash', async () => {
   type AS = { turn: number; seats: string[]; points: Record<string, number>; abandoned: string[] };
   const game: Game<AS, 'step', AS> = {
     id: 'abandon-race',
@@ -203,6 +203,7 @@ test('abandon invokes handleAbandon, logs an abandon entry, blocks undo, and rep
   rec = ab.rec;
   assert.deepEqual((rec.state as AS).abandoned, ['s0']);
   assert.ok(rec.bots.includes('s0'));
+  assert.equal(rec.revealBarrierSeq, rec.seq);
   assert.equal(rec.log.at(-1)?.kind, 'abandon');
   assert.equal((await act(h, rec, 's0', { kind: 'undo' })).ok, false, 'abandon cannot be undone');
   assert.equal((await act(h, rec, 's0', { kind: 'abandon' })).ok, false, 'seat cannot abandon twice');
@@ -219,4 +220,8 @@ test('abandon invokes handleAbandon, logs an abandon entry, blocks undo, and rep
   const replayed = await replay(h, rec, rec.log);
   assert.equal(replayed.hash, stateHash(rec.state));
   assert.deepEqual((replayed.state as AS).abandoned, ['s0']);
+
+  // frameFor exposes timedOutSeats when provided.
+  const f = await frameFor(h, rec, 's1', { timedOutSeats: ['s1'] });
+  assert.deepEqual(f.timedOutSeats, ['s1']);
 });

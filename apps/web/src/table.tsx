@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { CHAT_HISTORY_LIMIT, CHAT_MAX_LENGTH, HOST_PROTOCOL_VERSIONS, INIT, SEAT_SHAPES, agreeProtocol, legalIndex, type ChatMessage, type ClientMessage, type Frame, type GameEvent, type HudInfo, type HudTool, type Init, type Json, type Platform, type ReactionEvent, type ReactionId, type ServerMessage, type ToFrame, type ToShell } from '@boardgamecommons/core';
-import { api, apiUrl, saveSettings, settings, startTable, wsUrl } from './store.ts';
+import { api, apiUrl, removeSeat, saveSettings, settings, startTable, updateSeatMeta, wsUrl } from './store.ts';
 import { computeSkewMs, formatCountdown, isLowTime, notifyTurn, playTurnChime, remainingTurnMs } from './turn-clock.ts';
 import { inviteAvailability, type TableSeatInfo } from './seats.ts';
 import { mergeFrameMessage, mergeSpectatorFrame, shouldAckMove } from './frame-sync.ts';
@@ -204,7 +204,7 @@ function useSeat(
   return { frame, skewMs, message, setMessage, chatMessages, chatError, setChatError, revoked, online, busy, send };
 }
 
-type Info = { versionId: string; linkToken: string; frameUrl: string; turnSeconds: number | null; seats: TableSeatInfo[] };
+type Info = { versionId: string; gameName?: string | null; linkToken: string; frameUrl: string; turnSeconds: number | null; seats: TableSeatInfo[] };
 
 /** Plain text for a structured event: "hearts.play-card" {card: "QS"} reads "play card QS". The mover is shown already. */
 const describe = (e: GameEvent, mover: string, name: (seat: string) => string) =>
@@ -364,6 +364,12 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onGameNa
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
   const [textPct, setTextPct] = useState(() => settings().text);
+  const [leaveConfirm, setLeaveConfirm] = useState(false);
+  const [leaving, setLeaving] = useState(false);
+  const [leftTable, setLeftTable] = useState(false);
+  const [leftBots, setLeftBots] = useState<string[] | null>(null);
+  const [expelConfirm, setExpelConfirm] = useState<string | null>(null);
+  const [expelling, setExpelling] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [timeoutNotice, setTimeoutNotice] = useState('');
   const prevYourTurnRef = useRef<boolean | null>(null);
@@ -399,6 +405,7 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onGameNa
       } else {
         setLoadError('');
         setInfo(r);
+        if (!shared && token !== null && r.gameName) updateSeatMeta(tableId, { game: r.gameName });
         const open = (r.seats ?? []).filter((x: { bot: boolean; nickname: string | null }) => !x.bot && x.nickname === null).length;
         if (open > 0) timer = setTimeout(fetchInfo, 2000);
       }
@@ -599,19 +606,22 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onGameNa
   const drawerCloseRef = useRef<HTMLButtonElement>(null);
   const drawerRef = useRef<HTMLElement>(null);
   const drawerWasOpen = useRef(false);
+  const effectiveBots = leftBots ?? frame?.bots ?? [];
+  const timedOutSeats = frame?.timedOutSeats ?? [];
+  const canLeave = token !== null && !shared && !leftTable && !revoked && !!frame && !frame.outcome && frame.seat !== null && !effectiveBots.includes(frame.seat);
   const botNumber = (seat: string) => {
-    const idx = frame?.bots.indexOf(seat) ?? -1;
+    const idx = effectiveBots.indexOf(seat);
     return idx >= 0 ? idx + 1 : Number(seat.slice(1)) || 1;
   };
   const name = (seat: string) => {
-    if (seat === frame?.seat) return 'You';
+    if (seat === frame?.seat && !effectiveBots.includes(seat)) return 'You';
     const custom = hudInfo?.seatNames?.[seat];
-    if (frame?.bots.includes(seat)) return custom ? `${custom} (Bot)` : `Bot ${botNumber(seat)}`;
+    if (effectiveBots.includes(seat)) return custom ? `${custom} (Bot)` : `Bot ${botNumber(seat)}`;
     const place = info?.seats.find((x) => x.seat === seat);
     return place ? (place.nickname ?? 'Open seat') : (custom ?? 'Open seat');
   };
   const shown = frame && shownSeq === frame.seq ? frame : null; // seq and turn show once the game frame has drawn this frame (T-5)
-  const yourTurn = !!shown && !shown.outcome && shown.seat !== null && shown.activeSeats.includes(shown.seat);
+  const yourTurn = !!shown && !shown.outcome && !leftTable && shown.seat !== null && shown.activeSeats.includes(shown.seat);
   const hasTimer = Boolean(frame && !frame.outcome && !revoked && typeof frame.turnDeadlineMs === 'number');
   const remainingMs = hasTimer ? remainingTurnMs(frame!.turnDeadlineMs!, nowMs, skewMs) : null;
   const lowTime = remainingMs !== null && isLowTime(remainingMs, info?.turnSeconds);
@@ -689,7 +699,8 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onGameNa
     if (names.every((n) => n === 'Open seat')) return names.length === 1 ? 'an open seat' : `${names.length} open seats`;
     return names.join(', ');
   };
-  const banner = revoked ? `Withdrawn: ${revoked}`
+  const banner = leftTable ? 'You left this table · Bot took over'
+    : revoked ? `Withdrawn: ${revoked}`
     : outdated ? 'This game needs an update to play on this table.'
     : loadError && !info ? 'Could not load table'
     : !frame ? 'Connecting…'
@@ -697,6 +708,35 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onGameNa
     : hudInfo?.status ? hudInfo.status
     : yourTurn ? (pending ? 'Your turn · confirm move' : 'Your turn')
     : `Waiting for ${waitingLabel()}`;
+
+  const confirmLeave = async () => {
+    if (!token || leaving) return;
+    setLeaving(true);
+    setMessage('');
+    const r = await api('POST', `/tables/${tableId}/leave`, { token });
+    setLeaving(false);
+    if (r.error) {
+      setMessage(r.error);
+      return;
+    }
+    removeSeat(tableId);
+    setLeftTable(true);
+    setLeaveConfirm(false);
+    if (Array.isArray(r.bots)) setLeftBots(r.bots);
+  };
+
+  const confirmExpel = async (targetSeat: string) => {
+    if (!token || expelling) return;
+    setExpelling(targetSeat);
+    setMessage('');
+    const r = await api('POST', `/tables/${tableId}/expel`, { token, seat: targetSeat });
+    setExpelling(null);
+    if (r.error) {
+      setMessage(r.error);
+      return;
+    }
+    setExpelConfirm(null);
+  };
 
   const retryLoad = () => {
     if (retryingLoad) return;
@@ -1132,23 +1172,123 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onGameNa
                 <h2>Seats</h2>
                 <ul>
                   {(frame?.seats ?? []).map((seat, i) => {
-                    const bot = frame!.bots.includes(seat);
+                    const bot = effectiveBots.includes(seat);
                     const custom = hudInfo?.seatNames?.[seat];
+                    const isTimedOut = !bot && !frame!.outcome && timedOutSeats.includes(seat);
+                    const canExpelSeat = isTimedOut && canLeave && seat !== frame!.seat;
                     const seatLabel = bot
                       ? (custom ? `${custom} (Bot)` : `Bot ${botNumber(seat)}`)
                       : seat === frame!.seat
                         ? `${nickname} (you)`
                         : name(seat);
                     return (
-                      <li key={seat} data-testid="seat" data-bot={String(bot)} style={{ '--seat': `var(--bgc-seat-${i % SEAT_SHAPES.length})` } as CSSProperties}>
-                        <span className="shape" aria-hidden="true">{SEAT_SHAPES[i % SEAT_SHAPES.length]}</span>
-                        <span className="who">{seatLabel}</span>
-                        {frame!.activeSeats.includes(seat) && !frame!.outcome && <span className="tag">to move</span>}
+                      <li
+                        key={seat}
+                        className={`seat-card${isTimedOut ? ' seat-timed-out' : ''}`}
+                        data-testid="seat"
+                        data-seat={seat}
+                        data-bot={String(bot)}
+                        data-timed-out={String(isTimedOut)}
+                        style={{ '--seat': `var(--bgc-seat-${i % SEAT_SHAPES.length})` } as CSSProperties}
+                      >
+                        <div className="seat-head">
+                          <span className="shape" aria-hidden="true">{SEAT_SHAPES[i % SEAT_SHAPES.length]}</span>
+                          <span className="who">{seatLabel}</span>
+                          {isTimedOut ? (
+                            <span className="tag tag-afk" data-testid={`afk-${seat}`}>Timed out</span>
+                          ) : frame!.activeSeats.includes(seat) && !frame!.outcome ? (
+                            <span className="tag">to move</span>
+                          ) : null}
+                        </div>
+                        {canExpelSeat && (
+                          <div className="seat-expel">
+                            <p className="seat-note">Missed turn clock. Any player can hand this seat to a bot.</p>
+                            {expelConfirm === seat ? (
+                              <div className="expel-actions">
+                                <button
+                                  type="button"
+                                  className="danger"
+                                  data-testid={`confirm-expel-${seat}`}
+                                  aria-busy={expelling === seat || undefined}
+                                  disabled={expelling === seat}
+                                  onClick={() => confirmExpel(seat)}
+                                >
+                                  {expelling === seat ? 'Expelling…' : 'Confirm expel'}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="secondary"
+                                  data-testid={`cancel-expel-${seat}`}
+                                  disabled={expelling === seat}
+                                  onClick={() => setExpelConfirm(null)}
+                                >
+                                  Cancel
+                                </button>
+                              </div>
+                            ) : (
+                              <button
+                                type="button"
+                                className="danger expel-btn"
+                                data-testid={`expel-${seat}`}
+                                onClick={() => setExpelConfirm(seat)}
+                              >
+                                Expel to bot
+                              </button>
+                            )}
+                          </div>
+                        )}
                       </li>
                     );
                   })}
                 </ul>
               </section>
+              {leftTable ? (
+                <section className="leave-card leave-done" data-testid="left-table-notice" role="status">
+                  <p className="leave-note">You left this table. A bot has taken over your seat and this table was removed from your queue.</p>
+                  <a className="btn secondary" href="/queue">Back to your queue</a>
+                </section>
+              ) : canLeave ? (
+                <section className="leave-card" aria-label="Leave table">
+                  {leaveConfirm ? (
+                    <>
+                      <p className="leave-confirm-title">Leave this table? A bot will take over your seat.</p>
+                      <div className="leave-actions">
+                        <button
+                          type="button"
+                          className="danger"
+                          data-testid="confirm-leave"
+                          aria-busy={leaving || undefined}
+                          disabled={leaving}
+                          onClick={confirmLeave}
+                        >
+                          {leaving ? 'Leaving…' : 'Confirm leave'}
+                        </button>
+                        <button
+                          type="button"
+                          className="secondary"
+                          data-testid="cancel-leave"
+                          disabled={leaving}
+                          onClick={() => setLeaveConfirm(false)}
+                        >
+                          Stay at table
+                        </button>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <button
+                        type="button"
+                        className="leave-btn"
+                        data-testid="leave-table"
+                        onClick={() => setLeaveConfirm(true)}
+                      >
+                        Leave table
+                      </button>
+                      <p className="leave-note">A bot will finish your seat and remove this table from your queue.</p>
+                    </>
+                  )}
+                </section>
+              ) : null}
               <section className="log" aria-label="Moves so far">
                 <h2>Moves</h2>
                 {(frame?.log?.length ?? 0) === 0 ? (

@@ -111,6 +111,8 @@ export interface Frame {
   seats: SeatId[];
   bots: SeatId[];
   activeSeats: SeatId[];
+  /** Human seats that have missed a turn clock and may be expelled into a bot. */
+  timedOutSeats?: SeatId[];
   view: Json;
   legalMoves: Json[];
   tableBallot?: PublicBallot;
