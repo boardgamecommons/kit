@@ -121,14 +121,35 @@ export class MatchRoom extends DurableObject<Env> {
   }
 
   async broadcast(host: GameHost, rec: MatchRecord) {
-    const frames = new Map<SeatId, string>();
+    const bySeat = new Map<SeatId, WebSocket[]>();
     for (const ws of this.ctx.getWebSockets() as WebSocket[]) {
       const { seat } = (ws as any).deserializeAttachment() as { seat: SeatId };
-      if (!frames.has(seat)) frames.set(seat, JSON.stringify({ t: 'frame', frame: await frameFor(host, rec, seat, this.meta?.seatNames) }));
-      try {
-        ws.send(frames.get(seat)!);
-      } catch {}
+      const sockets = bySeat.get(seat);
+      if (sockets) sockets.push(ws);
+      else bySeat.set(seat, [ws]);
     }
+    if (!bySeat.size) return;
+    const results = await Promise.allSettled(
+      Array.from(bySeat, async ([seat, sockets]) => ({
+        sockets,
+        payload: JSON.stringify({ t: 'frame', frame: await frameFor(host, rec, seat, this.meta?.seatNames) }),
+      })),
+    );
+    let firstError: unknown;
+    let hasError = false;
+    for (const result of results) {
+      if (result.status === 'fulfilled') {
+        for (const ws of result.value.sockets) {
+          try {
+            ws.send(result.value.payload);
+          } catch {}
+        }
+      } else if (!hasError) {
+        firstError = result.reason;
+        hasError = true;
+      }
+    }
+    if (hasError) throw firstError;
   }
 
   revokedMessage(): ServerMessage {

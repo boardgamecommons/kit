@@ -10,7 +10,7 @@ import { createRoot } from 'react-dom/client';
 import { Mirror, type Drag } from './mirror.tsx';
 import type { Draw, StageProps } from './pixi-stage.tsx';
 import { detectTier, TIERS, type Tier } from './quality.ts';
-import type { Item, Scene } from './scene.ts';
+import { minWidthFine, type Item, type Scene } from './scene.ts';
 import { buildSeatNames, formatSeat } from './seat.ts';
 import { isMuted, setMuted } from './sound.ts';
 // The frame's shared styles; esbuild emits them as ui/main.css, which the game's index.html links first.
@@ -105,13 +105,23 @@ function Table<S extends Scene>({ ui, Stage, msg, propose, hud, setShellContrast
   const [local, setLocal] = useState<string | null>(null);
   // High Contrast starts from the OS; the player's choice goes on the root, where the tokens and draw() read it.
   const [contrast, setContrast] = useState(() => document.documentElement.dataset.contrast === 'more' || matchMedia('(prefers-contrast: more)').matches);
+  const [, setThemeTick] = useState(0);
   useEffect(() => {
+    const scheme = matchMedia('(prefers-color-scheme: dark)');
+    const more = matchMedia('(prefers-contrast: more)');
     const sync = () => {
       const c = document.documentElement.dataset.contrast;
-      setContrast(c === 'more' ? true : c === 'standard' ? false : matchMedia('(prefers-contrast: more)').matches);
+      setContrast(c === 'more' ? true : c === 'standard' ? false : more.matches);
+      setThemeTick((t) => t + 1);
     };
     window.addEventListener('bgc:settings', sync);
-    return () => window.removeEventListener('bgc:settings', sync);
+    scheme.addEventListener('change', sync);
+    more.addEventListener('change', sync);
+    return () => {
+      window.removeEventListener('bgc:settings', sync);
+      scheme.removeEventListener('change', sync);
+      more.removeEventListener('change', sync);
+    };
   }, []);
   const toggleContrast = (on: boolean) => {
     const next = on ? 'more' : 'standard';
@@ -144,6 +154,7 @@ function Table<S extends Scene>({ ui, Stage, msg, propose, hud, setShellContrast
   // The status line lives in the shell's one chrome row (its banner is the live region), not in a second row here.
   useEffect(() => hud({ status: scene.status, ...(logSummaries ? { logSummaries } : {}) }), [scene.status, logSummaries, hud]);
   const pick = (i: Item) => (i.select !== undefined ? setLocal(i.select) : i.move !== undefined && propose(i.move));
+  const fineMinWidth = minWidthFine(scene);
   return (
     <div className="table">
       <header className="hud">
@@ -151,7 +162,7 @@ function Table<S extends Scene>({ ui, Stage, msg, propose, hud, setShellContrast
         <Display choice={choice} tier={detected} onChoice={setChoice} contrast={contrast} onContrast={toggleContrast} />
       </header>
       <div className="stage-area" ref={area} data-scroll-x>
-        <div className="stage" data-renderer={tier === 'compatibility' ? 'compat' : 'pixi'} data-tier={tier} style={{ '--aspect': scene.width / scene.height, '--min-width': scene.minWidth && `${scene.minWidth}px` } as CSSProperties}>
+        <div className="stage" data-renderer={tier === 'compatibility' ? 'compat' : 'pixi'} data-tier={tier} style={{ '--aspect': scene.width / scene.height, '--min-width': scene.minWidth && `${scene.minWidth}px`, '--min-width-fine': fineMinWidth !== undefined ? `${fineMinWidth}px` : undefined } as CSSProperties}>
           {tier === 'compatibility' ? (
             <ui.Compat scene={scene} drag={drag} contrast={contrast} />
           ) : (
