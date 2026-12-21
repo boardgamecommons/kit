@@ -48,3 +48,43 @@ test('mcts plays its own seat in a simultaneous phase, not the first active seat
   };
   assert.equal(mcts(vote, { picks: {} }, 's1', createRng('a'), { iterations: 200 }), 'win');
 });
+
+test('mcts skips active seats with no legal moves during playouts and tree expansion', () => {
+  // Both s0 and s1 are active in both steps, but s0 has no legal moves.
+  // s1 chooses 'win' or 'lose' in step 0, then confirms in step 1 to end the game.
+  type P = { step: number; choice: string | null };
+  const phase: Game<P, string, P> = {
+    ...(nim as unknown as Game<P, string, P>),
+    setup: () => ({ step: 0, choice: null }),
+    activeSeats: (s) => (s.step >= 2 ? [] : ['s0', 's1']),
+    getLegalMoves: (s, seat) => {
+      if (seat !== 's1' || s.step >= 2) return [];
+      return s.step === 0 ? ['lose', 'win'] : ['confirm'];
+    },
+    applyMove: (s, seat, m) => {
+      if (seat !== 's1' || s.step >= 2) return { ok: false, error: 'no' };
+      if (s.step === 0 && (m === 'lose' || m === 'win')) return { ok: true, state: { step: 1, choice: m }, events: [] };
+      if (s.step === 1 && m === 'confirm') return { ok: true, state: { step: 2, choice: s.choice }, events: [] };
+      return { ok: false, error: 'no' };
+    },
+    outcome: (s) => (s.step >= 2 ? { winners: [s.choice === 'win' ? 's1' : 's0'] } : null),
+  };
+
+  for (let i = 0; i < 20; i++) {
+    assert.equal(mcts(phase, { step: 0, choice: null }, 's1', createRng(`seed-${i}`), { iterations: 200 }), 'win');
+  }
+});
+
+test('mcts handles non-terminal states where no active seat has legal moves without throwing', () => {
+  type Stuck = { moved: boolean };
+  const stuck: Game<Stuck, string, Stuck> = {
+    ...(nim as unknown as Game<Stuck, string, Stuck>),
+    setup: () => ({ moved: false }),
+    activeSeats: () => ['s0', 's1'],
+    getLegalMoves: (s, seat) => (!s.moved && seat === 's1' ? ['a', 'b'] : []),
+    applyMove: (s, seat, m) => (!s.moved && seat === 's1' && (m === 'a' || m === 'b') ? { ok: true, state: { moved: true }, events: [] } : { ok: false, error: 'no' }),
+    outcome: () => null,
+  };
+  const move = mcts(stuck, { moved: false }, 's1', createRng('stuck-seed'), { iterations: 50 });
+  assert.ok(move === 'a' || move === 'b');
+});

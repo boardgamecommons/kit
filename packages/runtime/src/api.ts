@@ -4,7 +4,7 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { HOST_PROTOCOL_VERSIONS, licenceProblem, manifestProblem } from '@boardgamecommons/core';
 import QRCode from 'qrcode';
-import { versionAnalytics } from './analytics.ts';
+import { gameAnalytics } from './analytics.ts';
 import type { Catalog } from './catalog.ts';
 
 /** An admission problem; the seed and move are missing when the sandbox itself failed. */
@@ -238,6 +238,15 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         const r = await ctx.room(t.table_id, 'ballot', { key, entries });
         return send(r.status, r.body);
       }
+      case 'POST tables/:id/abandon': {
+        const t = table(parts[1]);
+        liveVersion(t.version_id);
+        const { token: seatToken } = await readJson(req, 10_000);
+        const seat = typeof seatToken === 'string' ? catalog.seatFor(t.table_id, seatToken) : undefined;
+        if (!seat) throw new HttpError(403, 'Only a player seated at this table can abandon it.');
+        const r = await ctx.room(t.table_id, 'abandon', { seat });
+        return send(r.status, r.body);
+      }
       case 'GET tables/:id/public-frame': {
         const t = table(parts[1]);
         liveVersion(t.version_id);
@@ -300,7 +309,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         if (!game || game.game_id !== parts[1]) throw new HttpError(404, 'No such game.');
         const now = Date.now();
         const versions = catalog.versionsOf(game.game_id);
-        return send(200, { gameId: game.game_id, name: catalog.version(game.latest)!.name, versions: versions.map((v) => versionAnalytics(catalog, v, now, ctx.analyticsStaleMs)) });
+        return send(200, { gameId: game.game_id, name: catalog.version(game.latest)!.name, versions: gameAnalytics(catalog, game.game_id, versions, now, ctx.analyticsStaleMs) });
       }
       case 'GET qr': {
         const data = url.searchParams.get('data') ?? '';

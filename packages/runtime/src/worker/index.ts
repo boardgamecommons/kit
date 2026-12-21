@@ -4,7 +4,7 @@
 // rules through env.SANDBOX (a Node function in the control plane). No timers: the turn clock is an alarm.
 import { DurableObject } from 'cloudflare:workers';
 import { act, botMove, frameFor, playBots, startMatch, stateHash } from '@boardgamecommons/core';
-import type { Action, ClientMessage, GameEvent, GameHost, Json, MatchRecord, SeatId, ServerMessage } from '@boardgamecommons/core';
+import type { Action, ChatMessage, ClientMessage, GameEvent, GameHost, Json, MatchRecord, SeatId, ServerMessage } from '@boardgamecommons/core';
 
 interface Env {
   ROOMS: any;
@@ -12,11 +12,13 @@ interface Env {
   TELEMETRY: { fetch(url: string, init: object): Promise<Response> };
   INTERNAL_KEY: string;
 }
-type Meta = { tableId?: string; turnSeconds?: number; revoked?: string };
+type Meta = { tableId?: string; turnSeconds?: number; timerPhase?: string; timerSeconds?: number | null; revoked?: string };
 
 const BOT_CPU_MS = 1000;
 // One room action may chain this many bot moves; a game whose bots never yield stalls instead of hogging the room.
 const MAX_BOT_MOVES = 5000;
+const CHAT_MAX_LENGTH = 500;
+const CHAT_HISTORY_LIMIT = 100;
 
 class RulesError extends Error {}
 
@@ -28,7 +30,8 @@ export class MatchRoom extends DurableObject<Env> {
   constructor(ctx: any, env: Env) {
     super(ctx, env);
     this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS actions (n INTEGER PRIMARY KEY AUTOINCREMENT, seq INTEGER NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL);`);
+      CREATE TABLE IF NOT EXISTS actions (n INTEGER PRIMARY KEY AUTOINCREMENT, seq INTEGER NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS chat (id INTEGER PRIMARY KEY AUTOINCREMENT, seat TEXT NOT NULL, text TEXT NOT NULL, ts INTEGER NOT NULL);`);
   }
 
   /** Room work runs one job at a time: sandbox calls are awaits, and two moves must not interleave. */
@@ -54,7 +57,7 @@ export class MatchRoom extends DurableObject<Env> {
       if (this.rec) {
         const log: MatchRecord['log'] = [];
         for (const r of this.ctx.storage.sql.exec('SELECT kind, body FROM actions ORDER BY n').toArray())
-          r.kind === 'move' ? log.push(JSON.parse(r.body as string)) : log.pop();
+          r.kind === 'undo' ? log.pop() : log.push(JSON.parse(r.body as string));
         this.rec.log = log;
       }
     }
@@ -93,19 +96,47 @@ export class MatchRoom extends DurableObject<Env> {
   /** Persists `next` (new action rows plus a log-free snapshot) in one synchronous block, so it commits atomically,
    * then reports it to the playtest analytics (R-6). Only a commit reports, so an idle room still writes nothing. */
   async commit(host: GameHost, prev: MatchRecord | null, next: MatchRecord) {
-    const { outcome } = await host.status(next.state);
+    const status = await host.status(next.state);
+    const { outcome } = status;
     const over = !!outcome;
     const sql = this.ctx.storage.sql;
     const old = prev?.log ?? [];
     let k = 0;
     while (k < old.length && k < next.log.length && old[k] === next.log[k]) k++;
     for (const e of old.slice(k).reverse()) sql.exec('INSERT INTO actions (seq, kind, body) VALUES (?, ?, ?)', e.seq, 'undo', JSON.stringify({ seat: e.seat }));
-    for (const e of next.log.slice(k)) sql.exec('INSERT INTO actions (seq, kind, body) VALUES (?, ?, ?)', e.seq, 'move', JSON.stringify(e));
+    for (const e of next.log.slice(k)) sql.exec('INSERT INTO actions (seq, kind, body) VALUES (?, ?, ?)', e.seq, e.kind ?? 'move', JSON.stringify(e));
     this.put('rec', { ...next, log: [] }); // the log is already in the action rows above
     this.rec = next;
-    if (this.meta!.turnSeconds) {
-      if (over) await this.ctx.storage.deleteAlarm();
-      else await this.ctx.storage.setAlarm(Date.now() + this.meta!.turnSeconds * 1000);
+    const effectiveTurnSeconds = status.turnSeconds !== undefined ? status.turnSeconds : (this.meta!.turnSeconds ?? null);
+    const nextPhase = status.phaseKey;
+    if (over || !effectiveTurnSeconds) {
+      await this.ctx.storage.deleteAlarm();
+      if (this.meta!.timerPhase !== undefined || this.meta!.timerSeconds !== null) {
+        this.meta = { ...this.meta, timerPhase: undefined, timerSeconds: null };
+        this.put('meta', this.meta);
+      }
+    } else {
+      const currentAlarm = await this.ctx.storage.getAlarm();
+      const hasRunningAlarm = currentAlarm !== null && currentAlarm > Date.now();
+      let preserve = false;
+      if (prev && hasRunningAlarm && this.meta!.timerSeconds === effectiveTurnSeconds) {
+        if (nextPhase !== undefined) {
+          preserve = this.meta!.timerPhase === nextPhase;
+        } else if (next.log.length > prev.log.length) {
+          const prevStatus = await host.status(prev.state);
+          preserve =
+            status.activeSeats.length > 0 &&
+            status.activeSeats.length < prevStatus.activeSeats.length &&
+            status.activeSeats.every((s) => prevStatus.activeSeats.includes(s));
+        }
+      }
+      if (!preserve) {
+        await this.ctx.storage.setAlarm(Date.now() + effectiveTurnSeconds * 1000);
+      }
+      if (this.meta!.timerPhase !== nextPhase || this.meta!.timerSeconds !== effectiveTurnSeconds) {
+        this.meta = { ...this.meta, timerPhase: nextPhase, timerSeconds: effectiveTurnSeconds };
+        this.put('meta', this.meta);
+      }
     }
     try {
       const body = JSON.stringify({ tableId: this.meta!.tableId, moves: next.log.length, winners: outcome?.winners ?? null });
@@ -121,15 +152,60 @@ export class MatchRoom extends DurableObject<Env> {
     } catch {} // the socket closed while the room was working
   }
 
-  async broadcast(host: GameHost, rec: MatchRecord) {
-    const frames = new Map<SeatId, string>();
+  chatHistory(): ChatMessage[] {
+    return this.ctx.storage.sql
+      .exec('SELECT seat, text, ts FROM chat ORDER BY id ASC')
+      .toArray()
+      .map((r) => ({ seat: r.seat as SeatId, text: r.text as string, ts: Number(r.ts) }));
+  }
+
+  appendChat(seat: SeatId, text: string): ChatMessage {
+    const ts = Date.now();
+    const sql = this.ctx.storage.sql;
+    sql.exec('INSERT INTO chat (seat, text, ts) VALUES (?, ?, ?)', seat, text, ts);
+    sql.exec('DELETE FROM chat WHERE id NOT IN (SELECT id FROM chat ORDER BY id DESC LIMIT ?)', CHAT_HISTORY_LIMIT);
+    return { seat, text, ts };
+  }
+
+  broadcastMessage(msg: ServerMessage) {
+    const payload = JSON.stringify(msg);
     for (const ws of this.ctx.getWebSockets() as WebSocket[]) {
-      const { seat } = (ws as any).deserializeAttachment() as { seat: SeatId };
-      if (!frames.has(seat)) frames.set(seat, JSON.stringify({ t: 'frame', frame: await frameFor(host, rec, seat) }));
       try {
-        ws.send(frames.get(seat)!);
+        ws.send(payload);
       } catch {}
     }
+  }
+
+  async broadcast(host: GameHost, rec: MatchRecord) {
+    const bySeat = new Map<SeatId, WebSocket[]>();
+    for (const ws of this.ctx.getWebSockets() as WebSocket[]) {
+      const { seat } = (ws as any).deserializeAttachment() as { seat: SeatId };
+      const sockets = bySeat.get(seat);
+      if (sockets) sockets.push(ws);
+      else bySeat.set(seat, [ws]);
+    }
+    if (!bySeat.size) return;
+    const results = await Promise.allSettled(
+      Array.from(bySeat, async ([seat, sockets]) => ({
+        sockets,
+        payload: JSON.stringify({ t: 'frame', frame: await frameFor(host, rec, seat) }),
+      })),
+    );
+    let firstError: unknown;
+    let hasError = false;
+    for (const result of results) {
+      if (result.status === 'fulfilled') {
+        for (const ws of result.value.sockets) {
+          try {
+            ws.send(result.value.payload);
+          } catch {}
+        }
+      } else if (!hasError) {
+        firstError = result.reason;
+        hasError = true;
+      }
+    }
+    if (hasError) throw firstError;
   }
 
   revokedMessage(): ServerMessage {
@@ -153,6 +229,8 @@ export class MatchRoom extends DurableObject<Env> {
           return server.close(4410, 'revoked');
         }
         this.send(server, { t: 'frame', frame: await frameFor(this.host(rec.version), rec, seat) });
+        const history = this.chatHistory();
+        if (history.length > 0) this.send(server, { t: 'chat-history', messages: history });
       }).catch((e) => this.send(server, { t: 'error', error: (e as Error).message }));
       return new Response(null, { status: 101, webSocket: client } as ResponseInit);
     }
@@ -200,6 +278,22 @@ export class MatchRoom extends DurableObject<Env> {
         await this.broadcast(host, next);
         return Response.json({ seq: next.seq });
       }
+      if (op === 'abandon') {
+        if (this.meta!.revoked) return Response.json({ error: `This game version was withdrawn: ${this.meta!.revoked}` }, { status: 410 });
+        const { seat } = (await req.json()) as { seat: SeatId };
+        if (typeof seat !== 'string' || !rec.seats.includes(seat)) return Response.json({ error: 'No such seat at this table.' }, { status: 400 });
+        let res;
+        try {
+          res = await act(host, rec, seat, { kind: 'abandon' });
+        } catch (e) {
+          return Response.json({ error: (e as Error).message }, { status: 422 });
+        }
+        if (!res.ok) return Response.json({ error: res.error }, { status: 409 });
+        const next = await this.bots(host, res.rec);
+        await this.commit(host, rec, next);
+        await this.broadcast(host, next);
+        return Response.json({ seq: next.seq, seat });
+      }
       if (op === 'spectate') return Response.json(await frameFor(host, rec, null));
       if (op === 'log') {
         const visible = (events: GameEvent[]) => events.filter((e) => !e.visibleTo);
@@ -241,12 +335,23 @@ export class MatchRoom extends DurableObject<Env> {
       const rec = this.load();
       if (!rec) return;
       if (this.meta!.revoked) return this.send(ws, this.revokedMessage());
+      if (msg?.t === 'chat') {
+        if (typeof msg.text !== 'string') return this.send(ws, { t: 'error', error: 'Chat message must be text.' });
+        const text = msg.text.trim();
+        if (!text) return this.send(ws, { t: 'error', error: 'Type a message to send.' });
+        if (text.length > CHAT_MAX_LENGTH) return this.send(ws, { t: 'error', error: `Keep chat messages to ${CHAT_MAX_LENGTH} characters.` });
+        const entry = this.appendChat(seat, text);
+        this.broadcastMessage({ t: 'chat', ...entry });
+        return;
+      }
       const host = this.host(rec.version);
       if (msg?.t === 'sync') return this.send(ws, { t: 'frame', frame: await frameFor(host, rec, seat) });
+      if (rec.bots.includes(seat)) return this.send(ws, { t: 'error', error: 'You have left this table.', clientMoveId });
       let action: Action;
       if (msg?.t === 'undo') action = { kind: 'undo' };
+      else if (msg?.t === 'abandon') action = { kind: 'abandon' };
       else if (msg?.t === 'move' && 'move' in msg) action = { kind: 'move', move: msg.move as Json, clientMoveId };
-      else return this.send(ws, { t: 'error', error: 'Send a move, an undo or a sync message.' });
+      else return this.send(ws, { t: 'error', error: 'Send a move, an undo, a chat, an abandon or a sync message.' });
       let res;
       try {
         res = await act(host, rec, seat, action);
@@ -271,15 +376,16 @@ export class MatchRoom extends DurableObject<Env> {
   async alarm() {
     await this.run(async () => {
       const rec = this.load();
-      if (!rec || this.meta!.revoked || !this.meta!.turnSeconds) return;
+      if (!rec || this.meta!.revoked) return;
       // This job may have queued behind a commit that reset the clock; then the turn it fired for is over.
       const due = await this.ctx.storage.getAlarm();
       if (due !== null && due > Date.now()) return;
       const host = this.host(rec.version);
       let next = rec;
-      const { activeSeats, outcome } = await host.status(rec.state);
-      if (outcome) return;
-      for (const seat of activeSeats.filter((s) => !rec.bots.includes(s))) {
+      const status = await host.status(rec.state);
+      const effectiveTurnSeconds = status.turnSeconds !== undefined ? status.turnSeconds : (this.meta!.turnSeconds ?? null);
+      if (status.outcome || !effectiveTurnSeconds) return;
+      for (const seat of status.activeSeats.filter((s) => !rec.bots.includes(s))) {
         if (!(await host.status(next.state)).activeSeats.includes(seat)) continue;
         const timeout: GameEvent = { type: 'turn-timeout', seat };
         const res = await act(host, next, seat, { kind: 'move', move: await botMove(host, next, seat) }, [timeout]);
