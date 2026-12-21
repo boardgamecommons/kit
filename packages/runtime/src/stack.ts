@@ -4,7 +4,8 @@
 import { build } from 'esbuild';
 import { spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync } from 'node:fs';
+import { readFile, stat } from 'node:fs/promises';
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { connect, type AddressInfo, type Socket } from 'node:net';
 import { extname, join, normalize, resolve, sep } from 'node:path';
@@ -43,10 +44,24 @@ const bundleWorker = () =>
   }).then((r) => r.outputFiles[0].text));
 
 /** A file under `root`, or null; never a path that escapes it. */
-function fileIn(root: string, rel: string): string | null {
+async function fileIn(root: string, rel: string): Promise<string | null> {
   const f = normalize(join(root, rel));
   if (!f.startsWith(root + sep)) return null;
-  return existsSync(f) && statSync(f).isFile() ? f : null;
+  try {
+    return (await stat(f)).isFile() ? f : null;
+  } catch {
+    return null;
+  }
+}
+
+async function readOptionalFile(file: string): Promise<Buffer | null> {
+  try {
+    return await readFile(file);
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException | null)?.code;
+    if (code === 'ENOENT' || code === 'EISDIR' || code === 'ENOTDIR') return null;
+    throw e;
+  }
 }
 
 const listen = (server: Server, port: number) =>
@@ -131,7 +146,7 @@ export async function startStack(opts: StackOptions) {
     // speed, so every call gets the 1 s setup budget: thousands of calls at 25 ms would fail a push on a busy host.
     // A room still holds each player's move to 25 ms (R-2).
     const admitRules = (rules: string, seats: string[]) => {
-      const call = async (op: string, args: object) => JSON.parse(await pool.run(rules, op, JSON.stringify(args), { cpuMs: 1000 }));
+      const call = async (op: string, args: object) => JSON.parse(await pool.run(rules, op, JSON.stringify(args), { cpuMs: 1000, fresh: true }));
       const host: GameHost = {
         setup: (seats, rngSeed, options) => call('setup', { seats, rngSeed, options }),
         apply: (state, seat, move, rngSeed) => call('apply', { state, seat, move, rngSeed }),
@@ -160,7 +175,11 @@ export async function startStack(opts: StackOptions) {
         return void handleApi(toRequest(req, urls.shellUrl), { catalog, bucket, room, admit: admitRules, budget, analyticsStaleMs, ...urls })
           .then((r) => writeResponse(res, r))
           .catch((e) => (console.error(e), res.destroy()));
-      serveShell(req, res, catalog);
+      void serveShell(req, res, catalog).catch((e) => {
+        console.error(e);
+        if (!res.headersSent) res.writeHead(500, { 'content-type': 'text/plain' }).end('Internal Server Error');
+        else res.destroy();
+      });
     });
     shell.on('upgrade', (req: IncomingMessage, socket: Socket, head: Buffer) => {
       sockets.add(socket);
@@ -191,7 +210,12 @@ export async function startStack(opts: StackOptions) {
       socket.on('close', () => up.destroy());
     });
 
-    const frames = createServer((req, res) => void serveFrame(req, res, catalog, bucket, urls).catch(() => res.writeHead(500).end()));
+    const frames = createServer((req, res) =>
+      void serveFrame(req, res, catalog, bucket, urls).catch(() => {
+        if (!res.headersSent) res.writeHead(500).end();
+        else res.destroy();
+      })
+    );
     ports.api = await listen(shell, ports.api);
     ports.sandbox = await listen(frames, ports.sandbox);
     urls = { shellUrl: `http://localhost:${ports.api}`, sandboxUrl: `http://${HOST}:${ports.sandbox}` };
@@ -242,18 +266,24 @@ async function writeResponse(res: ServerResponse, r: Response) {
 }
 
 /** The web shell from apps/web/dist, with SPA routes; a private link that does not exist is a 404. */
-function serveShell(req: IncomingMessage, res: ServerResponse, catalog: Catalog) {
-  const path = decodeURIComponent(new URL(req.url!, 'http://x').pathname);
-  const index = fileIn(webDist, 'index.html');
+async function serveShell(req: IncomingMessage, res: ServerResponse, catalog: Catalog) {
+  let path: string;
+  try {
+    path = decodeURIComponent(new URL(req.url!, 'http://x').pathname);
+  } catch (e) {
+    if (e instanceof URIError) return void res.writeHead(400, { 'content-type': 'text/plain' }).end('Bad request');
+    throw e;
+  }
   const link = path.match(/^\/g\/([^/]+)(?:\/dashboard)?\/?$/);
   const spa = path === '/' || path === '/queue' || /^\/t\/[^/]+\/?$/.test(path) || (link && catalog.gameByLink(link[1]));
   if (link && !spa) return void res.writeHead(404, { 'content-type': 'text/plain' }).end('That private link does not exist.');
-  const file = spa ? index : fileIn(webDist, path.slice(1));
-  if (!file) {
+  const file = await fileIn(webDist, spa ? 'index.html' : path.slice(1));
+  const body = file ? await readOptionalFile(file) : null;
+  if (!file || !body) {
     if (spa) return void res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end('<!doctype html><title>Board Game Commons</title><p>The Board Game Commons shell is not built yet: run the apps/web build.</p>');
     return void res.writeHead(404, { 'content-type': 'text/plain' }).end('Not found');
   }
-  res.writeHead(200, { 'content-type': typeOf(file), 'cache-control': 'no-cache' }).end(readFileSync(file));
+  res.writeHead(200, { 'content-type': typeOf(file), 'cache-control': 'no-cache' }).end(body);
 }
 
 /** The game-frame origin: a version's ui/ and assets/ from R2, under a CSP that only lets it talk to its parent. */
@@ -265,8 +295,15 @@ async function serveFrame(req: IncomingMessage, res: ServerResponse, catalog: Ca
   const notFound = () => res.writeHead(404, { ...headers, 'content-type': 'text/plain' }).end('Not found');
   const m = new URL(req.url!, 'http://x').pathname.match(/^\/bundle\/([^/]+)\/((?:ui|assets)\/.+)$/);
   if (!m || req.method !== 'GET') return notFound();
-  const versionId = decodeURIComponent(m[1]);
-  const rel = decodeURIComponent(m[2]);
+  let versionId: string;
+  let rel: string;
+  try {
+    versionId = decodeURIComponent(m[1]);
+    rel = decodeURIComponent(m[2]);
+  } catch (e) {
+    if (e instanceof URIError) return res.writeHead(400, { ...headers, 'content-type': 'text/plain' }).end('Bad request');
+    throw e;
+  }
   const v = catalog.version(versionId);
   if (!v || rel.split('/').includes('..')) return notFound();
   if (v.revoked) return res.writeHead(410, { ...headers, 'content-type': 'text/plain' }).end('This game version was withdrawn.');
@@ -274,8 +311,8 @@ async function serveFrame(req: IncomingMessage, res: ServerResponse, catalog: Ca
   const generic = !v.ui && rel.startsWith('ui/');
   if (generic) {
     // No UI of its own: the shell's generic game UI, which changes with the shell, so it is not cached for good.
-    const f = fileIn(join(webDist, 'generic-game'), rel.slice(3));
-    if (f) body = readFileSync(f);
+    const f = await fileIn(join(webDist, 'generic-game'), rel.slice(3));
+    if (f) body = await readOptionalFile(f);
   } else {
     const o = await bucket.get(`bundle/${versionId}/${rel}`);
     if (o) body = new Uint8Array(await o.arrayBuffer());

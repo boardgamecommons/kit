@@ -17,6 +17,9 @@ test('init makes a folder that fuzzes clean', async () => {
     // bgc is on the PATH only once the new folder's own install has run, so the next steps say so.
     assert.match(made.stdout, /Next: cd demo && npm install, then npx bgc fuzz \./);
     assert.ok(existsSync(join(cwd, 'demo/assets/card-01.png')));
+    assert.ok(existsSync(join(cwd, 'demo/tsconfig.json')), 'init writes tsconfig.json');
+    const pkg = JSON.parse(readFileSync(join(cwd, 'demo/package.json'), 'utf8'));
+    assert.equal(pkg.scripts.typecheck, 'tsc --noEmit', 'init adds a typecheck script');
     const fuzzed = await cli(['fuzz', 'demo', '--seeds', '10', '--json'], { cwd });
     assert.equal(fuzzed.code, 0, fuzzed.stderr);
     assert.deepEqual(jsonOut(fuzzed), { leaks: 0, nondeterministic: 0 });
@@ -246,4 +249,31 @@ test('bgc replay restricts BGC_TOKEN to explicitly trusted origins and safe tran
   assert.equal(shouldSendReplayToken(new URL('http://localhost:8080/api/v1/tables/x/replay'), 'http://localhost:8080'), true);
   assert.equal(shouldSendReplayToken(new URL('https://other.example/api/v1/tables/x/replay'), 'https://host.example'), false);
   assert.equal(shouldSendReplayToken(new URL('https://host.example/api/v1/tables/x/replay'), undefined), false);
+});
+
+test('init --csv refuses image path traversal and duplicate destination basenames', async () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'bgc-cli-sec-'));
+  try {
+    const csvDir = join(cwd, 'in');
+    mkdirSync(join(csvDir, 'images/a'), { recursive: true });
+    mkdirSync(join(csvDir, 'images/b'), { recursive: true });
+    writeFileSync(join(csvDir, 'marker.txt'), 'CANARY_OUTSIDE_IMAGES_DIR\n');
+    writeFileSync(join(csvDir, 'traversal.csv'), 'id,image\ncanary-card,../marker.txt\n');
+
+    const trav = await cli(['init', 'demo-game', '--csv', join(csvDir, 'traversal.csv')], { cwd });
+    assert.notEqual(trav.code, 0);
+    assert.match(trav.stderr, /must stay inside/);
+    assert.ok(!existsSync(join(cwd, 'demo-game/assets/marker.txt')));
+
+    cpSync(join(import.meta.dirname, '../templates/cards/images/card-01.png'), join(csvDir, 'images/a/card.png'));
+    cpSync(join(import.meta.dirname, '../templates/cards/images/card-02.png'), join(csvDir, 'images/b/card.png'));
+    writeFileSync(join(csvDir, 'dup-basename.csv'), 'id,image\nc1,a/card.png\nc2,b/card.png\n');
+
+    const dup = await cli(['init', 'dup-game', '--csv', join(csvDir, 'dup-basename.csv')], { cwd });
+    assert.notEqual(dup.code, 0);
+    assert.match(dup.stderr, /Duplicate asset filename "card\.png"/);
+    assert.ok(!existsSync(join(cwd, 'dup-game/assets/card.png')));
+  } finally {
+    rmSync(cwd, { recursive: true, force: true });
+  }
 });
