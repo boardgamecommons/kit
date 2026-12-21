@@ -7,7 +7,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { gameAnalytics, versionAnalytics } from '../src/analytics.ts';
 import { handleApi, type ApiCtx } from '../src/api.ts';
-import { catalogOn, nodeDb, type Db } from '../src/catalog.ts';
+import { catalogOn, type Db } from '../src/catalog.ts';
+import { nodeDb } from '../src/catalog-node.ts';
 
 function makeCtx(catalog: ReturnType<typeof catalogOn>, analyticsStaleMs = 60_000): ApiCtx {
   return {
