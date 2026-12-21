@@ -1,3 +1,4 @@
+/// <reference path="./workerd.d.ts" />
 // Runs inside workerd. One MatchRoom Durable Object per table: it owns the MatchRecord, persists it to its
 // own SQLite storage after every accepted action, talks to seats over hibernatable WebSockets, and runs the
 // rules through env.SANDBOX (a Node function in the control plane). No timers: the turn clock is an alarm.
