@@ -5,9 +5,11 @@ description: Audit a pushed Board Game Commons table at four viewports, High Con
 
 # Board Game Commons visual refine
 
-Use after `bgc-presentation`, before sharing a version. Push to a Reference host first:
+Use after `bgc-presentation`, before sharing a version. Start a local table with `bgc dev` (or push to an existing
+Reference host):
 
 ```
+bgc dev <game folder>
 bgc push <game folder> --registry <url> --json
 ```
 
