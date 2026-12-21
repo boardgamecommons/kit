@@ -31,12 +31,22 @@ function parseCsv(text: string): string[][] {
 }
 
 export async function importComponents({ csv, images }: { csv: string; images: string }): Promise<{ components: Component[] }> {
-  const { readFile, stat } = await import('node:fs/promises');
-  const { resolve } = await import('node:path');
+  const { readFile, realpath, stat } = await import('node:fs/promises');
+  const { isAbsolute, relative, resolve, sep } = await import('node:path');
+  const isInside = (root: string, target: string) => {
+    const rel = relative(root, target);
+    return rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
+  };
+
   const [header, ...rows] = parseCsv(await readFile(csv, 'utf8'));
   if (!header) throw new Error(`${csv} is empty`);
   const columns = header.map((h) => h.trim());
   for (const need of ['id', 'image']) if (!columns.includes(need)) throw new Error(`${csv} has no "${need}" column`);
+
+  const root = await realpath(resolve(images)).catch(() => null);
+  if (!root || !(await stat(root).then((s) => s.isDirectory(), () => false))) {
+    throw new Error(`images directory ${images} not found`);
+  }
 
   const components: Component[] = [];
   const ids = new Set<string>();
@@ -49,9 +59,14 @@ export async function importComponents({ csv, images }: { csv: string; images: s
     if (ids.has(id)) throw new Error(`row ${row}: duplicate id ${id}`);
     ids.add(id);
     if (!file) throw new Error(`row ${row}: no image named`);
-    const image = resolve(images, file);
-    if (!(await stat(image).then((s) => s.isFile(), () => false))) throw new Error(`row ${row}: image ${file} not found in ${images}`);
-    components.push({ id, image, fields });
+    if (isAbsolute(file)) throw new Error(`row ${row}: image ${file} must stay inside ${images}`);
+    const candidate = resolve(root, file);
+    if (!isInside(root, candidate)) throw new Error(`row ${row}: image ${file} must stay inside ${images}`);
+    const canonical = await realpath(candidate).catch(() => null);
+    if (!canonical) throw new Error(`row ${row}: image ${file} not found in ${images}`);
+    if (!isInside(root, canonical)) throw new Error(`row ${row}: image ${file} must stay inside ${images}`);
+    if (!(await stat(canonical).then((s) => s.isFile(), () => false))) throw new Error(`row ${row}: image ${file} not found in ${images}`);
+    components.push({ id, image: canonical, fields });
   }
   return { components };
 }

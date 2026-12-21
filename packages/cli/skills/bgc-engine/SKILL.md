@@ -13,17 +13,23 @@ Use once `bgc rules check <game folder>` passes. `src/index.ts` must default-exp
 - Build only what the locked `rules.json` says. If the code needs a rule it does not state, stop: add a
   `[NEEDS DECISION]` card, ask the designer, lock again. Do not decide it in code.
 - Pure and deterministic: no `Math.random`, `Date`, I/O, `fetch`, timers or `cloudflare:*` imports. Randomness comes
-  only from the `rng` that `setup` receives (`deck.shuffle(deck.create(ids), rng)` from `@boardgamecommons/tabletop`).
+  only from the `rng` passed to `setup(ctx)`, `applyMove(state, seat, move, rng)`, and `computeBotMove(state, seat, rng)`
+  (for example `deck.shuffle(deck.create(ids), rng)` from `@boardgamecommons/tabletop`).
 - State is plain JSON. Never mutate it; return a new state.
 - Map rules.json to the Game:
   - each `action` is a move `{ kind, ...params }`; `getLegalMoves` lists them only in their phases, and
-    `applyMove` returns `{ ok: false, error: <illegalReason> }` for anything illegal;
+    `applyMove(state, seat, move, rng)` returns `{ ok: false, error: <illegalReason> }` for anything illegal;
   - set `reveal: true` on a move result when the action has `revealsHidden: true`;
   - `owner` state goes only to its seat in `projectView`; `secret` state goes to nobody;
   - `secretsFor(state, viewer)` returns every value that seat must not see (other hands, deck order): the leak
     fuzzer searches every frame for them;
+  - `secretAudiences?(state)` returns `Record<string, SeatId[]>` naming the intended private audience for any token
+    shared among a subset of seats (never spectators); admission leak fuzzing enforces these audiences;
+  - `publicReplay?: boolean`: set `false` when the seed or action log must stay private after the match ends (`GET /api/v1/tables/:id/replay` then returns `403`);
+  - `tableBallot?(state)` returns `{ title, choices: { label, move }[] }` during a simultaneous vote on a shared table, or `null` outside the voting phase;
+  - `handleAbandon(state, seat)` returns the state after `seat` leaves for good (a bot takes over or the seat is skipped);
   - `activeSeats` follows the phase's `active`; `outcome` returns null until the end, then `{ winners, scores }`.
-- Use `@boardgamecommons/tabletop` (deck, hand, squareGrid, counters) before writing your own helpers.
+- Use `@boardgamecommons/tabletop` (`deck`, `hand`, `zones`, `counters`, `squareGrid`, `hexGrid`, `graphMap`) before writing your own helpers.
 
 ## Check as you go
 

@@ -51,9 +51,9 @@ with an ellipsis instead of squashing.
 
 ## 4. Native feel (shell and HUD only)
 
-- Set `data-platform` once and use it only to choose chrome materials: translucent blur on Apple, crisp 1 px
-  borders and 6–8 px radii on Windows. Use a solid surface under `prefers-reduced-transparency`. The table itself
-  never changes per platform.
+- Set `data-platform` once and use it only to choose chrome materials: translucent blur (`14 px`) on Apple, and a tinted
+  translucent surface (`10 px` blur) on Windows (button radius stays `8 px` across platforms). Use a solid surface under
+  `prefers-reduced-transparency`. The table itself never changes per platform.
 - Utility text uses the system font with `tabular-nums`. The game's display faces are for in-world artefacts only.
 - Chrome uses `cursor: default`. Pieces use `pointer` or `grab`.
 - On the stage and HUD: no text selection, no long-press callout and no tap highlight. The stage has
