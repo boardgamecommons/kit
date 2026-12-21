@@ -41,7 +41,7 @@ export const TOKENS_CSS = `:root {
   --bgc-font: system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --bgc-text-sm: 0.875rem; --bgc-text: 1rem; --bgc-text-lg: 1.25rem; --bgc-text-xl: 1.5rem;
   --bgc-space-1: 4px; --bgc-space-2: 8px; --bgc-space-3: 12px; --bgc-space-4: 16px; --bgc-space-6: 24px;
-  --bgc-radius: 10px; --bgc-target: 44px;
+  --bgc-radius: 10px; --bgc-target: 44px; --bgc-target-fine: 24px;
   --bgc-btn-radius: 8px; --bgc-btn-pad-x: var(--bgc-space-4); --bgc-btn-gap: var(--bgc-space-2); --bgc-btn-weight: 650;
   --bgc-motion: 150ms; --bgc-ease: cubic-bezier(.2,.7,.2,1);
   --bgc-chrome-bg: var(--shell-bg, var(--bgc-surface));
