@@ -61,7 +61,7 @@ test('settings defaults muted to false, persists bgc:settings, and dispatches bg
   };
   try {
     const { saveSettings, settings } = await import(`../src/store.ts?t=${Date.now()}`);
-    assert.deepEqual(settings(), { text: 100, motion: '1x', muted: false });
+    assert.deepEqual(settings(), { text: 100, motion: '1x', muted: false, turnSound: true, notifications: false });
 
     saveSettings({ text: 150, motion: '2x', contrast: 'more', muted: true, ambient: false, volume: 0.4 });
     assert.deepEqual(dispatched, ['bgc:settings']);

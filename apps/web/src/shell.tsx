@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { applySettings, type Frame, type Platform, type ServerMessage, type Settings } from '@boardgamecommons/core';
 import { api, apiUrl, lastNickname, removeSeat, saveSeat, saveSettings, seats, setApiBase, settings, startTable, wsUrl } from './store.ts';
+import { TURN_TIMER_PRESETS, computeSkewMs, formatCountdown, isLowTime, remainingTurnMs } from './turn-clock.ts';
 import { Dashboard } from './dashboard.tsx';
 import { clampBotCount, landingSeatSummary, seatPreviewEntries, trailingBotIndices } from './seats.ts';
 import { SharedBallot } from './shared-ballot.tsx';
@@ -211,6 +212,7 @@ function Landing({ linkToken }: { linkToken: string }) {
   const [players, setPlayers] = useState(0);
   const [mode, setMode] = useState<'friends' | 'bots'>('friends');
   const [botCount, setBotCount] = useState(0);
+  const [turnTimer, setTurnTimer] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const friendsBtnRef = useRef<HTMLButtonElement>(null);
@@ -285,7 +287,8 @@ function Landing({ linkToken }: { linkToken: string }) {
     setBusy(true);
     setError('');
     const bots = trailingBotIndices(players, effectiveBotCount);
-    const r = await startTable(linkToken, players, bots, nickname.trim());
+    const turnSeconds = turnTimer ? Number(turnTimer) : undefined;
+    const r = await startTable(linkToken, players, bots, nickname.trim(), turnSeconds);
     if ('tableId' in r) return location.assign(`/t/${r.tableId}`);
     setBusy(false);
     setError(r.error);
@@ -302,6 +305,10 @@ function Landing({ linkToken }: { linkToken: string }) {
         <label htmlFor="players">Players</label>
         <select id="players" value={players} onChange={(e) => selectPlayers(Number(e.target.value))}>
           {game && Array.from({ length: game.maxSeats - game.minSeats + 1 }, (_, i) => game.minSeats + i).map((n) => <option key={n} value={n}>{n}</option>)}
+        </select>
+        <label htmlFor="turn-timer">Turn timer</label>
+        <select id="turn-timer" data-testid="turn-timer" value={turnTimer} onChange={(e) => setTurnTimer(e.target.value)}>
+          {TURN_TIMER_PRESETS.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
         </select>
         {showSeatSetup && (
           <div className="seat-setup">
@@ -368,7 +375,7 @@ function Landing({ linkToken }: { linkToken: string }) {
 }
 
 type QueueState = 'checking' | 'live' | 'finished' | 'unreachable' | 'revoked';
-type Item = { tableId: string; yourTurn: boolean; game: string; status: string; rank: number; state: QueueState; order: number };
+type Item = { tableId: string; yourTurn: boolean; game: string; status: string; rank: number; state: QueueState; order: number; turnDeadlineMs?: number; skewMs?: number };
 type PeekResult = Omit<Item, 'tableId' | 'order'> | { missing: true };
 
 const PEEK_TIMEOUT_MS = 3_000;
@@ -441,12 +448,14 @@ function peek(tableId: string, token: string): { promise: Promise<PeekResult>; c
       const f: Frame = m.frame;
       const game = f.version.split('@')[0];
       const yours = !f.outcome && f.seat !== null && f.activeSeats.includes(f.seat);
+      const hasTimer = !f.outcome && typeof f.turnDeadlineMs === 'number';
       finish({
         yourTurn: yours,
         game,
         status: f.outcome ? 'Finished' : yours ? 'Your turn' : 'Waiting for others',
         rank: yours ? 0 : f.outcome ? 3 : 1,
         state: f.outcome ? 'finished' : 'live',
+        ...(hasTimer ? { turnDeadlineMs: f.turnDeadlineMs, skewMs: computeSkewMs(f.serverNowMs) } : {}),
       });
     };
   });
@@ -463,10 +472,11 @@ function peek(tableId: string, token: string): { promise: Promise<PeekResult>; c
   };
 }
 
-const sortItems = (list: Item[]) => [...list].sort((a, b) => a.rank - b.rank || a.order - b.order);
+const sortItems = (list: Item[]) => [...list].sort((a, b) => a.rank - b.rank || (a.turnDeadlineMs ?? Infinity) - (b.turnDeadlineMs ?? Infinity) || a.order - b.order);
 
 function Queue() {
   useDocumentTitle(formatShellTitle('Your Turn'));
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const tokensRef = useRef<Record<string, string>>({});
   const probesRef = useRef<Map<string, () => void>>(new Map());
   const dismissedRef = useRef<Set<string>>(new Set());
@@ -557,6 +567,13 @@ function Queue() {
     probeOne(tableId, token, true);
   };
 
+  const hasTimed = items.some((i) => typeof i.turnDeadlineMs === 'number');
+  useEffect(() => {
+    if (!hasTimed) return;
+    const id = setInterval(() => setNowMs(Date.now()), 1000);
+    return () => clearInterval(id);
+  }, [hasTimed]);
+
   const waiting = items.filter((i) => i.yourTurn).length;
   const checking = items.filter((i) => i.state === 'checking').length;
   const summary = !items.length
@@ -574,6 +591,9 @@ function Queue() {
       <ul className="queue">
         {items.map((i) => {
           const shortId = i.tableId.slice(0, 6);
+          const rem = typeof i.turnDeadlineMs === 'number' ? remainingTurnMs(i.turnDeadlineMs, nowMs, i.skewMs ?? 0) : null;
+          const low = rem !== null && isLowTime(rem);
+          const timeText = rem !== null ? formatCountdown(rem) : null;
           const dismissLabel = i.state === 'revoked' ? 'Remove' : 'Dismiss';
           const rowClass = `queue-row${i.yourTurn ? ' mine' : ''}${i.state === 'unreachable' || i.state === 'revoked' ? ' unreachable' : ''}${i.state === 'checking' ? ' checking' : ''}`;
           return (
@@ -590,6 +610,20 @@ function Queue() {
                   <span className="table-id">Table {shortId}</span>
                 </span>
                 <span className="status">{i.status}</span>
+                {timeText !== null && (
+                  <span
+                    className={`queue-timer${low ? ' low' : ''}`}
+                    data-testid="queue-timer"
+                    data-low={low || undefined}
+                    aria-label={`${low ? 'Low time remaining' : 'Time remaining'}: ${timeText}`}
+                  >
+                    <svg className="timer-icon" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <circle cx="8" cy="8" r="6" />
+                      <path d="M8 4.75V8l2.25 1.5" />
+                    </svg>
+                    <span>{timeText}</span>
+                  </span>
+                )}
               </a>
               <div className="queue-actions">
                 {i.state === 'unreachable' && (
@@ -619,9 +653,10 @@ function Queue() {
   );
 }
 
-// AccessibilitySettingsHub, minimal (PRD §9, T-8): text size and animation speed, kept per device.
+// AccessibilitySettingsHub, minimal (PRD §9, T-8): text size, animation speed, contrast and turn alerts, kept per device.
 function Settings() {
   const [s, setS] = useState(settings);
+  const [notifHint, setNotifHint] = useState('');
   const detailsRef = useRef<HTMLDetailsElement>(null);
   const summaryRef = useRef<HTMLElement>(null);
   useEffect(() => {
@@ -632,8 +667,23 @@ function Settings() {
   useEffect(() => {
     applySettings(s);
     const cur = settings();
-    if (cur.text !== s.text || cur.motion !== s.motion || cur.contrast !== s.contrast || Boolean(cur.muted) !== Boolean(s.muted)) {
-      saveSettings({ ...cur, text: s.text, motion: s.motion, contrast: s.contrast, muted: Boolean(s.muted) });
+    if (
+      cur.text !== s.text ||
+      cur.motion !== s.motion ||
+      cur.contrast !== s.contrast ||
+      Boolean(cur.muted) !== Boolean(s.muted) ||
+      cur.turnSound !== s.turnSound ||
+      cur.notifications !== s.notifications
+    ) {
+      saveSettings({
+        ...cur,
+        text: s.text,
+        motion: s.motion,
+        contrast: s.contrast,
+        muted: Boolean(s.muted),
+        turnSound: s.turnSound,
+        notifications: s.notifications,
+      });
     }
   }, [s]);
   useEffect(() => {
@@ -659,6 +709,34 @@ function Settings() {
   }, []);
   const clearTooltipSuppression = () => summaryRef.current?.removeAttribute('data-tooltip-suppressed');
   const notifyPanel = () => window.dispatchEvent(new Event('bgc:panel'));
+  const turnSoundOn = s.turnSound !== false;
+  const notificationsOn = Boolean(s.notifications) && (typeof Notification === 'undefined' || Notification.permission === 'granted');
+  const toggleNotifications = async () => {
+    setNotifHint('');
+    if (notificationsOn) {
+      setS((cur) => ({ ...cur, notifications: false }));
+      return;
+    }
+    if (typeof Notification === 'undefined') {
+      setNotifHint('Notifications are not supported in this browser.');
+      return;
+    }
+    if (Notification.permission === 'granted') {
+      setS((cur) => ({ ...cur, notifications: true }));
+      return;
+    }
+    if (Notification.permission === 'denied') {
+      setNotifHint('Notifications are blocked in browser settings.');
+      return;
+    }
+    try {
+      const perm = await Notification.requestPermission();
+      if (perm === 'granted') setS((cur) => ({ ...cur, notifications: true }));
+      else setNotifHint('Browser notification permission was not granted.');
+    } catch {
+      setNotifHint('Could not request notification permission.');
+    }
+  };
   return (
     <details ref={detailsRef} className="settings" onToggle={notifyPanel}>
       <summary
@@ -698,6 +776,46 @@ function Settings() {
             <option value="on">On</option><option value="muted">Muted</option>
           </select>
         </label>
+        <hr className="settings-divider" />
+        <div className="settings-toggle">
+          <div className="settings-toggle-copy">
+            <span className="settings-toggle-label" id="setting-turn-sound-label">Turn sound</span>
+            <span className="settings-toggle-desc">Short chime on your turn</span>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={turnSoundOn}
+            aria-labelledby="setting-turn-sound-label"
+            className="toggle-switch"
+            data-testid="setting-turn-sound"
+            onClick={() => setS((cur) => ({ ...cur, turnSound: !(cur.turnSound !== false) }))}
+          >
+            <span className="toggle-track" aria-hidden="true">
+              <span className="toggle-thumb" />
+            </span>
+          </button>
+        </div>
+        <div className="settings-toggle">
+          <div className="settings-toggle-copy">
+            <span className="settings-toggle-label" id="setting-notifications-label">Browser notifications</span>
+            <span className="settings-toggle-desc">Alert when tab is in background</span>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={notificationsOn}
+            aria-labelledby="setting-notifications-label"
+            className="toggle-switch"
+            data-testid="setting-notifications"
+            onClick={() => void toggleNotifications()}
+          >
+            <span className="toggle-track" aria-hidden="true">
+              <span className="toggle-thumb" />
+            </span>
+          </button>
+        </div>
+        {notifHint && <p className="settings-hint" role="status">{notifHint}</p>}
       </div>
     </details>
   );

@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties, type Form
 import { createPortal } from 'react-dom';
 import { HOST_PROTOCOL_VERSIONS, INIT, SEAT_SHAPES, agreeProtocol, legalIndex, type ChatMessage, type Init, type ClientMessage, type Frame, type GameEvent, type HudInfo, type HudTool, type Json, type Platform, type ServerMessage, type ToFrame, type ToShell } from '@boardgamecommons/core';
 import { api, apiUrl, saveSettings, settings, startTable, wsUrl } from './store.ts';
+import { computeSkewMs, formatCountdown, isLowTime, notifyTurn, playTurnChime, remainingTurnMs } from './turn-clock.ts';
 import { inviteAvailability, type TableSeatInfo } from './seats.ts';
 import { mergeFrameMessage, mergeSpectatorFrame, shouldAckMove } from './frame-sync.ts';
 
@@ -51,6 +52,7 @@ function announceRematch(offer: RematchOffer) {
  * and is resent with the same clientMoveId on every reconnect; the room applies an id once (T-5). */
 function useSeat(tableId: string, token: string | null) {
   const [frame, setFrame] = useState<Frame | null>(null);
+  const [skewMs, setSkewMs] = useState(0);
   const [chat, setChat] = useState<ChatMessage[]>([]);
   const [message, setMessage] = useState('');
   const [revoked, setRevoked] = useState('');
@@ -72,6 +74,7 @@ function useSeat(tableId: string, token: string | null) {
         setOnline(ok);
         setMessage(ok ? '' : result.error);
         if (ok) {
+          if (typeof result.serverNowMs === 'number') setSkewMs(computeSkewMs(result.serverNowMs));
           const merged = mergeSpectatorFrame(current, result, afterSeq);
           if (merged.resync) {
             void refresh(true);
@@ -109,6 +112,7 @@ function useSeat(tableId: string, token: string | null) {
         const m = JSON.parse(e.data) as ServerMessage;
         if (m.t === 'frame') {
           if (shouldAckMove(st.unacked, m.frame)) ack();
+          if (typeof m.frame.serverNowMs === 'number') setSkewMs(computeSkewMs(m.frame.serverNowMs));
           const merged = mergeFrameMessage(st.frame, m);
           if (merged.resync) {
             if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: 'sync' }));
@@ -152,7 +156,7 @@ function useSeat(tableId: string, token: string | null) {
     }
     if (st.ws?.readyState === WebSocket.OPEN) st.ws.send(JSON.stringify(msg));
   }, []);
-  return { frame, chat, message, setMessage, revoked, online, busy, send };
+  return { frame, chat, skewMs, message, setMessage, revoked, online, busy, send };
 }
 
 type Info = { versionId: string; linkToken: string; frameUrl: string; turnSeconds: number | null; seats: TableSeatInfo[] };
@@ -207,9 +211,11 @@ function ToolIcon({ icon }: { icon?: HudTool['icon'] }) {
 export function Table({ tableId, token, nickname, sharedAction, shared, onGameName }: {
   tableId: string; token: string | null; nickname: string; sharedAction?: (frame: Frame | null) => ReactNode; shared?: boolean; onGameName?: (name: string) => void;
 }) {
-  const { frame, chat, message, setMessage, revoked, online, busy, send } = useSeat(tableId, token);
+  const { frame, chat, skewMs, message, setMessage, revoked, online, busy, send } = useSeat(tableId, token);
   const [chatDraft, setChatDraft] = useState('');
   const [info, setInfo] = useState<Info | null>(null);
+  const rawGame = (info?.versionId ?? frame?.version)?.split('@')[0]?.trim();
+  const gameTitle = rawGame ? rawGame.split(/[-_]+/).filter(Boolean).map((p) => p[0].toUpperCase() + p.slice(1)).join(' ') : null;
   const infoRef = useRef<Info | null>(null);
   infoRef.current = info;
   const [loadError, setLoadError] = useState('');
@@ -219,10 +225,9 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onGameNa
   const rematchLock = useRef(false);
   const [rematchOffer, setRematchOffer] = useState<RematchOffer | null>(() => readRematchOffer(tableId));
   useEffect(() => {
-    const raw = (info?.versionId ?? frame?.version)?.split('@')[0]?.trim();
-    if (!raw || !onGameName) return;
-    onGameName(raw.split(/[-_]+/).filter(Boolean).map((p) => p[0].toUpperCase() + p.slice(1)).join(' '));
-  }, [info?.versionId, frame?.version, onGameName]);
+    if (!gameTitle || !onGameName) return;
+    onGameName(gameTitle);
+  }, [gameTitle, onGameName]);
   const [picked, setPicked] = useState<{ seq: number; move: Json } | null>(null);
   const [shownSeq, setShownSeq] = useState<number | null>(null); // the seq the game frame last drew
   const [outdated, setOutdated] = useState(false); // the game speaks no Host protocol version this shell does
@@ -232,6 +237,11 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onGameNa
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
   const [textPct, setTextPct] = useState(() => settings().text);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [timeoutNotice, setTimeoutNotice] = useState('');
+  const prevYourTurnRef = useRef<boolean | null>(null);
+  const lowWarnedDeadlineRef = useRef<number | null>(null);
+  const lastLogSeqRef = useRef<number | null>(null);
   const toolsTriggerRef = useRef<HTMLButtonElement>(null);
   const toolsMenuRef = useRef<HTMLDivElement>(null);
   const inlineToolRefs = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -430,6 +440,77 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onGameNa
   };
   const shown = frame && shownSeq === frame.seq ? frame : null; // seq and turn show once the game frame has drawn this frame (T-5)
   const yourTurn = !!shown && !shown.outcome && shown.seat !== null && shown.activeSeats.includes(shown.seat);
+  const hasTimer = Boolean(frame && !frame.outcome && !revoked && typeof frame.turnDeadlineMs === 'number');
+  const remainingMs = hasTimer ? remainingTurnMs(frame!.turnDeadlineMs!, nowMs, skewMs) : null;
+  const lowTime = remainingMs !== null && isLowTime(remainingMs, info?.turnSeconds);
+  const countdownText = remainingMs !== null ? formatCountdown(remainingMs) : '';
+
+  useEffect(() => {
+    if (!hasTimer) return;
+    setNowMs(Date.now());
+    const id = setInterval(() => setNowMs(Date.now()), 250);
+    return () => clearInterval(id);
+  }, [hasTimer, frame?.turnDeadlineMs]);
+
+  useEffect(() => {
+    const shortId = tableId.slice(0, 6);
+    const baseTitle = `${gameTitle ? `${gameTitle} — Table ${shortId}` : `Table ${shortId}`} · Board Game Commons`;
+    const isTurnTitle = yourTurn && !frame?.outcome && !revoked;
+    const nextTitle = isTurnTitle ? 'Your turn · Board Game Commons' : baseTitle;
+    document.title = nextTitle;
+    let active = true;
+    if (isTurnTitle) {
+      queueMicrotask(() => {
+        if (active) document.title = nextTitle;
+      });
+    }
+    return () => {
+      active = false;
+      document.title = baseTitle;
+    };
+  }, [yourTurn, frame?.outcome, revoked, gameTitle, tableId]);
+
+  useEffect(() => {
+    if (!shown || revoked) return;
+    if (prevYourTurnRef.current === false && yourTurn) {
+      const s = settings();
+      playTurnChime(s, 'turn');
+      notifyTurn(tableId, shown.version.split('@')[0] ?? '', s);
+    }
+    prevYourTurnRef.current = yourTurn;
+  }, [shown, yourTurn, revoked, tableId]);
+
+  useEffect(() => {
+    if (!yourTurn || !lowTime || !hasTimer || frame?.turnDeadlineMs === undefined) return;
+    if (lowWarnedDeadlineRef.current === frame.turnDeadlineMs) return;
+    lowWarnedDeadlineRef.current = frame.turnDeadlineMs;
+    playTurnChime(settings(), 'low');
+  }, [yourTurn, lowTime, hasTimer, frame?.turnDeadlineMs]);
+
+  useEffect(() => {
+    if (!frame) return;
+    if (lastLogSeqRef.current === null) {
+      lastLogSeqRef.current = frame.seq;
+      return;
+    }
+    if (frame.seq > lastLogSeqRef.current) {
+      const added = frame.log.filter((e) => e.seq > lastLogSeqRef.current!);
+      const timedOut = [...added].reverse().find((e) => e.events.some((ev) => ev.type === 'turn-timeout'));
+      if (timedOut) {
+        setTimeoutNotice(
+          timedOut.seat === frame.seat
+            ? 'Your turn timed out — a bot moved for you.'
+            : `${name(timedOut.seat)} timed out — a bot moved for them.`,
+        );
+      } else {
+        setTimeoutNotice('');
+      }
+      lastLogSeqRef.current = frame.seq;
+    } else if (frame.seq < lastLogSeqRef.current) {
+      lastLogSeqRef.current = frame.seq;
+      setTimeoutNotice('');
+    }
+  }, [frame]);
   const waitingLabel = () => {
     if (!frame || !frame.activeSeats.length) return 'the table';
     const names = frame.activeSeats.map(name);
@@ -454,6 +535,7 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onGameNa
   const confirm = useCallback(() => {
     if (pending === null) return;
     setPicked(null);
+    setTimeoutNotice('');
     send({ t: 'move', move: pending, clientMoveId: newId() });
   }, [pending, send]);
   const rematch = async () => {
@@ -683,6 +765,29 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onGameNa
           {!online && !revoked && !(loadError && !info) && <span className="sub"> Reconnecting…</span>}
         </span>
       </h1>
+      {hasTimer && (
+        <span
+          className={`turn-timer-badge${lowTime ? ' low' : ''}`}
+          role="timer"
+          data-testid="turn-timer-badge"
+          data-low={lowTime || undefined}
+          aria-label={`${lowTime ? 'Low time remaining' : 'Time remaining'}: ${countdownText}`}
+        >
+          {lowTime ? (
+            <svg className="timer-icon" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M8 2.2L14.2 13H1.8L8 2.2z" />
+              <path d="M8 6.4v2.8" />
+              <circle cx="8" cy="11.2" r="0.6" fill="currentColor" stroke="none" />
+            </svg>
+          ) : (
+            <svg className="timer-icon" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <circle cx="8" cy="8" r="6" />
+              <path d="M8 4.75V8l2.25 1.5" />
+            </svg>
+          )}
+          <span className="timer-value">{countdownText}</span>
+        </span>
+      )}
       {gameTools.length > 0 && (inlineTools ? (
         <div className="game-tools" role="group" aria-label="Game tools">
           {gameTools.map((tool) => {
@@ -912,6 +1017,7 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onGameNa
               </button>
             </div>
           )}
+          {!message && timeoutNotice && <p className="msg notice" data-testid="timeout-notice" role="alert">{timeoutNotice}</p>}
           {rematchOffer && (
             <div className="rematch-banner" data-testid="rematch-banner" role="status">
               <span className="rematch-text">{rematchOffer.by} started a rematch.</span>
