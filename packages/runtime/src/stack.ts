@@ -146,7 +146,7 @@ export async function startStack(opts: StackOptions) {
     // speed, so every call gets the 1 s setup budget: thousands of calls at 25 ms would fail a push on a busy host.
     // A room still holds each player's move to 25 ms (R-2).
     const admitRules = (rules: string, seats: string[]) => {
-      const call = async (op: string, args: object) => JSON.parse(await pool.run(rules, op, JSON.stringify(args), { cpuMs: 1000 }));
+      const call = async (op: string, args: object) => JSON.parse(await pool.run(rules, op, JSON.stringify(args), { cpuMs: 1000, fresh: true }));
       const host: GameHost = {
         setup: (seats, rngSeed, options) => call('setup', { seats, rngSeed, options }),
         apply: (state, seat, move, rngSeed) => call('apply', { state, seat, move, rngSeed }),
