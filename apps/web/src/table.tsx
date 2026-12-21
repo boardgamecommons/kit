@@ -102,37 +102,6 @@ function useSeat(
     let stopped = false;
     setChatMessages([]);
     setChatError('');
-    if (token === null) {
-      let timer: ReturnType<typeof setTimeout>;
-      let current: Frame | null = null;
-      const refresh = async (full = false) => {
-        const afterSeq = full || current === null ? null : current.seq;
-        const query = afterSeq === null ? '' : `?afterSeq=${afterSeq}`;
-        const result = await api('GET', `/tables/${tableId}/public-frame${query}`);
-        if (stopped) return;
-        const ok = Number.isInteger(result.seq);
-        setOnline(ok);
-        setMessage(ok ? '' : result.error);
-        if (ok) {
-          if (typeof result.serverNowMs === 'number') setSkewMs(computeSkewMs(result.serverNowMs));
-          const merged = mergeSpectatorFrame(current, result, afterSeq);
-          if (merged.resync) {
-            void refresh(true);
-            return;
-          }
-          if (merged.frame !== current) {
-            current = merged.frame;
-            setFrame(current);
-          }
-        }
-        timer = setTimeout(() => void refresh(), 1000);
-      };
-      void refresh();
-      return () => {
-        stopped = true;
-        clearTimeout(timer);
-      };
-    }
     const st = s.current;
     let delay = 250;
     let timer: ReturnType<typeof setTimeout>;
@@ -176,8 +145,8 @@ function useSeat(
           setRevoked(m.reason);
         }
       };
-      ws.onclose = () => {
-        if (stopped) return;
+      ws.onclose = (e) => {
+        if (stopped || e.code === 4410) return;
         setOnline(false);
         timer = setTimeout(open, delay);
         delay = Math.min(delay * 2, 4000);
@@ -192,6 +161,7 @@ function useSeat(
   }, [tableId, token]);
 
   const send = useCallback((msg: ClientMessage) => {
+    if (token === null && msg.t !== 'sync') return;
     const st = s.current;
     if (msg.t === 'chat') setChatError('');
     else setMessage('');
@@ -200,11 +170,11 @@ function useSeat(
       setBusy(true);
     }
     if (st.ws?.readyState === WebSocket.OPEN) st.ws.send(JSON.stringify(msg));
-  }, []);
+  }, [token]);
   return { frame, skewMs, message, setMessage, chatMessages, chatError, setChatError, revoked, online, busy, send };
 }
 
-type Info = { versionId: string; gameName?: string | null; linkToken: string; frameUrl: string; turnSeconds: number | null; seats: TableSeatInfo[] };
+type Info = { versionId: string; gameName?: string | null; linkToken: string; frameUrl: string; turnSeconds: number | null; revoked?: string | null; seats: TableSeatInfo[] };
 
 /** Plain text for a structured event: "hearts.play-card" {card: "QS"} reads "play card QS". The mover is shown already. */
 const describe = (e: GameEvent, mover: string, name: (seat: string) => string) =>
@@ -303,8 +273,8 @@ function ReactionIcon({ reaction }: { reaction: ReactionId }) {
   }
 }
 
-export function Table({ tableId, token, nickname, sharedAction, shared, onGameName }: {
-  tableId: string; token: string | null; nickname: string; sharedAction?: (frame: Frame | null) => ReactNode; shared?: boolean; onGameName?: (name: string) => void;
+export function Table({ tableId, token, nickname, sharedAction, shared, onTakeSeat, onGameName }: {
+  tableId: string; token: string | null; nickname: string; sharedAction?: (frame: Frame | null) => ReactNode; shared?: boolean; onTakeSeat?: () => void; onGameName?: (name: string) => void;
 }) {
   const [drawerTab, setDrawerTab] = useState<'table' | 'chat'>('table');
   const [unreadCount, setUnreadCount] = useState(0);
@@ -699,8 +669,10 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onGameNa
     if (names.every((n) => n === 'Open seat')) return names.length === 1 ? 'an open seat' : `${names.length} open seats`;
     return names.join(', ');
   };
+  const revokedReason = revoked || info?.revoked || '';
+  const spectating = token === null && !shared;
   const banner = leftTable ? 'You left this table · Bot took over'
-    : revoked ? `Withdrawn: ${revoked}`
+    : revokedReason ? `Withdrawn: ${revokedReason}`
     : outdated ? 'This game needs an update to play on this table.'
     : loadError && !info ? 'Could not load table'
     : !frame ? 'Connecting…'
@@ -844,7 +816,9 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onGameNa
       }
     }
   }, [drawerOpen, drawer, overlayDrawer]);
-  const canRate = !!frame?.outcome && !revoked && token !== null;
+  const canRate = !!frame?.outcome && !revokedReason && token !== null;
+  const canRematch = !!frame?.outcome && (token !== null || Boolean(shared));
+  const showTurnControls = token !== null || canRematch;
   const visibleUnread = !chatMuted ? unreadCount : 0;
   const drawerLabel = drawerOpen
     ? 'Close table menu'
@@ -856,7 +830,7 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onGameNa
           ? `Table ${openSeats} open`
           : 'Table menu';
   const sharedBar = sharedAction?.(shown);
-  const showBottomBar = (!actionsUp && (token !== null || !!frame?.outcome)) || Boolean(sharedBar);
+  const showBottomBar = (!actionsUp && showTurnControls) || Boolean(sharedBar);
 
   const confirmReady = pending !== null && !busy && yourTurn;
   const isMac = document.documentElement.dataset.platform === 'macos';
@@ -884,7 +858,7 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onGameNa
 
   const confirmLabel = hudInfo?.confirmLabel?.trim() || 'Confirm move';
   const hasCustomConfirmLabel = Boolean(hudInfo?.confirmLabel?.trim());
-  const turnButtons = (token !== null || frame?.outcome) && (
+  const turnButtons = showTurnControls && (
     <>
       {frame?.outcome ? (
         <button
@@ -971,19 +945,25 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onGameNa
   const bar = (
     <>
       <h1
-        className={`banner${yourTurn ? ' mine' : ''}${confirmReady ? ' ready' : ''}`}
+        className={`banner${yourTurn ? ' mine' : ''}${confirmReady ? ' ready' : ''}${spectating ? ' spectating' : ''}`}
         data-testid="seated"
+        data-spectating={spectating || undefined}
         data-header-actions={headerActions || undefined}
         data-large-text={textPct >= 200 || undefined}
         aria-live="polite"
       >
         <span className="banner-dot" aria-hidden="true" />
-        {hudInfo?.badge && !revoked && frame && !frame.outcome && (
+        {spectating && (
+          <span className="banner-badge spectator-badge" data-testid="spectating-badge">
+            {online && !revokedReason ? 'Spectating · Live' : 'Spectating'}
+          </span>
+        )}
+        {hudInfo?.badge && !revokedReason && frame && !frame.outcome && (
           <span className="banner-badge">{hudInfo.badge}</span>
         )}
         <span className="banner-text">
           {banner}
-          {!online && !revoked && !(loadError && !info) && <span className="sub"> Reconnecting…</span>}
+          {!online && !revokedReason && !(loadError && !info) && <span className="sub"> Reconnecting…</span>}
         </span>
       </h1>
       {hasTimer && (
@@ -1073,6 +1053,11 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onGameNa
         </div>
       ))}
       {actionsUp && turnButtons && <div className="actionbar" data-compact-actions={headerActions || undefined} role="toolbar" aria-label="Turn actions">{turnButtons}</div>}
+      {spectating && openSeats > 0 && onTakeSeat && !revokedReason && !frame?.outcome && (
+        <button type="button" className="primary take-seat-btn" data-testid="take-seat" onClick={onTakeSeat}>
+          Take a seat
+        </button>
+      )}
       <button
         ref={drawerToggleRef}
         type="button"
@@ -1167,7 +1152,7 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onGameNa
           </div>
           {drawerTab === 'table' ? (
             <div id="panel-table" role="tabpanel" aria-labelledby="tab-table" className="drawer-panel drawer-panel-table">
-              {frame?.outcome && !revoked && token !== null && <Feedback tableId={tableId} token={token} />}
+              {frame?.outcome && !revokedReason && token !== null && <Feedback tableId={tableId} token={token} />}
               <section className="seats" aria-label="Seats">
                 <h2>Seats</h2>
                 <ul>

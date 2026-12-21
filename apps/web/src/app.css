@@ -229,6 +229,8 @@ main { max-width: 1200px; margin: 0 auto; padding: var(--bgc-space-4); }
   background: var(--bgc-danger-bg); color: var(--bgc-danger); border: 1.5px solid var(--bgc-danger); font-weight: 600;
 }
 .join { display: grid; gap: var(--bgc-space-4); }
+.join-actions { display: flex; flex-wrap: wrap; gap: var(--bgc-space-2); margin-top: var(--bgc-space-2); }
+.join-actions button { margin-top: 0; }
 @media (min-width: 640px) { .join { grid-template-columns: minmax(0, 1fr) 16rem; align-items: start; } }
 
 .invite { display: grid; justify-items: start; gap: var(--bgc-space-2); }
@@ -329,6 +331,13 @@ main { max-width: 1200px; margin: 0 auto; padding: var(--bgc-space-4); }
   border-color: var(--shell-accent, var(--bgc-accent));
 }
 .slot .banner.ready .banner-dot { background: var(--shell-accent, var(--bgc-accent)); }
+.slot .banner.spectating .banner-dot { background: var(--shell-accent, var(--bgc-accent)); }
+.spectator-badge {
+  background: var(--shell-ready-bg, var(--bgc-legal-bg));
+  color: var(--shell-accent, var(--bgc-accent));
+  border-color: var(--shell-accent, var(--bgc-accent));
+}
+.take-seat-btn { flex: none; white-space: nowrap; }
 .banner .sub { font-weight: 400; color: var(--shell-ink-soft, var(--bgc-ink-soft)); }
 .turn-timer-badge {
   flex: none; display: inline-flex; align-items: center; gap: 5px;
@@ -540,7 +549,7 @@ html.immersive .top .drawer-toggle { padding: 0 10px; }
   html.immersive .top [data-compact-actions] .btn-icon { display: block; }
   html.immersive .top [data-compact-actions] button:not([data-custom-label="true"][data-ready="true"]) .turn-action-label,
   html.immersive .top [data-compact-actions] .kbd-badge,
-  html.immersive .top [data-header-actions] .banner-badge { display: none; }
+  html.immersive .top [data-header-actions] .banner-badge:not(.spectator-badge) { display: none; }
 }
 html.immersive .top .settings summary {
   width: var(--bgc-target); padding: 0;

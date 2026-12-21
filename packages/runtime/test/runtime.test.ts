@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
+import { request as httpRequest } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -56,8 +57,9 @@ test('publish, tables, seats, the room, the frame origin and a restart', async (
     assert.equal((await call('POST', `/api/v1/tables/${table.tableId}/join`, { nickname: 'c' })).status, 409, 'the table is full');
     assert.equal((await call('GET', `/api/v1/tables/${table.tableId}`)).body.seats[1].nickname, 'b');
 
-    const open = (token: string) => {
-      const ws = new WebSocket(`${stack.apiUrl.replace('http', 'ws')}/api/v1/tables/${table.tableId}/ws?token=${token}`);
+    const open = (token?: string) => {
+      const q = token ? `?token=${token}` : '';
+      const ws = new WebSocket(`${stack.apiUrl.replace('http', 'ws')}/api/v1/tables/${table.tableId}/ws${q}`);
       const inbox: any[] = [];
       const waiting: ((m: any) => void)[] = [];
       ws.addEventListener('message', (e) => (waiting.length ? waiting.shift()!(JSON.parse(String(e.data))) : inbox.push(JSON.parse(String(e.data)))));
@@ -66,10 +68,30 @@ test('publish, tables, seats, the room, the frame origin and a restart', async (
     };
     const a = open(seat.body.token);
     assert.equal((await a.next()).frame.seq, 0);
+    const spec = open();
+    const specInit = await spec.next();
+    assert.equal(specInit.frame.seq, 0);
+    assert.equal(specInit.frame.seat, null);
+    assert.deepEqual(specInit.frame.legalMoves, []);
+
     a.ws.send(JSON.stringify({ t: 'move', move: { kind: 'ok' }, clientMoveId: 'm1' }));
     const moved = (await a.next()).frame;
     assert.equal(moved.seq, 1);
     assert.ok(!JSON.stringify(moved).includes('seed'));
+    const specMoved = (await spec.next()).frame;
+    assert.equal(specMoved.seq, 1);
+    assert.equal(specMoved.seat, null);
+
+    // Spectators can sync, but move and undo are rejected without changing state.
+    spec.ws.send(JSON.stringify({ t: 'move', move: { kind: 'ok' }, clientMoveId: 'sm1' }));
+    const specMoveErr = await spec.next();
+    assert.equal(specMoveErr.t, 'error');
+    assert.equal(specMoveErr.clientMoveId, 'sm1');
+    spec.ws.send(JSON.stringify({ t: 'undo' }));
+    assert.equal((await spec.next()).t, 'error');
+    spec.ws.send(JSON.stringify({ t: 'sync' }));
+    assert.equal((await spec.next()).frame.seq, 1);
+    spec.ws.close();
     a.ws.send(JSON.stringify({ t: 'move', move: { kind: 'loop' }, clientMoveId: 'm2' }));
     const refused = await a.next();
     assert.equal(refused.t, 'error');
@@ -83,9 +105,20 @@ test('publish, tables, seats, the room, the frame origin and a restart', async (
     assert.equal(replay.status, 409);
     assert.ok(!JSON.stringify(replay.body).includes('seed'));
     assert.deepEqual((await call('GET', `/api/v1/tables/${table.tableId}/log`)).body.log.map((e: any) => e.clientMoveId), ['m1']);
+    const upgradeStatus = (path: string) =>
+      new Promise<number>((done, fail) => {
+        const req = httpRequest(`${stack.apiUrl}${path}`, {
+          headers: { connection: 'Upgrade', upgrade: 'websocket', 'sec-websocket-version': '13', 'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==' },
+        });
+        req.on('response', (res) => { res.resume(); done(res.statusCode ?? 0); });
+        req.on('upgrade', (_res, sock) => { sock.destroy(); done(101); });
+        req.on('error', fail);
+        req.end();
+      });
     const stranger = open('wrong');
     await new Promise((done) => stranger.ws.addEventListener('close', done));
     assert.equal(stranger.ws.readyState, WebSocket.CLOSED, 'a bad seat token never gets a socket');
+    assert.equal(await upgradeStatus('/api/v1/tables/00000000000000000000000000000000/ws'), 404, 'a missing table refuses tokenless WS upgrade with 404');
 
     // Restart: same ports and storage, the room wakes from SQLite and rules reload from R2.
     const url = stack.apiUrl;
@@ -110,7 +143,15 @@ test('publish, tables, seats, the room, the frame origin and a restart', async (
     assert.equal(refusedJoin.status, 403);
     assert.match(refusedJoin.body.error, /50/);
 
+    const liveSpec = open();
+    assert.equal((await liveSpec.next()).frame.seq, 1);
+    let liveSpecCode = 0;
+    const liveSpecClosed = new Promise<void>((done) => liveSpec.ws.addEventListener('close', (e) => { liveSpecCode = e.code; done(); }));
     assert.equal((await call('POST', `/api/v1/versions/${encodeURIComponent(pub.body.versionId)}/revoke`, { reason: 'test' })).status, 200);
+    assert.equal((await liveSpec.next()).t, 'revoked');
+    await liveSpecClosed;
+    assert.equal(liveSpecCode, 4410, 'revoked spectator socket closes with 4410');
+    assert.equal(await upgradeStatus(`/api/v1/tables/${table.tableId}/ws`), 410, 'a revoked table refuses tokenless WS upgrade with 410');
     assert.equal((await call('POST', '/api/v1/tables', { linkToken: pub.body.linkToken, seats: 2 })).status, 410);
     assert.equal((await fetch(meta.body.frameUrl)).status, 410);
   } finally {

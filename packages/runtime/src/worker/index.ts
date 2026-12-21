@@ -44,7 +44,7 @@ export class MatchRoom extends DurableObject<Env> {
   meta: Meta | undefined;
   chain: Promise<unknown> = Promise.resolve();
   pendingJobs = 0;
-  seatMessageTimes = new Map<SeatId, number[]>();
+  seatMessageTimes = new Map<SeatId | null, number[]>();
   reactionTimes = new Map<SeatId, number>();
 
   constructor(ctx: any, env: Env) {
@@ -246,9 +246,9 @@ export class MatchRoom extends DurableObject<Env> {
   }
 
   async broadcast(host: GameHost, prev: MatchRecord, next: MatchRecord) {
-    const bySeat = new Map<SeatId, WebSocket[]>();
+    const bySeat = new Map<SeatId | null, WebSocket[]>();
     for (const ws of this.ctx.getWebSockets() as WebSocket[]) {
-      const { seat } = (ws as any).deserializeAttachment() as { seat: SeatId };
+      const { seat } = (ws as any).deserializeAttachment() as { seat: SeatId | null };
       const sockets = bySeat.get(seat);
       if (sockets) sockets.push(ws);
       else bySeat.set(seat, [ws]);
@@ -289,7 +289,7 @@ export class MatchRoom extends DurableObject<Env> {
     const path = new URL(req.url).pathname.split('/'); // /room/<tableId>/<op>
     const op = path.at(-1);
     if (op === 'ws') {
-      const seat = req.headers.get('x-bgc-seat')!;
+      const seat = req.headers.get('x-bgc-seat') || null;
       const pair = new WebSocketPair();
       const [client, server] = Object.values(pair);
       this.ctx.acceptWebSocket(server);
@@ -301,7 +301,7 @@ export class MatchRoom extends DurableObject<Env> {
           this.send(server, this.revokedMessage());
           return server.close(4410, 'revoked');
         }
-        if (rec.bots.includes(seat)) {
+        if (seat !== null && rec.bots.includes(seat)) {
           this.send(server, { t: 'revoked', reason: 'A bot has taken over this seat.' });
           return server.close(4410, 'abandoned');
         }
@@ -439,7 +439,7 @@ export class MatchRoom extends DurableObject<Env> {
     if (frameByteLength(data) > MAX_WS_FRAME_BYTES) {
       return this.send(ws, { t: 'error', error: 'Message exceeds the maximum size limit.' });
     }
-    const { seat } = (ws as any).deserializeAttachment() as { seat: SeatId };
+    const { seat } = (ws as any).deserializeAttachment() as { seat: SeatId | null };
     const now = Date.now();
     const cutoff = now - WS_RATE_WINDOW_MS;
     const recent = (this.seatMessageTimes.get(seat) ?? []).filter((t) => t > cutoff);
@@ -470,6 +470,7 @@ export class MatchRoom extends DurableObject<Env> {
         this.send(ws, { t: 'chat-history', messages: this.chatHistory() });
         return;
       }
+      if (seat === null) return this.send(ws, { t: 'error', error: 'Spectators cannot make moves or undo.', clientMoveId });
       if (msg?.t === 'chat') {
         if (!rec.seats.includes(seat)) return this.send(ws, { t: 'error', error: 'You are not seated at this table.', clientMessageId });
         if (!clientMessageId || clientMessageId.length > 128) {
