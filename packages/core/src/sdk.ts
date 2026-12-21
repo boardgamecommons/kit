@@ -39,6 +39,8 @@ export type Settings = {
   muted?: boolean;
   ambient?: boolean;
   volume?: number;
+  turnSound?: boolean;
+  notifications?: boolean;
 };
 export type AudioSettings = Pick<Settings, 'muted' | 'ambient' | 'volume'>;
 /** Everything the shell sends on the port. connectToShell applies `settings`, `platform` and `panel-open` itself; the game UI sees only ToGame. */
