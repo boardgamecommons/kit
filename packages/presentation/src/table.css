@@ -40,7 +40,7 @@ body { font-family: var(--bgc-font); background: var(--bgc-surface); color: var(
 /* The stage keeps the Scene's aspect and fits the space left (container units). A Scene with minWidth pans
    sideways inside this area on a narrow screen; the page itself never scrolls. */
 .stage-area { flex: 1; min-height: 0; container-type: size; display: flex; overflow: auto; overscroll-behavior: contain; }
-.stage { position: relative; margin: auto; flex: none; width: min(100cqw, 100cqh * var(--aspect)); aspect-ratio: var(--aspect); border-radius: 18px; overflow: hidden; }
+.stage { position: relative; margin: auto; flex: none; width: min(100cqw, 100cqh * var(--aspect)); min-width: var(--min-width-fine, 0); aspect-ratio: var(--aspect); border-radius: 18px; overflow: hidden; }
 .stage-canvas, .stage-svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .stage-canvas canvas { display: block; }
 .mirror { position: absolute; inset: 0; }
@@ -48,10 +48,11 @@ body { font-family: var(--bgc-font); background: var(--bgc-surface); color: var(
   position: absolute; transform: translate(-50%, -50%); margin: 0; padding: 0; border: 0; border-radius: 12px;
   background: transparent; color: inherit; cursor: pointer; touch-action: none;
 }
-/* Touch targets are at least 44 px; a Scene sets minWidth (--min-width) so they don't overlap their neighbours. */
+/* Fine-pointer targets are at least 24 px (WCAG 2.2 SC 2.5.8, C42); touch targets are at least 44 px. */
+.mirror-target { min-width: var(--bgc-target-fine, 24px); min-height: var(--bgc-target-fine, 24px); }
 @media (pointer: coarse) {
   .mirror-target { min-width: var(--bgc-target); min-height: var(--bgc-target); }
-  .stage { min-width: var(--min-width, 0); }
+  .stage { min-width: var(--min-width, var(--min-width-fine, 0)); }
 }
 .mirror-zone { pointer-events: none; }
 .mirror-target:focus-visible { outline: 4px solid var(--bgc-focus); outline-offset: 2px; }
