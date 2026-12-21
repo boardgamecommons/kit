@@ -131,5 +131,18 @@ export function PixiStage<S extends Scene>({ scene, draw, tier, drag, contrast, 
 
   useEffect(redraw, [scene, draw, drag, contrast]);
 
+  useEffect(() => {
+    const scheme = matchMedia('(prefers-color-scheme: dark)');
+    const more = matchMedia('(prefers-contrast: more)');
+    scheme.addEventListener('change', redraw);
+    more.addEventListener('change', redraw);
+    window.addEventListener('bgc:settings', redraw);
+    return () => {
+      scheme.removeEventListener('change', redraw);
+      more.removeEventListener('change', redraw);
+      window.removeEventListener('bgc:settings', redraw);
+    };
+  }, [tier]);
+
   return <div ref={host} className="stage-canvas" />;
 }

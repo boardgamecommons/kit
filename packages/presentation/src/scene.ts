@@ -38,9 +38,30 @@ export interface Scene<I extends Item = Item> {
   /** Narrowest the stage may draw on a touch screen, in CSS px, so every target stays 44 px without overlapping;
    * a smaller screen pans the stage. */
   minWidth?: number;
+  /** Optional override for the narrowest the stage may draw on a fine pointer, in CSS px, so every target stays
+   * at least 24 px without overlapping; when omitted, Table computes it from interactive items. */
+  minWidthFine?: number;
   /** One line that answers "whose turn, and what can I do". */
   status: string;
   items: I[];
+}
+
+const FINE_TARGET = 24;
+
+/** Minimum stage width in CSS px for fine pointers so no interactive target shrinks below 24×24 CSS px. */
+export function minWidthFine(scene: Scene): number | undefined {
+  if (scene.minWidthFine !== undefined) return scene.minWidthFine;
+  if (scene.width <= 0 || scene.height <= 0) return undefined;
+  let minW = Infinity;
+  let minH = Infinity;
+  for (const i of scene.items) {
+    if ((i.move !== undefined || i.select !== undefined) && i.w > 0 && i.h > 0) {
+      if (i.w < minW) minW = i.w;
+      if (i.h < minH) minH = i.h;
+    }
+  }
+  if (!Number.isFinite(minW) || !Number.isFinite(minH)) return undefined;
+  return Math.ceil(Math.max((FINE_TARGET / minW) * scene.width, (FINE_TARGET / minH) * scene.height * (scene.width / scene.height)));
 }
 
 /** Legal index of a move, or undefined, for building items. */
