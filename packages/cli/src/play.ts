@@ -67,18 +67,61 @@ export async function fuzz(game: Game, seeds: number, seatCount?: number, first 
   return { result: { leaks, nondeterministic }, notes: problems.map(describeProblem) };
 }
 
+const isHttpUrl = (url: URL) => url.protocol === 'http:' || url.protocol === 'https:';
+const isLoopbackHost = (hostname: string) => hostname === '127.0.0.1' || hostname === 'localhost' || hostname === '[::1]';
+
+function parseOrigin(raw?: string): string | null {
+  if (!raw) return null;
+  try {
+    const u = new URL(raw);
+    return isHttpUrl(u) ? u.origin : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Whether BGC_TOKEN may be sent to `requestUrl`: origin must strictly match `trustedRegistry` and use HTTPS (or loopback HTTP). */
+export function shouldSendReplayToken(requestUrl: URL, trustedRegistry?: string): boolean {
+  const trustedOrigin = parseOrigin(trustedRegistry);
+  if (!trustedOrigin || requestUrl.origin !== trustedOrigin) return false;
+  return requestUrl.protocol === 'https:' || (requestUrl.protocol === 'http:' && isLoopbackHost(requestUrl.hostname));
+}
+
 /** Fetches a finished table's seed and log from its host and replays them on this folder's rules (ticket 73). */
-export async function replayTable(game: Game, tableUrl: string, registry?: string, token?: string) {
+export async function replayTable(game: Game, tableUrl: string, registry?: string, token?: string, trustedRegistry?: string) {
   let url: URL;
   try {
     url = new URL(tableUrl);
   } catch {
     throw new Error(`"${tableUrl}" is not a table link. Copy it from the table, such as https://host/t/<table id>.`);
   }
+  if (!isHttpUrl(url)) {
+    throw new Error(`"${tableUrl}" is not a table link. Copy it from the table, such as https://host/t/<table id>.`);
+  }
   const id = url.pathname.match(/\/t\/([0-9a-f]{32})/)?.[1] ?? (() => { throw new Error('That link names no table. A table link ends in /t/<table id>.'); })();
-  const res = await fetch(`${registry ?? url.origin}/api/v1/tables/${id}/replay`, { headers: token ? { authorization: `Bearer ${token}` } : {} });
+  let requestUrl: URL;
+  if (registry !== undefined) {
+    let regUrl: URL;
+    try {
+      regUrl = new URL(registry);
+    } catch {
+      throw new Error(`"${registry}" is not a valid registry URL.`);
+    }
+    if (!isHttpUrl(regUrl)) throw new Error(`"${registry}" is not a valid registry URL.`);
+    requestUrl = new URL(`${registry.replace(/\/+$/, '')}/api/v1/tables/${id}/replay`);
+  } else {
+    requestUrl = new URL(`${url.origin}/api/v1/tables/${id}/replay`);
+  }
+  const sendToken = Boolean(token && shouldSendReplayToken(requestUrl, trustedRegistry ?? registry));
+  const res = await fetch(requestUrl, sendToken ? { headers: { authorization: `Bearer ${token}` }, redirect: 'error' } : {});
   const body = (await res.json().catch(() => ({}))) as { error?: string; version: string; seats: SeatId[]; bots: SeatId[]; seed: string; log: MatchRecord['log']; finalHash: string };
-  if (!res.ok) throw new Error(body.error ?? `The host answered ${res.status}.`);
+  if (!res.ok) {
+    const detail = body.error ?? `The host answered ${res.status}.`;
+    if (res.status === 410 && token && !sendToken) {
+      throw new Error(`${detail} BGC_TOKEN was not sent to ${requestUrl.origin}; pass --registry <url> or set BGC_REGISTRY_URL to a trusted HTTPS registry to authenticate.`);
+    }
+    throw new Error(detail);
+  }
   const moves = body.log.length;
   const table = { version: body.version, moves, hash: body.finalHash };
   try {
