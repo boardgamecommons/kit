@@ -4,7 +4,8 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { CHAT_HISTORY_LIMIT, CHAT_MAX_LENGTH, HOST_PROTOCOL_VERSIONS, INIT, SEAT_SHAPES, agreeProtocol, legalIndex, type ChatMessage, type ClientMessage, type Frame, type GameEvent, type HudInfo, type HudTool, type Init, type Json, type Platform, type ReactionEvent, type ReactionId, type ServerMessage, type ToFrame, type ToShell } from '@boardgamecommons/core';
-import { api, apiUrl, isStorageFailed, joinTable, removeSeat, saveSettings, settings, updateSeatMeta, wsUrl } from './store.ts';
+import { api, apiUrl, isStorageFailed, joinTable, removeSeat, saveSettings, settings, updateSeatMeta, wsUrl, type ApiError } from './store.ts';
+import { isCapError, RecoveryPanel } from './recovery.tsx';
 import { computeSkewMs, formatCountdown, isLowTime, notifyTurn, playTurnChime, remainingTurnMs } from './turn-clock.ts';
 import { inviteAvailability, type TableSeatInfo } from './seats.ts';
 import { mergeFrameMessage, mergeSpectatorFrame, shouldAckMove } from './frame-sync.ts';
@@ -726,12 +727,14 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
     setTimeoutNotice('');
     send({ t: 'move', move: pending, clientMoveId: newId() });
   }, [pending, send]);
+  const [rematchError, setRematchError] = useState<ApiError | null>(null);
   const rematchTableId = rematchEvent?.tableId ?? info?.rematchTableId ?? null;
   const rematchInitiator = rematchEvent?.initiatedBy ?? null;
   const rematch = async () => {
     if (!frame || !info || rematchLock.current) return;
     rematchLock.current = true;
     setRematchBusy(true);
+    setRematchError(null);
     setMessage('');
     try {
       let nextTableId = rematchTableId;
@@ -740,6 +743,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
         if (r.error) {
           rematchLock.current = false;
           setRematchBusy(false);
+          if (isCapError(r)) return setRematchError(r);
           return setMessage(r.error);
         }
         nextTableId = r.tableId as string;
@@ -749,6 +753,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
       if ('error' in j) {
         rematchLock.current = false;
         setRematchBusy(false);
+        if (isCapError(j as ApiError)) return setRematchError(j as ApiError);
         return setMessage(j.error);
       }
       location.assign(`/t/${nextTableId}`);
@@ -1581,7 +1586,9 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
           </div>
         ) : null}
         <div className="live" aria-live="assertive">
-          {message && (
+          {rematchError ? (
+            <RecoveryPanel error={rematchError} linkToken={info?.linkToken} onDismiss={() => setRematchError(null)} />
+          ) : message && (
             <div className="msg" data-testid="message" role="alert">
               <span className="msg-text">{message}</span>
               <button type="button" className="quiet msg-dismiss" aria-label="Dismiss message" onClick={() => setMessage('')}>
@@ -1589,7 +1596,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
               </button>
             </div>
           )}
-          {!message && timeoutNotice && <p className="msg notice" data-testid="timeout-notice" role="alert">{timeoutNotice}</p>}
+          {!rematchError && !message && timeoutNotice && <p className="msg notice" data-testid="timeout-notice" role="alert">{timeoutNotice}</p>}
           {storageRestricted && token !== null && !shared && (
             <div className="storage-warn" data-testid="storage-warning" role="alert">
               <p>Browser storage is restricted in this window. Copy your seat link before closing this tab so you keep your seat.</p>

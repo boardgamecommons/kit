@@ -153,7 +153,12 @@ test('publish, tables, seats, the room, the frame origin and a restart', async (
     let joined = 2; // a and b above
     let refusedJoin: any;
     while (!refusedJoin) {
-      const { body: t } = await call('POST', '/api/v1/tables', { linkToken: pub.body.linkToken, seats: 2 });
+      const created = await call('POST', '/api/v1/tables', { linkToken: pub.body.linkToken, seats: 2 });
+      if (created.status !== 200) {
+        refusedJoin = created;
+        break;
+      }
+      const { body: t } = created;
       for (let i = 0; i < 2 && !refusedJoin; i++) {
         const r = await call('POST', `/api/v1/tables/${t.tableId}/join`, { nickname: `t${joined}` });
         if (r.status === 200) joined++;

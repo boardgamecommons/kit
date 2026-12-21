@@ -3,9 +3,10 @@
 // @boardgamecommons/shell (ticket 62): a host mounts <Shell />; the Reference host's own page is main.tsx.
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { applySettings, type Frame, type Platform, type ServerMessage, type Settings } from '@boardgamecommons/core';
-import { api, apiUrl, clearHotSeats, lastNickname, loadHotSeats, removeSeat, saveHotSeats, saveSeat, saveSettings, seats, setApiBase, settings, startTable, updateSeatMeta, wsUrl, type LocalSeat } from './store.ts';
+import { api, apiUrl, clearHotSeats, lastNickname, loadHotSeats, removeSeat, saveHotSeats, saveSeat, saveSettings, seats, setApiBase, settings, startTable, testerId, updateSeatMeta, wsUrl, type ApiError, type LocalSeat } from './store.ts';
 import { TURN_TIMER_PRESETS, computeSkewMs, formatCountdown, isLowTime, remainingTurnMs } from './turn-clock.ts';
 import { Dashboard } from './dashboard.tsx';
+import { RecoveryPanel } from './recovery.tsx';
 import { SHELL_RULEBOOKS, rulebookFor, type RuleSectionId } from './rules.ts';
 import { clampBotCount, landingSeatSummary, seatPreviewEntries, trailingBotIndices } from './seats.ts';
 import { SharedBallot } from './shared-ballot.tsx';
@@ -236,6 +237,7 @@ function NicknameField({ value, onChange }: { value: string; onChange(v: string)
 function Join({ tableId, onSeated, onWatch, shared = false, initialError = '' }: { tableId: string; onSeated(s: LocalSeat): void; onWatch?: () => void; shared?: boolean; initialError?: string }) {
   const [nickname, setNickname] = useState(() => shared ? '' : lastNickname());
   const [error, setError] = useState(initialError);
+  const [joinError, setJoinError] = useState<ApiError | null>(null);
   const [busy, setBusy] = useState(false);
   const [showRecover, setShowRecover] = useState(false);
   const [code, setCode] = useState('');
@@ -258,10 +260,12 @@ function Join({ tableId, onSeated, onWatch, shared = false, initialError = '' }:
     e.preventDefault();
     setBusy(true);
     setError('');
-    const r = await api('POST', `/tables/${tableId}/join`, { nickname: nickname.trim() });
+    setJoinError(null);
+    const r = await api('POST', `/tables/${tableId}/join`, { nickname: nickname.trim(), testerId: testerId() });
     setBusy(false);
     if (r.error) {
       setError(r.error);
+      setJoinError(r);
       if (r.status === 409) setFull(true);
     } else {
       onSeated(shared ? { token: r.token, nickname: nickname.trim(), id: r.seat } : saveSeat(tableId, r.token, nickname.trim(), r.gameName));
@@ -272,6 +276,7 @@ function Join({ tableId, onSeated, onWatch, shared = false, initialError = '' }:
     if (!code.trim()) return;
     setRecoverBusy(true);
     setError('');
+    setJoinError(null);
     const r = await api('POST', `/tables/${tableId}/reclaim`, { code: code.trim() });
     setRecoverBusy(false);
     if (r.error) setError(r.error);
@@ -333,7 +338,7 @@ function Join({ tableId, onSeated, onWatch, shared = false, initialError = '' }:
             )}
           </div>
         )}
-        {error && <p className="msg" data-testid="message" role="alert">{error}</p>}
+        {joinError ? <RecoveryPanel error={joinError} /> : error && <p className="msg" data-testid="message" role="alert">{error}</p>}
       </section>
       {!shared && <Invite tableId={tableId} />}
     </div>
@@ -477,7 +482,7 @@ function Landing({ linkToken }: { linkToken: string }) {
   const [mode, setMode] = useState<'friends' | 'bots'>('friends');
   const [botCount, setBotCount] = useState(0);
   const [turnTimer, setTurnTimer] = useState('');
-  const [error, setError] = useState('');
+  const [error, setError] = useState<ApiError | null>(null);
   const [busy, setBusy] = useState(false);
   const friendsBtnRef = useRef<HTMLButtonElement>(null);
   const botsBtnRef = useRef<HTMLButtonElement>(null);
@@ -491,7 +496,7 @@ function Landing({ linkToken }: { linkToken: string }) {
         setMode('friends');
         setBotCount(0);
       } else {
-        setError(r?.error ?? 'That private link does not exist.');
+        setError(r?.error ? r : { error: 'That private link does not exist.', status: 404 });
       }
     });
   }, [linkToken]);
@@ -549,13 +554,13 @@ function Landing({ linkToken }: { linkToken: string }) {
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
-    setError('');
+    setError(null);
     const bots = trailingBotIndices(players, effectiveBotCount);
     const turnSeconds = turnTimer ? Number(turnTimer) : undefined;
     const r = await startTable(linkToken, players, bots, nickname.trim(), turnSeconds);
     if ('tableId' in r) return location.assign(`/t/${r.tableId}`);
     setBusy(false);
-    setError(r.error);
+    setError(r);
   };
 
   return (
@@ -633,7 +638,7 @@ function Landing({ linkToken }: { linkToken: string }) {
           {busy ? 'Starting table…' : 'Start table'}
         </button>
       </form>
-      {error && <p className="msg" data-testid="message" role="alert">{error}</p>}
+      {error && <RecoveryPanel error={error} linkToken={linkToken} />}
     </section>
   );
 }

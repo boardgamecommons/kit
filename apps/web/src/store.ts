@@ -128,6 +128,36 @@ export const lastNickname = () => {
   }
 };
 
+let cachedTesterId: string | null = null;
+
+/** Stable per-browser tester identifier so returning playtesters do not consume extra Phase 1 slots. */
+export function testerId(): string {
+  if (cachedTesterId) return cachedTesterId;
+  try {
+    const existing = localStorage.getItem('bgc:testerId');
+    if (existing && existing.trim()) {
+      cachedTesterId = existing.trim();
+      return cachedTesterId;
+    }
+  } catch {}
+  const generated = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `t-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+  cachedTesterId = generated;
+  try {
+    localStorage.setItem('bgc:testerId', generated);
+  } catch {} // private mode: stable for this page session
+  return generated;
+}
+
+export type ApiError = {
+  error: string;
+  status: number;
+  code?: string;
+  resetsAt?: string;
+  openTableId?: string;
+};
+
 // One browser profile is one player in Phase 1 (no accounts), so settings are kept per profile (T-8).
 const DEFAULT_SETTINGS: Settings = { text: 100, motion: '1x', muted: false, turnSound: true, notifications: false };
 let current: Settings = (() => {
@@ -156,7 +186,7 @@ export function saveSettings(s: Settings) {
   dispatchEvent(new Event('bgc:settings'));
 }
 
-/** JSON from the runtime API, or `{error}` with a sentence a player can read. */
+/** JSON from the runtime API, or `{error, status, code?, resetsAt?, openTableId?}` with a sentence a player can read. */
 export async function api(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<any> {
   try {
     const res = await fetch(`${base}/api/v1${path}`, {
@@ -165,9 +195,17 @@ export async function api(method: string, path: string, body?: unknown, headers:
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const json = await res.json().catch(() => ({}));
-    return res.ok ? json : { status: res.status, error: json.error ?? `The server answered ${res.status}.` };
+    if (res.ok) return json;
+    const err: ApiError = {
+      error: json.error ?? `The server answered ${res.status}.`,
+      status: res.status,
+    };
+    if (typeof json.code === 'string') err.code = json.code;
+    if (typeof json.resetsAt === 'string') err.resetsAt = json.resetsAt;
+    if (typeof json.openTableId === 'string') err.openTableId = json.openTableId;
+    return err;
   } catch {
-    return { error: 'Board Game Commons could not reach the server. Check your connection and try again.' };
+    return { error: 'Board Game Commons could not reach the server. Check your connection and try again.', status: 0 } satisfies ApiError;
   }
 }
 
@@ -189,16 +227,17 @@ export const wsUrl = (tableId: string, token: string | null = null) => {
 export async function joinTable(tableId: string, nickname: string) {
   const existing = seats()[tableId];
   if (existing) return { token: existing.token };
-  const j = await api('POST', `/tables/${tableId}/join`, { nickname });
-  if (j.error) return j as { error: string };
+  const j = await api('POST', `/tables/${tableId}/join`, { nickname, testerId: testerId() });
+  if (j.error) return j as ApiError;
   saveSeat(tableId, j.token, nickname, j.gameName);
   return { token: j.token as string };
 }
 
 /** Starts a table on a private link with bots in `bots`, seats this browser, and returns the table id. */
 export async function startTable(linkToken: string, seatCount: number, bots: number[], nickname: string, turnSeconds?: number) {
-  const t = await api('POST', '/tables', { linkToken, seats: seatCount, bots, turnSeconds });
-  if (t.error) return t as { error: string };
+  const id = testerId();
+  const t = await api('POST', '/tables', { linkToken, seats: seatCount, bots, turnSeconds, testerId: id });
+  if (t.error) return t as ApiError;
   const j = await joinTable(t.tableId, nickname);
   if ('error' in j) return j;
   return { tableId: t.tableId as string };

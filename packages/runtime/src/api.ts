@@ -27,17 +27,27 @@ export type ApiCtx = {
   hosted?: { adminSecret: string };
 };
 
+type ErrorMeta = { code?: string; resetsAt?: string; openTableId?: string | null };
+
 class HttpError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  code?: string;
+  resetsAt?: string;
+  openTableId?: string | null;
+  constructor(status: number, message: string, meta?: ErrorMeta) {
     super(message);
     this.status = status;
+    this.code = meta?.code;
+    this.resetsAt = meta?.resetsAt;
+    this.openTableId = meta?.openTableId;
   }
 }
 
 const token = () => randomBytes(16).toString('hex');
 const pendingRematches = new Map<string, Promise<void>>();
 const sha256 = (s: string) => createHash('sha256').update(s).digest();
+/** Phase 1 private-link distinct tester limit (R-4). */
+const TESTER_LIMIT = 50;
 const RECLAIM_TTL_MS = 15 * 60 * 1000;
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const normalizeCode = (raw: string) => raw.toUpperCase().replace(/[^A-Z0-9]/g, '');
@@ -50,6 +60,14 @@ const makeRecoveryCode = () => {
 /** The hosted host's monthly table limit until the admin sets one (ticket 72). */
 const MONTHLY_TABLES = 500;
 const monthStart = (now = new Date()) => Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1);
+const nextMonthStart = (now = new Date()) => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString();
+const parseTesterId = (raw: unknown): string | null => {
+  if (typeof raw !== 'string') return null;
+  const trimmed = raw.trim().slice(0, 128);
+  return trimmed ? trimmed : null;
+};
+const WAITLIST_TIERS = new Set(['creator_pro', 'host_pass']);
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const ID = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const SEMVER = /^\d+\.\d+\.\d+$/;
 // Only these paths make up a version; anything else in a push is refused rather than served.
@@ -120,6 +138,28 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
       return catalog.designerByHash(sha256(bearer).toString('hex')) ?? (() => { throw new HttpError(403, 'That Designer token is not valid here.'); })();
     };
     const monthlyTableLimit = () => Number(catalog.setting('monthly_table_limit') ?? MONTHLY_TABLES);
+    const findOpenTable = (linkToken: string, excludeTableId?: string): string | null => {
+      for (const candidate of catalog.openTablesForLink(linkToken)) {
+        if (candidate.table_id === excludeTableId) continue;
+        const ver = catalog.version(candidate.version_id);
+        if (!ver || ver.revoked) continue;
+        const bots = JSON.parse(candidate.bots) as number[];
+        const taken = catalog.seatsAt(candidate.table_id).length;
+        if (taken + bots.length < candidate.seats) return candidate.table_id;
+      }
+      return null;
+    };
+    const quotaFor = (linkToken: string) => {
+      const limit = hosted ? monthlyTableLimit() : Math.min(monthlyTableLimit(), ctx.budget.maxRooms);
+      const started = catalog.tablesSince(monthStart());
+      return {
+        testersUsed: catalog.testers(linkToken),
+        testersLimit: TESTER_LIMIT,
+        monthlyTablesRemaining: Math.max(0, limit - started),
+        monthlyTablesLimit: limit,
+        resetsAt: nextMonthStart(),
+      };
+    };
     const admin = () => {
       if (!hosted) throw new HttpError(404, 'No such API route.');
       if (!isAdmin) throw new HttpError(403, 'Only the host admin can do that.');
@@ -187,7 +227,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         return send(200, { versionId: v.version_id, revoked: true, tables: tables.length });
       }
       case 'POST tables': {
-        const { linkToken, seats, bots = [], turnSeconds } = await readJson(req, 10_000);
+        const { linkToken, seats, bots = [], turnSeconds, testerId: rawTesterId } = await readJson(req, 10_000);
         const game = typeof linkToken === 'string' ? catalog.gameByLink(linkToken) : undefined;
         if (!game) throw new HttpError(404, 'That private link does not exist.');
         const v = liveVersion(game.latest);
@@ -197,12 +237,32 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
           throw new HttpError(400, 'bots must list distinct seat indices below seats.');
         if (turnSeconds !== undefined && (typeof turnSeconds !== 'number' || !(turnSeconds > 0) || turnSeconds > 30 * 86_400))
           throw new HttpError(400, 'turnSeconds must be a positive number of seconds, at most 30 days.');
-        if (catalog.tableCount() >= ctx.budget.maxRooms)
-          throw new HttpError(429, `The local budget guard caps this runtime at ${ctx.budget.maxRooms} rooms, so no new table can start.`);
+        const testerId = parseTesterId(rawTesterId);
+        // Validate tester-cap eligibility before creating a table so a 403 never leaves an orphaned table or consumes monthly quota.
+        if (catalog.testers(linkToken) >= TESTER_LIMIT && (!testerId || !catalog.hasTester(linkToken, testerId))) {
+          throw new HttpError(403, 'This private link already has its 50 testers, the most a Phase 1 game may invite.', {
+            code: 'TESTER_CAP_REACHED',
+            resetsAt: nextMonthStart(),
+            openTableId: findOpenTable(linkToken),
+          });
+        }
+        if (catalog.tableCount() >= ctx.budget.maxRooms) {
+          throw new HttpError(429, `The local budget guard caps this runtime at ${ctx.budget.maxRooms} rooms, so no new table can start.`, {
+            code: 'MONTHLY_TABLE_CAP_REACHED',
+            resetsAt: nextMonthStart(),
+            openTableId: findOpenTable(linkToken),
+          });
+        }
         // The hosted host's spend cap (ticket 72): Workers Paid has no hard cap, so new tables stop at a monthly limit.
         if (hosted) {
           const limit = monthlyTableLimit();
-          if (catalog.tablesSince(monthStart()) >= limit) throw new HttpError(429, `This host has started its ${limit} tables for the month, so no new table can start until the 1st.`);
+          if (catalog.tablesSince(monthStart()) >= limit) {
+            throw new HttpError(429, `This host has started its ${limit} tables for the month, so no new table can start until the 1st.`, {
+              code: 'MONTHLY_TABLE_CAP_REACHED',
+              resetsAt: nextMonthStart(),
+              openTableId: findOpenTable(linkToken),
+            });
+          }
         }
         const tableId = token();
         const seatIds = Array.from({ length: seats }, (_, i) => `s${i}`);
@@ -215,11 +275,11 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         return send(200, { tableId, joinUrl: `${ctx.shellUrl}/t/${tableId}` });
       }
       case 'GET links/:id': {
-        // What the game landing page needs to offer a table: the private link's current game and seat range.
+        // What the game landing page needs to offer a table: the private link's current game, seat range, and non-sensitive quota headroom.
         const game = catalog.gameByLink(parts[1]);
         if (!game) throw new HttpError(404, 'That private link does not exist.');
         const v = liveVersion(game.latest);
-        return send(200, { gameId: game.game_id, name: v.name, versionId: v.version_id, minSeats: v.min_seats, maxSeats: v.max_seats });
+        return send(200, { gameId: game.game_id, name: v.name, versionId: v.version_id, minSeats: v.min_seats, maxSeats: v.max_seats, ...quotaFor(parts[1]) });
       }
       case 'GET tables/:id': {
         const t = table(parts[1]);
@@ -279,16 +339,28 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
       case 'POST tables/:id/join': {
         const t = table(parts[1]);
         const v = liveVersion(t.version_id);
-        const { nickname } = await readJson(req, 10_000);
+        const { nickname, testerId: rawTesterId } = await readJson(req, 10_000);
         const name = typeof nickname === 'string' ? nickname.trim().slice(0, 40) : '';
         if (!name) throw new HttpError(400, 'Choose a nickname to join.');
-        if (catalog.testers(t.link_token) >= 50) throw new HttpError(403, 'This private link already has its 50 testers, the most a Phase 1 game may invite.');
+        const testerId = parseTesterId(rawTesterId);
+        if (catalog.testers(t.link_token) >= TESTER_LIMIT && (!testerId || !catalog.hasTester(t.link_token, testerId))) {
+          throw new HttpError(403, 'This private link already has its 50 testers, the most a Phase 1 game may invite.', {
+            code: 'TESTER_CAP_REACHED',
+            resetsAt: nextMonthStart(),
+            openTableId: findOpenTable(t.link_token),
+          });
+        }
         const bots = new Set<number>(JSON.parse(t.bots));
         const taken = new Set(catalog.seatsAt(t.table_id).map((s) => s.seat));
         const free = Array.from({ length: t.seats }, (_, i) => i).find((i) => !bots.has(i) && !taken.has(`s${i}`));
-        if (free === undefined) throw new HttpError(409, 'Every seat at this table is taken.');
+        if (free === undefined) {
+          throw new HttpError(409, 'Every seat at this table is taken.', {
+            code: 'TABLE_FULL',
+            openTableId: findOpenTable(t.link_token, t.table_id),
+          });
+        }
         const seatToken = token();
-        catalog.addSeat({ token: seatToken, table_id: t.table_id, seat: `s${free}`, nickname: name, link_token: t.link_token });
+        catalog.addSeat({ token: seatToken, table_id: t.table_id, seat: `s${free}`, nickname: name, link_token: t.link_token, tester_id: testerId });
         await ctx.room(t.table_id, 'seatname', { seat: `s${free}`, nickname: name });
         return send(200, { seat: `s${free}`, token: seatToken, gameName: v.name });
       }
@@ -487,7 +559,22 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         if (!game || game.game_id !== parts[1]) throw new HttpError(404, 'No such game.');
         const now = Date.now();
         const versions = catalog.versionsOf(game.game_id);
-        return send(200, { gameId: game.game_id, name: catalog.version(game.latest)!.name, versions: gameAnalytics(catalog, game.game_id, versions, now, ctx.analyticsStaleMs) });
+        return send(200, {
+          gameId: game.game_id,
+          name: catalog.version(game.latest)!.name,
+          ...quotaFor(game.link_token),
+          versions: gameAnalytics(catalog, game.game_id, versions, now, ctx.analyticsStaleMs),
+        });
+      }
+      case 'POST waitlist': {
+        const { contact: rawContact, tier } = await readJson(req, 10_000);
+        const contact = typeof rawContact === 'string' ? rawContact.trim() : '';
+        if (!contact || contact.length > 254 || !EMAIL.test(contact))
+          throw new HttpError(400, 'Enter a valid email address to join the waitlist.');
+        if (typeof tier !== 'string' || !WAITLIST_TIERS.has(tier))
+          throw new HttpError(400, 'Choose Creator Pro or Host Pass.');
+        catalog.addWaitlist({ contact, tier: tier as 'creator_pro' | 'host_pass' });
+        return send(201, { ok: true, tier });
       }
       case 'GET qr': {
         const data = url.searchParams.get('data') ?? '';
@@ -499,7 +586,13 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         throw new HttpError(404, 'No such API route.');
     }
   } catch (e) {
-    if (e instanceof HttpError) return send(e.status, { error: e.message });
+    if (e instanceof HttpError) {
+      const payload: Record<string, unknown> = { error: e.message };
+      if (e.code) payload.code = e.code;
+      if (e.resetsAt) payload.resetsAt = e.resetsAt;
+      if (e.openTableId) payload.openTableId = e.openTableId;
+      return send(e.status, payload);
+    }
     console.error(e);
     return send(500, { error: 'The runtime hit an internal error.' });
   }
