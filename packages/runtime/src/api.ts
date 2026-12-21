@@ -245,17 +245,28 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         const r = await ctx.room(t.table_id, 'ballot', { key, entries });
         return send(r.status, r.body);
       }
+      case 'POST tables/:id/abandon': {
+        const t = table(parts[1]);
+        liveVersion(t.version_id);
+        const { token: seatToken } = await readJson(req, 10_000);
+        const seat = typeof seatToken === 'string' ? catalog.seatFor(t.table_id, seatToken) : undefined;
+        if (!seat) throw new HttpError(403, 'Only a player seated at this table can abandon it.');
+        const r = await ctx.room(t.table_id, 'abandon', { seat });
+        return send(r.status, r.body);
+      }
       case 'GET tables/:id/public-frame': {
         const t = table(parts[1]);
         liveVersion(t.version_id);
-        const r = await ctx.room(t.table_id, 'spectate');
+        const afterSeq = url.searchParams.get('afterSeq');
+        const op = afterSeq !== null ? `spectate?afterSeq=${encodeURIComponent(afterSeq)}` : 'spectate';
+        const r = await ctx.room(t.table_id, op);
         return send(r.status, r.body);
       }
       case 'GET tables/:id/log':
       case 'GET tables/:id/replay': {
         const t = table(parts[1]);
-        // A revoked version's replays stop being served; its bundle is kept, and only the admin reaches them (ticket 66).
-        const revoked = parts[2] === 'replay' && catalog.version(t.version_id)?.revoked;
+        // A revoked version's logs and replays stop being served; its bundle is kept, and only the admin reaches them (ticket 66).
+        const revoked = catalog.version(t.version_id)?.revoked;
         if (revoked && !isAdmin) throw new HttpError(410, `This game version was withdrawn: ${revoked}`);
         const r = await ctx.room(t.table_id, parts[2]);
         return send(r.status, r.body);
