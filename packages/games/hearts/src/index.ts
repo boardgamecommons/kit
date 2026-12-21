@@ -15,7 +15,15 @@ const SUIT_ONE: Record<string, string> = { C: 'club', D: 'diamond', S: 'spade', 
 
 type Phase = 'pass' | 'play' | 'over';
 type Dir = (typeof DIRECTIONS)[number];
-type Move = { kind: 'play' | 'pass'; card: string };
+type Move =
+  | { kind: 'play'; card: string }
+  | { kind: 'pass'; card: string }
+  | { kind: 'pass'; cards: [string, string, string] };
+type LastTrick = {
+  cards: { seat: string; card: string }[];
+  winner: string;
+  points: number;
+};
 type State = {
   seats: string[];
   zones: Zones;
@@ -26,6 +34,8 @@ type State = {
   leader: string;
   tricksDone: number;
   broken: boolean;
+  /** Most recently completed trick in the current hand, cleared on a fresh deal. */
+  lastTrick: LastTrick | null;
   /** Totals from finished hands. */
   scores: { [seat: string]: number };
 };
@@ -39,6 +49,7 @@ type View = {
   myPicks: string[];
   handSizes: { [seat: string]: number };
   trick: { seat: string; card: string }[];
+  lastTrick: LastTrick | null;
   turn: string | null;
   leader: string;
   broken: boolean;
@@ -69,7 +80,7 @@ function deal(seats: string[], rng: Rng, handNo: number, scores: State['scores']
     d = r.deck;
     z[H(s)] = r.drawn;
   }
-  const st: State = { seats, zones: z, phase: 'pass', handNo, picks: record(seats, () => []), leader: seats[0], tricksDone: 0, broken: false, scores };
+  const st: State = { seats, zones: z, phase: 'pass', handNo, picks: record(seats, () => []), leader: seats[0], tricksDone: 0, broken: false, lastTrick: null, scores };
   return passDir(handNo) === 'hold' ? startPlay(st) : st;
 }
 
@@ -107,12 +118,29 @@ function passError(st: State, seat: SeatId, card: string): string | null {
   return null;
 }
 
+function passCardsError(st: State, seat: SeatId, cards: string[]): string | null {
+  if (st.phase !== 'pass') return 'Passing is over for this hand: play a card instead.';
+  if (st.picks[seat].length >= 3) return 'You have already picked your three cards to pass.';
+  if (st.picks[seat].length > 0) return 'Finish picking your remaining cards one at a time.';
+  if (cards.length !== 3 || new Set(cards).size !== 3) return 'Choose three different cards to pass.';
+  for (const card of cards) {
+    if (!hand.has(st.zones[H(seat)], card)) return `You do not hold ${name(card)}.`;
+  }
+  return null;
+}
+
 function parse(move: unknown): Move | string {
   if (move === null || typeof move !== 'object' || Array.isArray(move)) return 'That is not a Hearts move: send a play or a pass with a card.';
-  const { kind, card } = move as { kind?: unknown; card?: unknown };
-  if (kind !== 'play' && kind !== 'pass') return 'Hearts has only two moves: play a card, or pass a card while passing.';
+  const { kind, card, cards } = move as { kind?: unknown; card?: unknown; cards?: unknown };
+  if (kind !== 'play' && kind !== 'pass') return 'Hearts has only two moves: play a card, or pass cards while passing.';
+  if (kind === 'pass' && cards !== undefined) {
+    if (!Array.isArray(cards) || cards.length !== 3 || !cards.every((c): c is string => typeof c === 'string' && ALL.includes(c))) {
+      return 'To pass, choose three cards from a standard deck.';
+    }
+    return { kind: 'pass', cards: [cards[0], cards[1], cards[2]] };
+  }
   if (typeof card !== 'string' || !ALL.includes(card)) return 'That is not a card in a standard deck.';
-  return { kind, card };
+  return kind === 'play' ? { kind: 'play', card } : { kind: 'pass', card };
 }
 
 const fail = (error: string): MoveResult<State> => ({ ok: false, error });
@@ -157,9 +185,11 @@ function playCard(st: State, seat: SeatId, card: string, rng: Rng): MoveResult<S
     if (suit(c) === led && rank(c) > rank(cards[best])) best = i;
   });
   const winner = st.seats[(st.seats.indexOf(st.leader) + best) % 4];
+  const trickCards = cards.map((c, i) => ({ seat: st.seats[(st.seats.indexOf(st.leader) + i) % 4], card: c }));
+  const trickPoints = sum(cards);
   for (const c of cards) z = zones.move(z, c, W(winner));
-  next = { ...next, zones: z, leader: winner, tricksDone: st.tricksDone + 1 };
-  events.push({ type: 'hearts.trick-won', seat: winner, cards, points: sum(cards) });
+  next = { ...next, zones: z, leader: winner, tricksDone: st.tricksDone + 1, lastTrick: { cards: trickCards, winner, points: trickPoints } };
+  events.push({ type: 'hearts.trick-won', seat: winner, cards, points: trickPoints });
   if (next.tricksDone < 13) return { ok: true, state: next, events };
   const scored = scoreHand(next, events, rng);
   return { ok: true, state: scored.state, events, reveal: scored.reveal };
@@ -168,21 +198,34 @@ function playCard(st: State, seat: SeatId, card: string, rng: Rng): MoveResult<S
 function legalMoves(st: State, seat: SeatId): Move[] {
   if (!st.seats.includes(seat)) return [];
   const mine = [...st.zones[H(seat)]].sort(byCard);
-  if (st.phase === 'pass') return mine.filter((c) => !passError(st, seat, c)).map((card) => ({ kind: 'pass', card }));
+  if (st.phase === 'pass') {
+    if (st.picks[seat].length >= 3) return [];
+    if (st.picks[seat].length > 0) return mine.filter((c) => !passError(st, seat, c)).map((card) => ({ kind: 'pass', card }));
+    const combos: Move[] = [];
+    for (let i = 0; i < mine.length; i++)
+      for (let j = i + 1; j < mine.length; j++)
+        for (let k = j + 1; k < mine.length; k++) combos.push({ kind: 'pass', cards: [mine[i], mine[j], mine[k]] });
+    return combos;
+  }
   if (st.phase === 'play') return mine.filter((c) => !playError(st, seat, c)).map((card) => ({ kind: 'play', card }));
   return [];
 }
 
 /** Passes the cards most likely to cost points; plays low, ducks the trick, and dumps the queen of spades when void. */
 function botMove(st: State, seat: SeatId): Move {
-  const legal = legalMoves(st, seat);
-  const cards = legal.map((m) => m.card);
-  const pick = (f: (c: string) => number) => cards.reduce((a, b) => (f(b) > f(a) ? b : a));
   if (st.phase === 'pass') {
     const danger = (c: string) => (c === 'QS' ? 100 : c === 'AS' || c === 'KS' ? 90 : suit(c) === 'H' ? 50 + rank(c) : rank(c));
-    const left = [...cards].sort((a, b) => danger(b) - danger(a) || byCard(a, b));
-    return { kind: 'pass', card: left[0] };
+    const remaining = st.zones[H(seat)].filter((c) => !st.picks[seat].includes(c));
+    const ranked = [...remaining].sort((a, b) => danger(b) - danger(a) || byCard(a, b));
+    if (st.picks[seat].length === 0) {
+      const top3 = ranked.slice(0, 3).sort(byCard);
+      return { kind: 'pass', cards: [top3[0], top3[1], top3[2]] };
+    }
+    return { kind: 'pass', card: ranked[0] };
   }
+  const legal = legalMoves(st, seat);
+  const cards = legal.map((m) => (m as { kind: 'play'; card: string }).card);
+  const pick = (f: (c: string) => number) => cards.reduce((a, b) => (f(b) > f(a) ? b : a));
   const trick = st.zones.trick;
   let card: string;
   if (trick.length === 0) {
@@ -229,6 +272,14 @@ const hearts: Game<State, Move, View> = {
     const m = parse(move);
     if (typeof m === 'string') return fail(m);
     if (m.kind === 'pass') {
+      if ('cards' in m) {
+        const err = passCardsError(st, seat, m.cards);
+        if (err) return fail(err);
+        const next: State = { ...st, picks: { ...st.picks, [seat]: [...m.cards] } };
+        const events: GameEvent[] = [{ type: 'hearts.pass-pick', seat }];
+        if (!st.seats.every((s) => next.picks[s].length === 3)) return { ok: true, state: next, events };
+        return { ok: true, state: resolvePass(next, events), events, reveal: true };
+      }
       const err = passError(st, seat, m.card);
       if (err) return fail(err);
       const next: State = { ...st, picks: { ...st.picks, [seat]: [...st.picks[seat], m.card] } };
@@ -252,6 +303,7 @@ const hearts: Game<State, Move, View> = {
       myPicks: mine ? st.picks[seat] : [],
       handSizes: record(st.seats, (s) => st.zones[H(s)].length),
       trick: st.zones.trick.map((card, i) => ({ seat: st.seats[(st.seats.indexOf(st.leader) + i) % 4], card })),
+      lastTrick: st.lastTrick ?? null,
       turn: turnOf(st),
       leader: st.leader,
       broken: st.broken,

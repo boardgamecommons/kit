@@ -499,6 +499,13 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
         });
         return;
       }
+      if (msg?.t === 'graphics') {
+        const g = msg.graphics;
+        if (g === 'auto' || g === 'ultra' || g === 'standard' || g === 'low' || g === 'compatibility') {
+          saveSettings({ ...settings(), graphics: g });
+        }
+        return;
+      }
       if (msg?.t === 'cancel') return setPicked(null);
       if (msg?.t === 'confirm') {
         if (p === null || b || !f || f.outcome || f.seat === null || !f.activeSeats.includes(f.seat)) return;

@@ -43,6 +43,10 @@ export interface Scene<I extends Item = Item> {
   minWidthFine?: number;
   /** One line that answers "whose turn, and what can I do". */
   status: string;
+  /** Action-specific label for the shell confirm button (e.g. "Pass 3 cards left", "Play Q♠"). */
+  confirmLabel?: string;
+  /** Short phase/hand badge shown in the shell top bar (e.g. "Hand 1 · Passing"). */
+  badge?: string;
   items: I[];
 }
 

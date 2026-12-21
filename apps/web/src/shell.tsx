@@ -816,7 +816,8 @@ function Settings() {
       cur.contrast !== s.contrast ||
       Boolean(cur.muted) !== Boolean(s.muted) ||
       cur.turnSound !== s.turnSound ||
-      cur.notifications !== s.notifications
+      cur.notifications !== s.notifications ||
+      cur.graphics !== s.graphics
     ) {
       saveSettings({
         ...cur,
@@ -826,6 +827,7 @@ function Settings() {
         muted: Boolean(s.muted),
         turnSound: s.turnSound,
         notifications: s.notifications,
+        graphics: s.graphics,
       });
     }
   }, [s]);
