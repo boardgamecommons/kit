@@ -3,15 +3,57 @@
 // The table fills the viewport and never scrolls (ADR 0005 (b)5); seats, moves and invite live in a drawer.
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { HOST_PROTOCOL_VERSIONS, INIT, SEAT_SHAPES, agreeProtocol, legalIndex, type Init, type ClientMessage, type Frame, type GameEvent, type HudInfo, type HudTool, type Json, type Platform, type ServerMessage, type ToFrame, type ToShell } from '@boardgamecommons/core';
+import { HOST_PROTOCOL_VERSIONS, INIT, SEAT_SHAPES, agreeProtocol, legalIndex, type ChatMessage, type Init, type ClientMessage, type Frame, type GameEvent, type HudInfo, type HudTool, type Json, type Platform, type ServerMessage, type ToFrame, type ToShell } from '@boardgamecommons/core';
 import { api, apiUrl, saveSettings, settings, startTable, wsUrl } from './store.ts';
+import { computeSkewMs, formatCountdown, isLowTime, notifyTurn, playTurnChime, remainingTurnMs } from './turn-clock.ts';
+import { inviteAvailability, type TableSeatInfo } from './seats.ts';
+import { mergeFrameMessage, mergeSpectatorFrame, shouldAckMove } from './frame-sync.ts';
 
 const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+
+type RematchOffer = { fromTableId: string; tableId: string; url: string; by: string; at: number };
+const REMATCH_CHANNEL = 'bgc:rematch';
+const REMATCH_TTL_MS = 15 * 60_000;
+const rematchKey = (tableId: string) => `bgc:rematch:${tableId}`;
+
+function readRematchOffer(tableId: string): RematchOffer | null {
+  try {
+    const raw = localStorage.getItem(rematchKey(tableId));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<RematchOffer>;
+    if (
+      parsed.fromTableId === tableId &&
+      typeof parsed.tableId === 'string' &&
+      typeof parsed.url === 'string' &&
+      typeof parsed.by === 'string' &&
+      typeof parsed.at === 'number' &&
+      Date.now() - parsed.at < REMATCH_TTL_MS
+    ) {
+      return parsed as RematchOffer;
+    }
+  } catch {}
+  return null;
+}
+
+function announceRematch(offer: RematchOffer) {
+  try {
+    localStorage.setItem(rematchKey(offer.fromTableId), JSON.stringify(offer));
+  } catch {}
+  try {
+    if (typeof BroadcastChannel !== 'undefined') {
+      const ch = new BroadcastChannel(REMATCH_CHANNEL);
+      ch.postMessage(offer);
+      ch.close();
+    }
+  } catch {}
+}
 
 /** The seat's live frame. A move stays unacknowledged until the log shows it or the server refuses it,
  * and is resent with the same clientMoveId on every reconnect; the room applies an id once (T-5). */
 function useSeat(tableId: string, token: string | null) {
   const [frame, setFrame] = useState<Frame | null>(null);
+  const [skewMs, setSkewMs] = useState(0);
+  const [chat, setChat] = useState<ChatMessage[]>([]);
   const [message, setMessage] = useState('');
   const [revoked, setRevoked] = useState('');
   const [online, setOnline] = useState(true);
@@ -22,14 +64,28 @@ function useSeat(tableId: string, token: string | null) {
     let stopped = false;
     if (token === null) {
       let timer: ReturnType<typeof setTimeout>;
-      const refresh = async () => {
-        const result = await api('GET', `/tables/${tableId}/public-frame`);
+      let current: Frame | null = null;
+      const refresh = async (full = false) => {
+        const afterSeq = full || current === null ? null : current.seq;
+        const query = afterSeq === null ? '' : `?afterSeq=${afterSeq}`;
+        const result = await api('GET', `/tables/${tableId}/public-frame${query}`);
         if (stopped) return;
         const ok = Number.isInteger(result.seq);
         setOnline(ok);
         setMessage(ok ? '' : result.error);
-        if (ok) setFrame(old => old?.seq === result.seq ? old : result);
-        timer = setTimeout(refresh, 1000);
+        if (ok) {
+          if (typeof result.serverNowMs === 'number') setSkewMs(computeSkewMs(result.serverNowMs));
+          const merged = mergeSpectatorFrame(current, result, afterSeq);
+          if (merged.resync) {
+            void refresh(true);
+            return;
+          }
+          if (merged.frame !== current) {
+            current = merged.frame;
+            setFrame(current);
+          }
+        }
+        timer = setTimeout(() => void refresh(), 1000);
       };
       void refresh();
       return () => {
@@ -55,10 +111,19 @@ function useSeat(tableId: string, token: string | null) {
       ws.onmessage = (e) => {
         const m = JSON.parse(e.data) as ServerMessage;
         if (m.t === 'frame') {
-          const u = st.unacked;
-          if (u && m.frame.log.some((x) => x.seq > u.seq && x.seat === m.frame.seat)) ack();
-          st.frame = m.frame;
-          setFrame(m.frame);
+          if (shouldAckMove(st.unacked, m.frame)) ack();
+          if (typeof m.frame.serverNowMs === 'number') setSkewMs(computeSkewMs(m.frame.serverNowMs));
+          const merged = mergeFrameMessage(st.frame, m);
+          if (merged.resync) {
+            if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: 'sync' }));
+            return;
+          }
+          st.frame = merged.frame;
+          setFrame(merged.frame);
+        } else if (m.t === 'chat') {
+          setChat((old) => [...old.slice(-99), { seat: m.seat, text: m.text, ts: m.ts }]);
+        } else if (m.t === 'chat-history') {
+          setChat(m.messages);
         } else if (m.t === 'error') {
           if (st.unacked && st.unacked.msg.clientMoveId === m.clientMoveId) ack();
           setMessage(m.error);
@@ -91,12 +156,10 @@ function useSeat(tableId: string, token: string | null) {
     }
     if (st.ws?.readyState === WebSocket.OPEN) st.ws.send(JSON.stringify(msg));
   }, []);
-  return { frame, message, setMessage, revoked, online, busy, send };
+  return { frame, chat, skewMs, message, setMessage, revoked, online, busy, send };
 }
 
-type Info = { versionId: string; linkToken: string; frameUrl: string; turnSeconds: number | null; seats: { seat: string; bot: boolean; nickname: string | null }[] };
-
-const EXTENDED_SHAPES = [...SEAT_SHAPES, '★', '✦', '✚', '⬟', '⬢', '▼'] as const;
+type Info = { versionId: string; linkToken: string; frameUrl: string; turnSeconds: number | null; seats: TableSeatInfo[] };
 
 /** Plain text for a structured event: "hearts.play-card" {card: "QS"} reads "play card QS". The mover is shown already. */
 const describe = (e: GameEvent, mover: string, name: (seat: string) => string) =>
@@ -150,13 +213,23 @@ declare const __BGC_TEST_HOOKS__: boolean | undefined;
 export function Table({ tableId, token, nickname, sharedAction, shared, onGameName }: {
   tableId: string; token: string | null; nickname: string; sharedAction?: (frame: Frame | null) => ReactNode; shared?: boolean; onGameName?: (name: string) => void;
 }) {
-  const { frame, message, setMessage, revoked, online, busy, send } = useSeat(tableId, token);
+  const { frame, chat, skewMs, message, setMessage, revoked, online, busy, send } = useSeat(tableId, token);
+  const [chatDraft, setChatDraft] = useState('');
   const [info, setInfo] = useState<Info | null>(null);
+  const rawGame = (info?.versionId ?? frame?.version)?.split('@')[0]?.trim();
+  const gameTitle = rawGame ? rawGame.split(/[-_]+/).filter(Boolean).map((p) => p[0].toUpperCase() + p.slice(1)).join(' ') : null;
+  const infoRef = useRef<Info | null>(null);
+  infoRef.current = info;
+  const [loadError, setLoadError] = useState('');
+  const [loadAttempt, setLoadAttempt] = useState(0);
+  const [retryingLoad, setRetryingLoad] = useState(false);
+  const [rematchBusy, setRematchBusy] = useState(false);
+  const rematchLock = useRef(false);
+  const [rematchOffer, setRematchOffer] = useState<RematchOffer | null>(() => readRematchOffer(tableId));
   useEffect(() => {
-    const raw = (info?.versionId ?? frame?.version)?.split('@')[0]?.trim();
-    if (!raw || !onGameName) return;
-    onGameName(raw.split(/[-_]+/).filter(Boolean).map((p) => p[0].toUpperCase() + p.slice(1)).join(' '));
-  }, [info?.versionId, frame?.version, onGameName]);
+    if (!gameTitle || !onGameName) return;
+    onGameName(gameTitle);
+  }, [gameTitle, onGameName]);
   const [picked, setPicked] = useState<{ seq: number; move: Json } | null>(null);
   const [shownSeq, setShownSeq] = useState<number | null>(null); // the seq the game frame last drew
   const [outdated, setOutdated] = useState(false); // the game speaks no Host protocol version this shell does
@@ -166,6 +239,11 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onGameNa
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [toolsOpen, setToolsOpen] = useState(false);
   const [textPct, setTextPct] = useState(() => settings().text);
+  const [nowMs, setNowMs] = useState(() => Date.now());
+  const [timeoutNotice, setTimeoutNotice] = useState('');
+  const prevYourTurnRef = useRef<boolean | null>(null);
+  const lowWarnedDeadlineRef = useRef<number | null>(null);
+  const lastLogSeqRef = useRef<number | null>(null);
   const toolsTriggerRef = useRef<HTMLButtonElement>(null);
   const toolsMenuRef = useRef<HTMLDivElement>(null);
   const inlineToolRefs = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -191,8 +269,12 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onGameNa
     const fetchInfo = async () => {
       const r = await api('GET', `/tables/${tableId}`);
       if (stopped) return;
-      if (r.error) setMessage(r.error);
-      else {
+      setRetryingLoad(false);
+      if (r.error) {
+        if (!infoRef.current) setLoadError(r.error);
+        else setMessage(r.error);
+      } else {
+        setLoadError('');
         setInfo(r);
         const open = (r.seats ?? []).filter((x: { bot: boolean; nickname: string | null }) => !x.bot && x.nickname === null).length;
         if (open > 0) timer = setTimeout(fetchInfo, 2000);
@@ -203,7 +285,31 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onGameNa
       stopped = true;
       if (timer) clearTimeout(timer);
     };
-  }, [tableId, frame?.seq, setMessage]);
+  }, [tableId, frame?.seq, loadAttempt, setMessage]);
+
+  useEffect(() => {
+    setRematchOffer(readRematchOffer(tableId));
+    const accept = (offer: RematchOffer | null) => {
+      if (offer && offer.fromTableId === tableId && offer.tableId !== tableId) {
+        setRematchOffer(offer);
+      }
+    };
+    let ch: BroadcastChannel | null = null;
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        ch = new BroadcastChannel(REMATCH_CHANNEL);
+        ch.onmessage = (e: MessageEvent<RematchOffer>) => accept(e.data);
+      }
+    } catch {}
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === rematchKey(tableId)) accept(readRematchOffer(tableId));
+    };
+    window.addEventListener('storage', onStorage);
+    return () => {
+      ch?.close();
+      window.removeEventListener('storage', onStorage);
+    };
+  }, [tableId]);
 
   // Full viewport (ADR 0005 (b)5): the game frame fills the play area and the page never scrolls. A game whose
   // document is taller than that area (one not yet laid out for the viewport) gets the old flow instead: the frame
@@ -338,6 +444,77 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onGameNa
   };
   const shown = frame && shownSeq === frame.seq ? frame : null; // seq and turn show once the game frame has drawn this frame (T-5)
   const yourTurn = !!shown && !shown.outcome && shown.seat !== null && shown.activeSeats.includes(shown.seat);
+  const hasTimer = Boolean(frame && !frame.outcome && !revoked && typeof frame.turnDeadlineMs === 'number');
+  const remainingMs = hasTimer ? remainingTurnMs(frame!.turnDeadlineMs!, nowMs, skewMs) : null;
+  const lowTime = remainingMs !== null && isLowTime(remainingMs, info?.turnSeconds);
+  const countdownText = remainingMs !== null ? formatCountdown(remainingMs) : '';
+
+  useEffect(() => {
+    if (!hasTimer) return;
+    setNowMs(Date.now());
+    const id = setInterval(() => setNowMs(Date.now()), 250);
+    return () => clearInterval(id);
+  }, [hasTimer, frame?.turnDeadlineMs]);
+
+  useEffect(() => {
+    const shortId = tableId.slice(0, 6);
+    const baseTitle = `${gameTitle ? `${gameTitle} — Table ${shortId}` : `Table ${shortId}`} · Board Game Commons`;
+    const isTurnTitle = yourTurn && !frame?.outcome && !revoked;
+    const nextTitle = isTurnTitle ? 'Your turn · Board Game Commons' : baseTitle;
+    document.title = nextTitle;
+    let active = true;
+    if (isTurnTitle) {
+      queueMicrotask(() => {
+        if (active) document.title = nextTitle;
+      });
+    }
+    return () => {
+      active = false;
+      document.title = baseTitle;
+    };
+  }, [yourTurn, frame?.outcome, revoked, gameTitle, tableId]);
+
+  useEffect(() => {
+    if (!shown || revoked) return;
+    if (prevYourTurnRef.current === false && yourTurn) {
+      const s = settings();
+      playTurnChime(s, 'turn');
+      notifyTurn(tableId, shown.version.split('@')[0] ?? '', s);
+    }
+    prevYourTurnRef.current = yourTurn;
+  }, [shown, yourTurn, revoked, tableId]);
+
+  useEffect(() => {
+    if (!yourTurn || !lowTime || !hasTimer || frame?.turnDeadlineMs === undefined) return;
+    if (lowWarnedDeadlineRef.current === frame.turnDeadlineMs) return;
+    lowWarnedDeadlineRef.current = frame.turnDeadlineMs;
+    playTurnChime(settings(), 'low');
+  }, [yourTurn, lowTime, hasTimer, frame?.turnDeadlineMs]);
+
+  useEffect(() => {
+    if (!frame) return;
+    if (lastLogSeqRef.current === null) {
+      lastLogSeqRef.current = frame.seq;
+      return;
+    }
+    if (frame.seq > lastLogSeqRef.current) {
+      const added = frame.log.filter((e) => e.seq > lastLogSeqRef.current!);
+      const timedOut = [...added].reverse().find((e) => e.events.some((ev) => ev.type === 'turn-timeout'));
+      if (timedOut) {
+        setTimeoutNotice(
+          timedOut.seat === frame.seat
+            ? 'Your turn timed out — a bot moved for you.'
+            : `${name(timedOut.seat)} timed out — a bot moved for them.`,
+        );
+      } else {
+        setTimeoutNotice('');
+      }
+      lastLogSeqRef.current = frame.seq;
+    } else if (frame.seq < lastLogSeqRef.current) {
+      lastLogSeqRef.current = frame.seq;
+      setTimeoutNotice('');
+    }
+  }, [frame]);
   const waitingLabel = () => {
     if (!frame || !frame.activeSeats.length) return 'the table';
     const names = frame.activeSeats.map(name);
@@ -346,26 +523,69 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onGameNa
   };
   const banner = revoked ? `Withdrawn: ${revoked}`
     : outdated ? 'This game needs an update to play on this table.'
+    : loadError && !info ? 'Could not load table'
     : !frame ? 'Connecting…'
     : frame.outcome ? (hudInfo?.status ? hudInfo.status : `Game over · ${frame.outcome.winners.length ? `Winner: ${frame.outcome.winners.map(name).join(', ')}` : 'No winner'}`)
     : hudInfo?.status ? hudInfo.status
     : yourTurn ? (pending ? 'Your turn · confirm move' : 'Your turn')
     : `Waiting for ${waitingLabel()}`;
 
+  const retryLoad = () => {
+    if (retryingLoad) return;
+    setRetryingLoad(true);
+    setLoadAttempt((n) => n + 1);
+  };
+
   const confirm = useCallback(() => {
     if (pending === null) return;
     setPicked(null);
+    setTimeoutNotice('');
     send({ t: 'move', move: pending, clientMoveId: newId() });
   }, [pending, send]);
   const rematch = async () => {
-    if (!frame || !info) return;
-    const bots = frame.bots.map(b => frame.seats.indexOf(b));
-    const r = shared
-      ? await api('POST', '/tables', { linkToken: info.linkToken, seats: frame.seats.length, bots, turnSeconds: info.turnSeconds ?? undefined })
-      : await startTable(info.linkToken, frame.seats.length, bots, nickname, info.turnSeconds ?? undefined);
-    if (r.tableId) location.assign(`/t/${r.tableId}${shared ? '?shared=1' : ''}`);
-    else setMessage(r.error);
+    if (!frame || !info || rematchLock.current) return;
+    rematchLock.current = true;
+    setRematchBusy(true);
+    setMessage('');
+    try {
+      const bots = frame.bots.map((b) => frame.seats.indexOf(b)).filter((i) => i >= 0);
+      const r = shared
+        ? await api('POST', '/tables', { linkToken: info.linkToken, seats: frame.seats.length, bots, turnSeconds: info.turnSeconds ?? undefined })
+        : await startTable(info.linkToken, frame.seats.length, bots, nickname, info.turnSeconds ?? undefined);
+      if (r.tableId) {
+        const nextUrl = `/t/${r.tableId}${shared ? '?shared=1' : ''}`;
+        announceRematch({ fromTableId: tableId, tableId: r.tableId, url: nextUrl, by: nickname || 'A player', at: Date.now() });
+        location.assign(nextUrl);
+      } else {
+        rematchLock.current = false;
+        setRematchBusy(false);
+        setMessage(r.error);
+      }
+    } catch {
+      rematchLock.current = false;
+      setRematchBusy(false);
+      setMessage('Could not start a rematch. Check your connection and try again.');
+    }
   };
+
+  // Auto-clear transient non-blocking notices while the table is active, and allow Escape to dismiss floating alerts.
+  useEffect(() => {
+    if (!message || !frame || !online || revoked) return;
+    const timer = setTimeout(() => setMessage(''), 6000);
+    return () => clearTimeout(timer);
+  }, [message, frame, online, revoked, setMessage]);
+
+  useEffect(() => {
+    if (!message) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !drawerOpen && !toolsOpen && !settingsOpen) {
+        e.preventDefault();
+        setMessage('');
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [message, drawerOpen, toolsOpen, settingsOpen, setMessage]);
 
   useEffect(() => {
     if (drawerOpen) {
@@ -450,7 +670,16 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onGameNa
   const turnButtons = (token !== null || frame?.outcome) && (
     <>
       {frame?.outcome ? (
-        <button type="button" className="primary" data-testid="rematch" onClick={rematch}>Rematch</button>
+        <button
+          type="button"
+          className="primary"
+          data-testid="rematch"
+          aria-busy={rematchBusy || undefined}
+          disabled={rematchBusy}
+          onClick={rematch}
+        >
+          {rematchBusy ? 'Starting rematch…' : 'Rematch'}
+        </button>
       ) : !frameConfirm && (
         <button
           type="button"
@@ -537,9 +766,32 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onGameNa
         )}
         <span className="banner-text">
           {banner}
-          {!online && !revoked && <span className="sub"> Reconnecting…</span>}
+          {!online && !revoked && !(loadError && !info) && <span className="sub"> Reconnecting…</span>}
         </span>
       </h1>
+      {hasTimer && (
+        <span
+          className={`turn-timer-badge${lowTime ? ' low' : ''}`}
+          role="timer"
+          data-testid="turn-timer-badge"
+          data-low={lowTime || undefined}
+          aria-label={`${lowTime ? 'Low time remaining' : 'Time remaining'}: ${countdownText}`}
+        >
+          {lowTime ? (
+            <svg className="timer-icon" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M8 2.2L14.2 13H1.8L8 2.2z" />
+              <path d="M8 6.4v2.8" />
+              <circle cx="8" cy="11.2" r="0.6" fill="currentColor" stroke="none" />
+            </svg>
+          ) : (
+            <svg className="timer-icon" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <circle cx="8" cy="8" r="6" />
+              <path d="M8 4.75V8l2.25 1.5" />
+            </svg>
+          )}
+          <span className="timer-value">{countdownText}</span>
+        </span>
+      )}
       {gameTools.length > 0 && (inlineTools ? (
         <div className="game-tools" role="group" aria-label="Game tools">
           {gameTools.map((tool) => {
@@ -667,8 +919,8 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onGameNa
                     ? `${nickname} (you)`
                     : name(seat);
                 return (
-                  <li key={seat} data-testid="seat" data-bot={String(bot)} style={{ '--seat': `var(--bgc-seat-${i % 4})` } as CSSProperties}>
-                    <span className="shape" aria-hidden="true">{EXTENDED_SHAPES[i % EXTENDED_SHAPES.length]}</span>
+                  <li key={seat} data-testid="seat" data-bot={String(bot)} style={{ '--seat': `var(--bgc-seat-${i % SEAT_SHAPES.length})` } as CSSProperties}>
+                    <span className="shape" aria-hidden="true">{SEAT_SHAPES[i % SEAT_SHAPES.length]}</span>
                     <span className="who">{seatLabel}</span>
                     {frame!.activeSeats.includes(seat) && !frame!.outcome && <span className="tag">to move</span>}
                   </li>
@@ -690,14 +942,98 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onGameNa
               </ol>
             )}
           </section>
-          <Invite tableId={tableId} />
+          <details className="chat" data-testid="table-chat">
+            <summary>
+              <span>Table chat</span>
+              {chat.length > 0 && <span className="chat-count">{chat.length}</span>}
+            </summary>
+            <div className="chat-body">
+              {chat.length === 0 ? (
+                <p className="log-empty">No messages yet.</p>
+              ) : (
+                <ol className="chat-list" data-testid="chat-messages" tabIndex={0} aria-label="Table chat messages">
+                  {chat.map((m, i) => (
+                    <li key={`${m.ts}-${i}`}>
+                      <b>{name(m.seat)}</b> {m.text}
+                    </li>
+                  ))}
+                </ol>
+              )}
+              {token !== null && !revoked && (
+                <form
+                  className="chat-form"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const text = chatDraft.trim();
+                    if (!text || !online) return;
+                    send({ t: 'chat', text });
+                    setChatDraft('');
+                  }}
+                >
+                  <input
+                    type="text"
+                    data-testid="chat-input"
+                    aria-label="Table chat message"
+                    placeholder="Message the table…"
+                    maxLength={500}
+                    value={chatDraft}
+                    onChange={(e) => setChatDraft(e.target.value)}
+                  />
+                  <button type="submit" className="secondary" data-testid="chat-send" disabled={!chatDraft.trim() || !online}>
+                    Send
+                  </button>
+                </form>
+              )}
+            </div>
+          </details>
+          <Invite tableId={tableId} info={info} />
         </aside>
-        {info && (
+        {info ? (
           <iframe ref={frameEl} className="game" data-testid="game-frame" title="Game board" sandbox="allow-scripts" src={info.frameUrl} onLoad={onFrameLoad}
             inert={overlayDrawer}
             style={fits ? undefined : { height: content }} />
-        )}
-        <div className="live" aria-live="assertive">{message && <p className="msg" data-testid="message" role="alert">{message}</p>}</div>
+        ) : loadError ? (
+          <div className="load-error-wrap" inert={overlayDrawer}>
+            <section className="card load-error" data-testid="table-load-error" role="alert">
+              <h2>Could not load this table</h2>
+              <p>{loadError}</p>
+              <div className="load-error-actions">
+                <button
+                  type="button"
+                  className="primary"
+                  aria-busy={retryingLoad || undefined}
+                  disabled={retryingLoad}
+                  onClick={retryLoad}
+                >
+                  {retryingLoad ? 'Retrying…' : 'Retry'}
+                </button>
+                <a className="btn secondary" href="/queue">Your turn queue</a>
+              </div>
+            </section>
+          </div>
+        ) : null}
+        <div className="live" aria-live="assertive">
+          {message && (
+            <div className="msg" data-testid="message" role="alert">
+              <span className="msg-text">{message}</span>
+              <button type="button" className="quiet msg-dismiss" aria-label="Dismiss message" onClick={() => setMessage('')}>
+                Dismiss
+              </button>
+            </div>
+          )}
+          {!message && timeoutNotice && <p className="msg notice" data-testid="timeout-notice" role="alert">{timeoutNotice}</p>}
+          {rematchOffer && (
+            <div className="rematch-banner" data-testid="rematch-banner" role="status">
+              <span className="rematch-text">{rematchOffer.by} started a rematch.</span>
+              <div className="rematch-actions">
+                <a className="btn primary" href={rematchOffer.url}>Join rematch</a>
+                <button type="button" className="quiet" aria-label="Dismiss rematch notice" onClick={() => setRematchOffer(null)}>
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
       </div>
       {showBottomBar && (
         <div className="actionbar" role="toolbar" aria-label="Turn actions" inert={overlayDrawer}>
@@ -712,10 +1048,10 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onGameNa
 function getFocusable(container: HTMLElement): HTMLElement[] {
   return Array.from(
     container.querySelectorAll<HTMLElement>(
-      'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
+      'a[href], summary, button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
     ),
   ).filter((el) => {
-    if (el.hasAttribute('hidden') || el.closest('[hidden], [inert]')) return false;
+    if (el.hasAttribute('hidden') || el.closest('[hidden], [inert], details:not([open]) > :not(summary)')) return false;
     const style = getComputedStyle(el);
     return style.display !== 'none' && style.visibility !== 'hidden' && el.getClientRects().length > 0;
   });
@@ -761,15 +1097,95 @@ function Feedback({ tableId, token }: { tableId: string; token: string }) {
   );
 }
 
-export function Invite({ tableId }: { tableId: string }) {
+export function Invite({ tableId, info }: { tableId: string; info?: { seats: TableSeatInfo[] } | null }) {
   const url = `${location.origin}/t/${tableId}`;
   const [copied, setCopied] = useState(false);
+  const [copyFallback, setCopyFallback] = useState(false);
+  const urlInputRef = useRef<HTMLInputElement>(null);
+  const resetTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+
+  useEffect(() => () => clearTimeout(resetTimer.current), []);
+
+  const showFallback = () => {
+    setCopied(false);
+    setCopyFallback(true);
+    requestAnimationFrame(() => {
+      urlInputRef.current?.focus();
+      urlInputRef.current?.select();
+    });
+  };
+
+  const copyLink = async () => {
+    clearTimeout(resetTimer.current);
+    if (!navigator.clipboard?.writeText) {
+      showFallback();
+      return;
+    }
+    try {
+      await navigator.clipboard.writeText(url);
+      setCopyFallback(false);
+      setCopied(true);
+      resetTimer.current = setTimeout(() => setCopied(false), 2000);
+    } catch {
+      showFallback();
+    }
+  };
+
+  const [fetchedSeats, setFetchedSeats] = useState<TableSeatInfo[] | null>(null);
+  const [loadError, setLoadError] = useState('');
+
+  useEffect(() => {
+    if (info !== undefined) return;
+    let stopped = false;
+    setFetchedSeats(null);
+    setLoadError('');
+    api('GET', `/tables/${tableId}`).then((r: any) => {
+      if (stopped) return;
+      if (r && Array.isArray(r.seats)) setFetchedSeats(r.seats);
+      else setLoadError(r?.error ?? 'Could not check open seats.');
+    });
+    return () => {
+      stopped = true;
+    };
+  }, [tableId, info]);
+
+  const seats = info !== undefined ? (info?.seats ?? null) : fetchedSeats;
+  const availability = inviteAvailability(seats);
+
   return (
-    <section className="card invite">
+    <section className="card invite" data-testid="invite">
       <h2>Invite players</h2>
-      <img data-testid="invite-qr" src={apiUrl(`/qr?data=${encodeURIComponent(url)}`)} width={168} height={168} alt="QR code of the invite link" />
-      <p className="url">{url}</p>
-      <button onClick={() => navigator.clipboard?.writeText(url).then(() => setCopied(true))}>{copied ? 'Copied' : 'Copy link'}</button>
+      {loadError ? (
+        <p className="invite-status" data-testid="invite-status">{loadError}</p>
+      ) : (
+        <>
+          <p className="invite-status" data-testid="invite-status">{availability.message}</p>
+          {availability.canInvite && (
+            <>
+              <img data-testid="invite-qr" src={apiUrl(`/qr?data=${encodeURIComponent(url)}`)} width={168} height={168} alt="QR code of the invite link" />
+              {copyFallback ? (
+                <div className="invite-fallback">
+                  <input
+                    ref={urlInputRef}
+                    type="text"
+                    readOnly
+                    value={url}
+                    aria-label="Invite link"
+                    className="invite-url-input"
+                    onFocus={(e) => e.currentTarget.select()}
+                  />
+                  <p className="invite-hint" role="status">Clipboard unavailable. Copy the selected link above.</p>
+                </div>
+              ) : (
+                <p className="url">{url}</p>
+              )}
+              <button type="button" data-testid="invite-copy" onClick={copyLink}>
+                {copied ? 'Copied' : 'Copy link'}
+              </button>
+            </>
+          )}
+        </>
+      )}
     </section>
   );
 }

@@ -10,7 +10,7 @@ export function Hud({ msg }: { scene: TableScene; msg: ToGame }) {
     <ul className="scores" aria-label="Scores">
       {f.seats.map((s, i) => (
         <li key={s}>
-          <span aria-hidden="true" style={{ color: `var(--bgc-seat-${i % 4})` }}>{SEAT_SHAPES[i % 4]} </span>
+          <span aria-hidden="true" style={{ color: `var(--bgc-seat-${i % SEAT_SHAPES.length})` }}>{SEAT_SHAPES[i % SEAT_SHAPES.length]} </span>
           {seatName(f, s)} <b>{scores[s]}</b>
         </li>
       ))}

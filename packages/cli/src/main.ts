@@ -122,7 +122,8 @@ async function fuzzCommand() {
 async function replayCommand() {
   const [dir, link] = positionals;
   if (!dir || !link) fail('Usage: bgc replay <game folder> <table link> [--registry <url>]');
-  const result = await replayTable(await loadGame(dir), link, values.registry, process.env.BGC_TOKEN);
+  const trustedRegistry = values.registry ?? process.env.BGC_REGISTRY_URL;
+  const result = await replayTable(await loadGame(dir), link, values.registry, process.env.BGC_TOKEN, trustedRegistry);
   const where = result.divergedAt === 'final' ? 'every move applied, but the final state differs' : `move ${result.divergedAt} no longer applies: ${result.error}`;
   out(result, result.matches ? `${result.moves} moves of ${result.version} replay to the same final state.` : `The replay of ${result.version} diverged: ${where}.`);
   if (!result.matches) process.exitCode = 1;

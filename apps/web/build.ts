@@ -3,12 +3,13 @@
 // Usage: node apps/web/build.ts
 import { build, transform } from 'esbuild';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { TOKENS_CSS } from '@boardgamecommons/core';
 
 const here = import.meta.dirname;
 const src = join(here, 'src');
-const dist = join(here, 'dist');
+const outIdx = process.argv.indexOf('--out');
+const dist = outIdx >= 0 && process.argv[outIdx + 1] ? resolve(process.argv[outIdx + 1]) : join(here, 'dist');
 const testHooks = process.argv.includes('--test-hooks') || process.env.BGC_TEST_HOOKS === '1';
 const common = {
   bundle: true,

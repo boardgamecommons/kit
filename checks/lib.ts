@@ -117,6 +117,7 @@ export class Seat {
   ws!: WebSocket;
   raw: string[] = [];
   messages: ServerMessage[] = [];
+  private currentFrame: Frame | null = null;
   private waiters: { pred: (m: ServerMessage) => boolean; done: (m: ServerMessage) => void }[] = [];
   readonly stack: Stack;
   readonly tableId: string;
@@ -133,7 +134,16 @@ export class Seat {
     this.ws.addEventListener('message', (e) => {
       const text = String(e.data);
       this.raw.push(text);
-      const msg = JSON.parse(text) as ServerMessage;
+      let msg = JSON.parse(text) as ServerMessage;
+      if (msg.t === 'frame') {
+        if (msg.logFromSeq !== undefined && this.currentFrame && msg.logFromSeq === this.currentFrame.seq) {
+          const merged: Frame = { ...msg.frame, log: [...this.currentFrame.log, ...msg.frame.log] };
+          this.currentFrame = merged;
+          msg = { ...msg, frame: merged };
+        } else {
+          this.currentFrame = msg.frame;
+        }
+      }
       this.messages.push(msg);
       for (const w of [...this.waiters]) if (w.pred(msg)) {
         this.waiters.splice(this.waiters.indexOf(w), 1);

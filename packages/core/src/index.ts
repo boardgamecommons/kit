@@ -16,6 +16,10 @@ export interface Status {
   activeSeats: SeatId[];
   outcome: Outcome | null;
   publicReplay?: false;
+  /** Effective per-phase turn limit from Game.turnSecondsFor, or null when the phase pauses the clock. */
+  turnSeconds?: number | null;
+  /** Optional phase key for the turn clock; unchanged keys across partial simultaneous moves keep the deadline. */
+  phaseKey?: string;
 }
 
 /** The async face of a Game. Seeds cross the boundary as strings; the host builds the Rng. */
@@ -35,11 +39,25 @@ const NOT_LEGAL = 'That move is not one of your legal moves right now.';
 
 /** One synchronous entry point per host operation. The sandbox bundle calls this same function. */
 export function callGame(game: Game, op: string, a: any): Json {
-  const status = (state: Json): Status => ({
-    activeSeats: game.activeSeats(state),
-    outcome: game.outcome(state),
-    ...(game.publicReplay === false ? { publicReplay: false } : {}),
-  });
+  const status = (state: Json): Status => {
+    const res: Status = {
+      activeSeats: game.activeSeats(state),
+      outcome: game.outcome(state),
+      ...(game.publicReplay === false ? { publicReplay: false } : {}),
+    };
+    if (game.turnSecondsFor) {
+      const secs = game.turnSecondsFor(state);
+      if (secs !== null && (typeof secs !== 'number' || !Number.isFinite(secs) || !(secs > 0) || secs > 30 * 86_400)) {
+        throw new Error('turnSecondsFor must return a positive number of seconds (at most 30 days) or null.');
+      }
+      res.turnSeconds = secs;
+    }
+    if (game.phaseKey) {
+      const key = game.phaseKey(state);
+      if (typeof key === 'string' && key.length > 0) res.phaseKey = key;
+    }
+    return res;
+  };
   switch (op) {
     case 'setup':
       return game.setup({ seats: a.seats, rng: createRng(a.rngSeed), options: a.options });
@@ -125,6 +143,25 @@ export type ActResult = { ok: true; rec: MatchRecord; duplicate?: boolean } | { 
 export async function act(host: GameHost, rec: MatchRecord, seat: SeatId, action: Action, extraEvents: GameEvent[] = []): Promise<ActResult> {
   if (!rec.seats.includes(seat)) return { ok: false, error: 'You are not seated at this table.' };
   if (action.kind === 'undo') return undo(host, rec, seat);
+  if (action.kind === 'abandon') {
+    if (rec.bots.includes(seat)) return { ok: false, error: 'That seat has already left the table.' };
+    const status = await host.status(rec.state);
+    if (status.outcome) return { ok: false, error: 'The game is over, so you cannot abandon it.' };
+    const seq = rec.seq + 1;
+    const state = await host.abandon(rec.state, seat);
+    const entry: LogEntry = {
+      seq,
+      seat,
+      kind: 'abandon',
+      move: null,
+      events: [...extraEvents, { type: 'seat-abandoned', seat }],
+      reveal: true,
+    };
+    return {
+      ok: true,
+      rec: { ...rec, bots: [...rec.bots, seat], seq, state, log: [...rec.log, entry], revealBarrierSeq: seq },
+    };
+  }
   if (action.clientMoveId && rec.log.some((e) => e.clientMoveId === action.clientMoveId)) return { ok: true, rec, duplicate: true };
   const status = await host.status(rec.state);
   if (status.outcome) return { ok: false, error: 'The game is over, so no more moves can be made.' };
@@ -143,6 +180,7 @@ export async function act(host: GameHost, rec: MatchRecord, seat: SeatId, action
 function undoBlocker(rec: MatchRecord, seat: SeatId | null): string | null {
   const last = rec.log.at(-1);
   if (!last) return 'There is no move to undo.';
+  if (last.kind === 'abandon') return 'An abandoned seat cannot be undone.';
   if (last.seat !== seat) return 'Only the player who made the last move can undo it.';
   if (last.seq <= rec.revealBarrierSeq) return 'That move revealed hidden information, so it cannot be undone.';
   return null;
@@ -161,8 +199,14 @@ const visible = (events: GameEvent[], seat: SeatId | null) =>
   events.filter((e) => !e.visibleTo || (seat !== null && e.visibleTo.includes(seat)));
 
 /** The only thing a seat or spectator ever receives about a match. */
-export async function frameFor(host: GameHost, rec: MatchRecord, seat: SeatId | null): Promise<Frame> {
+export async function frameFor(
+  host: GameHost,
+  rec: MatchRecord,
+  seat: SeatId | null,
+  opts?: { logAfterSeq?: number; turnDeadlineMs?: number; serverNowMs?: number },
+): Promise<Frame> {
   const v = await host.view(rec.state, seat);
+  const entries = opts?.logAfterSeq === undefined ? rec.log : rec.log.filter((e) => e.seq > opts.logAfterSeq!);
   return {
     seq: rec.seq,
     version: rec.version,
@@ -178,9 +222,11 @@ export async function frameFor(host: GameHost, rec: MatchRecord, seat: SeatId | 
       title: v.tableBallot.title,
       choices: v.tableBallot.choices.map(({ label }) => ({ label })),
     } } : {}),
-    log: rec.log.map((e) => ({ seq: e.seq, seat: e.seat, events: visible(e.events, seat) })),
+    log: entries.map((e) => ({ seq: e.seq, seat: e.seat, events: visible(e.events, seat) })),
     canUndo: !v.outcome && undoBlocker(rec, seat) === null,
     outcome: v.outcome,
+    ...(opts?.turnDeadlineMs !== undefined ? { turnDeadlineMs: opts.turnDeadlineMs } : {}),
+    ...(opts?.serverNowMs !== undefined ? { serverNowMs: opts.serverNowMs } : {}),
   };
 }
 
@@ -206,6 +252,10 @@ export async function playBots(host: GameHost, rec: MatchRecord, maxMoves = 100_
 export async function replay(host: GameHost, init: MatchInit, log: LogEntry[]): Promise<{ state: Json; hash: string }> {
   let state = await host.setup(init.seats, setupSeed(init.seed), init.options);
   for (const e of log) {
+    if (e.kind === 'abandon') {
+      state = await host.abandon(state, e.seat);
+      continue;
+    }
     const res = await host.apply(state, e.seat, e.move, moveSeed(init.seed, e.seq));
     if (!res.ok) throw Object.assign(new Error(`replay diverged at seq ${e.seq}: ${res.error}`), { seq: e.seq });
     state = res.state;
