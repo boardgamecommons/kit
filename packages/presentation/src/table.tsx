@@ -2,17 +2,21 @@
 // stage (PixiJS, or the Compatibility SVG renderer), the accessibility mirror and the HUD together. A game gives
 // it a model (frame to Scene), a PixiJS draw function and a Compatibility component, all reading the same Scene.
 // PixiJS and the draw function load only when a GPU tier first draws: a Compatibility device never downloads them.
-import { connectToShell, useTokens, type GraphicsTier, type HudInfo, type HudTool, type Json, type Settings, type ShellBridge, type ToGame } from '@boardgamecommons/core';
-import { lazy, Suspense, useEffect, useRef, useState, type ComponentType, type CSSProperties, type ReactNode } from 'react';
+import { connectToShell, useTokens, type GameEvent, type GraphicsTier, type HudInfo, type HudTool, type Json, type SeatId, type Settings, type ShellBridge, type ToGame } from '@boardgamecommons/core';
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
+import { LiveAnnouncerProvider } from './live-announcer.ts';
 import { Mirror, type Drag } from './mirror.tsx';
 import type { Draw, StageProps } from './pixi-stage.tsx';
 import { detectTier, TIERS, type Tier } from './quality.ts';
 import { minWidthFine, type Item, type Scene } from './scene.ts';
+import { buildSeatNames, formatSeat } from './seat.ts';
 import { onMutePersist, setMuted } from './sound.ts';
 // The frame's shared styles; esbuild emits them as ui/main.css, which the game's index.html links first.
 import './table.css';
+
+export { buildSeatNames, formatSeat } from './seat.ts';
 
 export interface GameUi<S extends Scene> {
   /** The semantic presentation model. `narrow` is true on a phone held upright; `local` is the last `select` tapped. */
@@ -32,6 +36,8 @@ export interface GameUi<S extends Scene> {
   Tray?(props: { scene: S; msg: ToGame; propose: (m: Json) => void }): ReactNode;
   /** Called after each new frame is shown, with the one before: play sounds here. */
   onFrame?(next: ToGame, prev: ToGame | null): void;
+  /** Optional plain-text formatter for a visible log event. Return null to fall back to the shell's default. */
+  describeEvent?(event: GameEvent, seatNames: Record<SeatId, string>): string | null;
 }
 
 const NAMES: Record<Tier, string> = { ultra: 'Ultra', standard: 'Standard', low: 'Low', compatibility: 'Compatibility' };
@@ -179,10 +185,20 @@ function Table<S extends Scene>({
   const slower = (t: Tier) => choice === 'auto' && setDetected(t);
   const extra = ui.useExtra ? ui.useExtra(msg) : undefined;
   const scene = ui.model(msg, narrow, local, extra);
+  const logSummaries = useMemo(() => {
+    if (!ui.describeEvent) return undefined;
+    const seatNames = buildSeatNames(msg.frame);
+    const out: Record<number, (string | null)[]> = {};
+    for (const entry of msg.frame.log) {
+      const formatted = entry.events.map((ev) => ui.describeEvent!(ev, seatNames));
+      if (formatted.some((s) => typeof s === 'string' && s.length > 0)) out[entry.seq] = formatted;
+    }
+    return out;
+  }, [ui, msg.frame]);
   // Status, badge, confirmLabel, and Display tool all live in the shell's single top chrome row.
   useEffect(
-    () => hud({ status: scene.status, badge: scene.badge, confirmLabel: scene.confirmLabel, tools: DISPLAY_TOOLS }),
-    [scene.status, scene.badge, scene.confirmLabel, hud],
+    () => hud({ status: scene.status, badge: scene.badge, confirmLabel: scene.confirmLabel, tools: DISPLAY_TOOLS, ...(logSummaries ? { logSummaries } : {}) }),
+    [scene.status, scene.badge, scene.confirmLabel, logSummaries, hud],
   );
   const pick = (i: Item) => {
     if (i.select !== undefined) {
@@ -195,28 +211,30 @@ function Table<S extends Scene>({
   };
   const fineMinWidth = minWidthFine(scene);
   return (
-    <div className="table">
-      {ui.Hud && (
-        <div className="hud-strip">
-          <ui.Hud scene={scene} msg={msg} />
+    <LiveAnnouncerProvider>
+      <div className="table">
+        {ui.Hud && (
+          <div className="hud-strip">
+            <ui.Hud scene={scene} msg={msg} />
+          </div>
+        )}
+        <div className="stage-area" ref={area} data-scroll-x>
+          <div className="stage" data-renderer={tier === 'compatibility' ? 'compat' : 'pixi'} data-tier={tier} style={{ '--aspect': scene.width / scene.height, '--min-width': scene.minWidth && `${scene.minWidth}px`, '--min-width-fine': fineMinWidth !== undefined ? `${fineMinWidth}px` : undefined } as CSSProperties}>
+            {tier === 'compatibility' ? (
+              <ui.Compat scene={scene} drag={drag} contrast={contrast} />
+            ) : (
+              // Until PixiJS arrives the same Scene shows as Compatibility, so the table is never blank.
+              <Suspense fallback={<ui.Compat scene={scene} drag={drag} contrast={contrast} />}>
+                <Stage scene={scene} tier={tier} drag={drag} contrast={contrast} onSlower={slower} />
+              </Suspense>
+            )}
+            <Mirror scene={scene} label={ui.board} onPick={pick} onDrag={setDrag} />
+          </div>
         </div>
-      )}
-      <div className="stage-area" ref={area} data-scroll-x>
-        <div className="stage" data-renderer={tier === 'compatibility' ? 'compat' : 'pixi'} data-tier={tier} style={{ '--aspect': scene.width / scene.height, '--min-width': scene.minWidth && `${scene.minWidth}px`, '--min-width-fine': fineMinWidth !== undefined ? `${fineMinWidth}px` : undefined } as CSSProperties}>
-          {tier === 'compatibility' ? (
-            <ui.Compat scene={scene} drag={drag} contrast={contrast} />
-          ) : (
-            // Until PixiJS arrives the same Scene shows as Compatibility, so the table is never blank.
-            <Suspense fallback={<ui.Compat scene={scene} drag={drag} contrast={contrast} />}>
-              <Stage scene={scene} tier={tier} drag={drag} contrast={contrast} onSlower={slower} />
-            </Suspense>
-          )}
-          <Mirror scene={scene} label={ui.board} onPick={pick} onDrag={setDrag} />
-        </div>
+        {ui.Tray && <ui.Tray scene={scene} msg={msg} propose={propose} />}
+        {displayOpen && <DisplayDialog choice={choice} tier={detected} onChoice={chooseGraphics} onClose={closeDisplay} />}
       </div>
-      {ui.Tray && <ui.Tray scene={scene} msg={msg} propose={propose} />}
-      {displayOpen && <DisplayDialog choice={choice} tier={detected} onChoice={chooseGraphics} onClose={closeDisplay} />}
-    </div>
+    </LiveAnnouncerProvider>
   );
 }
 

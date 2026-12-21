@@ -1,7 +1,7 @@
 // Hearts' semantic presentation model: four seats round the table, the trick or the pass in the middle, and
 // your hand. The PixiJS stage (draw.ts), the Compatibility renderer (compat.tsx) and the mirror read it.
 import type { Frame, ToGame } from '@boardgamecommons/core';
-import { indexOf, type Item, type Scene } from '@boardgamecommons/presentation';
+import { formatSeat, indexOf, type Item, type Scene } from '@boardgamecommons/presentation';
 
 export interface LastTrick {
   cards: { seat: string; card: string }[];
@@ -40,11 +40,6 @@ export const red = (c: string) => suit(c) === 'H' || suit(c) === 'D';
 export const cardShort = (c: string) => `${rank(c)}${SUIT_SYM[suit(c)]}`;
 const cardName = (c: string) => `${RANK_WORD[rank(c)] ?? NUMBER[Number(rank(c))] ?? rank(c)} of ${SUIT_WORD[suit(c)]}`;
 
-export function seatLabel(f: Frame, seat: string): string {
-  if (f.seat === seat) return `${seat} (You)`;
-  return f.bots.includes(seat) ? `${seat} (Bot)` : seat;
-}
-
 export type Thing =
   | (Item & { kind: 'hand'; card: string; legal: boolean; picked: boolean })
   | (Item & { kind: 'played'; card: string; led: boolean })
@@ -67,7 +62,7 @@ function parseStaged(local: string | null, v: View, pending: ToGame['pending']):
 }
 
 function status(f: Frame, v: View, stagedCount: number): string {
-  if (f.outcome) return `Game over: ${f.outcome.winners.map((w) => seatLabel(f, w)).join(' and ')} won.`;
+  if (f.outcome) return `Game over: ${f.outcome.winners.map((w) => formatSeat(f, w)).join(' and ')} won.`;
   const mine = f.seat !== null && f.activeSeats.includes(f.seat);
   if (v.phase === 'pass') {
     if (!mine) return f.seat ? 'Waiting for the others to choose their pass…' : 'Watching the pass.';
@@ -83,7 +78,7 @@ function status(f: Frame, v: View, stagedCount: number): string {
     if (!v.trick.length) return v.tricksDone === 0 ? 'Your turn: lead the Two of clubs.' : 'Your turn: lead a card.';
     return `Your turn: follow ${SUIT_WORD[suit(v.trick[0].card)]} if you can.`;
   }
-  return v.turn ? `Waiting for ${seatLabel(f, v.turn)}…` : 'Watching.';
+  return v.turn ? `Waiting for ${formatSeat(f, v.turn)}…` : 'Watching.';
 }
 
 function badge(v: View): string {
@@ -130,14 +125,15 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean, local: str
     : [{ x: W / 2 - plate.w / 2, y: 388 }, { x: 24, y: centre.y - plate.h / 2 }, { x: W / 2 - plate.w / 2, y: 16 }, { x: W - plate.w - 24, y: centre.y - plate.h / 2 }];
   around.forEach((s, k) => {
     const seat = v.seats[s];
+    const name = formatSeat(f, seat);
     const chosenCount = k === 0 && batchPass ? staged.length : (v.picked[seat] ?? 0);
     const detail = v.phase === 'pass' ? `${chosenCount}/3 chosen` : `${v.handSizes[seat] ?? 0} cards, +${v.handPoints[seat] ?? 0}`;
-    items.push({ id: `seat:${seat}`, kind: 'seat', ...plates[k], ...plate, index: s, name: k === 0 && f.seat ? 'You' : seatLabel(f, seat), score: v.scores[seat] ?? 0, detail, active: f.activeSeats.includes(seat), label: `${seatLabel(f, seat)}: ${v.scores[seat] ?? 0} points, ${detail}` });
+    items.push({ id: `seat:${seat}`, kind: 'seat', ...plates[k], ...plate, index: s, name, score: v.scores[seat] ?? 0, detail, active: f.activeSeats.includes(seat), label: `${name}: ${v.scores[seat] ?? 0} points, ${detail}` });
   });
 
   if (v.phase === 'over') {
     const ranked = [...v.seats].sort((a, b) => (v.scores[a] ?? 0) - (v.scores[b] ?? 0));
-    items.push({ id: 'over', kind: 'note', x: centre.x - 160, y: centre.y - 70, w: 320, h: 140, big: true, text: ranked.map((s, i) => `${i + 1}. ${seatLabel(f, s)}: ${v.scores[s] ?? 0}`).join('\n'), label: `Final scores: ${ranked.map((s) => `${seatLabel(f, s)} ${v.scores[s] ?? 0}`).join(', ')}` });
+    items.push({ id: 'over', kind: 'note', x: centre.x - 160, y: centre.y - 70, w: 320, h: 140, big: true, text: ranked.map((s, i) => `${i + 1}. ${formatSeat(f, s)}: ${v.scores[s] ?? 0}`).join('\n'), label: `Final scores: ${ranked.map((s) => `${formatSeat(f, s)} ${v.scores[s] ?? 0}`).join(', ')}` });
   } else if (v.phase === 'pass') {
     const pendingCard = (pending as { kind?: string; card?: string } | null)?.kind === 'pass' && typeof (pending as { card?: string }).card === 'string' ? (pending as { card: string }).card : null;
     items.push({ id: 'dir', kind: 'note', x: centre.x - 150, y: centre.y - gap - 20, w: 300, h: 40, big: false, text: DIR[v.passDir] ?? v.passDir, label: DIR[v.passDir] ?? v.passDir });
@@ -167,11 +163,12 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean, local: str
     const played = new Map(shownTrick.map((t, i) => [t.seat, { card: t.card, led: holding && v.lastTrick ? t.seat === v.lastTrick.winner : i === 0 }]));
     around.forEach((s, k) => {
       const seat = v.seats[s];
+      const name = formatSeat(f, seat);
       const at = played.get(seat);
       const x = spots[k].x - card.w / 2;
       const y = spots[k].y - card.h / 2;
-      if (at) items.push({ id: `trick:${seat}`, kind: 'played', x, y, ...card, card: at.card, led: at.led, label: `${seatLabel(f, seat)} played ${cardName(at.card)}${holding && v.lastTrick?.winner === seat ? ', won trick' : at.led ? ', led' : ''}` });
-      else items.push({ id: `trick:${seat}`, kind: 'slot', x, y, ...card, note: v.turn === seat ? 'Next' : '', label: `${seatLabel(f, seat)} has not played` });
+      if (at) items.push({ id: `trick:${seat}`, kind: 'played', x, y, ...card, card: at.card, led: at.led, label: `${name} played ${cardName(at.card)}${holding && v.lastTrick?.winner === seat ? ', won trick' : at.led ? ', led' : ''}` });
+      else items.push({ id: `trick:${seat}`, kind: 'slot', x, y, ...card, note: v.turn === seat ? 'Next' : '', label: `${name} has not played` });
     });
   }
 

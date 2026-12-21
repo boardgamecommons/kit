@@ -1,0 +1,203 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { api, browser, createTable, join, push, root, Seat, withStack } from '../../../checks/lib.ts';
+
+async function finishHexMatch(stack: Parameters<typeof createTable>[0], tableId: string, t0: string, t1: string) {
+  const s0 = new Seat(stack, tableId, t0);
+  const s1 = new Seat(stack, tableId, t1);
+  try {
+    let f0 = await s0.connect();
+    let f1 = await s1.connect();
+    for (let i = 0; i < 200 && !f0.outcome; i++) {
+      const mover = f0.activeSeats.includes(f0.seat!) ? s0 : s1;
+      const frame = mover === s0 ? f0 : f1;
+      const nextSeq = f0.seq + 1;
+      mover.send({ t: 'move', move: frame.legalMoves[0], clientMoveId: `m-${i}` });
+      [f0, f1] = await Promise.all([s0.frameAtLeast(nextSeq), s1.frameAtLeast(nextSeq)]);
+    }
+    assert.ok(f0.outcome, 'Hex match finished');
+  } finally {
+    s0.close();
+    s1.close();
+  }
+}
+
+test('server-linked rematch deduplicates concurrent clicks, broadcasts live, and replays on sync and reconnect', async () => {
+  await withStack(async (stack) => {
+    const { linkToken } = await push(stack, `${root}/packages/games/hex`);
+    const { tableId } = await createTable(stack, linkToken, 2, [], { turnSeconds: 120 });
+    const p0 = await join(stack, tableId, 'Maya');
+    const p1 = await join(stack, tableId, 'Alex');
+
+    // Unfinished table rejects rematch with 409; unseated token rejects with 403.
+    assert.equal((await api(stack, 'POST', `/api/v1/tables/${tableId}/rematch`, { token: 'stranger' })).status, 403);
+    assert.equal((await api(stack, 'POST', `/api/v1/tables/${tableId}/rematch`, { token: p0.token })).status, 409);
+
+    await finishHexMatch(stack, tableId, p0.token, p1.token);
+
+    // Keep Alex connected over WebSocket to receive the live rematch broadcast.
+    const alexWs = new Seat(stack, tableId, p1.token);
+    await alexWs.connect();
+    const liveEvent = alexWs.next((m) => m.t === 'rematch');
+
+    // Concurrent rematch requests from both seated players resolve to one shared successor table.
+    const [r0, r1] = await Promise.all([
+      api(stack, 'POST', `/api/v1/tables/${tableId}/rematch`, { token: p0.token }),
+      api(stack, 'POST', `/api/v1/tables/${tableId}/rematch`, { token: p1.token }),
+    ]);
+    assert.equal(r0.status, 200);
+    assert.equal(r1.status, 200);
+    assert.equal(r0.body.tableId, r1.body.tableId);
+    const nextTableId: string = r0.body.tableId;
+    assert.notEqual(nextTableId, tableId);
+
+    const broadcast = await liveEvent;
+    assert.equal(broadcast.t, 'rematch');
+    assert.equal(broadcast.tableId, nextTableId);
+    assert.ok(broadcast.initiatedBy === 'Maya' || broadcast.initiatedBy === 'Alex');
+
+    // Sync replays the rematch event.
+    const syncedRematch = alexWs.next((m) => m.t === 'rematch');
+    alexWs.send({ t: 'sync' });
+    const replayedSync = await syncedRematch;
+    assert.equal(replayedSync.t, 'rematch');
+    assert.equal(replayedSync.tableId, nextTableId);
+    alexWs.close();
+
+    // GET /tables/:id exposes rematchTableId and successor copies original settings.
+    const parentInfo = await api(stack, 'GET', `/api/v1/tables/${tableId}`);
+    assert.equal(parentInfo.body.rematchTableId, nextTableId);
+    const nextInfo = await api(stack, 'GET', `/api/v1/tables/${nextTableId}`);
+    assert.equal(nextInfo.status, 200);
+    assert.equal(nextInfo.body.linkToken, linkToken);
+    assert.equal(nextInfo.body.seats.length, 2);
+    assert.equal(nextInfo.body.turnSeconds, 120);
+
+    // Reconnect after full stack restart still replays the rematch event.
+    await stack.restart();
+    const reconnected = new Seat(stack, tableId, p1.token);
+    const replayOnConnect = reconnected.next((m) => m.t === 'rematch');
+    await reconnected.connect();
+    const replayed = await replayOnConnect;
+    assert.equal(replayed.t, 'rematch');
+    assert.equal(replayed.tableId, nextTableId);
+    reconnected.close();
+  });
+});
+
+test('browser rematch broadcasts live banner, joins in one click with saved nickname, survives reload, and preserves shared mode', async () => {
+  await withStack(async (stack) => {
+    const { linkToken } = await push(stack, `${root}/packages/games/hex`);
+    const { tableId, joinUrl } = await createTable(stack, linkToken, 2);
+    const b = await browser();
+    try {
+      const ctxMaya = await b.newContext({ viewport: { width: 1280, height: 800 } });
+      const ctxAlex = await b.newContext({ viewport: { width: 1280, height: 800 } });
+      const pageMaya = await ctxMaya.newPage();
+      const pageAlex = await ctxAlex.newPage();
+
+      await pageMaya.goto(joinUrl);
+      await pageMaya.locator('input[name=nickname]').fill('Maya');
+      await pageMaya.locator('[data-testid=join]').click();
+      await pageMaya.locator('[data-testid=seated]').waitFor();
+
+      await pageAlex.goto(joinUrl);
+      await pageAlex.locator('input[name=nickname]').fill('Alex');
+      await pageAlex.locator('[data-testid=join]').click();
+      await pageAlex.locator('[data-testid=seated]').waitFor();
+
+      const mayaToken = await pageMaya.evaluate(() => Reflect.get(window, '__bgcToken') as string);
+      const alexToken = await pageAlex.evaluate(() => Reflect.get(window, '__bgcToken') as string);
+
+      // Finish the match over the wire so both browsers immediately see the end-of-game state.
+      await finishHexMatch(stack, tableId, mayaToken, alexToken);
+      await pageMaya.locator('[data-testid=rematch]').waitFor();
+      await pageAlex.locator('[data-testid=rematch]').waitFor();
+
+      // Maya clicks Rematch and lands in the new table.
+      await pageMaya.locator('[data-testid=rematch]').click();
+      await pageMaya.waitForURL((u) => u.pathname.startsWith('/t/') && !u.pathname.includes(tableId));
+      await pageMaya.locator('[data-testid=seated]').waitFor();
+      const nextTableId = new URL(pageMaya.url()).pathname.split('/').at(-1)!;
+
+      // Without refreshing, Alex sees the rematch banner and updated header button while Feedback stays open.
+      const banner = pageAlex.locator('[data-testid=rematch-banner]');
+      await banner.waitFor({ timeout: 3000 });
+      assert.match(await banner.textContent() ?? '', /Maya started a rematch/);
+      assert.equal((await pageAlex.locator('[data-testid=rematch]').textContent())?.trim(), 'Join rematch');
+      await pageAlex.locator('[data-testid=feedback-form]').waitFor();
+
+      // Verify immersive viewport does not scroll and banner does not overlap the top header bar.
+      const layout = await pageAlex.evaluate(() => {
+        const top = document.querySelector('header.top')!.getBoundingClientRect();
+        const bRect = document.querySelector('[data-testid=rematch-banner]')!.getBoundingClientRect();
+        const docScroll = document.documentElement.scrollHeight - document.documentElement.clientHeight;
+        return { topBottom: top.bottom, bannerTop: bRect.top, docScroll };
+      });
+      assert.ok(layout.bannerTop >= layout.topBottom - 1, `banner (${layout.bannerTop}) must not cover top bar (${layout.topBottom})`);
+      assert.ok(layout.docScroll <= 1, `immersive viewport must not scroll (overflow ${layout.docScroll}px)`);
+
+      // Capture screenshot for visual verification if requested via env var.
+      if (process.env.BGC_REMATCH_SCREENSHOT) {
+        await pageAlex.screenshot({ path: process.env.BGC_REMATCH_SCREENSHOT });
+      }
+
+      // Dismiss hides the banner while keeping the header Join rematch button intact.
+      await pageAlex.locator('[data-testid=rematch-dismiss]').click();
+      assert.equal(await banner.count(), 0);
+      assert.equal((await pageAlex.locator('[data-testid=rematch]').textContent())?.trim(), 'Join rematch');
+
+      // Reloading the finished table still shows the rematch banner and Join rematch button.
+      await pageAlex.reload();
+      await pageAlex.locator('[data-testid=rematch-banner]', { hasText: 'Maya started a rematch' }).waitFor();
+      assert.equal((await pageAlex.locator('[data-testid=rematch]').textContent())?.trim(), 'Join rematch');
+
+      // Alex joins the rematch in one click without seeing the manual Join form.
+      await pageAlex.locator('[data-testid=rematch-join]').click();
+      await pageAlex.waitForURL((u) => u.pathname === `/t/${nextTableId}`);
+      await pageAlex.locator('[data-testid=seated]').waitFor();
+      assert.equal(await pageAlex.locator('[data-testid=join]').count(), 0);
+
+      const savedSeat = await pageAlex.evaluate((id) => {
+        const all = JSON.parse(localStorage.getItem('bgc:seats') ?? '{}');
+        return all[id];
+      }, nextTableId);
+      assert.ok(savedSeat?.token, 'Alex seat token saved to localStorage[bgc:seats]');
+      assert.equal(savedSeat.nickname, 'Alex');
+
+      await ctxMaya.close();
+      await ctxAlex.close();
+
+      // Shared-device (?shared=1) rematch creates a single linked table and navigates with ?shared=1 without auto-seating.
+      const sharedTable = await createTable(stack, linkToken, 2);
+      const ctxShared = await b.newContext({ viewport: { width: 1280, height: 800 } });
+      const pageShared = await ctxShared.newPage();
+      await pageShared.goto(`${sharedTable.joinUrl}?shared=1`);
+      const choose = pageShared.getByRole('button', { name: 'Choose private seat' });
+      const sharedTokens: string[] = [];
+      for (const name of ['West', 'East']) {
+        await choose.click();
+        await pageShared.getByRole('button', { name: 'Add a seat on this device' }).click();
+        await pageShared.getByRole('textbox', { name: 'Nickname' }).fill(name);
+        await pageShared.getByRole('button', { name: 'Take a seat' }).click();
+        await pageShared.getByRole('button', { name: 'Open my seat' }).click();
+        await pageShared.locator('[data-testid=seat-view][data-seq]').waitFor();
+        sharedTokens.push(await pageShared.evaluate(() => Reflect.get(window, '__bgcToken') as string));
+        await pageShared.getByRole('button', { name: 'Seal & show public table' }).click();
+        await pageShared.locator('[data-testid=seat-view][data-seq]').waitFor();
+      }
+      await finishHexMatch(stack, sharedTable.tableId, sharedTokens[0], sharedTokens[1]);
+      await pageShared.locator('[data-testid=rematch]').waitFor();
+      await pageShared.locator('[data-testid=rematch]').click();
+      await pageShared.waitForURL((u) => u.pathname.startsWith('/t/') && !u.pathname.includes(sharedTable.tableId) && u.searchParams.get('shared') === '1');
+      const sharedNextId = new URL(pageShared.url()).pathname.split('/').at(-1)!;
+      const sharedParent = await api(stack, 'GET', `/api/v1/tables/${sharedTable.tableId}`);
+      assert.equal(sharedParent.body.rematchTableId, sharedNextId);
+      const sharedLocalStorage = await pageShared.evaluate((id) => JSON.parse(localStorage.getItem('bgc:seats') ?? '{}')[id] ?? null, sharedNextId);
+      assert.equal(sharedLocalStorage, null, 'shared-device rematch does not auto-seat one browser token');
+      await ctxShared.close();
+    } finally {
+      await b.close();
+    }
+  });
+});
