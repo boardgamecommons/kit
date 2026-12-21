@@ -361,3 +361,125 @@ test('stack.ts does not use synchronous readFileSync or statSync', async () => {
   assert.doesNotMatch(source, /\breadFileSync\b/, 'packages/runtime/src/stack.ts must not use readFileSync');
   assert.doesNotMatch(source, /\bstatSync\b/, 'packages/runtime/src/stack.ts must not use statSync');
 });
+
+test('MatchRoom enforces WebSocket frame size, per-seat rate, and pending queue depth limits', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'bgc-ws-limits-'));
+  const stack = await startStack({ dataDir });
+  const call = async (method: string, path: string, body?: unknown) => {
+    const res = await fetch(`${stack.apiUrl}${path}`, {
+      method,
+      headers: { 'content-type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    return { status: res.status, body: (await res.json()) as any };
+  };
+  const open = (tableId: string, token: string) => {
+    const ws = new WebSocket(`${stack.apiUrl.replace('http', 'ws')}/api/v1/tables/${tableId}/ws?token=${token}`);
+    const inbox: any[] = [];
+    const waiting: ((m: any) => void)[] = [];
+    ws.addEventListener('message', (e) => {
+      const msg = JSON.parse(String(e.data));
+      if (waiting.length) waiting.shift()!(msg);
+      else inbox.push(msg);
+    });
+    const next = () => new Promise<any>((done) => (inbox.length ? done(inbox.shift()) : waiting.push(done)));
+    return { ws, next };
+  };
+  try {
+    const bundled = await bundleGame(join(root, 'checks/fixtures/hostile'));
+    const pub = await call('POST', '/api/v1/publish', {
+      manifest: { ...bundled.manifest, minSeats: 2, maxSeats: 2 },
+      files: Object.fromEntries(Object.entries(bundled.files).map(([p, b]) => [p, Buffer.from(b).toString('base64')])),
+    });
+    assert.equal(pub.status, 200);
+
+    // 1. Oversized WebSocket frames (ASCII, multi-byte UTF-8, and binary) are rejected before reaching env.SANDBOX,
+    //    while normal moves and syncs still succeed.
+    const { body: sizeTable } = await call('POST', '/api/v1/tables', { linkToken: pub.body.linkToken, seats: 2 });
+    const sizeSeatA = await call('POST', `/api/v1/tables/${sizeTable.tableId}/join`, { nickname: 'a' });
+    const sizeSeatB = await call('POST', `/api/v1/tables/${sizeTable.tableId}/join`, { nickname: 'b' });
+    const sA = open(sizeTable.tableId, sizeSeatA.body.token);
+    const sB = open(sizeTable.tableId, sizeSeatB.body.token);
+    assert.equal((await sA.next()).frame.seq, 0);
+    assert.equal((await sB.next()).frame.seq, 0);
+
+    sA.ws.send(JSON.stringify({ t: 'move', move: 'A'.repeat(100_000), clientMoveId: 'oversized-1' }));
+    const oversizedAscii = await sA.next();
+    assert.equal(oversizedAscii.t, 'error');
+    assert.match(oversizedAscii.error, /size limit/i);
+    assert.doesNotMatch(oversizedAscii.error, /not part of this game/i);
+
+    // 5,000 4-byte emoji = 10,000 UTF-16 code units (< 16 KiB) but 20,000 UTF-8 bytes (> 16 KiB).
+    sA.ws.send(JSON.stringify({ t: 'move', move: '😀'.repeat(5_000), clientMoveId: 'oversized-utf8' }));
+    const oversizedUtf8 = await sA.next();
+    assert.equal(oversizedUtf8.t, 'error');
+    assert.match(oversizedUtf8.error, /size limit/i);
+
+    sA.ws.send(new Uint8Array(20_000));
+    const oversizedBin = await sA.next();
+    assert.equal(oversizedBin.t, 'error');
+    assert.match(oversizedBin.error, /size limit/i);
+
+    // Normal move and sync still work after oversized rejections.
+    sA.ws.send(JSON.stringify({ t: 'move', move: { kind: 'ok' }, clientMoveId: 'ok-after-oversized' }));
+    assert.equal((await sA.next()).frame.seq, 1);
+    assert.equal((await sB.next()).frame.seq, 1);
+    sA.ws.send(JSON.stringify({ t: 'sync' }));
+    assert.equal((await sA.next()).frame.seq, 1);
+
+    // 2. Per-seat rate limiting rejects bursts past the seat cap without blocking other seats.
+    // Send in batches under the 32-job room queue cap so this specifically exercises the per-seat rate limiter.
+    const burstReplies = [];
+    for (let batch = 0; batch < 13; batch++) {
+      for (let i = 0; i < 20; i++) sA.ws.send(JSON.stringify({ t: 'sync' }));
+      for (let i = 0; i < 20; i++) {
+        // A sync answers with a frame and then the chat history (#69); count one reply per sync.
+        let reply = await sA.next();
+        while (reply.t === 'chat-history') reply = await sA.next();
+        burstReplies.push(reply);
+      }
+    }
+    const rateLimited = burstReplies.filter((m) => m.t === 'error' && /too many messages/i.test(m.error));
+    assert.ok(rateLimited.length >= 10, `expected at least 10 rate-limited replies, got ${rateLimited.length}`);
+
+    // Seat B is not affected by seat A's rate limit.
+    sB.ws.send(JSON.stringify({ t: 'sync' }));
+    assert.equal((await sB.next()).frame.seq, 1);
+    sA.ws.close();
+    sB.ws.close();
+
+    // 3. Pending room queue depth cap rejects excess queued jobs across seats and recovers once drained.
+    const { body: queueTable } = await call('POST', '/api/v1/tables', { linkToken: pub.body.linkToken, seats: 2 });
+    const qSeatA = await call('POST', `/api/v1/tables/${queueTable.tableId}/join`, { nickname: 'qa' });
+    const qSeatB = await call('POST', `/api/v1/tables/${queueTable.tableId}/join`, { nickname: 'qb' });
+    const qA = open(queueTable.tableId, qSeatA.body.token);
+    const qB = open(queueTable.tableId, qSeatB.body.token);
+    assert.equal((await qA.next()).frame.seq, 0);
+    assert.equal((await qB.next()).frame.seq, 0);
+
+    // Each seat stays under its per-seat rate limit (18 each = 36 total > 32 room queue cap).
+    // The hostile 'loop' move runs until the 25 ms sandbox timeout, keeping the queue full while frames arrive.
+    for (let i = 0; i < 18; i++) {
+      qA.ws.send(JSON.stringify({ t: 'move', move: { kind: 'loop' }, clientMoveId: `qa-${i}` }));
+      qB.ws.send(JSON.stringify({ t: 'move', move: { kind: 'loop' }, clientMoveId: `qb-${i}` }));
+    }
+    const qRepliesA = [];
+    const qRepliesB = [];
+    for (let i = 0; i < 18; i++) qRepliesA.push(await qA.next());
+    for (let i = 0; i < 18; i++) qRepliesB.push(await qB.next());
+    const allQReplies = [...qRepliesA, ...qRepliesB];
+    const busyReplies = allQReplies.filter((m) => m.t === 'error' && /busy/i.test(m.error));
+    assert.ok(busyReplies.length > 0, 'expected room queue depth cap to reject excess pending messages');
+
+    // Internal HTTP room operations remain unaffected and queue slots are released in finally after errors.
+    assert.equal((await call('GET', `/api/v1/tables/${queueTable.tableId}/log`)).status, 200);
+    qA.ws.send(JSON.stringify({ t: 'move', move: { kind: 'ok' }, clientMoveId: 'ok-after-drain' }));
+    assert.equal((await qA.next()).frame.seq, 1);
+    assert.equal((await qB.next()).frame.seq, 1);
+    qA.ws.close();
+    qB.ws.close();
+  } finally {
+    await stack.stop();
+    rmSync(dataDir, { recursive: true, force: true, maxRetries: 5 });
+  }
+});

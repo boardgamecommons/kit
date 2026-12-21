@@ -17,6 +17,21 @@ type Meta = { tableId?: string; turnSeconds?: number; turnDeadlineMs?: number; t
 const BOT_CPU_MS = 1000;
 // One room action may chain this many bot moves; a game whose bots never yield stalls instead of hogging the room.
 const MAX_BOT_MOVES = 5000;
+// Incoming WebSocket guardrails: cap frame size before decoding/parsing, bound queued room work, and rate-limit per seat.
+const MAX_WS_FRAME_BYTES = 16 * 1024;
+const MAX_PENDING_JOBS = 32;
+const WS_RATE_WINDOW_MS = 10_000;
+const WS_RATE_MAX_MESSAGES = 250;
+
+const textEncoder = new TextEncoder();
+const textDecoder = new TextDecoder();
+
+function frameByteLength(data: string | ArrayBuffer): number {
+  if (typeof data !== 'string') return data.byteLength;
+  // Every UTF-16 code unit encodes to at least 1 UTF-8 byte, so skip encoding strings already past the limit.
+  if (data.length > MAX_WS_FRAME_BYTES) return data.length;
+  return textEncoder.encode(data).byteLength;
+}
 const CHAT_RATE_LIMIT = 5;
 const CHAT_RATE_WINDOW_MS = 10_000;
 const REACTION_RATE_WINDOW_MS = 2_000;
@@ -28,6 +43,8 @@ export class MatchRoom extends DurableObject<Env> {
   rec: MatchRecord | null | undefined;
   meta: Meta | undefined;
   chain: Promise<unknown> = Promise.resolve();
+  pendingJobs = 0;
+  seatMessageTimes = new Map<SeatId, number[]>();
   reactionTimes = new Map<SeatId, number>();
 
   constructor(ctx: any, env: Env) {
@@ -39,7 +56,14 @@ export class MatchRoom extends DurableObject<Env> {
 
   /** Room work runs one job at a time: sandbox calls are awaits, and two moves must not interleave. */
   run<T>(job: () => Promise<T>): Promise<T> {
-    const p = this.chain.then(job);
+    this.pendingJobs++;
+    const p = this.chain.then(async () => {
+      try {
+        return await job();
+      } finally {
+        this.pendingJobs--;
+      }
+    });
     this.chain = p.catch(() => {});
     return p;
   }
@@ -412,10 +436,25 @@ export class MatchRoom extends DurableObject<Env> {
   }
 
   async webSocketMessage(ws: WebSocket, data: string | ArrayBuffer) {
+    if (frameByteLength(data) > MAX_WS_FRAME_BYTES) {
+      return this.send(ws, { t: 'error', error: 'Message exceeds the maximum size limit.' });
+    }
     const { seat } = (ws as any).deserializeAttachment() as { seat: SeatId };
+    const now = Date.now();
+    const cutoff = now - WS_RATE_WINDOW_MS;
+    const recent = (this.seatMessageTimes.get(seat) ?? []).filter((t) => t > cutoff);
+    if (recent.length >= WS_RATE_MAX_MESSAGES) {
+      this.seatMessageTimes.set(seat, recent);
+      return this.send(ws, { t: 'error', error: 'Too many messages. Please slow down and try again.' });
+    }
+    if (this.pendingJobs >= MAX_PENDING_JOBS) {
+      return this.send(ws, { t: 'error', error: 'The room is busy. Please try again shortly.' });
+    }
+    recent.push(now);
+    this.seatMessageTimes.set(seat, recent);
     let msg: ClientMessage;
     try {
-      msg = JSON.parse(typeof data === 'string' ? data : new TextDecoder().decode(data));
+      msg = JSON.parse(typeof data === 'string' ? data : textDecoder.decode(data));
     } catch {
       return this.send(ws, { t: 'error', error: 'That message was not valid JSON.' });
     }
