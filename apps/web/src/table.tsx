@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState, type CSSProperties, type Form
 import { createPortal } from 'react-dom';
 import { HOST_PROTOCOL_VERSIONS, INIT, SEAT_SHAPES, agreeProtocol, legalIndex, type ChatMessage, type Init, type ClientMessage, type Frame, type GameEvent, type HudInfo, type HudTool, type Json, type Platform, type ServerMessage, type ToFrame, type ToShell } from '@boardgamecommons/core';
 import { api, apiUrl, saveSettings, settings, startTable, wsUrl } from './store.ts';
+import { inviteAvailability, type TableSeatInfo } from './seats.ts';
 import { mergeFrameMessage, mergeSpectatorFrame, shouldAckMove } from './frame-sync.ts';
 
 const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
@@ -117,7 +118,7 @@ function useSeat(tableId: string, token: string | null) {
   return { frame, chat, message, setMessage, revoked, online, busy, send };
 }
 
-type Info = { versionId: string; linkToken: string; frameUrl: string; turnSeconds: number | null; seats: { seat: string; bot: boolean; nickname: string | null }[] };
+type Info = { versionId: string; linkToken: string; frameUrl: string; turnSeconds: number | null; seats: TableSeatInfo[] };
 
 /** Plain text for a structured event: "hearts.play-card" {card: "QS"} reads "play card QS". The mover is shown already. */
 const describe = (e: GameEvent, mover: string, name: (seat: string) => string) =>
@@ -377,7 +378,7 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onGameNa
   }, [pending, send]);
   const rematch = async () => {
     if (!frame || !info) return;
-    const bots = frame.bots.map(b => frame.seats.indexOf(b));
+    const bots = frame.bots.map((b) => frame.seats.indexOf(b)).filter((i) => i >= 0);
     const r = shared
       ? await api('POST', '/tables', { linkToken: info.linkToken, seats: frame.seats.length, bots, turnSeconds: info.turnSeconds ?? undefined })
       : await startTable(info.linkToken, frame.seats.length, bots, nickname, info.turnSeconds ?? undefined);
@@ -752,7 +753,7 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onGameNa
               )}
             </div>
           </details>
-          <Invite tableId={tableId} />
+          <Invite tableId={tableId} info={info} />
         </aside>
         {info && (
           <iframe ref={frameEl} className="game" data-testid="game-frame" title="Game board" sandbox="allow-scripts" src={info.frameUrl} onLoad={onFrameLoad}
@@ -774,10 +775,10 @@ export function Table({ tableId, token, nickname, sharedAction, shared, onGameNa
 function getFocusable(container: HTMLElement): HTMLElement[] {
   return Array.from(
     container.querySelectorAll<HTMLElement>(
-      'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
+      'a[href], summary, button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
     ),
   ).filter((el) => {
-    if (el.hasAttribute('hidden') || el.closest('[hidden], [inert]')) return false;
+    if (el.hasAttribute('hidden') || el.closest('[hidden], [inert], details:not([open]) > :not(summary)')) return false;
     const style = getComputedStyle(el);
     return style.display !== 'none' && style.visibility !== 'hidden' && el.getClientRects().length > 0;
   });
@@ -823,15 +824,49 @@ function Feedback({ tableId, token }: { tableId: string; token: string }) {
   );
 }
 
-export function Invite({ tableId }: { tableId: string }) {
+export function Invite({ tableId, info }: { tableId: string; info?: { seats: TableSeatInfo[] } | null }) {
   const url = `${location.origin}/t/${tableId}`;
   const [copied, setCopied] = useState(false);
+  const [fetchedSeats, setFetchedSeats] = useState<TableSeatInfo[] | null>(null);
+  const [loadError, setLoadError] = useState('');
+
+  useEffect(() => {
+    if (info !== undefined) return;
+    let stopped = false;
+    setFetchedSeats(null);
+    setLoadError('');
+    api('GET', `/tables/${tableId}`).then((r: any) => {
+      if (stopped) return;
+      if (r && Array.isArray(r.seats)) setFetchedSeats(r.seats);
+      else setLoadError(r?.error ?? 'Could not check open seats.');
+    });
+    return () => {
+      stopped = true;
+    };
+  }, [tableId, info]);
+
+  const seats = info !== undefined ? (info?.seats ?? null) : fetchedSeats;
+  const availability = inviteAvailability(seats);
+
   return (
-    <section className="card invite">
+    <section className="card invite" data-testid="invite">
       <h2>Invite players</h2>
-      <img data-testid="invite-qr" src={apiUrl(`/qr?data=${encodeURIComponent(url)}`)} width={168} height={168} alt="QR code of the invite link" />
-      <p className="url">{url}</p>
-      <button onClick={() => navigator.clipboard?.writeText(url).then(() => setCopied(true))}>{copied ? 'Copied' : 'Copy link'}</button>
+      {loadError ? (
+        <p className="invite-status" data-testid="invite-status">{loadError}</p>
+      ) : (
+        <>
+          <p className="invite-status" data-testid="invite-status">{availability.message}</p>
+          {availability.canInvite && (
+            <>
+              <img data-testid="invite-qr" src={apiUrl(`/qr?data=${encodeURIComponent(url)}`)} width={168} height={168} alt="QR code of the invite link" />
+              <p className="url">{url}</p>
+              <button type="button" data-testid="invite-copy" onClick={() => navigator.clipboard?.writeText(url).then(() => setCopied(true))}>
+                {copied ? 'Copied' : 'Copy link'}
+              </button>
+            </>
+          )}
+        </>
+      )}
     </section>
   );
 }
