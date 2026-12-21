@@ -278,7 +278,7 @@ test('floating .live .msg alerts dismiss on click or Escape, Rematch guards doub
               linkToken: 'lnk1',
               frameUrl: `${url.origin}/mock-frame.html`,
               turnSeconds: null,
-              seats: [{ seat: 's0', bot: false, nickname: 'Alice' }, { seat: 's1', bot: false, nickname: 'Bob' }],
+              seats: [{ seat: 's0', bot: false, nickname: 'Alice' }, { seat: 's1', bot: false, nickname: null }],
             },
           };
         }
