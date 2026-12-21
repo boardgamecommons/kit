@@ -3,8 +3,9 @@
 // @boardgamecommons/shell (ticket 62): a host mounts <Shell />; the Reference host's own page is main.tsx.
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { applySettings, type Frame, type Platform, type ServerMessage, type Settings } from '@boardgamecommons/core';
-import { api, lastNickname, saveSeat, saveSettings, seats, setApiBase, settings, startTable, wsUrl } from './store.ts';
+import { api, lastNickname, saveSeat, saveSettings, seats, setApiBase, settings, startTable, testerId, wsUrl, type ApiError } from './store.ts';
 import { Dashboard } from './dashboard.tsx';
+import { RecoveryPanel } from './recovery.tsx';
 import { SharedBallot } from './shared-ballot.tsx';
 import { Invite, Table } from './table.tsx';
 
@@ -72,15 +73,15 @@ type LocalSeat = { token: string; nickname: string; id?: string };
 
 function Join({ tableId, onSeated, shared = false }: { tableId: string; onSeated(s: LocalSeat): void; shared?: boolean }) {
   const [nickname, setNickname] = useState(() => shared ? '' : lastNickname());
-  const [error, setError] = useState('');
+  const [error, setError] = useState<ApiError | null>(null);
   const [busy, setBusy] = useState(false);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
-    setError('');
-    const r = await api('POST', `/tables/${tableId}/join`, { nickname: nickname.trim() });
+    setError(null);
+    const r = await api('POST', `/tables/${tableId}/join`, { nickname: nickname.trim(), testerId: testerId() });
     setBusy(false);
-    if (r.error) setError(r.error);
+    if (r.error) setError(r);
     else onSeated(shared ? { token: r.token, nickname: nickname.trim(), id: r.seat } : saveSeat(tableId, r.token, nickname.trim()));
   };
   return (
@@ -94,7 +95,7 @@ function Join({ tableId, onSeated, shared = false }: { tableId: string; onSeated
             {busy ? 'Taking seat…' : 'Take a seat'}
           </button>
         </form>
-        {error && <p className="msg" data-testid="message" role="alert">{error}</p>}
+        {error && <RecoveryPanel error={error} />}
       </section>
       {!shared && <Invite tableId={tableId} />}
     </div>
@@ -180,22 +181,22 @@ function Landing({ linkToken }: { linkToken: string }) {
   const [nickname, setNickname] = useState(lastNickname);
   const [game, setGame] = useState<{ name: string; minSeats: number; maxSeats: number } | null>(null);
   const [players, setPlayers] = useState(0);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<ApiError | null>(null);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     api('GET', `/links/${linkToken}`).then((r: any) => {
       if (r && typeof r.minSeats === 'number') (setGame(r), setPlayers(r.minSeats));
-      else setError(r?.error ?? 'That private link does not exist.');
+      else setError(r?.error ? r : { error: 'That private link does not exist.', status: 404 });
     });
   }, [linkToken]);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
-    setError('');
+    setError(null);
     const r = await startTable(linkToken, players, Array.from({ length: players - 1 }, (_, i) => i + 1), nickname.trim());
     if ('tableId' in r) return location.assign(`/t/${r.tableId}`);
     setBusy(false);
-    setError(r.error);
+    setError(r);
   };
   return (
     <section className="card">
@@ -211,7 +212,7 @@ function Landing({ linkToken }: { linkToken: string }) {
           {busy ? 'Starting table…' : 'Start table'}
         </button>
       </form>
-      {error && <p className="msg" data-testid="message" role="alert">{error}</p>}
+      {error && <RecoveryPanel error={error} linkToken={linkToken} />}
     </section>
   );
 }

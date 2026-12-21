@@ -4,7 +4,8 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { HOST_PROTOCOL_VERSIONS, INIT, SEAT_SHAPES, agreeProtocol, legalIndex, type Init, type ClientMessage, type Frame, type GameEvent, type HudInfo, type HudTool, type Json, type Platform, type ServerMessage, type ToFrame, type ToShell } from '@boardgamecommons/core';
-import { api, apiUrl, saveSettings, settings, startTable, wsUrl } from './store.ts';
+import { api, apiUrl, saveSettings, settings, startTable, testerId, wsUrl, type ApiError } from './store.ts';
+import { isCapError, RecoveryPanel } from './recovery.tsx';
 
 const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
@@ -346,13 +347,17 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
     setPicked(null);
     send({ t: 'move', move: pending, clientMoveId: newId() });
   }, [pending, send]);
+  const [rematchError, setRematchError] = useState<ApiError | null>(null);
   const rematch = async () => {
     if (!frame || !info) return;
+    setRematchError(null);
+    setMessage('');
     const bots = frame.bots.map(b => frame.seats.indexOf(b));
     const r = shared
-      ? await api('POST', '/tables', { linkToken: info.linkToken, seats: frame.seats.length, bots, turnSeconds: info.turnSeconds ?? undefined })
+      ? await api('POST', '/tables', { linkToken: info.linkToken, seats: frame.seats.length, bots, turnSeconds: info.turnSeconds ?? undefined, testerId: testerId() })
       : await startTable(info.linkToken, frame.seats.length, bots, nickname, info.turnSeconds ?? undefined);
-    if (r.tableId) location.assign(`/t/${r.tableId}${shared ? '?shared=1' : ''}`);
+    if ('tableId' in r && r.tableId) location.assign(`/t/${r.tableId}${shared ? '?shared=1' : ''}`);
+    else if (isCapError(r)) setRematchError(r);
     else setMessage(r.error);
   };
 
@@ -599,7 +604,13 @@ export function Table({ tableId, token, nickname, sharedAction, shared }: {
           <iframe ref={frameEl} className="game" data-testid="game-frame" title="Game board" sandbox="allow-scripts" src={info.frameUrl} onLoad={onFrameLoad}
             style={fits ? undefined : { height: content }} />
         )}
-        <div className="live" aria-live="assertive">{message && <p className="msg" data-testid="message" role="alert">{message}</p>}</div>
+        <div className="live" aria-live="assertive">
+          {rematchError ? (
+            <RecoveryPanel error={rematchError} linkToken={info?.linkToken} onDismiss={() => setRematchError(null)} />
+          ) : message ? (
+            <p className="msg" data-testid="message" role="alert">{message}</p>
+          ) : null}
+        </div>
         <aside ref={drawerRef} tabIndex={-1} id="table-drawer" className="side" data-open={String(drawerOpen)} aria-label="Table" hidden={!drawerOpen}>
           <div className="side-head">
             <h2>Table</h2>

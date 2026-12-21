@@ -58,12 +58,13 @@ export function catalogOn(db: Db) {
     CREATE TABLE IF NOT EXISTS tables (table_id TEXT PRIMARY KEY, version_id TEXT NOT NULL, link_token TEXT NOT NULL, seats INTEGER NOT NULL,
       bots TEXT NOT NULL, turn_seconds INTEGER, created INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS seats (token TEXT PRIMARY KEY, table_id TEXT NOT NULL, seat TEXT NOT NULL, nickname TEXT NOT NULL, link_token TEXT NOT NULL,
-      joined INTEGER NOT NULL, UNIQUE (table_id, seat));
+      joined INTEGER NOT NULL, tester_id TEXT, UNIQUE (table_id, seat));
     CREATE TABLE IF NOT EXISTS designers (designer_id TEXT PRIMARY KEY, name TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, created INTEGER NOT NULL,
       withdrawn INTEGER);
     CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS feedback (table_id TEXT NOT NULL, seat TEXT NOT NULL, rating INTEGER NOT NULL, comment TEXT, submitted INTEGER NOT NULL,
       PRIMARY KEY (table_id, seat));
+    CREATE TABLE IF NOT EXISTS waitlist (id INTEGER PRIMARY KEY AUTOINCREMENT, contact TEXT NOT NULL, tier TEXT NOT NULL, created INTEGER NOT NULL);
   `);
   if (!db.all<{ name: string }>('PRAGMA table_info(versions)').some((c) => c.name === 'ai'))
     db.exec('ALTER TABLE versions ADD COLUMN ai TEXT;');
@@ -76,6 +77,9 @@ export function catalogOn(db: Db) {
   // Ticket 66: the Host protocol each version declares, so a host can tell which ones its live bundles need.
   if (!db.all<{ name: string }>('PRAGMA table_info(versions)').some((c) => c.name === 'host_protocol'))
     db.exec('ALTER TABLE versions ADD COLUMN host_protocol INTEGER NOT NULL DEFAULT 1;');
+  // Distinct tester accounting (R-4): store stable client tester_id on seats so rematches do not consume extra slots.
+  if (!db.all<{ name: string }>('PRAGMA table_info(seats)').some((c) => c.name === 'tester_id'))
+    db.exec('ALTER TABLE seats ADD COLUMN tester_id TEXT;');
   const { one, all, run } = db;
 
   return {
@@ -119,9 +123,20 @@ export function catalogOn(db: Db) {
     tablesOn: (versionId: string) => all<{ table_id: string }>('SELECT table_id FROM tables WHERE version_id = ?', versionId),
     seatsAt: (tableId: string) => all<{ seat: string; nickname: string }>('SELECT seat, nickname FROM seats WHERE table_id = ?', tableId),
     seatFor: (tableId: string, token: string) => one<{ seat: string }>('SELECT seat FROM seats WHERE table_id = ? AND token = ?', tableId, token)?.seat,
-    testers: (linkToken: string) => one<{ n: number }>('SELECT COUNT(*) AS n FROM seats WHERE link_token = ?', linkToken)!.n,
-    addSeat: (s: { token: string; table_id: string; seat: string; nickname: string; link_token: string }) =>
-      run('INSERT INTO seats (token, table_id, seat, nickname, link_token, joined) VALUES (?, ?, ?, ?, ?, ?)', s.token, s.table_id, s.seat, s.nickname, s.link_token, Date.now()),
+    /** Distinct testers on a private link: deduplicated by tester_id when present, falling back to seat token. */
+    testers: (linkToken: string) => one<{ n: number }>('SELECT COUNT(DISTINCT COALESCE(tester_id, token)) AS n FROM seats WHERE link_token = ?', linkToken)!.n,
+    hasTester: (linkToken: string, testerId: string) =>
+      !!one<{ n: number }>('SELECT 1 AS n FROM seats WHERE link_token = ? AND tester_id = ? LIMIT 1', linkToken, testerId),
+    addSeat: (s: { token: string; table_id: string; seat: string; nickname: string; link_token: string; tester_id?: string | null }) =>
+      run('INSERT INTO seats (token, table_id, seat, nickname, link_token, joined, tester_id) VALUES (?, ?, ?, ?, ?, ?, ?)', s.token, s.table_id, s.seat, s.nickname, s.link_token, Date.now(), s.tester_id ?? null),
+    /** Recent unfinished tables on a private link, newest first, for open-seat recovery lookup. */
+    openTablesForLink: (linkToken: string) =>
+      all<Table>('SELECT * FROM tables WHERE link_token = ? AND ended IS NULL ORDER BY created DESC, rowid DESC LIMIT 20', linkToken),
+    /** Waitlist interest capture (E-4 / E-5): stores only contact and selected tier interest. */
+    addWaitlist: (w: { contact: string; tier: 'creator_pro' | 'host_pass' }) =>
+      run('INSERT INTO waitlist (contact, tier, created) VALUES (?, ?, ?)', w.contact, w.tier, Date.now()),
+    waitlistCount: () => one<{ n: number }>('SELECT COUNT(*) AS n FROM waitlist')!.n,
+    waitlistEntries: () => all<{ contact: string; tier: string; created: number }>('SELECT contact, tier, created FROM waitlist ORDER BY created DESC, id DESC'),
   };
 }
 
