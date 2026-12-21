@@ -296,6 +296,7 @@ html.immersive, html.shared-cover {
   --bgc-danger: #ff9a8b;
   --bgc-danger-bg: #3b1713;
   --bgc-seat-0: #7fb0ec; --bgc-seat-1: #f2918a; --bgc-seat-2: #7fd29b; --bgc-seat-3: #c5a3ee;
+  --bgc-seat-4: #66d1d9; --bgc-seat-5: #f0a860; --bgc-seat-6: #f28ec2; --bgc-seat-7: #d9c46c;
   --bgc-focus: #f3ce55;
   --bgc-btn-primary-bg: var(--shell-accent);
   --bgc-btn-primary-hover: var(--shell-accent-hover);
@@ -343,6 +344,7 @@ html.immersive[data-contrast="more"], html.shared-cover[data-contrast="more"] {
   --bgc-danger: #ffaaa3;
   --bgc-danger-bg: #000000;
   --bgc-seat-0: #9cc8ff; --bgc-seat-1: #ffaaa3; --bgc-seat-2: #9ff0b8; --bgc-seat-3: #dcc2ff;
+  --bgc-seat-4: #8ae8f0; --bgc-seat-5: #ffc078; --bgc-seat-6: #ffa8d6; --bgc-seat-7: #f0dc82;
   --bgc-focus: #ffd400;
   --bgc-chrome-bg: #000000;
   --bgc-chrome-blur: none;
@@ -530,6 +532,29 @@ html.immersive .side .invite .url { color: var(--shell-ink-soft); }
 .side:focus { outline: none; }
 .log li { padding: var(--bgc-space-1) 0; border-bottom: 1px solid var(--bgc-line); overflow-wrap: anywhere; }
 .log li:last-child { border-bottom: 0; }
+.chat { display: grid; gap: var(--bgc-space-2); }
+.chat summary {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--bgc-space-2);
+  padding: 0 var(--bgc-space-3); cursor: pointer; font-weight: 700; font-size: var(--bgc-text-lg);
+  background: var(--shell-surface, var(--bgc-surface)); color: var(--shell-ink, var(--bgc-ink));
+  border: 1px solid var(--shell-line, var(--bgc-line)); border-radius: var(--bgc-radius);
+}
+.chat-count {
+  min-width: 22px; height: 22px; padding: 0 6px; border-radius: 999px; font-size: 0.75rem; font-weight: 700;
+  display: inline-flex; align-items: center; justify-content: center;
+  background: var(--shell-accent, var(--bgc-accent)); color: var(--shell-on-accent, var(--bgc-on-accent));
+}
+.chat-body { display: grid; gap: var(--bgc-space-2); }
+.chat-list {
+  margin: 0; padding: var(--bgc-space-2) var(--bgc-space-3); list-style: none; max-height: 14rem; overflow-y: auto;
+  background: var(--shell-surface, var(--bgc-surface)); border: 1px solid var(--shell-line, var(--bgc-line));
+  border-radius: var(--bgc-radius);
+}
+.chat-list li { padding: var(--bgc-space-1) 0; border-bottom: 1px solid var(--shell-line, var(--bgc-line)); overflow-wrap: anywhere; }
+.chat-list li:last-child { border-bottom: 0; }
+.chat-form { display: flex; gap: var(--bgc-space-2); align-items: center; }
+.chat-form input { flex: 1 1 auto; min-width: 0; }
+.chat-form button { flex: none; }
 
 /* The creator dashboard (R-6): one card per version, newest first. */
 .dash { display: grid; gap: var(--bgc-space-4); }
