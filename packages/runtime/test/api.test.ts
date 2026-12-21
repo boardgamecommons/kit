@@ -44,6 +44,106 @@ test('handleApi answers a fetch Request from a catalogue on any Db', async () =>
     // The catalogue's transaction leaves nothing behind when a write fails part way.
     assert.throws(() => catalog.addVersion({ version_id: 'g@1.0.0+e', game_id: 'g', semver: '1.0.0', name: 'G', digest: 'e', ui: null, min_seats: 2, max_seats: 2, ai: null }, 'link2'));
     assert.equal(catalog.version('g@1.0.0+e'), undefined);
+
+    // Rematch rejects unseated tokens (403) and unfinished tables (409), and creates only one successor row.
+    ctx.budget.maxRooms = 10;
+    const created = await call('POST', 'tables', JSON.stringify({ linkToken: 'link1', seats: 2, bots: [], turnSeconds: 90 }));
+    assert.equal(created.status, 200);
+    const { tableId } = await created.json();
+    const s0 = await (await call('POST', `tables/${tableId}/join`, JSON.stringify({ nickname: 'Maya' }))).json();
+    const s1 = await (await call('POST', `tables/${tableId}/join`, JSON.stringify({ nickname: 'Alex' }))).json();
+
+    assert.equal((await call('POST', `tables/${tableId}/rematch`, JSON.stringify({ token: 'bad-token' }))).status, 403);
+    assert.equal((await call('POST', `tables/${tableId}/rematch`, JSON.stringify({ token: s0.token }))).status, 409);
+
+    catalog.recordMoves(tableId, 4, ['s0'], Date.now());
+    const [r0, r1] = await Promise.all([
+      call('POST', `tables/${tableId}/rematch`, JSON.stringify({ token: s0.token })),
+      call('POST', `tables/${tableId}/rematch`, JSON.stringify({ token: s1.token })),
+    ]);
+    assert.equal(r0.status, 200);
+    assert.equal(r1.status, 200);
+    const b0 = await r0.json();
+    const b1 = await r1.json();
+    assert.equal(b0.tableId, b1.tableId);
+    assert.equal(catalog.tableCount(), 2, 'concurrent rematch calls create only one successor row');
+    const info = await (await call('GET', `tables/${tableId}`)).json();
+    assert.equal(info.rematchTableId, b0.tableId);
+    const nextInfo = await (await call('GET', `tables/${b0.tableId}`)).json();
+    assert.equal(nextInfo.turnSeconds, 90);
+    assert.equal(nextInfo.linkToken, 'link1');
+    assert.equal(nextInfo.seats.length, 2);
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('POST /tables/:id/reports accepts mid-game seated bug reports, rate-limits per seat, and surfaces in analytics without affecting feedback', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bgc-reports-'));
+  const db = nodeDb(join(dir, 'catalog.sqlite'));
+  try {
+    const catalog = catalogOn(db);
+    catalog.addVersion({ version_id: 'harbour-watch@1.0.0+d', game_id: 'harbour-watch', semver: '1.0.0', name: 'Harbour Watch', digest: 'd', ui: null, min_seats: 5, max_seats: 8, ai: null }, 'link-hw');
+    const ctx: ApiCtx = {
+      catalog,
+      bucket: { put: async () => {} },
+      room: async () => ({ status: 200, body: {} }),
+      admit: async () => ({ problems: [], moves: 0, matches: 0 }),
+      shellUrl: 'https://shell.example',
+      sandboxUrl: 'https://frames.example',
+      budget: { maxRooms: 5, maxBundleBytes: 100 },
+      analyticsStaleMs: 60_000,
+    };
+    const call = (method: string, path: string, body?: unknown, headers: Record<string, string> = {}) =>
+      handleApi(new Request(`https://shell.example/api/v1/${path}`, {
+        method,
+        headers: body === undefined ? headers : { ...headers, 'content-type': 'application/json' },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      }), ctx);
+
+    const created = await (await call('POST', 'tables', { linkToken: 'link-hw', seats: 5, bots: [1, 2, 3, 4] })).json() as { tableId: string };
+    const joined = await (await call('POST', `tables/${created.tableId}/join`, { nickname: 'Maya' })).json() as { seat: string; token: string };
+    catalog.recordMoves(created.tableId, 7, null, Date.now());
+
+    // Post-game feedback is still rejected with 409 while t.ended === null.
+    assert.equal((await call('POST', `tables/${created.tableId}/feedback`, { token: joined.token, rating: 5 })).status, 409);
+
+    // Unseated tokens are rejected with 403.
+    assert.equal((await call('POST', `tables/${created.tableId}/reports`, { token: 'wrong', category: 'rules', note: 'Bad token' })).status, 403);
+
+    // Validation: invalid category, empty note, and > 1,000 char note return 400.
+    assert.equal((await call('POST', `tables/${created.tableId}/reports`, { token: joined.token, category: 'invalid', note: 'Oops' })).status, 400);
+    assert.equal((await call('POST', `tables/${created.tableId}/reports`, { token: joined.token, category: 'rules', note: '   ' })).status, 400);
+    assert.equal((await call('POST', `tables/${created.tableId}/reports`, { token: joined.token, category: 'rules', note: 'x'.repeat(1001) })).status, 400);
+
+    // Mid-game report succeeds with HTTP 201 and defaults seq to current table moves (or uses explicit seq).
+    const first = await call('POST', `tables/${created.tableId}/reports`, { token: joined.token, category: 'rules', note: 'Crate stamping prompt overlapped.' });
+    assert.equal(first.status, 201);
+    const firstBody = await first.json() as any;
+    assert.equal(firstBody.seat, 's0');
+    assert.equal(firstBody.category, 'rules');
+    assert.equal(firstBody.seq, 7);
+
+    // Up to 5 reports per seat in the window succeed; the 6th is rate-limited with HTTP 429.
+    for (let i = 2; i <= 5; i++) {
+      const r = await call('POST', `tables/${created.tableId}/reports`, { token: joined.token, category: 'display', note: `Report ${i}`, seq: i + 6 });
+      assert.equal(r.status, 201);
+    }
+    const sixth = await call('POST', `tables/${created.tableId}/reports`, { token: joined.token, category: 'softlock', note: 'Too many reports' });
+    assert.equal(sixth.status, 429);
+
+    // Creator analytics surfaces the submitted mid-game reports alongside post-game feedback.
+    const analytics = await (await call('GET', 'games/harbour-watch/analytics', undefined, { authorization: 'Bearer link-hw' })).json() as any;
+    assert.equal(analytics.versions[0].issueReports.count, 5);
+    assert.equal(analytics.versions[0].issueReports.entries[4].note, 'Crate stamping prompt overlapped.');
+    assert.equal(analytics.versions[0].issueReports.entries[4].seq, 7);
+    assert.equal(analytics.versions[0].feedback.count, 0);
+
+    // Once the match ends, post-game feedback still works once per seat.
+    catalog.recordMoves(created.tableId, 12, ['s0'], Date.now());
+    assert.equal((await call('POST', `tables/${created.tableId}/feedback`, { token: joined.token, rating: 5, comment: 'Great game!' })).status, 201);
+    assert.equal((await call('POST', `tables/${created.tableId}/feedback`, { token: joined.token, rating: 4 })).status, 409);
   } finally {
     db.close();
     rmSync(dir, { recursive: true, force: true });
@@ -204,6 +304,7 @@ test('GET games/:id/analytics matches versionAnalytics across versions, empty ve
     assert.deepEqual(body.versions[0].matches, { total: 0, completed: 0, abandoned: 0, inProgress: 0, revoked: 0 });
     assert.deepEqual(body.versions[0].winRateBySeat, []);
     assert.deepEqual(body.versions[0].feedback, { count: 0, avgRating: null, entries: [] });
+    assert.deepEqual(body.versions[0].issueReports, { count: 0, entries: [] });
 
     // Verify v2 feedback ordering and exact entry keys (no version_id).
     const v2Entries = body.versions[1].feedback.entries;
@@ -266,10 +367,10 @@ test('GET games/:id/analytics runs constant analytics queries regardless of vers
       const body = (await res.json()) as { versions: unknown[] };
       assert.equal(body.versions.length, versionCount);
 
-      // Auth lookup (gameByLink) + latest version name lookup + 3 analytics queries (versionsOf, tablesForGame, feedbackForGame).
+      // Auth lookup (gameByLink) + latest version name lookup + 4 analytics queries (versionsOf, tablesForGame, feedbackForGame, issueReportsForGame).
       const analyticsQueries = queries.filter((sql) => !sql.includes('FROM games WHERE link_token = ?') && !sql.includes('FROM versions WHERE version_id = ?'));
-      assert.ok(analyticsQueries.length <= 3, `Expected at most 3 analytics queries for ${versionCount} versions, got ${analyticsQueries.length}: ${analyticsQueries.join(' | ')}`);
-      assert.equal(queries.length, 5, `Expected 5 total queries for ${versionCount} versions, got ${queries.length}`);
+      assert.ok(analyticsQueries.length <= 4, `Expected at most 4 analytics queries for ${versionCount} versions, got ${analyticsQueries.length}: ${analyticsQueries.join(' | ')}`);
+      assert.equal(queries.length, 6, `Expected 6 total queries for ${versionCount} versions, got ${queries.length}`);
     } finally {
       rawDb.close();
       rmSync(dir, { recursive: true, force: true });
@@ -287,6 +388,7 @@ test('catalog read queries use secondary indexes without full table scans', () =
     catalog.addTable({ table_id: 't1', version_id: 'g@1.0.0+d', link_token: 'link-g', seats: 2, bots: '[]', turn_seconds: null });
     catalog.addSeat({ token: 'seat-tok', table_id: 't1', seat: 's0', nickname: 'Alice', link_token: 'link-g' });
     catalog.addFeedback({ table_id: 't1', seat: 's0', rating: 5, comment: 'fun' });
+    catalog.addIssueReport({ table_id: 't1', seat: 's0', category: 'rules', note: 'overlap', seq: 2, submitted: now });
 
     const cases: { name: string; sql: string; args: (string | number)[]; noTempBTree?: boolean }[] = [
       { name: 'versionsOf', sql: 'SELECT * FROM versions WHERE game_id = ? ORDER BY created DESC, rowid DESC', args: ['g'], noTempBTree: true },
@@ -304,6 +406,21 @@ test('catalog read queries use secondary indexes without full table scans', () =
         name: 'feedbackOn',
         sql: 'SELECT f.seat, f.rating, f.comment, f.submitted FROM feedback f JOIN tables t ON t.table_id = f.table_id WHERE t.version_id = ? ORDER BY f.submitted DESC, f.rowid DESC',
         args: ['g@1.0.0+d'],
+      },
+      {
+        name: 'issueReportCountForSeat',
+        sql: 'SELECT COUNT(*) AS n FROM issue_reports WHERE table_id = ? AND seat = ? AND submitted >= ?',
+        args: ['t1', 's0', now - 1000],
+      },
+      {
+        name: 'issueReportsOn',
+        sql: 'SELECT r.id, r.table_id, r.seat, r.category, r.note, r.seq, r.submitted FROM issue_reports r JOIN tables t ON t.table_id = r.table_id WHERE t.version_id = ? ORDER BY r.submitted DESC, r.id DESC',
+        args: ['g@1.0.0+d'],
+      },
+      {
+        name: 'issueReportsForGame',
+        sql: 'SELECT t.version_id, r.id, r.table_id, r.seat, r.category, r.note, r.seq, r.submitted FROM issue_reports r JOIN tables t ON t.table_id = r.table_id JOIN versions v ON v.version_id = t.version_id WHERE v.game_id = ? ORDER BY r.submitted DESC, r.id DESC',
+        args: ['g'],
       },
     ];
 

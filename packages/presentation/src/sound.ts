@@ -4,8 +4,24 @@
 import { Howl, Howler } from 'howler';
 import tap from './tap.wav';
 
-let muted = false;
+let muted = typeof document !== 'undefined' && document.documentElement.dataset.muted === 'true';
 const sounds = new Map<string, Howl>();
+let persistMute: ((m: boolean) => void) | null = null;
+
+if (typeof window !== 'undefined') {
+  window.addEventListener('bgc:settings', (e) => {
+    const m = (e as CustomEvent<{ muted?: boolean }>).detail?.muted;
+    if (typeof m === 'boolean') {
+      muted = m;
+      Howler.mute(m);
+    }
+  });
+}
+
+/** Registers a persistence handler (such as shell.saveAudio) for mute changes made inside the frame. */
+export function onMutePersist(handler: ((m: boolean) => void) | null): void {
+  persistMute = handler;
+}
 
 /** `format` is the file type: a data: URI has no extension for Howler to read it from. */
 export function sound(src: string = tap, format = 'wav'): Howl {
@@ -25,5 +41,6 @@ export function play(step = 0, src?: string, format?: string): void {
 export const setMuted = (m: boolean) => {
   muted = m;
   Howler.mute(m);
+  persistMute?.(m);
 };
 export const isMuted = () => muted;

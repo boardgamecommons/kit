@@ -68,13 +68,18 @@ test('refreshing the page restores the same seat view', async () => {
       for (let i = 0; i < 3; i++) {
         // Wait until the bots are done and the table waits on this seat, so nothing moves during the reload.
         await waitYourTurn(page);
+        await page.frameLocator('iframe[data-testid=game-frame]').locator('[data-trick-hold="true"]').waitFor({ state: 'detached', timeout: 3000 }).catch(() => {});
         const seq = await page.locator('[data-testid=seat-view]').getAttribute('data-seq');
         const board = await page.frameLocator('iframe[data-testid=game-frame]').locator('body').innerText();
         await page.reload();
         await page.locator(`[data-testid=seat-view][data-seq="${seq}"]`).waitFor();
         assert.equal(await page.frameLocator('iframe[data-testid=game-frame]').locator('body').innerText(), board);
         // Move on, so the next refresh restores a different state.
-        await page.frameLocator('iframe[data-testid=game-frame]').locator('[data-move-index]').first().click();
+        const cards = page.frameLocator('iframe[data-testid=game-frame]').locator('[data-move-index]');
+        await cards.first().click();
+        for (let k = 1; k < 3 && (await page.locator('[data-testid=confirm-move]').isDisabled()); k++) {
+          await cards.first().click();
+        }
         await confirmMove(page);
         await waitSeq(page, Number(seq) + 1, Infinity);
       }
@@ -102,7 +107,11 @@ test('the browser client loses its connection right after 20 confirmed moves and
       for (let i = 0; i < confirmed; i++) {
         await waitYourTurn(page);
         const before = await seqNow();
-        await page.frameLocator('iframe[data-testid=game-frame]').locator('[data-move-index]').first().click();
+        const cards = page.frameLocator('iframe[data-testid=game-frame]').locator('[data-move-index]');
+        await cards.first().click();
+        for (let k = 1; k < 3 && (await page.locator('[data-testid=confirm-move]').isDisabled()); k++) {
+          await cards.first().click();
+        }
         await confirmMove(page);
         // Cut the line at once: half the time the browser goes offline, half the time the whole runtime restarts.
         if (i % 2 === 0) {
