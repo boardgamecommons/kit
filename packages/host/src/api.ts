@@ -1,7 +1,7 @@
 // The hosted host's API Worker (ticket 58): the same fetch handlers, MatchRoom and catalogue SQL as the Reference
 // host, on Cloudflare. A singleton Catalog Durable Object holds the catalogue and answers /api/v1; each table is a
 // MatchRoom, reached directly for its WebSocket; bundles live in R2. The shell is this Worker's static assets.
-import { DurableObject } from 'cloudflare:workers';
+import { DurableObject, WorkerEntrypoint } from 'cloudflare:workers';
 import { admit, type GameHost } from '@boardgamecommons/core';
 import { handleApi } from '@boardgamecommons/runtime/api';
 import { catalogOn, type Db } from '@boardgamecommons/runtime/catalog';
@@ -40,15 +40,35 @@ export class Catalog extends DurableObject<Env> {
     if (url.pathname === '/internal/seat') {
       const tableId = url.searchParams.get('table') ?? '';
       const table = catalog.table(tableId);
-      const seat = table && catalog.seatFor(tableId, url.searchParams.get('token') ?? '');
-      return Response.json({ seat: seat ?? null, revoked: table ? catalog.version(table.version_id)?.revoked ?? null : null });
+      const token = url.searchParams.get('token') ?? '';
+      const seat = table && token ? catalog.seatFor(tableId, token) : null;
+      return Response.json({ exists: Boolean(table), seat: seat ?? null, revoked: table ? catalog.version(table.version_id)?.revoked ?? null : null });
     }
     if (url.pathname === '/internal/version') {
       const v = catalog.version(url.searchParams.get('id') ?? '');
       return Response.json(v ? { ui: v.ui, revoked: v.revoked } : null);
     }
     if (url.pathname === '/internal/commit') {
-      const { tableId, moves, winners } = (await req.json()) as { tableId: string; moves: number; winners: string[] | null };
+      if (req.method !== 'POST') return Response.json({ error: 'Method not allowed.' }, { status: 405 });
+      let body: unknown;
+      try {
+        body = await req.json();
+      } catch {
+        return Response.json({ error: 'Invalid JSON.' }, { status: 400 });
+      }
+      if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        return Response.json({ error: 'Invalid telemetry payload.' }, { status: 400 });
+      }
+      const { tableId, moves, winners } = body as Record<string, unknown>;
+      if (
+        typeof tableId !== 'string' ||
+        typeof moves !== 'number' ||
+        !Number.isInteger(moves) ||
+        moves < 0 ||
+        !(winners === null || (Array.isArray(winners) && winners.every((w) => typeof w === 'string')))
+      ) {
+        return Response.json({ error: 'Invalid telemetry payload.' }, { status: 400 });
+      }
       catalog.recordMoves(tableId, moves, winners, Date.now());
       return Response.json({});
     }
@@ -105,23 +125,32 @@ function sandboxHost(sandbox: Fetcher, from: { rules: string }): GameHost {
   };
 }
 
+/** Dedicated service-binding entrypoint for MatchRoom commit telemetry; unreachable via the public fetch handler. */
+export class TelemetryEntrypoint extends WorkerEntrypoint<Env> {
+  async fetch(req: Request): Promise<Response> {
+    const url = new URL(req.url);
+    if (url.pathname !== '/commit') return new Response('Not found', { status: 404 });
+    if (req.method !== 'POST') return new Response('Method not allowed', { status: 405 });
+    return catalogOf(this.env).fetch(new Request('http://catalog/internal/commit', { method: 'POST', body: req.body }));
+  }
+}
+
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url);
-    // MatchRoom reports each commit to http://telemetry/commit through the TELEMETRY binding, which is this Worker.
-    // A public request carries the host's own hostname, never "telemetry".
-    if (url.hostname === 'telemetry' && url.pathname === '/commit')
-      return catalogOf(env).fetch(new Request('http://catalog/internal/commit', { method: 'POST', body: req.body }));
-    // No WebSocket proxy when hosted: the upgrade goes straight to the table's MatchRoom with the seat its token proves.
+    // No WebSocket proxy when hosted: the upgrade goes straight to the table's MatchRoom with the seat its token proves (or none for spectators).
     const ws = url.pathname.match(/^\/api\/v1\/tables\/([0-9a-f]{32})\/ws$/);
     if (ws) {
       if (req.headers.get('upgrade') !== 'websocket') return new Response('Expected a WebSocket upgrade.', { status: 426 });
-      const q = new URLSearchParams({ table: ws[1], token: url.searchParams.get('token') ?? '' });
-      const { seat, revoked } = (await (await catalogOf(env).fetch(`http://catalog/internal/seat?${q}`)).json()) as { seat: string | null; revoked: string | null };
-      if (!seat) return new Response('Forbidden', { status: 403 });
+      const token = url.searchParams.get('token') ?? '';
+      const q = new URLSearchParams({ table: ws[1], token });
+      const { exists, seat, revoked } = (await (await catalogOf(env).fetch(`http://catalog/internal/seat?${q}`)).json()) as { exists: boolean; seat: string | null; revoked: string | null };
+      if (!exists) return new Response('Not Found', { status: 404 });
+      if (token && !seat) return new Response('Forbidden', { status: 403 });
       if (revoked) return new Response('Gone', { status: 410 });
       const headers = new Headers(req.headers);
-      headers.set('x-bgc-seat', seat);
+      headers.delete('x-bgc-seat');
+      if (seat) headers.set('x-bgc-seat', seat);
       return env.ROOMS.get(env.ROOMS.idFromName(ws[1])).fetch(new Request(`http://room/room/${ws[1]}/ws`, { headers }));
     }
     if (url.pathname.startsWith('/api/v1/')) return catalogOf(env).fetch(req);
