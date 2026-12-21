@@ -5,6 +5,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { bundleGame } from '../../cli/src/bundle.ts';
+import { openCatalog } from '../src/catalog.ts';
 import { startStack } from '../src/stack.ts';
 
 const root = resolve(import.meta.dirname, '../../..');
@@ -148,6 +149,94 @@ test('a finished match can keep its seed and raw actions private', async () => {
     assert.equal(replay.status, 403);
     assert.deepEqual(replay.body, { error: 'This game keeps its raw replay private.' });
     assert.equal((await call('GET', `/tables/${table.body.tableId}/log`)).status, 200);
+  } finally {
+    await stack.stop();
+    rmSync(dataDir, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
+
+test('a finished match serves its replay seed and rejects WebSocket undo without clearing recorded winners', async () => {
+  const dataDir = mkdtempSync(join(tmpdir(), 'bgc-post-outcome-undo-'));
+  const stack = await startStack({ dataDir });
+  const call = async (method: string, path: string, body?: unknown) => {
+    const res = await fetch(new URL(`/api/v1${path}`, stack.apiUrl), {
+      method,
+      headers: { 'content-type': 'application/json' },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    return { status: res.status, body: await res.json() as any };
+  };
+  try {
+    const bundled = await bundleGame(join(root, 'checks/fixtures/hostile'));
+    const rules = `globalThis.__bgc = (op, raw) => {
+      const a = JSON.parse(raw);
+      const status = (s) => (s.done ? { activeSeats: [], outcome: { winners: ['s0'] } } : { activeSeats: ['s0'], outcome: null });
+      if (op === 'setup') return JSON.stringify({ done: false });
+      if (op === 'status') return JSON.stringify(status(a.state));
+      if (op === 'view') return JSON.stringify({ ...status(a.state), view: a.state, legalMoves: !a.state.done && a.seat === 's0' ? [{ kind: 'win' }] : [] });
+      if (op === 'apply') {
+        const legal = !a.state.done && a.seat === 's0' && a.move && a.move.kind === 'win';
+        return JSON.stringify(legal ? { ok: true, legal: true, state: { done: true }, events: [{ type: 'won', seat: a.seat }] } : { ok: false, legal: false, error: 'Illegal move.' });
+      }
+      if (op === 'bot') return JSON.stringify({ kind: 'win' });
+      if (op === 'abandon') return JSON.stringify({ done: true });
+      if (op === 'secrets') return '[]';
+      if (op === 'secretAudiences') return '{}';
+      throw new Error('unknown op ' + op);
+    };`;
+    const files = { ...bundled.files, 'rules.js': Buffer.from(rules) };
+    const publish = await call('POST', '/publish', {
+      manifest: { ...bundled.manifest, minSeats: 2, maxSeats: 2 },
+      files: Object.fromEntries(Object.entries(files).map(([path, bytes]) => [path, Buffer.from(bytes).toString('base64')])),
+    });
+    assert.equal(publish.status, 200);
+
+    const table = await call('POST', '/tables', { linkToken: publish.body.linkToken, seats: 2 });
+    assert.equal(table.status, 200);
+    const s0 = await call('POST', `/tables/${table.body.tableId}/join`, { nickname: 'a' });
+    assert.equal(s0.status, 200);
+    assert.equal((await call('POST', `/tables/${table.body.tableId}/join`, { nickname: 'b' })).status, 200);
+
+    const ws = new WebSocket(`${stack.apiUrl.replace('http', 'ws')}/api/v1/tables/${table.body.tableId}/ws?token=${s0.body.token}`);
+    const inbox: any[] = [];
+    const waiting: ((m: any) => void)[] = [];
+    ws.addEventListener('message', (e) => (waiting.length ? waiting.shift()!(JSON.parse(String(e.data))) : inbox.push(JSON.parse(String(e.data)))));
+    const next = () => new Promise<any>((done) => (inbox.length ? done(inbox.shift()) : waiting.push(done)));
+
+    try {
+      assert.equal((await next()).frame.seq, 0);
+      ws.send(JSON.stringify({ t: 'move', move: { kind: 'win' }, clientMoveId: 'win-1' }));
+      const finished = (await next()).frame;
+      assert.equal(finished.seq, 1);
+      assert.deepEqual(finished.outcome, { winners: ['s0'] });
+      assert.equal(finished.canUndo, false);
+
+      const replay = await call('GET', `/tables/${table.body.tableId}/replay`);
+      assert.equal(replay.status, 200);
+      assert.equal(typeof replay.body.seed, 'string');
+      assert.ok(replay.body.seed.length > 0);
+
+      ws.send(JSON.stringify({ t: 'undo' }));
+      const refused = await next();
+      assert.equal(refused.t, 'error');
+
+      ws.send(JSON.stringify({ t: 'sync' }));
+      const synced = (await next()).frame;
+      assert.equal(synced.seq, 1);
+      assert.deepEqual(synced.outcome, { winners: ['s0'] });
+    } finally {
+      ws.close();
+    }
+
+    const catalog = openCatalog(join(dataDir, 'catalog.sqlite'));
+    try {
+      const row = catalog.table(table.body.tableId);
+      assert.ok(row);
+      assert.notEqual(row.ended, null);
+      assert.equal(row.winners, JSON.stringify(['s0']));
+    } finally {
+      catalog.close();
+    }
   } finally {
     await stack.stop();
     rmSync(dataDir, { recursive: true, force: true, maxRetries: 5 });

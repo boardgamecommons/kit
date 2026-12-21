@@ -64,6 +64,38 @@ test('bots play to the end and replay reproduces the final hash', async () => {
   assert.equal((await act(host, rec, 's0', { kind: 'move', move: { kind: 'step' } })).ok, false);
 });
 
+test('undo is rejected after a match outcome while winning clientMoveId deduplication and mid-game undo still work', async () => {
+  let rec = await startMatch(host, init);
+  // Mid-game non-revealing move still undoes cleanly even though the turn has passed to s1.
+  const first = await act(host, rec, 's0', { kind: 'move', move: { kind: 'step' } });
+  assert.ok(first.ok);
+  assert.deepEqual((await host.status(first.rec.state)).activeSeats, ['s1']);
+  const undone = await act(host, first.rec, 's0', { kind: 'undo' });
+  assert.ok(undone.ok);
+  assert.equal(undone.rec.seq, 0);
+
+  // Play to a non-revealing win for s0 (9 alternating step moves: s0 reaches 5 points).
+  for (let i = 0; i < 8; i++) {
+    const seat = i % 2 === 0 ? 's0' : 's1';
+    const step = await act(host, rec, seat, { kind: 'move', move: { kind: 'step' } });
+    assert.ok(step.ok);
+    rec = step.rec;
+  }
+  const win = await act(host, rec, 's0', { kind: 'move', move: { kind: 'step' }, clientMoveId: 'win-1' });
+  assert.ok(win.ok);
+  rec = win.rec;
+
+  const frame = await frameFor(host, rec, 's0');
+  assert.deepEqual(frame.outcome, { winners: ['s0'] });
+  assert.equal(frame.canUndo, false);
+
+  const undoAfterOutcome = await act(host, rec, 's0', { kind: 'undo' });
+  assert.equal(undoAfterOutcome.ok, false);
+
+  const dupWin = await act(host, rec, 's0', { kind: 'move', move: { kind: 'step' }, clientMoveId: 'win-1' });
+  assert.ok(dupWin.ok && dupWin.duplicate && dupWin.rec.seq === rec.seq);
+});
+
 test('Host protocol v1: the newest common version is agreed, and a side naming none speaks v1', async () => {
   const { agreeProtocol } = await import('../src/index.ts');
   assert.equal(agreeProtocol([1], undefined), 1, 'a shell from before the handshake sends no versions');
