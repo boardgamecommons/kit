@@ -6,7 +6,7 @@ import { readFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { bundleGame } from '../../cli/src/bundle.ts';
-import { openCatalog } from '../src/catalog.ts';
+import { openCatalog } from '../src/catalog-node.ts';
 import { startStack } from '../src/stack.ts';
 
 const root = resolve(import.meta.dirname, '../../..');
