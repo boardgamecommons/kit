@@ -35,9 +35,12 @@ const meterLabel = (state: 'ok' | 'warning' | 'limit') =>
 const fillWidth = (used: number, limit: number) =>
   limit <= 0 ? '100%' : `${Math.min(100, Math.max(0, Math.round((used / limit) * 100)))}%`;
 
-export function Dashboard({ linkToken }: { linkToken: string }) {
+export function Dashboard({ linkToken, onGameName }: { linkToken: string; onGameName?: (name: string) => void }) {
   const [data, setData] = useState<DashboardData | null>(null);
   const [error, setError] = useState('');
+  useEffect(() => {
+    if (data?.name) onGameName?.(data.name);
+  }, [data?.name, onGameName]);
   useEffect(() => {
     (async () => {
       const link = await api('GET', `/links/${linkToken}`);
