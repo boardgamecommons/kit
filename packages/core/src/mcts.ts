@@ -11,7 +11,7 @@ export interface MctsOptions<S extends Json> {
 
 type Node<S extends Json, M extends Json> = {
   state: S;
-  /** The seat that moves from this state: shortcut, the first active seat, so simultaneous turns are not modelled. */
+  /** The seat that moves from this state: shortcut, the first active seat with a legal move, so simultaneous turns are not modelled. */
   toMove: SeatId | undefined;
   /** The seat whose move led here; the node's wins are counted for it. */
   mover: SeatId;
@@ -30,16 +30,19 @@ export function mcts<S extends Json, M extends Json>(game: Game<S, M, any>, stat
   if (rootMoves.length === 1) return rootMoves[0];
   const c = opts.exploration ?? Math.SQRT2;
 
+  const nextMover = (s: S): SeatId | undefined => game.activeSeats(s).find((x) => game.getLegalMoves(s, x).length > 0);
+
   const playout =
     opts.rollout ??
     ((s: S) => {
       for (let i = 0; i < 100_000; i++) {
         const out = game.outcome(s);
         if (out) return out.winners;
-        const who = game.activeSeats(s)[0];
+        const who = nextMover(s);
+        if (who === undefined) return [];
         const moves = game.getLegalMoves(s, who);
-        const res = moves.length ? game.applyMove(s, who, moves[rng.int(moves.length)], rng) : null;
-        if (!res?.ok) return [];
+        const res = game.applyMove(s, who, moves[rng.int(moves.length)], rng);
+        if (!res.ok) return [];
         s = res.state;
       }
       return [];
@@ -47,7 +50,7 @@ export function mcts<S extends Json, M extends Json>(game: Game<S, M, any>, stat
 
   const make = (s: S, mover: SeatId, move: M | null, parent: Node<S, M> | null): Node<S, M> => ({
     state: s,
-    toMove: game.activeSeats(s)[0],
+    toMove: nextMover(s),
     mover,
     move,
     parent,
