@@ -222,13 +222,17 @@ export async function startStack(opts: StackOptions) {
         if (!url) return refuse(400, 'Bad Request');
         const m = url.pathname.match(/^\/api\/v1\/tables\/([0-9a-f]{32})\/ws$/);
         if (!m) return refuse(404, 'Not Found');
-        const seat = catalog.seatFor(m[1], url.searchParams.get('token') ?? '');
-        if (!seat) return refuse(403, 'Forbidden');
-        if (catalog.version(catalog.table(m[1])!.version_id)?.revoked) return refuse(410, 'Gone');
-        // Forward the upgrade to the room's worker as raw bytes, adding the seat the token proved.
+        const table = catalog.table(m[1]);
+        if (!table) return refuse(404, 'Not Found');
+        const token = url.searchParams.get('token') ?? '';
+        const seat = token ? catalog.seatFor(m[1], token) : null;
+        if (token && !seat) return refuse(403, 'Forbidden');
+        if (catalog.version(table.version_id)?.revoked) return refuse(410, 'Gone');
+        // Forward the upgrade to the room's worker as raw bytes, adding the seat the token proved (if any).
         const target = new URL(mfUrl);
         const up = connect(Number(target.port), target.hostname, () => {
-          let head1 = `GET /room/${m[1]}/ws HTTP/1.1\r\nHost: ${target.host}\r\nx-bgc-key: ${key}\r\nx-bgc-seat: ${seat}\r\n`;
+          let head1 = `GET /room/${m[1]}/ws HTTP/1.1\r\nHost: ${target.host}\r\nx-bgc-key: ${key}\r\n`;
+          if (seat) head1 += `x-bgc-seat: ${seat}\r\n`;
           for (let i = 0; i < req.rawHeaders.length; i += 2) {
             const name = req.rawHeaders[i].toLowerCase();
             if (name !== 'host' && !name.startsWith('x-bgc-')) head1 += `${req.rawHeaders[i]}: ${req.rawHeaders[i + 1]}\r\n`;

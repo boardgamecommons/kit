@@ -3,7 +3,7 @@
 // @boardgamecommons/shell (ticket 62): a host mounts <Shell />; the Reference host's own page is main.tsx.
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { applySettings, type Frame, type Platform, type ServerMessage, type Settings } from '@boardgamecommons/core';
-import { api, apiUrl, lastNickname, removeSeat, saveSeat, saveSettings, seats, setApiBase, settings, startTable, wsUrl } from './store.ts';
+import { api, apiUrl, lastNickname, removeSeat, saveSeat, saveSettings, seats, setApiBase, settings, startTable, updateSeatMeta, wsUrl } from './store.ts';
 import { TURN_TIMER_PRESETS, computeSkewMs, formatCountdown, isLowTime, remainingTurnMs } from './turn-clock.ts';
 import { Dashboard } from './dashboard.tsx';
 import { clampBotCount, landingSeatSummary, seatPreviewEntries, trailingBotIndices } from './seats.ts';
@@ -80,10 +80,16 @@ function DashboardPage({ linkToken }: { linkToken: string }) {
 
 function TablePage({ tableId }: { tableId: string }) {
   const [seat, setSeat] = useState(() => seats()[tableId]);
+  const [watching, setWatching] = useState(() => {
+    const p = new URLSearchParams(location.search).get('watch');
+    return p === '1' || p === 'true';
+  });
   const [gameName, setGameName] = useState<string | null>(null);
   const shortId = tableId.slice(0, 6);
   useDocumentTitle(formatShellTitle(gameName ? `${gameName} — Table ${shortId}` : `Table ${shortId}`));
-  return seat ? <Table tableId={tableId} token={seat.token} nickname={seat.nickname} onGameName={setGameName} /> : <Join tableId={tableId} onSeated={setSeat} />;
+  if (seat) return <Table tableId={tableId} token={seat.token} nickname={seat.nickname} onGameName={setGameName} />;
+  if (watching) return <Table tableId={tableId} token={null} nickname="" onTakeSeat={() => setWatching(false)} onGameName={setGameName} />;
+  return <Join tableId={tableId} onSeated={setSeat} onWatch={() => setWatching(true)} />;
 }
 
 function NicknameField({ value, onChange }: { value: string; onChange(v: string): void }) {
@@ -97,30 +103,68 @@ function NicknameField({ value, onChange }: { value: string; onChange(v: string)
 
 type LocalSeat = { token: string; nickname: string; id?: string };
 
-function Join({ tableId, onSeated, shared = false }: { tableId: string; onSeated(s: LocalSeat): void; shared?: boolean }) {
+function Join({ tableId, onSeated, onWatch, shared = false }: { tableId: string; onSeated(s: LocalSeat): void; onWatch?: () => void; shared?: boolean }) {
   const [nickname, setNickname] = useState(() => shared ? '' : lastNickname());
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [full, setFull] = useState(false);
+  useEffect(() => {
+    let stopped = false;
+    void api('GET', `/tables/${tableId}`).then((r) => {
+      if (stopped) return;
+      if (r.error) setError(r.error);
+      else if (r.revoked) setError(`This game version was withdrawn: ${r.revoked}`);
+      else {
+        const open = (r.seats ?? []).filter((x: { bot: boolean; nickname: string | null }) => !x.bot && x.nickname === null).length;
+        setFull(open === 0);
+      }
+    });
+    return () => { stopped = true; };
+  }, [tableId]);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
     setError('');
     const r = await api('POST', `/tables/${tableId}/join`, { nickname: nickname.trim() });
     setBusy(false);
-    if (r.error) setError(r.error);
-    else onSeated(shared ? { token: r.token, nickname: nickname.trim(), id: r.seat } : saveSeat(tableId, r.token, nickname.trim()));
+    if (r.error) {
+      setError(r.error);
+      if (r.status === 409) setFull(true);
+    } else {
+      onSeated(shared ? { token: r.token, nickname: nickname.trim(), id: r.seat } : saveSeat(tableId, r.token, nickname.trim(), r.gameName));
+    }
   };
   return (
     <div className="join">
       <section className="card">
-        <h1>Join this table</h1>
-        <p>Pick a nickname. No account needed.</p>
-        <form onSubmit={submit} className="form">
-          <NicknameField value={nickname} onChange={setNickname} />
-          <button className="primary" data-testid="join" aria-busy={busy || undefined} disabled={busy}>
-            {busy ? 'Taking seat…' : 'Take a seat'}
-          </button>
-        </form>
+        <h1>{full ? 'This table is full' : 'Join this table'}</h1>
+        {full ? (
+          <>
+            <p data-testid="table-full">Every seat at this table is taken. You can still watch the match live.</p>
+            {onWatch && (
+              <div className="join-actions">
+                <button type="button" className="primary" data-testid="watch-live" onClick={onWatch}>Watch live</button>
+              </div>
+            )}
+          </>
+        ) : (
+          <>
+            <p>Pick a nickname. No account needed.</p>
+            <form onSubmit={submit} className="form">
+              <NicknameField value={nickname} onChange={setNickname} />
+              <div className="join-actions">
+                <button className="primary" data-testid="join" aria-busy={busy || undefined} disabled={busy}>
+                  {busy ? 'Taking seat…' : 'Take a seat'}
+                </button>
+                {onWatch && (
+                  <button type="button" className="secondary" data-testid="watch-live" onClick={onWatch}>
+                    Watch live
+                  </button>
+                )}
+              </div>
+            </form>
+          </>
+        )}
         {error && <p className="msg" data-testid="message" role="alert">{error}</p>}
       </section>
       {!shared && <Invite tableId={tableId} />}
@@ -387,6 +431,7 @@ function peek(tableId: string, token: string): { promise: Promise<PeekResult>; c
   let timer: ReturnType<typeof setTimeout> | undefined;
   let abortCtrl: AbortController | null = null;
   let finished = false;
+  const savedGame = seats()[tableId]?.game;
   let resolveDone!: (res: PeekResult) => void;
 
   const finish = (res: PeekResult) => {
@@ -443,16 +488,21 @@ function peek(tableId: string, token: string): { promise: Promise<PeekResult>; c
       if (finished) return;
       let m: ServerMessage;
       try { m = JSON.parse(e.data) as ServerMessage; } catch { return; }
-      if (m.t === 'revoked') return finish({ yourTurn: false, game: '', status: 'Withdrawn by its creator', rank: 4, state: 'revoked' });
+      if (m.t === 'revoked') {
+        updateSeatMeta(tableId, { status: m.reason || 'Withdrawn by its creator' });
+        return finish({ yourTurn: false, game: savedGame ?? '', status: 'Withdrawn by its creator', rank: 4, state: 'revoked' });
+      }
       if (m.t !== 'frame') return;
       const f: Frame = m.frame;
-      const game = f.version.split('@')[0];
+      const game = savedGame || f.version.split('@')[0];
       const yours = !f.outcome && f.seat !== null && f.activeSeats.includes(f.seat);
       const hasTimer = !f.outcome && typeof f.turnDeadlineMs === 'number';
+      const status = f.outcome ? 'Finished' : yours ? 'Your turn' : 'Waiting for others';
+      updateSeatMeta(tableId, { game, status });
       finish({
         yourTurn: yours,
         game,
-        status: f.outcome ? 'Finished' : yours ? 'Your turn' : 'Waiting for others',
+        status,
         rank: yours ? 0 : f.outcome ? 3 : 1,
         state: f.outcome ? 'finished' : 'live',
         ...(hasTimer ? { turnDeadlineMs: f.turnDeadlineMs, skewMs: computeSkewMs(f.serverNowMs) } : {}),
@@ -488,7 +538,7 @@ function Queue() {
     const map: Record<string, string> = {};
     const initial = entries.map(([tableId, s], order): Item => {
       map[tableId] = s.token;
-      return { tableId, yourTurn: false, game: '', status: 'Checking…', rank: 2, state: 'checking', order };
+      return { tableId, yourTurn: false, game: s.game ?? '', status: 'Checking…', rank: 2, state: 'checking', order };
     });
     tokensRef.current = map;
     return initial;
@@ -639,6 +689,7 @@ function Queue() {
                 <button
                   type="button"
                   className={`${i.state === 'finished' || i.state === 'unreachable' || i.state === 'revoked' ? 'secondary' : 'quiet'} queue-btn`}
+                  data-testid={`dismiss-${i.tableId}`}
                   onClick={() => dismiss(i.tableId)}
                   aria-label={`${dismissLabel} Table ${shortId}`}
                 >
