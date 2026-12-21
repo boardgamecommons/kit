@@ -73,6 +73,28 @@ test('a bgc init game draws PixiJS with assets/ textures, falls back to Compatib
         await frame.locator('.stage[data-renderer=pixi] canvas').waitFor();
         // The stage counts textures only after a frame rendered with them, so a refused (tainted) upload never counts.
         await frame.waitForFunction(() => Number(document.querySelector('.stage-canvas')?.getAttribute('data-textures')) > 0, null, { timeout: 20_000 });
+        // Let any remaining initial card images finish decoding before measuring the idle window.
+        await frame.waitForFunction(
+          () => Number(document.querySelector('.stage-canvas')?.getAttribute('data-textures')) >= document.querySelectorAll('[data-move-index]').length,
+          null,
+          { timeout: 20_000 },
+        );
+        const idleMutations = await frame.evaluate(
+          () =>
+            new Promise<number>((resolve) => {
+              const el = document.querySelector('.stage-canvas')!;
+              let mutations = 0;
+              const observer = new MutationObserver((records) => {
+                mutations += records.length;
+              });
+              observer.observe(el, { attributes: true, attributeFilter: ['data-textures'] });
+              setTimeout(() => {
+                observer.disconnect();
+                resolve(mutations);
+              }, 1000);
+            }),
+        );
+        assert.equal(idleMutations, 0, 'idle stage does not mutate data-textures');
         const box = await frame.locator('[data-move-index]').first().boundingBox();
         assert.ok(box && box.width >= 44 && box.height >= 44, 'mirror targets are at least 44 px');
         await frame.locator('[data-move-index]').first().click();
