@@ -142,6 +142,32 @@ test('licenceProblem allows ADR 0006 (c) licences and names the first one outsid
   assert.match(licenceProblem({ licence: 'MIT OR GPL-3.0-only', assetLicences: ['CC0-1.0'] })!, /"licence"/);
 });
 
+test('frameFor attaches optional turnDeadlineMs and serverNowMs only when provided', async () => {
+  const { frameFor, hostOf, startMatch } = await import('../src/index.ts');
+  const host = hostOf({
+    id: 'clock-test',
+    name: 'Clock Test',
+    minSeats: 2,
+    maxSeats: 2,
+    setup: () => ({ turn: 0 }),
+    activeSeats: () => ['s0'],
+    getLegalMoves: () => ['pass'],
+    applyMove: (s) => ({ ok: true, state: s, events: [] }),
+    projectView: (s) => s,
+    computeBotMove: () => 'pass',
+    handleAbandon: (s) => s,
+    outcome: () => null,
+  });
+  const rec = await startMatch(host, { version: 'clock-test@1.0.0', seats: ['s0', 's1'], bots: [], seed: '00' });
+  const untimed = await frameFor(host, rec, 's0');
+  assert.equal('turnDeadlineMs' in untimed, false);
+  assert.equal('serverNowMs' in untimed, false);
+
+  const timed = await frameFor(host, rec, 's0', { turnDeadlineMs: 1_700_000_060_000, serverNowMs: 1_700_000_000_000 });
+  assert.equal(timed.turnDeadlineMs, 1_700_000_060_000);
+  assert.equal(timed.serverNowMs, 1_700_000_000_000);
+});
+
 test('turnSecondsFor and phaseKey surface on Status and omit cleanly when undefined', async () => {
   const baseRec = await startMatch(host, init);
   const baseStatus = await host.status(baseRec.state);
@@ -177,7 +203,7 @@ test('turnSecondsFor and phaseKey surface on Status and omit cleanly when undefi
   await assert.rejects(() => phasedHost.status({ phase: 'bad', round: 1 }), /turnSecondsFor/);
 });
 
-test('abandon invokes handleAbandon, logs an abandon entry, blocks undo, and replays to the exact hash', async () => {
+test('abandon invokes handleAbandon, logs an abandon entry, blocks undo, exposes timedOutSeats, and replays to the exact hash', async () => {
   type AS = { turn: number; seats: string[]; points: Record<string, number>; abandoned: string[] };
   const game: Game<AS, 'step', AS> = {
     id: 'abandon-race',
@@ -209,6 +235,7 @@ test('abandon invokes handleAbandon, logs an abandon entry, blocks undo, and rep
   rec = ab.rec;
   assert.deepEqual((rec.state as AS).abandoned, ['s0']);
   assert.ok(rec.bots.includes('s0'));
+  assert.equal(rec.revealBarrierSeq, rec.seq);
   assert.equal(rec.log.at(-1)?.kind, 'abandon');
   assert.equal((await act(h, rec, 's0', { kind: 'undo' })).ok, false, 'abandon cannot be undone');
   assert.equal((await act(h, rec, 's0', { kind: 'abandon' })).ok, false, 'seat cannot abandon twice');
@@ -225,4 +252,8 @@ test('abandon invokes handleAbandon, logs an abandon entry, blocks undo, and rep
   const replayed = await replay(h, rec, rec.log);
   assert.equal(replayed.hash, stateHash(rec.state));
   assert.deepEqual((replayed.state as AS).abandoned, ['s0']);
+
+  // frameFor exposes timedOutSeats when provided.
+  const f = await frameFor(h, rec, 's1', { timedOutSeats: ['s1'] });
+  assert.deepEqual(f.timedOutSeats, ['s1']);
 });
