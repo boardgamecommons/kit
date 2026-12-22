@@ -129,6 +129,7 @@ test('play shell exposes Help link, Rules and Report Bug drawer tabs without rel
 
       // Verify single-row four-tab layout and visible Help button at 390px mobile width.
       await page.setViewportSize({ width: 390, height: 844 });
+      await page.locator('[data-testid=drawer-scrim]').waitFor(); // the phone layout is in: a click while the tabs still move is lost
       await page.locator('[data-testid=drawer-tab-rules]').click();
       await page.locator('[data-testid=rules-panel]').waitFor();
       await assertTabBar('mobile 390px rules');
