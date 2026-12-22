@@ -243,8 +243,9 @@ main { max-width: 1200px; margin: 0 auto; padding: var(--bgc-space-4); }
   padding: 2px; border-radius: var(--bgc-btn-radius);
   background: var(--bgc-surface); border: 1px solid var(--bgc-line);
 }
+.form .seat-role-toggle button { margin-top: 0; }
 .seat-role-toggle button {
-  margin-top: 0; min-height: var(--bgc-target); min-width: var(--bgc-target);
+  min-height: var(--bgc-target); min-width: var(--bgc-target);
   padding: var(--bgc-space-1) var(--bgc-space-3); font-size: var(--bgc-text-sm);
   border-color: transparent; background: transparent; color: var(--bgc-ink-soft);
 }
@@ -253,6 +254,7 @@ main { max-width: 1200px; margin: 0 auto; padding: var(--bgc-space-4); }
 }
 .seat-role-toggle button[aria-pressed="true"][data-role="open"] {
   background: var(--bgc-legal-bg); border-color: var(--bgc-legal); color: var(--bgc-legal); font-weight: 700;
+  box-shadow: inset 0 0 0 1px var(--bgc-legal);
 }
 .seat-role-toggle button[aria-pressed="true"][data-role="bot"] {
   background: color-mix(in srgb, var(--bgc-accent) 12%, var(--bgc-surface));

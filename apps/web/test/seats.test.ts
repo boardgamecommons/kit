@@ -254,6 +254,9 @@ test('friend table defaults to 0 bots, lets a friend join s1 with 200, and suppo
       for (const box of boxes) {
         assert.ok(box && box.width >= 44 && box.height >= 44, 'seat setup button meets 44x44px hit target');
       }
+      const frame = (await clampPage.locator('[data-testid=seat-row-1] .seat-role-toggle').boundingBox())!;
+      const open = boxes[2]!;
+      assert.ok(Math.abs((open.y - frame.y) - (frame.y + frame.height - open.y - open.height)) < 1, 'the switch buttons sit centred in their frame');
       await clampPage.locator('select#players').selectOption('2');
       assert.match(await clampPage.locator('[data-testid=landing-helper]').innerText(), /1 bot will fill/);
       // Lower to 1 player -> bot selector hidden again.
