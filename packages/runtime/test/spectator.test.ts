@@ -25,10 +25,11 @@ test('spectator watch flow: full table, open table, ?watch=1, 409 race, live WS 
       assert.ok((await watchBtn.getAttribute('class'))?.includes('secondary'));
 
       await watchBtn.click();
-      await openPage.locator('[data-testid=seat-view][data-seq="0"]').waitFor();
+      await openPage.locator('[data-testid=waiting-lobby]').waitFor();
       await openPage.getByTestId('spectating-badge').waitFor();
       assert.match(await openPage.getByTestId('spectating-badge').textContent() ?? '', /Watching/);
       await openPage.getByTestId('take-seat').waitFor();
+      assert.equal(await openPage.getByTestId('start-with-bots').count(), 0);
       assert.equal(await openPage.getByTestId('confirm-move').count(), 0);
       assert.equal(await openPage.getByTestId('undo').count(), 0);
       assert.equal(await openPage.getByTestId('rematch').count(), 0);
