@@ -1174,3 +1174,33 @@ test('GET /api/v1/tables/:id returns winners, scores, moves, endedAt, and durati
   }
 });
 
+test('a seat the room will not confirm is given back, and tables from before lobbies count as started', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bgc-lobby-'));
+  const db = nodeDb(join(dir, 'catalog.sqlite'));
+  try {
+    const catalog = catalogOn(db);
+    catalog.addVersion({ version_id: 'g@1.0.0+d', game_id: 'g', semver: '1.0.0', name: 'G', digest: 'd', ui: null, min_seats: 2, max_seats: 3, ai: null }, 'link1');
+    let refuse = true;
+    const ctx: ApiCtx = {
+      ...makeCtx(catalog),
+      room: async (_id, op) => op === 'seatname' && refuse ? { status: 422, body: { error: 'It could not start.' } } : { status: 200, body: {} },
+    };
+    const call = async (method: string, path: string, body?: unknown) => {
+      const r = await handleApi(new Request(`https://shell.example/api/v1/${path}`, { method, body: body === undefined ? undefined : JSON.stringify(body) }), ctx);
+      return { status: r.status, body: (await r.json()) as any };
+    };
+    const { tableId } = (await call('POST', 'tables', { linkToken: 'link1', seats: 2, bots: [] })).body;
+    assert.deepEqual((await call('POST', `tables/${tableId}/join`, { nickname: 'Ann' })).body.error, 'It could not start.');
+    assert.equal(catalog.seatsAt(tableId).length, 0);
+    refuse = false;
+    assert.equal((await call('POST', `tables/${tableId}/join`, { nickname: 'Ann' })).body.seat, 's0');
+    assert.equal((await call('GET', `tables/${tableId}`)).body.phase, 'waiting');
+
+    db.exec('ALTER TABLE tables DROP COLUMN started;');
+    catalogOn(db);
+    assert.equal((await call('GET', `tables/${tableId}`)).body.phase, 'live');
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

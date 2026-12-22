@@ -3,10 +3,10 @@
 // The table fills the viewport and never scrolls (ADR 0005 (b)5); seats, moves and invite live in a drawer.
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { CHAT_HISTORY_LIMIT, CHAT_MAX_LENGTH, HOST_PROTOCOL_VERSIONS, INIT, SEAT_SHAPES, agreeProtocol, legalIndex, type ChatMessage, type ClientMessage, type Frame, type GameEvent, type HudInfo, type HudTool, type Init, type Json, type Platform, type ReactionEvent, type ReactionId, type ServerMessage, type ToFrame, type ToGame, type ToShell } from '@boardgamecommons/core';
+import { CHAT_HISTORY_LIMIT, CHAT_MAX_LENGTH, HOST_PROTOCOL_VERSIONS, INIT, SEAT_SHAPES, agreeProtocol, legalIndex, type ChatMessage, type ClientMessage, type Frame, type GameEvent, type HudInfo, type HudTool, type Init, type Json, type LobbyState, type Platform, type ReactionEvent, type ReactionId, type ServerMessage, type ToFrame, type ToGame, type ToShell } from '@boardgamecommons/core';
 import { SEAT_LOST, api, apiUrl, isStorageFailed, joinTable, removeSeat, saveSettings, seatLost, settings, updateSeatMeta, wsUrl, type ApiError } from './store.ts';
 import { isCapError, RecoveryPanel } from './recovery.tsx';
-import { computeSkewMs, formatCountdown, isLowTime, notifyTurn, playTurnChime, remainingTurnMs } from './turn-clock.ts';
+import { computeSkewMs, formatCountdown, formatTurnDuration, isLowTime, notifyTurn, playTurnChime, remainingTurnMs } from './turn-clock.ts';
 import { inviteAvailability, type TableSeatInfo } from './seats.ts';
 import { onFrame, onKeep, posted, type Picked } from './pick.ts';
 import { mergeFrameMessage, mergeSpectatorFrame, shouldAckMove } from './frame-sync.ts';
@@ -58,6 +58,7 @@ function useSeat(
   handlers?: { onChat?: (msg: ChatMessage) => void; onReaction?: (event: ReactionEvent) => void },
 ) {
   const [frame, setFrame] = useState<Frame | null>(null);
+  const [lobby, setLobby] = useState<LobbyState | null>(null);
   const [skewMs, setSkewMs] = useState(0);
   const [message, setMessage] = useState('');
   const [chatError, setChatError] = useState('');
@@ -97,7 +98,12 @@ function useSeat(
       };
       ws.onmessage = (e) => {
         const m = JSON.parse(e.data) as ServerMessage;
-        if (m.t === 'frame') {
+        if (m.t === 'lobby') {
+          st.frame = null;
+          setFrame(null);
+          setLobby(m.lobby);
+        } else if (m.t === 'frame') {
+          setLobby(null);
           if (shouldAckMove(st.unacked, m.frame)) ack();
           if (typeof m.frame.serverNowMs === 'number') setSkewMs(computeSkewMs(m.frame.serverNowMs));
           const merged = mergeFrameMessage(st.frame, m);
@@ -168,12 +174,13 @@ function useSeat(
     }
     if (st.ws?.readyState === WebSocket.OPEN) st.ws.send(JSON.stringify(msg));
   }, [token]);
-  return { frame, skewMs, message, setMessage, chatMessages, chatError, setChatError, revoked, revokedKind, rematch, online, busy, send };
+  return { frame, lobby, skewMs, message, setMessage, chatMessages, chatError, setChatError, revoked, revokedKind, rematch, online, busy, send };
 }
 
 type Info = {
   versionId: string;
   gameName?: string | null;
+  phase?: 'waiting' | 'live' | 'ended';
   linkToken: string;
   frameUrl: string;
   turnSeconds: number | null;
@@ -308,13 +315,13 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
     if (reactionTimerRef.current) clearTimeout(reactionTimerRef.current);
   }, []);
 
-  const { frame, skewMs, message, setMessage, chatMessages, chatError, setChatError, revoked, revokedKind, rematch: rematchEvent, online, busy, send } = useSeat(tableId, token, {
+  const { frame, lobby, skewMs, message, setMessage, chatMessages, chatError, setChatError, revoked, revokedKind, rematch: rematchEvent, online, busy, send } = useSeat(tableId, token, {
     onChat: handleIncomingChat,
     onReaction: handleIncomingReaction,
   });
   const [info, setInfo] = useState<Info | null>(null);
-  const rawGame = (info?.versionId ?? frame?.version)?.split('@')[0]?.trim();
-  const gameTitle = rawGame ? rawGame.split(/[-_]+/).filter(Boolean).map((p) => p[0].toUpperCase() + p.slice(1)).join(' ') : null;
+  const rawGame = (info?.versionId ?? frame?.version ?? lobby?.version)?.split('@')[0]?.trim();
+  const gameTitle = info?.gameName?.trim() || (rawGame ? rawGame.split(/[-_]+/).filter(Boolean).map((p) => p[0].toUpperCase() + p.slice(1)).join(' ') : null);
   const infoRef = useRef<Info | null>(null);
   infoRef.current = info;
   const [loadError, setLoadError] = useState('');
@@ -388,6 +395,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
   const [leftBots, setLeftBots] = useState<string[] | null>(null);
   const [expelConfirm, setExpelConfirm] = useState<string | null>(null);
   const [expelling, setExpelling] = useState<string | null>(null);
+  const [startingMatch, setStartingMatch] = useState(false);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [timeoutNotice, setTimeoutNotice] = useState('');
   const prevYourTurnRef = useRef<boolean | null>(null);
@@ -463,7 +471,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
   const wideDrawer = useMedia('(min-width: 1024px)');
   const wideTools = useMedia('(min-width: 960px) and (min-height: 500px)');
   const inlineTools = wideTools && textPct <= 100;
-  const fits = !flow;
+  const fits = !flow && !lobby;
   useEffect(() => {
     document.documentElement.classList.toggle('immersive', fits);
     return () => document.documentElement.classList.remove('immersive');
@@ -476,13 +484,16 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
     if (frame) setPicked((was) => onFrame(was, frame));
   }, [frame]);
   const { pending, lapsed } = frame ? posted(onFrame(picked, frame), frame) : { pending: null };
-  const openSeats = info?.seats.filter((x) => !x.bot && x.nickname === null).length ?? 0;
-  // Open the drawer by default only while seats are still waiting to be filled; match end opens the summary modal instead.
-  const drawerOpen = drawer ?? (!shared && openSeats > 0);
+  const lobbyOpenSeats = lobby ? lobby.seats.filter((s) => !lobby.bots.includes(s) && !lobby.seatNames[s]).length : 0;
+  // The frame is newer than the table's details, which are fetched again after it: it already names whoever just joined.
+  const openSeats = lobby ? lobbyOpenSeats
+    : (info?.seats.filter((x) => !x.bot && x.nickname === null && !frame?.bots.includes(x.seat) && !frame?.seatNames?.[x.seat]).length ?? 0);
+  // Open the drawer by default only at a live table with an empty seat; the lobby shows its own, and match end opens the summary modal instead.
+  const drawerOpen = drawer ?? (!shared && !lobby && openSeats > 0);
   const overlayDrawer = drawerOpen && !wideDrawer;
   const revokedReason = revoked || info?.revoked || '';
   const summaryOpen = Boolean(frame?.outcome && !revokedReason && !summaryDismissed && !drawerOpen);
-  chatViewStateRef.current = { drawerOpen, drawerTab, chatMuted, mySeat: frame?.seat ?? null, canReadChat: token !== null };
+  chatViewStateRef.current = { drawerOpen, drawerTab, chatMuted, mySeat: frame?.seat ?? lobby?.seat ?? null, canReadChat: token !== null };
   useEffect(() => {
     if (token === null || (drawerOpen && drawerTab === 'chat')) setUnreadCount(0);
   }, [token, drawerOpen, drawerTab]);
@@ -634,18 +645,20 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
   const viewSummaryRef = useRef<HTMLButtonElement>(null);
   const summaryWasOpen = useRef(false);
   const hadOutcomeRef = useRef(false);
-  const effectiveBots = leftBots ?? frame?.bots ?? [];
+  const effectiveBots = leftBots ?? frame?.bots ?? lobby?.bots ?? [];
   const timedOutSeats = frame?.timedOutSeats ?? [];
-  const canLeave = token !== null && !shared && !leftTable && !revoked && !!frame && !frame.outcome && frame.seat !== null && !effectiveBots.includes(frame.seat);
+  const activeSeatId = frame?.seat ?? lobby?.seat ?? null;
+  const seatList = frame?.seats ?? lobby?.seats ?? [];
+  const canLeave = token !== null && !shared && !leftTable && !revoked && (frame ? !frame.outcome : !!lobby) && activeSeatId !== null && !effectiveBots.includes(activeSeatId);
   const botNumber = (seat: string) => {
     const idx = effectiveBots.indexOf(seat);
     return idx >= 0 ? idx + 1 : Number(seat.slice(1)) || 1;
   };
   const name = (seat: string) => {
-    if (seat === frame?.seat && !effectiveBots.includes(seat)) return 'You';
+    if (seat === activeSeatId && !effectiveBots.includes(seat)) return 'You';
     const custom = hudInfo?.seatNames?.[seat];
     if (effectiveBots.includes(seat)) return custom ? `${custom} (Bot)` : `Bot ${botNumber(seat)}`;
-    const fromFrame = frame?.seatNames?.[seat]?.trim();
+    const fromFrame = frame?.seatNames?.[seat]?.trim() || lobby?.seatNames?.[seat]?.trim();
     if (fromFrame) return fromFrame;
     const place = info?.seats.find((x) => x.seat === seat);
     return place ? (place.nickname ?? 'Open seat') : (custom ?? 'Open seat');
@@ -731,15 +744,26 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
   };
   const spectating = token === null && !shared;
   const canTakeSeat = spectating && openSeats > 0 && !!onTakeSeat && !revokedReason && !frame?.outcome;
+  const lobbyTurnDuration = lobby?.turnSeconds ? formatTurnDuration(lobby.turnSeconds) : '';
   const banner = leftTable ? 'You left this table · Bot took over'
     : revokedReason ? (revokedKind === 'bot_takeover' ? revokedReason : `Withdrawn: ${revokedReason}`)
     : outdated ? 'This game needs an update to play on this table.'
     : loadError && !info ? 'Could not load table'
+    : lobby && !frame ? (lobbyOpenSeats > 0 ? `Waiting for ${lobbyOpenSeats} more ${lobbyOpenSeats === 1 ? 'player' : 'players'}` : 'Starting match…')
     : !frame ? 'Connecting…'
     : frame.outcome ? (hudInfo?.status ? hudInfo.status : `Game over · ${frame.outcome.winners.length ? `Winner: ${frame.outcome.winners.map(name).join(', ')}` : 'No winner'}`)
     : hudInfo?.status ? hudInfo.status
     : yourTurn ? (pending ? 'Your turn · confirm move' : 'Your turn')
     : `Waiting for ${waitingLabel()}`;
+
+  const startWithBots = async () => {
+    if (!token || startingMatch) return;
+    setStartingMatch(true);
+    setMessage('');
+    const r = await api('POST', `/tables/${tableId}/start`, { token });
+    setStartingMatch(false);
+    if (r.error) setMessage(r.error);
+  };
 
   const confirmLeave = async () => {
     if (!token || leaving) return;
@@ -976,7 +1000,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
   }, [drawerOpen, drawer, overlayDrawer]);
   const canRate = !!frame?.outcome && !revokedReason && token !== null;
   const canRematch = !!frame?.outcome && (token !== null || Boolean(shared));
-  const showTurnControls = token !== null || canRematch;
+  const showTurnControls = !lobby && (token !== null || canRematch);
   const visibleUnread = token !== null && !chatMuted ? unreadCount : 0;
   const drawerLabel = drawerOpen
     ? 'Close table menu'
@@ -984,10 +1008,10 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
       ? 'Rate this game'
       : visibleUnread > 0
         ? `Table, ${visibleUnread} unread ${visibleUnread === 1 ? 'message' : 'messages'}`
-        : openSeats
+        : !lobby && openSeats
           ? `Table ${openSeats} open`
           : 'Table menu';
-  const gameId = (frame?.version ?? info?.versionId ?? '').split('@')[0];
+  const gameId = (frame?.version ?? lobby?.version ?? info?.versionId ?? '').split('@')[0];
   const rulebook = rulebookFor(gameId);
   const livePhaseBadge = liveTurnPhaseBadge(frame);
   const jumpToRuleSection = (sectionId: RuleSectionId) => {
@@ -1132,6 +1156,15 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
           {!online && !revokedReason && !(loadError && !info) && <span className="sub"> Reconnecting…</span>}
         </span>
       </h1>
+      {lobby && !frame && lobbyTurnDuration && !revokedReason && (
+        <span className="lobby-timer-pill" data-testid="lobby-timer-paused">
+          <svg className="timer-icon" viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <circle cx="8" cy="8" r="6" />
+            <path d="M8 4.75V8l2.25 1.5" />
+          </svg>
+          <span>{lobbyTurnDuration} turn clock · Paused</span>
+        </span>
+      )}
       {hasTimer && (
         <span
           className={`turn-timer-badge${lowTime ? ' low' : ''}`}
@@ -1265,7 +1298,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
         <span className="icon-btn-label">{drawerOpen ? 'Close' : canRate ? 'Rate' : 'Table'}</span>
         {!drawerOpen && canRate && <> <span className="toggle-pill" aria-hidden="true">Rate</span></>}
         {!drawerOpen && !canRate && visibleUnread > 0 && <> <span className="toggle-badge chat-unread-badge" data-testid="chat-unread-badge" aria-hidden="true">{visibleUnread > 99 ? '99+' : visibleUnread}</span></>}
-        {!drawerOpen && !canRate && visibleUnread === 0 && openSeats > 0 && <> <span className="toggle-badge" aria-hidden="true">{openSeats}</span></>}
+        {!drawerOpen && !canRate && !lobby && visibleUnread === 0 && openSeats > 0 && <> <span className="toggle-badge" aria-hidden="true">{openSeats}</span></>}
       </button>
     </>
   );
@@ -1329,7 +1362,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
           <div className="side-head">
             <div className="side-title">
               <h2>{drawerTab === 'rules' ? `${rulebook.title} Rules` : drawerTab === 'report' ? 'Report Bug' : 'Table'}</h2>
-              {frame?.seats.length ? <p className="side-subtitle">{frame.seats.length} {frame.seats.length === 1 ? 'Player' : 'Players'}</p> : null}
+              {seatList.length ? <p className="side-subtitle">{seatList.length} {seatList.length === 1 ? 'Player' : 'Players'}</p> : null}
             </div>
             <button ref={drawerCloseRef} type="button" className="secondary side-close" onClick={() => setDrawer(false)}>Close</button>
             <Tablist
@@ -1418,25 +1451,25 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
               <section className="seats" aria-label="Seats">
                 <h2>Seats</h2>
                 <ul>
-                  {(frame?.seats ?? []).map((seat, i) => {
+                  {seatList.map((seat, i) => {
                     const bot = effectiveBots.includes(seat);
                     const custom = hudInfo?.seatNames?.[seat];
                     const infoSeat = info?.seats.find((s) => s.seat === seat);
-                    const occupied = Boolean(infoSeat?.nickname);
-                    const isTimedOut = !bot && !frame!.outcome && timedOutSeats.includes(seat);
+                    const occupied = Boolean(infoSeat?.nickname || lobby?.seatNames?.[seat]);
+                    const isTimedOut = !bot && Boolean(frame) && !frame!.outcome && timedOutSeats.includes(seat);
                     const canExpelSeat = isTimedOut && canLeave && seat !== frame!.seat;
                     const seatLabel = bot
                       ? (custom ? `${custom} (Bot)` : `Bot ${botNumber(seat)}`)
-                      : seat === frame!.seat
+                      : seat === activeSeatId
                         ? `${nickname} (you)`
                         : name(seat);
-                    const isSelf = !bot && seat === frame!.seat && token !== null && !shared;
-                    const canReissue = !bot && frame!.seat === 's0' && seat !== frame!.seat && occupied && token !== null && !shared;
+                    const isSelf = !bot && seat === activeSeatId && token !== null && !shared;
+                    const canReissue = !bot && activeSeatId === 's0' && seat !== activeSeatId && occupied && token !== null && !shared;
                     return (
                       <li
                         key={seat}
                         className={`seat-card${isTimedOut ? ' seat-timed-out' : ''}`}
-                        data-testid="seat"
+                        data-testid={lobby && !frame ? 'drawer-seat' : 'seat'}
                         data-seat={seat}
                         data-bot={String(bot)}
                         data-timed-out={String(isTimedOut)}
@@ -1447,8 +1480,10 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
                           <span className="who">{seatLabel}</span>
                           {isTimedOut ? (
                             <span className="tag tag-afk" data-testid={`afk-${seat}`}>Timed out</span>
-                          ) : frame!.activeSeats.includes(seat) && !frame!.outcome ? (
+                          ) : frame && frame.activeSeats.includes(seat) && !frame.outcome ? (
                             <span className="tag">to move</span>
+                          ) : lobby && !frame && !bot && !occupied ? (
+                            <span className="tag">Waiting…</span>
                           ) : null}
                           {isSelf && (
                             <button
@@ -1544,7 +1579,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
                   <p className="leave-note">You left this table. A bot has taken over your seat and this table was removed from your queue.</p>
                   <a className="btn secondary" href="/queue">Back to your queue</a>
                 </section>
-              ) : canLeave ? (
+              ) : canLeave && frame ? (
                 <section className="leave-card" aria-label="Leave table">
                   {leaveConfirm ? (
                     <>
@@ -1603,7 +1638,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
                   </ol>
                 )}
               </section>
-              <Invite tableId={tableId} info={info} />
+              {!(lobby && !frame) && <Invite tableId={tableId} info={info} />}
               <a className="btn quiet side-queue" href="/queue" title="Leave this table and open your queue">Your turn queue</a>
           </TabPanel>
           <TabPanel id="panel-chat" labelledBy="tab-chat" active={drawerTab === 'chat'} className="drawer-panel drawer-panel-chat">
@@ -1642,8 +1677,8 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
                   <p className="chat-empty">No messages yet. Say hello to the table.</p>
                 ) : (
                   chatMessages.map((m) => {
-                    const seatIndex = Math.max(0, frame?.seats.indexOf(m.seat) ?? 0);
-                    const mine = m.seat === frame?.seat;
+                    const seatIndex = Math.max(0, seatList.indexOf(m.seat));
+                    const mine = m.seat === activeSeatId;
                     return (
                       <article
                         key={m.id}
@@ -1890,7 +1925,42 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
             </div>
           );
         })()}
-        {info ? (
+        {lobby && !frame ? (
+          <WaitingLobby
+            tableId={tableId}
+            gameTitle={gameTitle}
+            lobby={leftBots ? { ...lobby, bots: leftBots } : lobby}
+            nickname={nickname}
+            token={token}
+            inert={overlayDrawer}
+            actions={leftTable || revokedReason ? <a className="btn secondary" href="/queue">Back to your queue</a>
+              : leaveConfirm ? (
+                <>
+                  <p className="leave-confirm-title">Leave this table? A bot will take over your seat.</p>
+                  <button type="button" className="danger" data-testid="lobby-confirm-leave" aria-busy={leaving || undefined} disabled={leaving} onClick={confirmLeave}>
+                    {leaving ? 'Leaving…' : 'Confirm leave'}
+                  </button>
+                  <button type="button" className="secondary" data-testid="lobby-cancel-leave" disabled={leaving} onClick={() => setLeaveConfirm(false)}>
+                    Stay at table
+                  </button>
+                </>
+              ) : (
+                <>
+                  {token !== null && isLobbyHost(lobby) && (
+                    <button type="button" className="secondary" data-testid="start-with-bots" aria-busy={startingMatch || undefined} disabled={startingMatch} onClick={startWithBots}>
+                      {startingMatch ? 'Starting…' : lobbyOpenSeats > 0 ? 'Start with bots' : 'Start match'}
+                    </button>
+                  )}
+                  {canTakeSeat && (
+                    <button type="button" className="primary" data-testid="lobby-take-seat" onClick={onTakeSeat}>Take a seat</button>
+                  )}
+                  {canLeave && (
+                    <button type="button" className="quiet lobby-leave" data-testid="lobby-leave" onClick={() => setLeaveConfirm(true)}>Leave table</button>
+                  )}
+                </>
+              )}
+          />
+        ) : info ? (
           <iframe ref={frameEl} className="game" data-testid="game-frame" title="Game board" sandbox="allow-scripts" src={info.frameUrl} onLoad={onFrameLoad}
             inert={overlayDrawer || summaryOpen}
             style={fits ? undefined : { height: content }} />
@@ -1959,6 +2029,58 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
           {!actionsUp && turnButtons}
         </div>
       )}
+    </div>
+  );
+}
+
+/** The table's host: whoever holds its first seat that isn't a bot's. */
+const isLobbyHost = (lobby: LobbyState, seat = lobby.seat) => seat !== null && seat === lobby.seats.find((s) => !lobby.bots.includes(s));
+
+/** The table before its match: who has joined, and the invite for the rest. The match starts when every seat is filled. */
+function WaitingLobby({ tableId, gameTitle, lobby, nickname, token, actions, inert }: {
+  tableId: string;
+  gameTitle: string | null;
+  lobby: LobbyState;
+  nickname: string;
+  token: string | null;
+  actions: ReactNode;
+  inert: boolean;
+}) {
+  const seats: TableSeatInfo[] = lobby.seats.map((seat) => ({ seat, bot: lobby.bots.includes(seat), nickname: lobby.seatNames[seat] ?? null }));
+  const filled = seats.filter((s) => s.bot || s.nickname).length;
+  return (
+    <div className="lobby" data-testid="waiting-lobby" inert={inert}>
+      <h1 className="lobby-title">{gameTitle ?? 'Waiting for players'}</h1>
+      <div className="lobby-grid">
+        <section className="card lobby-card" aria-label="Seats">
+          <h2 className="lobby-card-title">Seats · {filled} of {seats.length}</h2>
+          <ul className="lobby-seats">
+            {seats.map(({ seat, bot, nickname: joined }, i) => {
+              const mine = token !== null && !bot && seat === lobby.seat;
+              return (
+                <li
+                  key={seat}
+                  className={`lobby-seat${bot || joined ? ' filled' : ' open'}`}
+                  data-testid="seat"
+                  data-seat={seat}
+                  data-bot={String(bot)}
+                  style={{ '--seat': `var(--bgc-seat-${i % SEAT_SHAPES.length})` } as CSSProperties}
+                >
+                  <span className="lobby-seat-who">
+                    <span className={`lobby-shape${bot || joined ? '' : ' muted'}`} aria-hidden="true">{SEAT_SHAPES[i % SEAT_SHAPES.length]}</span>
+                    <span className="lobby-seat-name">
+                      {bot ? `Bot ${lobby.bots.indexOf(seat) + 1}` : mine ? `${joined || nickname || 'You'} (you)` : joined || 'Open seat'}
+                    </span>
+                  </span>
+                  {joined && isLobbyHost(lobby, seat) && <span className="lobby-badge host">Host</span>}
+                </li>
+              );
+            })}
+          </ul>
+          <div className="lobby-actions">{actions}</div>
+        </section>
+        <Invite tableId={tableId} info={{ seats }} />
+      </div>
     </div>
   );
 }

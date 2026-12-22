@@ -152,6 +152,7 @@ test('MatchRoom makes zero same-state duplicate status and view RPCs across move
 
     // 2. Tabletop ballot with 4 human seats
     await roomFetch('ballot', 'init', { version: 'rpc@0.1.0', seats: seats4, bots: [], seed: 'seed-ballot' });
+    for (const seat of seats4) await roomFetch('ballot', 'seatname', { seat, nickname: seat });
     const bConn = await openWs('ballot', 's0');
     await bConn.next();
     bConn.ws.send(JSON.stringify({ t: 'move', move: { kind: 'open-ballot' }, clientMoveId: 'b0' }));
@@ -171,6 +172,7 @@ test('MatchRoom makes zero same-state duplicate status and view RPCs across move
 
     // 3. 1-seat turn timeout via MatchRoom.alarm
     await roomFetch('timeout', 'init', { version: 'rpc@0.1.0', seats: ['s0', 's1'], bots: [], seed: 'seed-timeout', turnSeconds: 1 });
+    for (const seat of ['s0', 's1']) await roomFetch('timeout', 'seatname', { seat, nickname: seat });
     records.length = 0;
     for (let i = 0; i < 40; i++) {
       await new Promise((r) => setTimeout(r, 100));

@@ -861,6 +861,20 @@ function peek(tableId: string, token: string): { promise: Promise<PeekResult>; c
           revokedKind: botTakeover ? 'bot_takeover' : 'withdrawn',
         });
       }
+      if (m.t === 'lobby') {
+        const l = m.lobby;
+        const game = savedGame || l.version.split('@')[0];
+        const open = l.seats.filter((s) => !l.bots.includes(s) && !l.seatNames[s]).length;
+        const status = open > 0 ? `Waiting for ${open} more ${open === 1 ? 'player' : 'players'}` : 'Waiting to start';
+        updateSeatMeta(tableId, { game, status });
+        return finish({
+          yourTurn: false,
+          game,
+          status,
+          rank: 1,
+          state: 'live',
+        });
+      }
       if (m.t !== 'frame') return;
       const f: Frame = m.frame;
       const game = savedGame || f.version.split('@')[0];

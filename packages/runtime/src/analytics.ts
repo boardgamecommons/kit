@@ -22,7 +22,7 @@ function buildVersionAnalytics(v: Version, tables: Table[], feedback: FeedbackEn
   for (const t of tables) matches[statusOf(t, v, now, staleMs)]++;
   const done = tables.filter((t) => t.ended !== null);
   const moves = done.map((t) => t.moves);
-  const seconds = done.map((t) => (t.ended! - t.created) / 1000);
+  const seconds = done.map((t) => (t.ended! - (t.started ?? t.created)) / 1000);
 
   // A solo win is 1, a shared win 1/winners for each winner, so a seat's rates over decided matches sum to 1.
   const seats = new Map<string, { seat: string; matches: number; wins: number; ties: number; credit: number }>();

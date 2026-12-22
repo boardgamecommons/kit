@@ -70,11 +70,12 @@ test('overlay table drawer is modal with inert game frame below 1024px and side-
         const ctx = await b.newContext({ viewport: { width: vp.width, height: vp.height }, isMobile: vp.mobile, hasTouch: vp.mobile, bypassCSP: true });
         const page = await ctx.newPage();
 
-        // 1. Auto-open when openSeats > 0 (2-seat table with no bots).
-        const openTable = await createTable(stack, linkToken, 2, []);
+        // 1. Overlay modal drawer on a live table (2-seat table with 1 bot).
+        const openTable = await createTable(stack, linkToken, 2, [1]);
         await joinTable(page, openTable.joinUrl, 'alex');
+        await page.locator('.drawer-toggle').click();
         await page.locator('#table-drawer[data-open="true"]').waitFor();
-        await assertDrawerBeforeFrame(page, `${where} auto-open`);
+        await assertDrawerBeforeFrame(page, `${where} overlay-open`);
 
         const autoState = await page.evaluate(() => {
           const drawer = document.getElementById('table-drawer')!;
@@ -194,8 +195,9 @@ test('overlay table drawer is modal with inert game frame below 1024px and side-
       // 3. Wide desktop viewport (1440x900 >= 1024px): non-modal side-by-side without inert.
       const wideCtx = await b.newContext({ viewport: { width: 1440, height: 900 }, bypassCSP: true });
       const widePage = await wideCtx.newPage();
-      const wideTable = await createTable(stack, linkToken, 2, []);
+      const wideTable = await createTable(stack, linkToken, 2, [1]);
       await joinTable(widePage, wideTable.joinUrl, 'pat');
+      await widePage.locator('.drawer-toggle').click();
       await widePage.locator('#table-drawer[data-open="true"]').waitFor();
       await assertDrawerBeforeFrame(widePage, '1440x900');
 

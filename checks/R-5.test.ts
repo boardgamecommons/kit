@@ -13,8 +13,10 @@ test('revoking a version stops every live table on it in under 10 s and blocks n
     for (let i = 0; i < 3; i++) {
       const { tableId } = await createTable(stack, linkToken, 2);
       tableIds.push(tableId);
-      for (const n of ['a', 'b']) {
-        const s = new Seat(stack, tableId, (await join(stack, tableId, `${n}${i}`)).token);
+      const tokens = [];
+      for (const n of ['a', 'b']) tokens.push((await join(stack, tableId, `${n}${i}`)).token);
+      for (const tok of tokens) {
+        const s = new Seat(stack, tableId, tok);
         await s.connect();
         seats.push(s);
       }

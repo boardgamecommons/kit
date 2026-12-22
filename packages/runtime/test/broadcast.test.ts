@@ -27,6 +27,8 @@ interface SandboxControl {
   maxInFlight: number;
   viewCalls: { seat: string | null; seq: number }[];
   failViewForSeat: string | null;
+  failSetup: boolean;
+  endAfterMoves: number;
   onViewStart?: (seat: string | null, seq: number) => void;
   telemetryPayloads: any[];
   resetMetrics(): void;
@@ -39,6 +41,8 @@ async function startRoomHarness() {
     maxInFlight: 0,
     viewCalls: [],
     failViewForSeat: null,
+    failSetup: false,
+    endAfterMoves: Infinity,
     onViewStart: undefined,
     telemetryPayloads: [],
     resetMetrics() {
@@ -58,10 +62,13 @@ async function startRoomHarness() {
       async SANDBOX(req: any) {
         const { op, args: rawArgs } = await req.json();
         const args = JSON.parse(rawArgs);
+        if (op === 'setup' && control.failSetup) return new MfResponse(JSON.stringify({ error: 'setup failed' }), { status: 422 });
         if (op === 'setup') {
           return new MfResponse(JSON.stringify({ value: JSON.stringify({ seq: 0, seats: args.seats, moves: [] }) }));
         }
         if (op === 'status') {
+          if (args.state.moves.length >= control.endAfterMoves)
+            return new MfResponse(JSON.stringify({ value: JSON.stringify({ activeSeats: [], outcome: { winners: ['s1'] } }) }));
           const abandoned = new Set<string>(args.state.abandoned ?? []);
           const activeSeats = args.state.seats.filter((s: string) => !abandoned.has(s));
           return new MfResponse(JSON.stringify({ value: JSON.stringify({ activeSeats, outcome: null }) }));
@@ -130,6 +137,14 @@ async function startRoomHarness() {
       body: JSON.stringify({ version: 'stub@1.0.0', seats, bots: [], seed: 'seed-1' }),
     });
     assert.equal(res.status, 200);
+    for (const seat of seats) {
+      const sRes = await mf.dispatchFetch(`http://room/room/${tableId}/seatname`, {
+        method: 'POST',
+        headers: { 'x-bgc-key': KEY, 'content-type': 'application/json' },
+        body: JSON.stringify({ seat, nickname: seat }),
+      });
+      assert.equal(sRes.status, 200);
+    }
     return res.json();
   }
 
@@ -379,6 +394,52 @@ test('abandonSeat closes sockets, broadcast skips bot seats, and commit telemetr
     assert.deepEqual(await bots.json(), { bots: ['s0'] });
 
     s1.ws.close();
+  } finally {
+    await mf.dispose();
+  }
+});
+
+test('a lobby outlives a start that fails, refuses a seat a bot took, and passes the host role on', async () => {
+  const { mf, control, connectSeat } = await startRoomHarness();
+  const room = async (table: string, op: string, body?: unknown) => {
+    const res = await mf.dispatchFetch(`http://room/room/${table}/${op}`, {
+      method: 'POST',
+      headers: { 'x-bgc-key': KEY, 'content-type': 'application/json' },
+      body: JSON.stringify(body ?? {}),
+    });
+    return { status: res.status, body: (await res.json()) as any };
+  };
+  const init = { version: 'stub@1.0.0', bots: [], seed: 'seed-1' };
+  try {
+    // A game that can't start is refused as the table is made.
+    control.failSetup = true;
+    assert.equal((await room('bad', 'init', { ...init, seats: ['s0', 's1'] })).status, 422);
+    control.failSetup = false;
+
+    await room('l1', 'init', { ...init, seats: ['s0', 's1'] });
+    assert.deepEqual((await room('l1', 'seatname', { seat: 's0', nickname: 'Ann' })).body, { ok: true, started: false });
+    control.failSetup = true;
+    assert.equal((await room('l1', 'seatname', { seat: 's1', nickname: 'Bo' })).status, 422);
+    const ann = await connectSeat('l1', 's0');
+    const waiting = await ann.next();
+    assert.equal(waiting.t, 'lobby');
+    assert.deepEqual(waiting.lobby.seatNames, { s0: 'Ann' }, 'the seat that could not start the match is open again');
+    control.failSetup = false;
+    assert.equal((await room('l1', 'seatname', { seat: 's1', nickname: 'Bo' })).body.started, true);
+    assert.equal((await ann.next()).t, 'frame');
+    ann.ws.close();
+
+    control.endAfterMoves = 2; // bots play this game to its end
+    // The host leaves: the next player hosts, and only they may start.
+    await room('l2', 'init', { ...init, seats: ['s0', 's1', 's2'] });
+    await room('l2', 'seatname', { seat: 's0', nickname: 'Ann' });
+    await room('l2', 'seatname', { seat: 's1', nickname: 'Bo' });
+    assert.equal((await room('l2', 'start', { by: 's1' })).status, 403);
+    assert.deepEqual((await room('l2', 'leave', { seat: 's0' })).body.bots, ['s0']);
+    assert.deepEqual((await room('l2', 'bots')).body, { bots: ['s0'] });
+    assert.deepEqual((await room('l2', 'start', { by: 's1' })).body.bots, ['s0', 's2']);
+    // Someone who was joining as it started is told, rather than given a bot's seat.
+    assert.equal((await room('l2', 'seatname', { seat: 's2', nickname: 'Cy' })).status, 409);
   } finally {
     await mf.dispose();
   }

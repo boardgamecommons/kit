@@ -175,16 +175,16 @@ test('browser rematch broadcasts live banner, joins in one click with saved nick
       await pageShared.goto(`${sharedTable.joinUrl}?shared=1`);
       const choose = pageShared.getByRole('button', { name: 'Choose private seat' });
       const sharedTokens: string[] = [];
-      for (const name of ['West', 'East']) {
+      for (const [idx, name] of ['West', 'East'].entries()) {
         await choose.click();
         await pageShared.getByRole('button', { name: 'Add a seat on this device' }).click();
         await pageShared.getByRole('textbox', { name: 'Nickname' }).fill(name);
         await pageShared.getByRole('button', { name: 'Take a seat' }).click();
         await pageShared.getByRole('button', { name: 'Open my seat' }).click();
-        await pageShared.locator('[data-testid=seat-view][data-seq]').waitFor();
+        await pageShared.locator(idx === 0 ? '[data-testid=waiting-lobby]' : '[data-testid=seat-view][data-seq]').waitFor();
         sharedTokens.push(await pageShared.evaluate(() => Reflect.get(window, '__bgcToken') as string));
         await pageShared.getByRole('button', { name: 'Seal & show public table' }).click();
-        await pageShared.locator('[data-testid=seat-view][data-seq]').waitFor();
+        await pageShared.locator(idx === 0 ? '[data-testid=waiting-lobby]' : '[data-testid=seat-view][data-seq]').waitFor();
       }
       await finishHexMatch(stack, sharedTable.tableId, sharedTokens[0], sharedTokens[1]);
       await pageShared.locator('[data-testid=rematch]').waitFor();

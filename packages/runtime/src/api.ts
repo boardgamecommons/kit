@@ -320,18 +320,19 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         const bots = new Set<number>(JSON.parse(t.bots));
         const taken = new Map(catalog.seatsAt(t.table_id).map((s) => [s.seat, s.nickname]));
         const seats = Array.from({ length: t.seats }, (_, i) => ({ seat: `s${i}`, bot: bots.has(i), nickname: taken.get(`s${i}`) ?? null }));
+        const phase = t.ended !== null ? 'ended' : t.started !== null ? 'live' : 'waiting';
         const matchStats = t.ended !== null
           ? {
               winners: t.winners ? (JSON.parse(t.winners) as string[]) : [],
               scores: t.scores ? (JSON.parse(t.scores) as Record<string, number>) : null,
               moves: t.moves,
               endedAt: t.ended,
-              durationMs: Math.max(0, t.ended - t.created),
+              durationMs: Math.max(0, t.ended - (t.started ?? t.created)),
             }
           : {};
         // A caller who sends a seat token also learns which seat it still holds, if any.
         const held = bearer ? { seat: catalog.seatFor(t.table_id, bearer) ?? null } : {};
-        return send(200, { ...held, tableId: t.table_id, versionId: t.version_id, gameName: v?.name ?? null, ended: t.ended !== null, ...matchStats, ranked: false, seats, botDifficulty: (t.bot_difficulty as BotDifficulty | null) ?? 'normal', linkToken: t.link_token, turnSeconds: t.turn_seconds, rematchTableId: t.rematch_table_id ?? null, frameUrl: frameUrl(t.version_id), revoked: v?.revoked ?? null });
+        return send(200, { ...held, tableId: t.table_id, versionId: t.version_id, gameName: v?.name ?? null, phase, ended: t.ended !== null, ...matchStats, ranked: false, seats, botDifficulty: (t.bot_difficulty as BotDifficulty | null) ?? 'normal', linkToken: t.link_token, turnSeconds: t.turn_seconds, rematchTableId: t.rematch_table_id ?? null, frameUrl: frameUrl(t.version_id), revoked: v?.revoked ?? null });
       }
       case 'POST tables/:id/rematch': {
         const t = table(parts[1]);
@@ -401,7 +402,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
             openTableId: findOpenTable(t.link_token),
           });
         }
-        const bots = new Set<number>(JSON.parse(t.bots));
+        const bots = new Set<number>(JSON.parse(table(t.table_id).bots)); // read again: it may have changed while the body arrived
         const taken = new Set(catalog.seatsAt(t.table_id).map((s) => s.seat));
         const free = Array.from({ length: t.seats }, (_, i) => i).find((i) => !bots.has(i) && !taken.has(`s${i}`));
         if (free === undefined) {
@@ -412,8 +413,26 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         }
         const seatToken = token();
         catalog.addSeat({ token: seatToken, table_id: t.table_id, seat: `s${free}`, nickname: name, link_token: t.link_token, tester_id: testerId });
-        await ctx.room(t.table_id, 'seatname', { seat: `s${free}`, nickname: name });
+        const roomRes = await ctx.room(t.table_id, 'seatname', { seat: `s${free}`, nickname: name });
+        if (roomRes.status !== 200) {
+          catalog.dropSeat(t.table_id, `s${free}`);
+          throw new HttpError(roomRes.status, roomRes.body?.error ?? 'That seat could not be taken. Please try again.');
+        }
+        if (roomRes.body?.started) catalog.markStarted(t.table_id);
         return send(200, { seat: `s${free}`, token: seatToken, gameName: v.name });
+      }
+      case 'POST tables/:id/start': {
+        const t = table(parts[1]);
+        liveVersion(t.version_id);
+        const body = await readJson(req, 10_000);
+        const seatToken = typeof body.token === 'string' ? body.token : bearer;
+        const { seat } = activeHumanSeat(t, seatToken, 'Only the table host can start the match early.');
+        const r = await ctx.room(t.table_id, 'start', { by: seat });
+        if (r.status === 200) {
+          catalog.seatsToBots(t.table_id, r.body.bots);
+          catalog.markStarted(t.table_id);
+        }
+        return send(r.status, r.body);
       }
       case 'POST tables/:id/leave': {
         const t = table(parts[1]);
