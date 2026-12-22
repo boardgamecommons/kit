@@ -1,9 +1,9 @@
-// Hearts' game frame: ADR 0005's stack, with one model (model.ts) for the PixiJS stage, the Compatibility
-// renderer and the accessibility mirror.
+// Hearts' game frame: ADR 0005's stack, with one model (model.ts) and one painting (art.ts) for the PixiJS stage
+// and the Compatibility renderer.
 import type { ToGame } from '@boardgamecommons/core';
-import { mount, play } from '@boardgamecommons/presentation';
+import { mount, painted, play } from '@boardgamecommons/presentation';
 import { useEffect, useRef, useState } from 'react';
-import { Compat } from './compat.tsx';
+import { art } from './art.ts';
 import { describeEvent } from './events.ts';
 import { Hud } from './hud.tsx';
 import { model, type LastTrick } from './model.ts';
@@ -54,8 +54,7 @@ function useTrickHold(msg: ToGame): boolean {
 mount({
   model,
   useExtra: useTrickHold,
-  stage: () => import('./draw.ts'),
-  Compat,
+  ...painted(art),
   Hud,
   board: 'Hearts table',
   describeEvent,

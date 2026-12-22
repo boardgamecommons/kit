@@ -72,9 +72,9 @@ export function model({ frame: f, pending }: ToGame, narrow = false): HexScene {
 
   // Wide, the rhombus leans right and leaves two corners free; upright it leans down and leaves the same two. The seats sit there.
   const [W, H] = narrow ? [420, 690] : [1200, 700];
-  const radius = narrow ? 21.6 : 36;
+  const radius = narrow ? 21.6 : 35;
   const half = (Math.sqrt(3) * radius) / 2;
-  const layout = hexLayout({ radius, top: narrow ? 'flat' : 'pointy', x: narrow ? (W - 15 * radius) / 2 : W / 2 - 15 * half, y: narrow ? H / 2 - 15 * half : H / 2 - 7.5 * radius });
+  const layout = hexLayout({ radius, top: narrow ? 'flat' : 'pointy', x: narrow ? (W - 15 * radius) / 2 : W / 2 - 15 * half, y: narrow ? H / 2 - 15 * half : H / 2 + 8 - 7.5 * radius });
 
   const placed = f.log.flatMap((e) => e.events).filter((e) => e.type === 'placed' || e.type === 'swapped');
   const lastAt = placed.at(-1);
@@ -144,7 +144,7 @@ export function model({ frame: f, pending }: ToGame, narrow = false): HexScene {
     for (let i = 0; i < n; i++) {
       const [tx, ty] = layout.centre(i, 0);
       const [lx, ly] = layout.centre(0, i);
-      labels.push({ id: `col:${i}`, x: tx + half * 0.55, y: ty - radius * 1.75, text: COLS[i], size: 14 }, { id: `row:${i}`, x: lx - half * 2.05, y: ly, text: String(i + 1), size: 14 });
+      labels.push({ id: `col:${i}`, x: tx + half * 0.55, y: ty - radius * 2.08, text: COLS[i], size: 14 }, { id: `row:${i}`, x: lx - half * 3, y: ly - radius * 0.35, text: String(i + 1), size: 14 });
     }
 
   // Top right belongs to the opponent and bottom left to you, the two corners the board leaves free.

@@ -82,7 +82,19 @@ export const art: TableArt<HexScene> = {
       }
     }
 
-    // Milled hexes, over the inner half of the rails.
+    // The board covers the inner half of the rails, so only their outer edge shows.
+    g.fillStyle = p.contrast ? c.board : p.material('slate', c.board);
+    g.beginPath();
+    for (let r = 0; r < n; r++)
+      for (let q = 0; q < n; q++) {
+        const [first, ...rest] = layout.corners(q, r, 1.01);
+        g.moveTo(...first);
+        for (const pt of rest) g.lineTo(...pt);
+        g.closePath();
+      }
+    g.fill();
+
+    // Milled hexes.
     for (let r = 0; r < n; r++)
       for (let q = 0; q < n; q++) {
         const pts = layout.corners(q, r, 0.93);
@@ -99,7 +111,7 @@ export const art: TableArt<HexScene> = {
       g.beginPath();
       if (m.owner === 0) g.arc(x, y, k, 0, Math.PI * 2);
       else g.rect(x - k * 0.9, y - k * 0.9, k * 1.8, k * 1.8);
-      [g.fillStyle, g.strokeStyle, g.lineWidth] = [p.contrast ? c.ink : '#10151a', p.contrast ? c.ink : lighter(c.stone[m.owner], 0.7), R * 0.075];
+      [g.fillStyle, g.strokeStyle, g.lineWidth] = [p.contrast ? c.board : '#10151a', p.contrast ? (p.dark ? '#ffffff' : '#000000') : lighter(c.stone[m.owner], 0.7), R * (p.contrast ? 0.11 : 0.075)];
       g.fill();
       g.stroke();
     }

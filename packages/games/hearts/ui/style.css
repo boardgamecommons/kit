@@ -1,16 +1,1 @@
-/* Hearts' own styles. The shared frame shell comes from @boardgamecommons/presentation, as ui/main.css. */
-.stage { background: #1d4a35; }
-.last-trick {
-  flex: 0 1 auto; display: inline-flex; flex-wrap: wrap; align-items: center; gap: var(--bgc-space-2);
-  max-width: 100%; padding: var(--bgc-space-1) var(--bgc-space-3); border-radius: var(--bgc-btn-radius);
-  background: #0d2e22; color: #faf6ee; border: 1px solid rgb(250 246 238 / 0.22);
-  font-size: var(--bgc-text-sm); font-variant-numeric: tabular-nums; line-height: 1.3;
-}
-:root[data-contrast="more"] .last-trick {
-  background: var(--bgc-surface); color: var(--bgc-ink); border: 2px solid var(--bgc-line);
-}
-@media (prefers-contrast: more) {
-  :root:not([data-contrast="standard"]) .last-trick {
-    background: var(--bgc-surface); color: var(--bgc-ink); border: 2px solid var(--bgc-line);
-  }
-}
+/* Hearts paints its own table (art.ts). The shared frame shell comes from @boardgamecommons/presentation, as ui/main.css. */

@@ -23,6 +23,9 @@ body { font-family: var(--bgc-font); background: var(--bgc-surface); color: var(
 .hud-strip { display: flex; flex-wrap: wrap; align-items: center; gap: var(--bgc-space-2); flex: none; min-width: 0; max-width: 100%; }
 .hud-strip > * { flex: 1 1 auto; min-width: 0; max-width: 100%; }
 .hud-strip:empty { display: none; }
+/* For ears only: a Hud whose facts already show on the table. */
+.said { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.hud-strip:has(> .said:only-child) { position: absolute; }
 
 .display-backdrop {
   position: fixed; inset: 0; z-index: 40; display: flex; align-items: flex-start; justify-content: flex-end;
@@ -84,6 +87,9 @@ body { font-family: var(--bgc-font); background: var(--bgc-surface); color: var(
   }
 }
 .mirror-target[data-legal=true]:hover { background: rgb(255 255 255 / 0.06); }
+.mirror-target { -webkit-tap-highlight-color: transparent; }
+/* A painted table shows what is under the pointer itself. */
+.table[data-surface] .mirror-target[data-legal=true]:hover { background: none; }
 .mirror-zone[data-over] { outline: 3px dashed #f0c060; outline-offset: -6px; }
 
 .tray { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--bgc-space-2); }
