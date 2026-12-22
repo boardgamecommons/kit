@@ -4,7 +4,7 @@ import type { Game, Json } from '@boardgamecommons/core';
 
 type State = { lap: number; seats: string[] };
 // About 2 s of moves on a fast laptop and 10 s on a slow CI runner; the test allows 30.
-export const LAPS = 1000;
+export const LAPS = 2000;
 
 const game: Game<State, Json, Json> = {
   id: 'relay',
