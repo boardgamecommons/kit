@@ -22,11 +22,13 @@ export interface Status {
   phaseKey?: string;
 }
 
+export type HostView = Status & { view: Json; legalMoves: Json[]; tableBallot?: TableBallot };
+
 /** The async face of a Game. Seeds cross the boundary as strings; the host builds the Rng. */
 export interface GameHost {
   setup(seats: SeatId[], rngSeed: string, options?: Json): Promise<Json>;
   apply(state: Json, seat: SeatId, move: Json, rngSeed: string): Promise<MoveResult<Json> & { legal: boolean }>;
-  view(state: Json, seat: SeatId | null): Promise<Status & { view: Json; legalMoves: Json[]; tableBallot?: TableBallot }>;
+  view(state: Json, seat: SeatId | null): Promise<HostView>;
   status(state: Json): Promise<Status>;
   bot(state: Json, seat: SeatId, rngSeed: string): Promise<Json>;
   abandon(state: Json, seat: SeatId): Promise<Json>;
@@ -62,7 +64,9 @@ export function callGame(game: Game, op: string, a: any): Json {
     case 'setup':
       return game.setup({ seats: a.seats, rng: createRng(a.rngSeed), options: a.options });
     case 'apply': {
-      const legal = game.getLegalMoves(a.state, a.seat).some((m) => canonicalJson(m) === canonicalJson(a.move));
+      const legalMoves = game.getLegalMoves(a.state, a.seat);
+      const moveKey = legalMoves.length ? canonicalJson(a.move) : '';
+      const legal = legalMoves.some((m) => canonicalJson(m) === moveKey);
       let res: MoveResult<Json>;
       try {
         res = game.applyMove(a.state, a.seat, a.move, createRng(a.rngSeed));
@@ -84,11 +88,12 @@ export function callGame(game: Game, op: string, a: any): Json {
       )) {
         throw new Error('A table ballot needs a title and at least one labelled move.');
       }
+      const current = status(a.state);
       return {
         ...(tableBallot ? { tableBallot } : {}),
-        ...status(a.state),
+        ...current,
         view: game.projectView(a.state, a.seat),
-        legalMoves: a.seat !== null && game.activeSeats(a.state).includes(a.seat) ? game.getLegalMoves(a.state, a.seat) : [],
+        legalMoves: a.seat !== null && current.activeSeats.includes(a.seat) ? game.getLegalMoves(a.state, a.seat) : [],
       } as unknown as Json;
     }
     case 'status':
@@ -140,12 +145,12 @@ export async function startMatch(host: GameHost, init: MatchInit): Promise<Match
 export type ActResult = { ok: true; rec: MatchRecord; duplicate?: boolean } | { ok: false; error: string };
 
 /** Applies one action for `seat`. `extraEvents` lets the runtime log why a move happened (a turn timeout). */
-export async function act(host: GameHost, rec: MatchRecord, seat: SeatId, action: Action, extraEvents: GameEvent[] = []): Promise<ActResult> {
+export async function act(host: GameHost, rec: MatchRecord, seat: SeatId, action: Action, extraEvents: GameEvent[] = [], status?: Status): Promise<ActResult> {
   if (!rec.seats.includes(seat)) return { ok: false, error: 'You are not seated at this table.' };
   if (action.kind === 'abandon') {
     if (rec.bots.includes(seat)) return { ok: false, error: 'That seat has already left the table.' };
-    const status = await host.status(rec.state);
-    if (status.outcome) return { ok: false, error: 'The game is over, so you cannot abandon it.' };
+    const current = status ?? await host.status(rec.state);
+    if (current.outcome) return { ok: false, error: 'The game is over, so you cannot abandon it.' };
     const seq = rec.seq + 1;
     const state = await host.abandon(rec.state, seat);
     const events = extraEvents.length ? extraEvents : [{ type: 'seat-abandoned', seat }];
@@ -156,10 +161,10 @@ export async function act(host: GameHost, rec: MatchRecord, seat: SeatId, action
     };
   }
   if (action.kind === 'move' && action.clientMoveId && rec.log.some((e) => e.clientMoveId === action.clientMoveId)) return { ok: true, rec, duplicate: true };
-  const status = await host.status(rec.state);
-  if (status.outcome) return { ok: false, error: 'The game is over, so no more moves can be made.' };
+  const current = status ?? await host.status(rec.state);
+  if (current.outcome) return { ok: false, error: 'The game is over, so no more moves can be made.' };
   if (action.kind === 'undo') return undo(host, rec, seat);
-  if (!status.activeSeats.includes(seat)) return { ok: false, error: 'It is not your turn yet.' };
+  if (!current.activeSeats.includes(seat)) return { ok: false, error: 'It is not your turn yet.' };
   const seq = rec.seq + 1;
   const res = await host.apply(rec.state, seat, action.move, moveSeed(rec.seed, seq));
   if (!res.ok) return { ok: false, error: res.error };
@@ -192,14 +197,13 @@ async function undo(host: GameHost, rec: MatchRecord, seat: SeatId): Promise<Act
 const visible = (events: GameEvent[], seat: SeatId | null) =>
   events.filter((e) => !e.visibleTo || (seat !== null && e.visibleTo.includes(seat)));
 
-/** The only thing a seat or spectator ever receives about a match. */
-export async function frameFor(
-  host: GameHost,
+/** Builds a `Frame` from an already-fetched `host.view` result for `rec.state`. */
+export function frameFromView(
   rec: MatchRecord,
   seat: SeatId | null,
+  v: HostView,
   opts?: { logAfterSeq?: number; turnDeadlineMs?: number; serverNowMs?: number; timedOutSeats?: SeatId[]; seatNames?: Record<SeatId, string> },
-): Promise<Frame> {
-  const v = await host.view(rec.state, seat);
+): Frame {
   const entries = opts?.logAfterSeq === undefined ? rec.log : rec.log.filter((e) => e.seq > opts.logAfterSeq!);
   return {
     seq: rec.seq,
@@ -226,22 +230,44 @@ export async function frameFor(
   };
 }
 
+/** The only thing a seat or spectator ever receives about a match. */
+export async function frameFor(
+  host: GameHost,
+  rec: MatchRecord,
+  seat: SeatId | null,
+  opts?: { logAfterSeq?: number; turnDeadlineMs?: number; serverNowMs?: number; timedOutSeats?: SeatId[]; seatNames?: Record<SeatId, string> },
+): Promise<Frame> {
+  return frameFromView(rec, seat, await host.view(rec.state, seat), opts);
+}
+
 /** A legal move chosen by the game's bot for `seat`, seeded so replays and reruns agree. */
 export async function botMove(host: GameHost, rec: MatchRecord, seat: SeatId): Promise<Json> {
   return host.bot(rec.state, seat, botSeed(rec.seed, rec.seq + 1));
 }
 
-/** Moves bot seats until a human must act or the game ends. Throws if a bot's move is refused. */
-export async function playBots(host: GameHost, rec: MatchRecord, maxMoves = 100_000): Promise<MatchRecord> {
+/** Moves bot seats until a human must act or the game ends, returning the final `Status` for `rec.state`. */
+export async function playBotsWithStatus(
+  host: GameHost,
+  rec: MatchRecord,
+  maxMoves = 100_000,
+  initialStatus?: Status,
+): Promise<{ rec: MatchRecord; status: Status }> {
+  let status = initialStatus;
   for (let i = 0; i < maxMoves; i++) {
-    const { activeSeats, outcome } = await host.status(rec.state);
-    const seat = outcome ? undefined : activeSeats.find((s) => rec.bots.includes(s));
-    if (!seat) return rec;
-    const res = await act(host, rec, seat, { kind: 'move', move: await botMove(host, rec, seat) });
+    const current = status ?? await host.status(rec.state);
+    status = undefined;
+    const seat = current.outcome ? undefined : current.activeSeats.find((s) => rec.bots.includes(s));
+    if (!seat) return { rec, status: current };
+    const res = await act(host, rec, seat, { kind: 'move', move: await botMove(host, rec, seat) }, [], current);
     if (!res.ok) throw new Error(`bot ${seat} chose a refused move at seq ${rec.seq + 1}: ${res.error}`);
     rec = res.rec;
   }
   throw new Error(`bots made ${maxMoves} moves without the game ending`);
+}
+
+/** Moves bot seats until a human must act or the game ends. Throws if a bot's move is refused. */
+export async function playBots(host: GameHost, rec: MatchRecord, maxMoves = 100_000): Promise<MatchRecord> {
+  return (await playBotsWithStatus(host, rec, maxMoves)).rec;
 }
 
 /** Rebuilds the state from seed + version + log. Throws if any logged move no longer applies. */

@@ -3,13 +3,32 @@ import type { Settings } from '@boardgamecommons/core';
 
 export type SeatEntry = { token: string; nickname: string; game?: string; status?: string };
 type Seats = Record<string, SeatEntry>;
+export type LocalSeat = { token: string; nickname: string; id?: string };
+
+let storageFailed = false;
+const memorySeats: Seats = {};
+
+export function isStorageFailed() {
+  return storageFailed;
+}
+
+function markStorageFailed() {
+  if (!storageFailed) {
+    storageFailed = true;
+    try {
+      dispatchEvent(new Event('bgc:storage'));
+    } catch {}
+  }
+}
 
 export function seats(): Seats {
+  let stored: Seats = {};
   try {
-    return JSON.parse(localStorage.getItem('bgc:seats') ?? '{}');
+    stored = JSON.parse(localStorage.getItem('bgc:seats') ?? '{}');
   } catch {
-    return {};
+    stored = {};
   }
+  return { ...stored, ...memorySeats };
 }
 
 export function saveSeat(tableId: string, token: string, nickname: string, game?: string) {
@@ -19,12 +38,61 @@ export function saveSeat(tableId: string, token: string, nickname: string, game?
     nickname,
     ...(game ? { game } : prev[tableId]?.game ? { game: prev[tableId].game } : {}),
   };
+  memorySeats[tableId] = entry;
   const all = { ...prev, [tableId]: entry };
   try {
     localStorage.setItem('bgc:seats', JSON.stringify(all));
     localStorage.setItem('bgc:nickname', nickname);
-  } catch {} // private mode: the seat lasts for this page only
-  return all[tableId];
+  } catch {
+    markStorageFailed();
+  }
+  return entry;
+}
+
+export function loadHotSeats(tableId: string): { seats: LocalSeat[]; persisted: boolean } {
+  const key = `bgc:shared:${tableId}`;
+  try {
+    const raw = localStorage.getItem(key);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed) && parsed.length > 0) return { seats: parsed, persisted: true };
+    }
+  } catch {}
+  try {
+    const raw = sessionStorage.getItem(key);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return { seats: parsed, persisted: false };
+    }
+  } catch {}
+  return { seats: [], persisted: false };
+}
+
+export function saveHotSeats(tableId: string, list: LocalSeat[], persist: boolean): boolean {
+  const key = `bgc:shared:${tableId}`;
+  const json = JSON.stringify(list);
+  if (persist) {
+    try {
+      localStorage.setItem(key, json);
+      try { sessionStorage.removeItem(key); } catch {}
+      return true;
+    } catch {
+      markStorageFailed();
+    }
+  }
+  try {
+    sessionStorage.setItem(key, json);
+    try { localStorage.removeItem(key); } catch {}
+  } catch {
+    markStorageFailed();
+  }
+  return false;
+}
+
+export function clearHotSeats(tableId: string) {
+  const key = `bgc:shared:${tableId}`;
+  try { localStorage.removeItem(key); } catch {}
+  try { sessionStorage.removeItem(key); } catch {}
 }
 
 export function updateSeatMeta(tableId: string, patch: { game?: string; status?: string }) {
@@ -36,6 +104,7 @@ export function updateSeatMeta(tableId: string, patch: { game?: string; status?:
     ...(patch.game ? { game: patch.game } : {}),
     ...(patch.status ? { status: patch.status } : {}),
   };
+  if (tableId in memorySeats) memorySeats[tableId] = next;
   try {
     localStorage.setItem('bgc:seats', JSON.stringify({ ...prev, [tableId]: next }));
   } catch {}
@@ -43,6 +112,7 @@ export function updateSeatMeta(tableId: string, patch: { game?: string; status?:
 
 export function removeSeat(tableId: string) {
   const all = { ...seats() };
+  delete memorySeats[tableId];
   if (!(tableId in all)) return;
   delete all[tableId];
   try {
@@ -56,6 +126,36 @@ export const lastNickname = () => {
   } catch {
     return '';
   }
+};
+
+let cachedTesterId: string | null = null;
+
+/** Stable per-browser tester identifier so returning playtesters do not consume extra Phase 1 slots. */
+export function testerId(): string {
+  if (cachedTesterId) return cachedTesterId;
+  try {
+    const existing = localStorage.getItem('bgc:testerId');
+    if (existing && existing.trim()) {
+      cachedTesterId = existing.trim();
+      return cachedTesterId;
+    }
+  } catch {}
+  const generated = typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? crypto.randomUUID()
+    : `t-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+  cachedTesterId = generated;
+  try {
+    localStorage.setItem('bgc:testerId', generated);
+  } catch {} // private mode: stable for this page session
+  return generated;
+}
+
+export type ApiError = {
+  error: string;
+  status: number;
+  code?: string;
+  resetsAt?: string;
+  openTableId?: string;
 };
 
 // One browser profile is one player in Phase 1 (no accounts), so settings are kept per profile (T-8).
@@ -86,7 +186,7 @@ export function saveSettings(s: Settings) {
   dispatchEvent(new Event('bgc:settings'));
 }
 
-/** JSON from the runtime API, or `{error}` with a sentence a player can read. */
+/** JSON from the runtime API, or `{error, status, code?, resetsAt?, openTableId?}` with a sentence a player can read. */
 export async function api(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<any> {
   try {
     const res = await fetch(`${base}/api/v1${path}`, {
@@ -95,9 +195,17 @@ export async function api(method: string, path: string, body?: unknown, headers:
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     const json = await res.json().catch(() => ({}));
-    return res.ok ? json : { status: res.status, error: json.error ?? `The server answered ${res.status}.` };
+    if (res.ok) return json;
+    const err: ApiError = {
+      error: json.error ?? `The server answered ${res.status}.`,
+      status: res.status,
+    };
+    if (typeof json.code === 'string') err.code = json.code;
+    if (typeof json.resetsAt === 'string') err.resetsAt = json.resetsAt;
+    if (typeof json.openTableId === 'string') err.openTableId = json.openTableId;
+    return err;
   } catch {
-    return { error: 'Board Game Commons could not reach the server. Check your connection and try again.' };
+    return { error: 'Board Game Commons could not reach the server. Check your connection and try again.', status: 0 } satisfies ApiError;
   }
 }
 
@@ -119,16 +227,17 @@ export const wsUrl = (tableId: string, token: string | null = null) => {
 export async function joinTable(tableId: string, nickname: string) {
   const existing = seats()[tableId];
   if (existing) return { token: existing.token };
-  const j = await api('POST', `/tables/${tableId}/join`, { nickname });
-  if (j.error) return j as { error: string };
+  const j = await api('POST', `/tables/${tableId}/join`, { nickname, testerId: testerId() });
+  if (j.error) return j as ApiError;
   saveSeat(tableId, j.token, nickname, j.gameName);
   return { token: j.token as string };
 }
 
 /** Starts a table on a private link with bots in `bots`, seats this browser, and returns the table id. */
 export async function startTable(linkToken: string, seatCount: number, bots: number[], nickname: string, turnSeconds?: number) {
-  const t = await api('POST', '/tables', { linkToken, seats: seatCount, bots, turnSeconds });
-  if (t.error) return t as { error: string };
+  const id = testerId();
+  const t = await api('POST', '/tables', { linkToken, seats: seatCount, bots, turnSeconds, testerId: id });
+  if (t.error) return t as ApiError;
   const j = await joinTable(t.tableId, nickname);
   if ('error' in j) return j;
   return { tableId: t.tableId as string };
