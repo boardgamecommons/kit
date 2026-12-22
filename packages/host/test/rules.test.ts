@@ -1,0 +1,196 @@
+// The hosted rules sandbox on workerd (PRD S-1): rules that attack it, rules that try to remember or reach things, and
+// the same games on both hosts. play.test.ts covers publishing and playing through the API Worker.
+import { test, after } from 'node:test';
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { join, resolve } from 'node:path';
+import { Miniflare } from 'miniflare';
+import { admit, type GameHost } from '@boardgamecommons/core';
+import { createSandboxPool } from '@boardgamecommons/sandbox';
+import type { Outcome, RealmCall } from '@boardgamecommons/sandbox/realm';
+import { bundleGame } from '../../cli/src/bundle.ts';
+import { workerModules } from './worker.ts';
+
+const root = resolve(import.meta.dirname, '../../..');
+const mf = new Miniflare({ ...(await workerModules('test/fixtures/probe.ts')), compatibilityDate: '2026-07-01' });
+const url = await mf.ready;
+after(() => mf.dispose());
+
+type Result = { outcome: Outcome; ms: number };
+const post = async (path: string, body: unknown): Promise<any> => {
+  const res = await fetch(new URL(path, url), { method: 'POST', body: JSON.stringify(body) });
+  assert.equal(res.status, 200, 'the Worker itself never fails');
+  return res.json();
+};
+const calls = (list: RealmCall[]): Promise<Result[]> => post('/calls', list);
+const bundle = (body: string) => `globalThis.__bgc = (op, args) => { ${body} };`;
+const call = (digest: string, rules: string, op = 'x', cpuMs = 25): RealmCall => ({ digest, bundle: rules, op, argsJson: '{}', cpuMs });
+const neighbour = call('neighbour', bundle(`globalThis.n = (globalThis.n ?? 0) + 1; return 'fine';`));
+
+test('the metered engine is the installed QuickJS plus fuel', () => {
+  console.log(execFileSync(process.execPath, [join(root, 'scripts/meter-quickjs.ts'), '--check'], { encoding: 'utf8' }).trim());
+});
+
+// Each would run for ever, or for far longer than its limit, if nothing stopped it. Many spend their whole time inside
+// one built-in, where QuickJS's own interrupt never fires.
+const ENDLESS: Record<string, string> = {
+  loop: `for (;;) {}`,
+  'loop that catches': `for (;;) { try { for (;;) {} } catch {} }`,
+  'array fill': `const hoard = []; for (;;) hoard.push(new Array(1e6).fill(hoard.length));`,
+  'array search': `const a = new Array(1e6).fill(1); for (;;) a.includes(2);`,
+  'array sort': `const a = Array.from({ length: 2e5 }, (_, i) => (i * 7919) % 200003); for (;;) a.slice().sort();`,
+  'byte copy': `const u = new Uint8Array(8 << 20); for (;;) u.copyWithin(0, 1);`,
+  'byte set': `const u = new Uint8Array(8 << 20), v = new Uint8Array(8 << 20); for (;;) u.set(v);`,
+  'byte fill': `const u = new Uint8Array(8 << 20); for (;;) u.fill(3);`,
+  'regular expression': `return String(/^(a+)+$/.test('a'.repeat(40) + 'b'));`,
+  'string search': `const s = 'a'.repeat(4e6); for (;;) s.indexOf('b');`,
+  'string replace': `const s = 'ab'.repeat(1e5); for (;;) s.replaceAll('a', 'ccc');`,
+  'unicode normalise': `const s = '\\u1e9b\\u0323'.repeat(1e5); for (;;) s.normalize('NFKD');`,
+  'BigInt square': `let x = 3n; for (;;) x = x * x;`,
+  'BigInt print': `const x = (1n << 400000n) - 1n; for (;;) String(x);`,
+  JSON: `const o = Array(1e5).fill({ a: 1 }); for (;;) JSON.stringify(o);`,
+  maths: `let x = 1.1; for (;;) x = Math.sin(x) * Math.pow(x, 1.3) + Math.exp(x % 3);`,
+  'number print': `for (let i = 0; ; i++) String(i / 7);`,
+  'number parse': `for (;;) parseFloat('1.2345678901234567e-300');`,
+  'error with an endless getter': `throw { get message() { for (;;) {} } };`,
+};
+
+for (const [name, body] of Object.entries(ENDLESS)) {
+  test(`an endless ${name} runs out of fuel at its limit, and a neighbour plays on`, async () => {
+    const [before, attack, after] = await calls([neighbour, call(name, bundle(body)), neighbour]);
+    assert.deepEqual(attack.outcome, { ok: false, code: 'cpu', message: "The game's rules ran past their 25 ms time limit and were stopped." });
+    assert.ok(attack.ms >= 25 && attack.ms < 60, `used ${attack.ms.toFixed(1)} ms of fuel, with loading and cleaning up`);
+    assert.deepEqual([before.outcome, after.outcome], [{ ok: true, value: 'fine' }, { ok: true, value: 'fine' }]);
+  });
+}
+
+test('memory and stack attacks stop at their own limits, and a neighbour plays on', async () => {
+  const attacks: [string, string, string][] = [
+    ['bytes', `const hoard = []; for (;;) hoard.push(new Uint8Array(1 << 20));`, 'memory'],
+    ['string', `let s = 'x'; for (;;) s += s;`, 'memory'],
+    ['stack', `const dive = (d) => dive(d + 1) + 1; return String(dive(0));`, 'stack'],
+  ];
+  for (const [name, body, code] of attacks) {
+    const [attack, after] = await calls([call(name, bundle(body), 'x', 1000), neighbour]);
+    assert.ok(!attack.outcome.ok);
+    assert.equal(attack.outcome.code, code, `${name}: ${attack.outcome.message}`);
+    assert.match(attack.outcome.message, code === 'memory' ? /32 MiB memory limit/ : /256 KiB stack limit/);
+    assert.equal(after.outcome.ok, true);
+  }
+});
+
+test('a bundle that attacks while it loads is stopped too', async () => {
+  const [loop, fill, plain, after] = await calls([call('load-loop', `for (;;) {}`), call('load-fill', `for (;;) new Array(1e6).fill(0);`), call('load-none', `1;`), neighbour]);
+  assert.ok(!loop.outcome.ok && loop.outcome.code === 'cpu');
+  assert.ok(!fill.outcome.ok && fill.outcome.code === 'cpu');
+  assert.deepEqual(plain.outcome, { ok: false, code: 'error', message: 'globalThis.__bgc is not a function.' });
+  assert.equal(after.outcome.ok, true);
+});
+
+test('a hundred attacks in a row leave the engine working', async () => {
+  const kinds = ['array fill', 'loop', 'BigInt square'];
+  const results = await calls(Array.from({ length: 100 }, (_, i) => (i % 2 ? neighbour : call(`a${i}`, bundle(ENDLESS[kinds[(i / 2) % 3]])))));
+  assert.ok(results.every((r, i) => r.outcome.ok === (i % 2 === 1)));
+});
+
+test('rules see no network, storage, clock, timers, host or modules', async () => {
+  const names = ['fetch', 'WebSocket', 'XMLHttpRequest', 'caches', 'crypto', 'navigator', 'process', 'require', 'WebAssembly', 'Worker', 'setTimeout', 'queueMicrotask', 'performance', 'Date', 'console'];
+  const [seen, random] = await calls([
+    call('globals', bundle(`return JSON.stringify(${JSON.stringify(names)}.filter((n) => typeof globalThis[n] !== 'undefined'));`)),
+    call('random', bundle(`return String(Math.random());`)),
+  ]);
+  assert.deepEqual(seen.outcome, { ok: true, value: '[]' });
+  assert.ok(!random.outcome.ok && /Math\.random is not available/.test(random.outcome.message));
+});
+
+test('one version cannot see or change what another left behind', async () => {
+  const taint = bundle(`globalThis.secret = 'mine'; try { Array.prototype.map = () => 'tainted'; } catch {} try { JSON.parse = null; } catch {} globalThis.Array = null; return 'done';`);
+  const look = bundle(`return JSON.stringify([typeof globalThis.secret, [1].map((x) => x + 1), JSON.parse('1')]);`);
+  const [, seen] = await calls([call('taint', taint), call('look', look)]);
+  assert.deepEqual(seen.outcome, { ok: true, value: '["undefined",[2],1]' });
+});
+
+test('admission starts every call from the same state', async () => {
+  const count = bundle(`globalThis.n = (globalThis.n ?? 0) + 1; const junk = []; for (let i = 0; i < 1e4; i++) junk.push({ i }); globalThis.junk = junk; if (op === 'loop') for (;;) {} return String(globalThis.n);`);
+  const list = Array.from({ length: 1200 }, (_, i) => ({ op: i === 600 ? 'loop' : 'x', argsJson: '{}', cpuMs: 100 }));
+  const results: Result[] = await post('/fresh', { bundle: count, calls: list });
+  assert.ok(results.every((r, i) => (i === 600 ? !r.outcome.ok && r.outcome.code === 'cpu' : r.outcome.ok && r.outcome.value === '1')));
+});
+
+test('what rules hand back is bounded', async () => {
+  const [big, wide, long, notText] = await calls([
+    call('big', bundle(`return 'x'.repeat(2 << 20);`), 'x', 1000),
+    call('wide', bundle(`throw new Array(1e6).fill(0);`), 'x', 1000),
+    call('long', bundle(`throw new Error('x'.repeat(1e6));`), 'x', 1000),
+    call('number', bundle(`return 42;`)),
+  ]);
+  assert.deepEqual(big.outcome, { ok: false, code: 'error', message: "The game's rules returned more than 1 MiB of text." });
+  for (const r of [wide, long]) assert.ok(!r.outcome.ok && r.outcome.message.length < 100, JSON.stringify(r.outcome).slice(0, 200));
+  assert.deepEqual(notText.outcome, { ok: false, code: 'error', message: "The game's rules returned number instead of text." });
+});
+
+test('a storage failure is retried, told apart from a fault in the rules, and never remembered', async () => {
+  const rules = bundle(`return 'played';`);
+  const played = { status: 200, value: 'played' };
+  assert.deepEqual(await post('/storage', { version: 'blip@1.0.0', failures: 1, rules }), [played, played]);
+  assert.deepEqual(await post('/storage', { version: 'down@1.0.0', failures: 3, rules }), [{ status: 503, error: 'The host could not load this game. Try again.' }, played]);
+  const missing = { status: 422, error: 'The rules for gone@1.0.0 are missing.' };
+  assert.deepEqual(await post('/storage', { version: 'gone@1.0.0', failures: 0, rules: null }), [missing, missing]);
+});
+
+// Both hosts at the room's real limits: 25 ms for a move, a view or a status, 1 s for setup and bots.
+const pool = createSandboxPool({ size: 1 });
+after(() => pool.close());
+const SLOW = new Set(['setup', 'bot']);
+
+for (const [name, seats] of [['hearts', 4], ['hex', 2], ['terraces', 2]] as const) {
+  test(`${name} answers every call the same on both hosts`, async () => {
+    const rules = Buffer.from((await bundleGame(join(root, 'packages/games', name))).files['rules.js']).toString();
+    const recorded: { call: RealmCall; value: string }[] = [];
+    const recorder = (fresh: boolean, cpuFor: (op: string) => number) => async (op: string, args: object) => {
+      const argsJson = JSON.stringify(args);
+      const value = await pool.run(rules, op, argsJson, { cpuMs: cpuFor(op), fresh });
+      recorded.push({ call: { digest: name, bundle: rules, op, argsJson, cpuMs: cpuFor(op) }, value });
+      return JSON.parse(value);
+    };
+    const same = (results: Result[]) => {
+      results.forEach(({ outcome }, i) => assert.deepEqual(outcome, { ok: true, value: recorded[i].value }, `call ${i}, ${recorded[i].call.op}`));
+      return results;
+    };
+
+    const run = recorder(false, (op) => (SLOW.has(op) ? 1000 : 25));
+    const ids = Array.from({ length: seats }, (_, i) => `s${i}`);
+    for (let match = 0, moves = 0; moves < 300; match++) {
+      let state = await run('setup', { seats: ids, rngSeed: `m${match}`, options: {} });
+      for (;;) {
+        const status = await run('status', { state });
+        for (const seat of [null, ...ids]) await run('view', { state, seat });
+        if (status.outcome || moves >= 300) break;
+        const seat = status.activeSeats[moves % status.activeSeats.length];
+        const { legalMoves } = await run('view', { state, seat });
+        if (moves % 25 === 0) await run('bot', { state, seat, rngSeed: `b${moves}` });
+        const res = await run('apply', { state, seat, move: legalMoves[(moves * 7919) % legalMoves.length], rngSeed: `a${moves++}` });
+        assert.ok(res.ok, res.error);
+        state = res.state;
+      }
+    }
+    const results = same(await calls(recorded.map((r) => r.call)));
+    const most = (slow: boolean) => Math.max(...results.filter((_, i) => SLOW.has(recorded[i].call.op) === slow).map((r) => r.ms));
+    console.log(`${name}: ${results.length} calls; the dearest used ${most(false).toFixed(1)} of 25 ms, the dearest bot or setup ${most(true).toFixed(0)} of 1000 ms`);
+
+    recorded.length = 0;
+    const once = recorder(true, () => 1000);
+    const host: GameHost = {
+      setup: (seats, rngSeed, options) => once('setup', { seats, rngSeed, options }),
+      apply: (state, seat, move, rngSeed) => once('apply', { state, seat, move, rngSeed }),
+      view: (state, seat) => once('view', { state, seat }),
+      status: (state) => once('status', { state }),
+      bot: (state, seat, rngSeed) => once('bot', { state, seat, rngSeed }),
+      abandon: (state, seat) => once('abandon', { state, seat }),
+      secretAudiences: (state) => once('secretAudiences', { state }),
+      secrets: (state, seat) => once('secrets', { state, seat }),
+    };
+    assert.deepEqual((await admit(host, ids, { matches: 1, moves: 20 })).problems, []);
+    same(await post('/fresh', { bundle: rules, calls: recorded.map((r) => r.call) }));
+  });
+}

@@ -1,8 +1,0 @@
-// The S-1 probe (probe.ts). It holds no data: no R2 bucket and no Durable Objects.
-{
-  "name": "bgc-s1-probe",
-  "main": "probe.ts",
-  "compatibility_date": "2026-07-01",
-  "worker_loaders": [{ "binding": "LOADER" }],
-  "observability": { "enabled": true }
-}

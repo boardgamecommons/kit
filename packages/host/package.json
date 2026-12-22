@@ -5,11 +5,13 @@
   "type": "module",
   "exports": {
     "./api": "./src/api.ts",
-    "./frames": "./src/frames.ts",
-    "./sandbox": "./src/sandbox.ts"
+    "./frames": "./src/frames.ts"
   },
   "dependencies": {
     "@boardgamecommons/core": "*",
-    "@boardgamecommons/runtime": "*"
+    "@boardgamecommons/runtime": "*",
+    "@boardgamecommons/sandbox": "*",
+    "@jitl/quickjs-wasmfile-release-sync": "*",
+    "quickjs-emscripten-core": "*"
   }
 }
