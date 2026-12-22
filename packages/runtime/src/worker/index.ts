@@ -132,6 +132,17 @@ export class MatchRoom extends DurableObject<Env> {
   /** Persists `next` (new action rows plus a log-free snapshot) in one synchronous block, so it commits atomically,
    * then reports it to the playtest analytics (R-6). Only a commit reports, so an idle room still writes nothing. */
   async commit(host: GameHost, prev: MatchRecord | null, next: MatchRecord, knownStatus?: Status, prevStatus?: Status) {
+    return this.commitWithTimeouts(host, prev, next, knownStatus, prevStatus);
+  }
+
+  private async commitWithTimeouts(
+    host: GameHost,
+    prev: MatchRecord | null,
+    next: MatchRecord,
+    knownStatus?: Status,
+    prevStatus?: Status,
+    timeoutUpdates?: { clear?: SeatId[]; record?: SeatId[] },
+  ) {
     const status = knownStatus ?? await host.status(next.state);
     const { outcome } = status;
     const over = !!outcome;
@@ -142,6 +153,9 @@ export class MatchRoom extends DurableObject<Env> {
     for (const e of old.slice(k).reverse()) sql.exec('INSERT INTO actions (seq, kind, body) VALUES (?, ?, ?)', e.seq, 'undo', JSON.stringify({ seat: e.seat }));
     for (const e of next.log.slice(k)) sql.exec('INSERT INTO actions (seq, kind, body) VALUES (?, ?, ?)', e.seq, e.kind ?? 'move', JSON.stringify(e));
     this.put('rec', { ...next, log: [] }); // the log is already in the action rows above
+    if (timeoutUpdates && this.applyTimeoutUpdates(timeoutUpdates)) {
+      this.put('meta', this.meta);
+    }
     this.rec = next;
     const effectiveTurnSeconds = status.turnSeconds !== undefined ? status.turnSeconds : (this.meta!.turnSeconds ?? null);
     const nextPhase = status.phaseKey;
@@ -195,26 +209,48 @@ export class MatchRoom extends DurableObject<Env> {
     return Object.entries(t).filter(([s, n]) => n > 0 && !rec.bots.includes(s)).map(([s]) => s);
   }
 
+  private applyTimeoutUpdates(updates: { clear?: SeatId[]; record?: SeatId[] }): boolean {
+    const timeouts: Record<SeatId, number> = { ...(this.meta?.timeouts ?? {}) };
+    let changed = false;
+    for (const seat of updates.clear ?? []) {
+      if (timeouts[seat]) {
+        delete timeouts[seat];
+        changed = true;
+      }
+    }
+    for (const seat of updates.record ?? []) {
+      timeouts[seat] = (timeouts[seat] ?? 0) + 1;
+      changed = true;
+    }
+    if (!changed) return false;
+    this.meta = { ...this.meta, timeouts: Object.keys(timeouts).length ? timeouts : undefined };
+    return true;
+  }
+
+  private async rescheduleAlarm(seconds: number | null | undefined) {
+    if (this.meta?.revoked || !seconds || seconds <= 0) return;
+    const delaySeconds = Math.max(1, seconds);
+    const deadline = Date.now() + delaySeconds * 1000;
+    await this.ctx.storage.setAlarm(deadline);
+    if (this.meta!.turnDeadlineMs !== deadline) {
+      this.meta = { ...this.meta, turnDeadlineMs: deadline };
+      this.put('meta', this.meta);
+    }
+  }
+
   recordTimeout(seat: SeatId) {
-    const timeouts = { ...(this.meta?.timeouts ?? {}), [seat]: (this.meta?.timeouts?.[seat] ?? 0) + 1 };
-    this.meta = { ...this.meta, timeouts };
-    this.put('meta', this.meta);
+    if (this.applyTimeoutUpdates({ record: [seat] })) this.put('meta', this.meta);
   }
 
   clearTimeout(seat: SeatId) {
-    if (!this.meta?.timeouts?.[seat]) return;
-    const timeouts = { ...this.meta.timeouts };
-    delete timeouts[seat];
-    this.meta = { ...this.meta, timeouts: Object.keys(timeouts).length ? timeouts : undefined };
-    this.put('meta', this.meta);
+    if (this.applyTimeoutUpdates({ clear: [seat] })) this.put('meta', this.meta);
   }
 
   async abandonSeat(host: GameHost, rec: MatchRecord, seat: SeatId, events: GameEvent[], closeReason: string) {
     const res = await act(host, rec, seat, { kind: 'abandon' }, events);
     if (!res.ok) return { ok: false as const, status: 409, error: res.error };
-    this.clearTimeout(seat);
     const settled = await this.bots(host, res.rec);
-    await this.commit(host, rec, settled.rec, settled.status);
+    await this.commitWithTimeouts(host, rec, settled.rec, settled.status, undefined, { clear: [seat] });
     for (const ws of this.ctx.getWebSockets() as WebSocket[]) {
       const att = (ws as any).deserializeAttachment() as { seat: SeatId };
       if (att.seat === seat) {
@@ -265,7 +301,10 @@ export class MatchRoom extends DurableObject<Env> {
     }
     if (!bySeat.size) return;
     const serverNowMs = Date.now();
-    const delta = next.seq > prev.seq;
+    const delta =
+      next.seq > prev.seq &&
+      next.log.length > prev.log.length &&
+      prev.log.every((entry, i) => next.log[i] === entry);
     const results = await Promise.allSettled(
       Array.from(bySeat, async ([seat, sockets]) => {
         const msg: ServerMessage = delta
@@ -369,17 +408,18 @@ export class MatchRoom extends DurableObject<Env> {
           ...(view.phaseKey !== undefined ? { phaseKey: view.phaseKey } : {}),
         };
         let status: Status | undefined = initialStatus;
+        const clearedTimeouts: SeatId[] = [];
         for (const seat of expected) {
           const choice = view.tableBallot.choices[votes.get(seat)!];
           if (!choice) return Response.json({ error: 'Choose a valid ballot option.' }, { status: 400 });
           const result = await act(host, next, seat, { kind: 'move', move: choice.move }, [], status);
           if (!result.ok) return Response.json({ error: result.error }, { status: 409 });
-          this.clearTimeout(seat);
+          clearedTimeouts.push(seat);
           next = result.rec;
           status = undefined;
         }
         const settled = await this.bots(host, next, status);
-        await this.commit(host, rec, settled.rec, settled.status, initialStatus);
+        await this.commitWithTimeouts(host, rec, settled.rec, settled.status, initialStatus, { clear: clearedTimeouts });
         await this.broadcast(host, rec, settled.rec);
         return Response.json({ seq: settled.rec.seq });
       }
@@ -432,9 +472,8 @@ export class MatchRoom extends DurableObject<Env> {
           return refused(e);
         }
         if (!res.ok) return Response.json({ error: res.error }, { status: 409 });
-        this.clearTimeout(seat);
         const settled = await this.bots(host, res.rec);
-        await this.commit(host, rec, settled.rec, settled.status);
+        await this.commitWithTimeouts(host, rec, settled.rec, settled.status, undefined, { clear: [seat] });
         await this.broadcast(host, rec, settled.rec);
         return Response.json({ seq: settled.rec.seq, seat });
       }
@@ -592,9 +631,9 @@ export class MatchRoom extends DurableObject<Env> {
       }
       if (!res.ok) return this.send(ws, { t: 'error', error: res.error, clientMoveId });
       if (res.duplicate) return this.send(ws, { t: 'frame', frame: await this.makeFrame(host, rec, seat) });
-      if (action.kind === 'move' || action.kind === 'abandon') this.clearTimeout(seat);
+      const timeoutUpdates = action.kind === 'move' || action.kind === 'abandon' ? { clear: [seat] } : undefined;
       const settled = await this.bots(host, res.rec);
-      await this.commit(host, rec, settled.rec, settled.status);
+      await this.commitWithTimeouts(host, rec, settled.rec, settled.status, undefined, timeoutUpdates);
       await this.broadcast(host, rec, settled.rec);
     }).catch((e) => this.send(ws, { t: 'error', error: (e as Error).message, clientMoveId }));
   }
@@ -613,27 +652,48 @@ export class MatchRoom extends DurableObject<Env> {
       // This job may have queued behind a commit that reset the clock; then the turn it fired for is over.
       const due = await this.ctx.storage.getAlarm();
       if (due !== null && due > Date.now()) return;
-      const host = this.host(rec.version);
-      let next = rec;
-      const initialStatus = await host.status(rec.state);
-      const effectiveTurnSeconds = initialStatus.turnSeconds !== undefined ? initialStatus.turnSeconds : (this.meta!.turnSeconds ?? null);
-      if (initialStatus.outcome || !effectiveTurnSeconds) return;
-      let status: Status | undefined = initialStatus;
-      for (const seat of initialStatus.activeSeats.filter((s) => !rec.bots.includes(s))) {
-        const current: Status = status ?? await host.status(next.state);
-        status = current;
-        if (!current.activeSeats.includes(seat)) continue;
-        const timeout: GameEvent = { type: 'turn-timeout', seat, summary: 'timed out (auto-played)' };
-        const res = await act(host, next, seat, { kind: 'move', move: await botMove(host, next, seat) }, [timeout], current);
-        if (res.ok) {
-          this.recordTimeout(seat);
-          next = res.rec;
-          status = undefined;
+      let effectiveTurnSeconds: number | null = null;
+      try {
+        const host = this.host(rec.version);
+        let next = rec;
+        const initialStatus = await host.status(rec.state);
+        effectiveTurnSeconds = initialStatus.turnSeconds !== undefined ? initialStatus.turnSeconds : (this.meta!.turnSeconds ?? null);
+        if (initialStatus.outcome || !effectiveTurnSeconds) return;
+        let status: Status | undefined = initialStatus;
+        const recordedTimeouts: SeatId[] = [];
+        for (const seat of initialStatus.activeSeats.filter((s) => !rec.bots.includes(s))) {
+          const current: Status = status ?? await host.status(next.state);
+          status = current;
+          if (!current.activeSeats.includes(seat)) continue;
+          const timeout: GameEvent = { type: 'turn-timeout', seat, summary: 'timed out (auto-played)' };
+          try {
+            const res = await act(host, next, seat, { kind: 'move', move: await botMove(host, next, seat) }, [timeout], current);
+            if (res.ok) {
+              recordedTimeouts.push(seat);
+              next = res.rec;
+              status = undefined;
+            }
+          } catch (e) {
+            console.error(`alarm bot move failed for ${seat} at seq ${next.seq}: ${(e as Error).message}`);
+          }
+        }
+        if (next === rec) {
+          await this.rescheduleAlarm(effectiveTurnSeconds);
+          return;
+        }
+        const settled = await this.bots(host, next, status);
+        await this.commitWithTimeouts(host, rec, settled.rec, settled.status, initialStatus, { record: recordedTimeouts });
+        await this.broadcast(host, rec, settled.rec);
+      } catch (e) {
+        console.error(`alarm failed at seq ${rec.seq}: ${(e as Error).message}`);
+        if (!this.meta?.revoked) {
+          const seconds = this.meta?.timerSeconds !== undefined ? this.meta.timerSeconds : (effectiveTurnSeconds ?? this.meta?.turnSeconds ?? null);
+          const currentAlarm = await this.ctx.storage.getAlarm();
+          if (currentAlarm === null || currentAlarm <= Date.now()) {
+            await this.rescheduleAlarm(seconds);
+          }
         }
       }
-      const settled = await this.bots(host, next, status);
-      await this.commit(host, rec, settled.rec, settled.status, initialStatus);
-      await this.broadcast(host, rec, settled.rec);
     });
   }
 }

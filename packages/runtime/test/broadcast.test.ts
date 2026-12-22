@@ -262,3 +262,74 @@ test('broadcast propagates RulesError without stalling this.chain', async () => 
     await mf.dispose();
   }
 });
+
+test('broadcast sends a full frame when undo is followed by two bot moves', async () => {
+  let replayBots = false;
+  const mf = new Miniflare({
+    modules: true,
+    script: await bundleWorker(),
+    compatibilityDate: '2026-07-01',
+    durableObjects: { ROOMS: { className: 'MatchRoom', useSQLite: true } },
+    bindings: { INTERNAL_KEY: KEY },
+    serviceBindings: {
+      async SANDBOX(req: any) {
+        const { op, args: rawArgs } = await req.json();
+        const args = JSON.parse(rawArgs);
+        const active = (s: { moves: { seat: string }[] }) =>
+          replayBots && s.moves.length === 1 ? ['s1'] : replayBots && s.moves.length === 2 && s.moves[1].seat === 's1' ? ['s2'] : ['s0'];
+        if (op === 'setup') return new MfResponse(JSON.stringify({ value: JSON.stringify({ seq: 0, seats: args.seats, moves: [] }) }));
+        if (op === 'status') return new MfResponse(JSON.stringify({ value: JSON.stringify({ activeSeats: active(args.state), outcome: null }) }));
+        if (op === 'bot') return new MfResponse(JSON.stringify({ value: JSON.stringify({ kind: 'bot-step', by: args.seat }) }));
+        if (op === 'apply') {
+          const next = { ...args.state, seq: args.state.seq + 1, moves: [...args.state.moves, { seat: args.seat, move: args.move }] };
+          return new MfResponse(JSON.stringify({ value: JSON.stringify({ ok: true, state: next, events: [{ type: 'step', seat: args.seat }] }) }));
+        }
+        if (op === 'view') {
+          return new MfResponse(JSON.stringify({ value: JSON.stringify({ activeSeats: active(args.state), view: { seq: args.state.seq }, legalMoves: [{ kind: 'step' }], outcome: null }) }));
+        }
+        return new MfResponse(JSON.stringify({ error: `unsupported op ${op}` }), { status: 422 });
+      },
+      async TELEMETRY() { return new MfResponse('{}'); },
+    },
+  });
+
+  await mf.ready;
+  try {
+    const init = await mf.dispatchFetch('http://room/room/undo-bots/init', {
+      method: 'POST',
+      headers: { 'x-bgc-key': KEY, 'content-type': 'application/json' },
+      body: JSON.stringify({ version: 'stub@1.0.0', seats: ['s0', 's1', 's2'], bots: ['s1', 's2'], seed: 'seed-undo' }),
+    });
+    assert.equal(init.status, 200);
+
+    const wsRes = await mf.dispatchFetch('http://room/room/undo-bots/ws', { headers: { Upgrade: 'websocket', 'x-bgc-key': KEY, 'x-bgc-seat': 's0' } });
+    assert.equal(wsRes.status, 101);
+    const ws = wsRes.webSocket!;
+    const inbox: any[] = [];
+    const waiting: ((m: any) => void)[] = [];
+    ws.addEventListener('message', (e: any) => { const m = JSON.parse(String(e.data)); waiting.length ? waiting.shift()!(m) : inbox.push(m); });
+    ws.accept();
+    const next = () => new Promise<any>((done) => (inbox.length ? done(inbox.shift()) : waiting.push(done)));
+
+    assert.equal((await next()).frame.seq, 0);
+    ws.send(JSON.stringify({ t: 'move', move: { kind: 'step', n: 1 }, clientMoveId: 'm1' }));
+    assert.equal((await next()).logFromSeq, 0);
+    ws.send(JSON.stringify({ t: 'move', move: { kind: 'step', n: 2 }, clientMoveId: 'm2' }));
+    assert.equal((await next()).logFromSeq, 1);
+
+    // Undo move 2 and trigger two bot moves, advancing seq from 2 to 3 while replacing entry 2.
+    replayBots = true;
+    ws.send(JSON.stringify({ t: 'undo' }));
+    const afterUndo = await next();
+    assert.equal(afterUndo.t, 'frame');
+    assert.equal(afterUndo.logFromSeq, undefined, 'undo followed by bot replacement must send a full frame');
+    assert.equal(afterUndo.frame.seq, 3);
+    assert.deepEqual(
+      afterUndo.frame.log.map((e: any) => ({ seq: e.seq, seat: e.seat })),
+      [{ seq: 1, seat: 's0' }, { seq: 2, seat: 's1' }, { seq: 3, seat: 's2' }],
+    );
+    ws.close();
+  } finally {
+    await mf.dispose();
+  }
+});
