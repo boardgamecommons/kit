@@ -14,12 +14,17 @@ export type Db = {
   transaction<T>(fn: () => T): T;
 };
 
+export type TableVisibility = 'private' | 'public';
+/** Legally cleared first-party games allowed to opt into the public table directory. */
+export const CLEARED_PUBLIC_GAME_IDS = new Set(['hearts', 'hex', 'terraces']);
+
 export type Version = { version_id: string; game_id: string; semver: string; name: string; digest: string; ui: string | null; min_seats: number; max_seats: number; ai: string | null; host_protocol: number; revoked: string | null; created: number };
-export type Table = { table_id: string; version_id: string; link_token: string; seats: number; bots: string; turn_seconds: number | null; created: number;
+export type Table = { table_id: string; version_id: string; link_token: string; seats: number; bots: string; turn_seconds: number | null; visibility: TableVisibility; created: number;
   /** Playtest results (R-6, ADR 0003): the room reports each commit; `ended` and `winners` (JSON) once it has an outcome. */
   moves: number; last_move: number | null; ended: number | null; winners: string | null;
   /** Server-linked successor table once a seated player starts a rematch. */
   rematch_table_id: string | null };
+export type OpenPublicTableRow = Table & { game_id: string; game_name: string };
 export type IssueReport = { id: number; table_id: string; seat: string; category: string; note: string; seq: number; submitted: number };
 
 /** The catalogue's queries on any `Db`, creating and migrating its tables first. */
@@ -64,18 +69,27 @@ export function catalogOn(db: Db) {
     db.exec('ALTER TABLE seats ADD COLUMN tester_id TEXT;');
   if (!db.all<{ name: string }>('PRAGMA table_info(tables)').some((c) => c.name === 'rematch_table_id'))
     db.exec('ALTER TABLE tables ADD COLUMN rematch_table_id TEXT;');
+  // Opt-in public table directory for legally cleared first-party or admin-cleared games.
+  if (!db.all<{ name: string }>('PRAGMA table_info(games)').some((c) => c.name === 'public_listed')) {
+    db.exec("ALTER TABLE games ADD COLUMN public_listed INTEGER NOT NULL DEFAULT 0; UPDATE games SET public_listed = 1 WHERE game_id IN ('hearts', 'hex', 'terraces');");
+  }
+  if (!db.all<{ name: string }>('PRAGMA table_info(tables)').some((c) => c.name === 'visibility'))
+    db.exec("ALTER TABLE tables ADD COLUMN visibility TEXT NOT NULL DEFAULT 'private';");
+  db.exec('CREATE INDEX IF NOT EXISTS idx_tables_visibility_ended_created ON tables(visibility, ended, created);');
   const { one, all, run } = db;
 
   return {
     version: (id: string) => one<Version>('SELECT * FROM versions WHERE version_id = ?', id),
     versionBySemver: (gameId: string, semver: string) => one<Version>('SELECT * FROM versions WHERE game_id = ? AND semver = ?', gameId, semver),
-    game: (gameId: string) => one<{ game_id: string; link_token: string; latest: string; owner: string | null }>('SELECT * FROM games WHERE game_id = ?', gameId),
-    gameByLink: (token: string) => one<{ game_id: string; link_token: string; latest: string }>('SELECT * FROM games WHERE link_token = ?', token),
+    game: (gameId: string) => one<{ game_id: string; link_token: string; latest: string; owner: string | null; public_listed: number }>('SELECT * FROM games WHERE game_id = ?', gameId),
+    gameByLink: (token: string) => one<{ game_id: string; link_token: string; latest: string; public_listed: number }>('SELECT * FROM games WHERE link_token = ?', token),
+    setPublicListed: (gameId: string, listed: boolean) => run('UPDATE games SET public_listed = ? WHERE game_id = ?', listed ? 1 : 0, gameId).changes === 1,
     /** Adds a version and moves the game's link to it, creating the link on a first publish. */
     addVersion(v: Omit<Version, 'revoked' | 'created' | 'host_protocol'> & { host_protocol?: number }, newLinkToken: string, owner: string | null = null) {
+      const publicListed = CLEARED_PUBLIC_GAME_IDS.has(v.game_id) ? 1 : 0;
       db.transaction(() => {
         run('INSERT INTO versions (version_id, game_id, semver, name, digest, ui, min_seats, max_seats, ai, host_protocol, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', v.version_id, v.game_id, v.semver, v.name, v.digest, v.ui, v.min_seats, v.max_seats, v.ai, v.host_protocol ?? 1, Date.now());
-        run('INSERT INTO games (game_id, link_token, latest, owner) VALUES (?, ?, ?, ?) ON CONFLICT (game_id) DO UPDATE SET latest = excluded.latest', v.game_id, newLinkToken, v.version_id, owner);
+        run('INSERT INTO games (game_id, link_token, latest, owner, public_listed) VALUES (?, ?, ?, ?, ?) ON CONFLICT (game_id) DO UPDATE SET latest = excluded.latest', v.game_id, newLinkToken, v.version_id, owner, publicListed);
       });
     },
     /** Designers hold hand-issued publish tokens; only their SHA-256 hashes are stored (ticket 63). */
@@ -89,8 +103,8 @@ export function catalogOn(db: Db) {
     liveProtocols: () => all<{ p: number }>('SELECT DISTINCT host_protocol AS p FROM versions WHERE revoked IS NULL ORDER BY p').map((r) => r.p),
     setting: (k: string) => one<{ v: string }>('SELECT v FROM settings WHERE k = ?', k)?.v,
     setSetting: (k: string, v: string) => run('INSERT INTO settings (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v', k, v),
-    addTable: (t: Omit<Table, 'created' | 'moves' | 'last_move' | 'ended' | 'winners' | 'rematch_table_id'>) =>
-      run('INSERT INTO tables (table_id, version_id, link_token, seats, bots, turn_seconds, created) VALUES (?, ?, ?, ?, ?, ?, ?)', t.table_id, t.version_id, t.link_token, t.seats, t.bots, t.turn_seconds, Date.now()),
+    addTable: (t: Omit<Table, 'created' | 'moves' | 'last_move' | 'ended' | 'winners' | 'rematch_table_id' | 'visibility'> & { visibility?: TableVisibility }) =>
+      run('INSERT INTO tables (table_id, version_id, link_token, seats, bots, turn_seconds, visibility, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', t.table_id, t.version_id, t.link_token, t.seats, t.bots, t.turn_seconds, t.visibility ?? 'private', Date.now()),
     dropTable: (id: string) => run('DELETE FROM tables WHERE table_id = ?', id),
     /** Atomically returns the existing rematch table id or creates and links one successor table copying original settings. */
     claimRematch(tableId: string, candidateId: string, beforeCreate?: () => void) {
@@ -99,8 +113,8 @@ export function catalogOn(db: Db) {
         if (!current) return null;
         if (current.rematch_table_id) return { tableId: current.rematch_table_id, created: false as const, table: current };
         beforeCreate?.();
-        run('INSERT INTO tables (table_id, version_id, link_token, seats, bots, turn_seconds, created) VALUES (?, ?, ?, ?, ?, ?, ?)',
-          candidateId, current.version_id, current.link_token, current.seats, current.bots, current.turn_seconds, Date.now());
+        run('INSERT INTO tables (table_id, version_id, link_token, seats, bots, turn_seconds, visibility, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+          candidateId, current.version_id, current.link_token, current.seats, current.bots, current.turn_seconds, current.visibility ?? 'private', Date.now());
         run('UPDATE tables SET rematch_table_id = ? WHERE table_id = ? AND rematch_table_id IS NULL', candidateId, tableId);
         return { tableId: candidateId, created: true as const, table: current };
       });
@@ -168,6 +182,16 @@ export function catalogOn(db: Db) {
     /** Recent unfinished tables on a private link, newest first, for open-seat recovery lookup. */
     openTablesForLink: (linkToken: string) =>
       all<Table>('SELECT * FROM tables WHERE link_token = ? AND ended IS NULL ORDER BY created DESC, rowid DESC LIMIT 20', linkToken),
+    /** Recent unfinished, unrevoked public tables for legally cleared / admin-cleared games, newest first. */
+    openPublicTables: (gameId?: string) =>
+      gameId
+        ? all<OpenPublicTableRow>(
+            "SELECT t.*, v.game_id, v.name AS game_name FROM tables t JOIN versions v ON v.version_id = t.version_id JOIN games g ON g.game_id = v.game_id WHERE t.visibility = 'public' AND t.ended IS NULL AND v.revoked IS NULL AND g.public_listed = 1 AND v.game_id = ? ORDER BY t.created DESC, t.rowid DESC LIMIT 100",
+            gameId,
+          )
+        : all<OpenPublicTableRow>(
+            "SELECT t.*, v.game_id, v.name AS game_name FROM tables t JOIN versions v ON v.version_id = t.version_id JOIN games g ON g.game_id = v.game_id WHERE t.visibility = 'public' AND t.ended IS NULL AND v.revoked IS NULL AND g.public_listed = 1 ORDER BY t.created DESC, t.rowid DESC LIMIT 100",
+          ),
     /** Waitlist interest capture (E-4 / E-5): stores only contact and selected tier interest. */
     addWaitlist: (w: { contact: string; tier: 'creator_pro' | 'host_pass' }) =>
       run('INSERT INTO waitlist (contact, tier, created) VALUES (?, ?, ?)', w.contact, w.tier, Date.now()),

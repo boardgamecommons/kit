@@ -30,6 +30,7 @@ export function formatCountdown(iso?: string, now = Date.now()): string {
 
 export function isCapError(err: ApiError | null | undefined): boolean {
   if (!err) return false;
+  if (err.code === 'PUBLIC_LISTING_NOT_ALLOWED') return false;
   return err.status === 403 || err.status === 429 || err.status === 409
     || err.code === 'TESTER_CAP_REACHED' || err.code === 'MONTHLY_TABLE_CAP_REACHED' || err.code === 'TABLE_FULL';
 }

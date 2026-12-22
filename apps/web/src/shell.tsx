@@ -3,7 +3,7 @@
 // @boardgamecommons/shell (ticket 62): a host mounts <Shell />; the Reference host's own page is main.tsx.
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { applySettings, type Frame, type Platform, type ServerMessage, type Settings } from '@boardgamecommons/core';
-import { api, apiUrl, clearHotSeats, lastNickname, loadHotSeats, removeSeat, saveHotSeats, saveSeat, saveSettings, seats, setApiBase, settings, startTable, testerId, updateSeatMeta, wsUrl, type ApiError, type LocalSeat } from './store.ts';
+import { api, apiUrl, clearHotSeats, lastNickname, loadHotSeats, removeSeat, saveHotSeats, saveSeat, saveSettings, seats, setApiBase, settings, startTable, testerId, updateSeatMeta, wsUrl, type ApiError, type LocalSeat, type OpenTableListing, type TableVisibility } from './store.ts';
 import { TURN_TIMER_PRESETS, computeSkewMs, formatCountdown, isLowTime, remainingTurnMs } from './turn-clock.ts';
 import { Dashboard } from './dashboard.tsx';
 import { RecoveryPanel } from './recovery.tsx';
@@ -153,14 +153,77 @@ function HelpDialog({ open, onClose }: { open: boolean; onClose(): void }) {
   );
 }
 
+function formatTurnTimer(turnSeconds: number | null): string {
+  if (turnSeconds === null || turnSeconds <= 0) return 'No turn timer';
+  if (turnSeconds >= 86_400) {
+    const days = Math.round(turnSeconds / 86_400);
+    return `${days}d turn timer`;
+  }
+  if (turnSeconds >= 3_600) {
+    const hours = Math.round(turnSeconds / 3_600);
+    return `${hours}h turn timer`;
+  }
+  if (turnSeconds >= 60 && turnSeconds % 60 === 0) {
+    return `${turnSeconds / 60}m turn timer`;
+  }
+  return `${turnSeconds}s turn timer`;
+}
+
 function Home() {
   useDocumentTitle(formatShellTitle('Play'));
+  const [tables, setTables] = useState<OpenTableListing[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    void api('GET', '/tables?visibility=public').then((r: any) => {
+      if (cancelled) return;
+      setTables(Array.isArray(r?.tables) ? r.tables : []);
+      setLoading(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   return (
-    <section className="card">
-      <h1>Board Game Commons</h1>
-      <p>Open a game link or a table invite to play. Tables you have joined on this device wait in your queue.</p>
-      <a className="btn primary" href="/queue">Open your queue</a>
-    </section>
+    <div className="home-stack">
+      <section className="card">
+        <h1>Board Game Commons</h1>
+        <p>Join an open public table below, open a private game link, or check tables you have joined on this device.</p>
+        <a className="btn secondary" href="/queue">Open your queue</a>
+      </section>
+      <section className="card" aria-labelledby="home-public-tables-heading" data-testid="home-public-tables">
+        <h2 id="home-public-tables-heading">Open public tables</h2>
+        {loading ? (
+          <p className="landing-helper">Loading open public tables…</p>
+        ) : tables.length === 0 ? (
+          <p className="landing-helper" data-testid="public-tables-empty">
+            No public tables are open right now. Open a cleared game link to start one, or check your active tables in your queue.
+          </p>
+        ) : (
+          <ul className="open-tables-list" data-testid="public-tables-list">
+            {tables.map((t) => {
+              const taken = t.humanSeatsTaken + t.botCount;
+              return (
+                <li key={t.tableId} className="open-table-row" data-testid={`public-table-${t.tableId}`}>
+                  <div className="open-table-info">
+                    <div className="open-table-head">
+                      <strong>{t.gameName}</strong>
+                      <span className="seat-pill">{taken}/{t.seats} seats</span>
+                    </div>
+                    <p className="open-table-meta">
+                      {t.hostNickname ? `Hosted by ${t.hostNickname}` : 'Open seat'} · {formatTurnTimer(t.turnSeconds)} · {t.openHumanSeats} open {t.openHumanSeats === 1 ? 'seat' : 'seats'}
+                    </p>
+                  </div>
+                  <a className="btn primary" href={`/t/${encodeURIComponent(t.tableId)}`}>Join table</a>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+    </div>
   );
 }
 
@@ -243,6 +306,7 @@ function Join({ tableId, onSeated, onWatch, shared = false, initialError = '' }:
   const [code, setCode] = useState('');
   const [recoverBusy, setRecoverBusy] = useState(false);
   const [full, setFull] = useState(false);
+  const [openTableId, setOpenTableId] = useState<string | null>(null);
   useEffect(() => {
     let stopped = false;
     void api('GET', `/tables/${tableId}`).then((r) => {
@@ -252,6 +316,7 @@ function Join({ tableId, onSeated, onWatch, shared = false, initialError = '' }:
       else {
         const open = (r.seats ?? []).filter((x: { bot: boolean; nickname: string | null }) => !x.bot && x.nickname === null).length;
         setFull(open === 0);
+        setOpenTableId(typeof r.openTableId === 'string' ? r.openTableId : null);
       }
     });
     return () => { stopped = true; };
@@ -266,7 +331,10 @@ function Join({ tableId, onSeated, onWatch, shared = false, initialError = '' }:
     if (r.error) {
       setError(r.error);
       setJoinError(r);
-      if (r.status === 409) setFull(true);
+      if (r.status === 409) {
+        setFull(true);
+        if (typeof r.openTableId === 'string') setOpenTableId(r.openTableId);
+      }
     } else {
       onSeated(shared ? { token: r.token, nickname: nickname.trim(), id: r.seat } : saveSeat(tableId, r.token, nickname.trim(), r.gameName));
     }
@@ -288,12 +356,17 @@ function Join({ tableId, onSeated, onWatch, shared = false, initialError = '' }:
         <h1>{full ? 'This table is full' : 'Join this table'}</h1>
         {full ? (
           <>
-            <p data-testid="table-full">Every seat at this table is taken. You can still watch the match live.</p>
-            {onWatch && (
-              <div className="join-actions">
+            <p data-testid="table-full">Every seat at this table is taken. You can watch the match live{openTableId ? ' or join another open table' : ''}.</p>
+            <div className="join-actions">
+              {onWatch && (
                 <button type="button" className="primary" data-testid="watch-live" onClick={onWatch}>Watch live</button>
-              </div>
-            )}
+              )}
+              {openTableId && !joinError && (
+                <a className="btn secondary" data-testid="join-open-table" href={`/t/${encodeURIComponent(openTableId)}`}>
+                  Join another open table
+                </a>
+              )}
+            </div>
           </>
         ) : (
           <>
@@ -477,11 +550,12 @@ function SharedTablePage({ tableId }: { tableId: string }) {
 
 function Landing({ linkToken }: { linkToken: string }) {
   const [nickname, setNickname] = useState(lastNickname);
-  const [game, setGame] = useState<{ name: string; minSeats: number; maxSeats: number } | null>(null);
+  const [game, setGame] = useState<{ name: string; minSeats: number; maxSeats: number; publicListed?: boolean; openTables?: OpenTableListing[] } | null>(null);
   const [players, setPlayers] = useState(0);
   const [mode, setMode] = useState<'friends' | 'bots'>('friends');
   const [botCount, setBotCount] = useState(0);
   const [turnTimer, setTurnTimer] = useState('');
+  const [visibility, setVisibility] = useState<TableVisibility>('private');
   const [error, setError] = useState<ApiError | null>(null);
   const [busy, setBusy] = useState(false);
   const friendsBtnRef = useRef<HTMLButtonElement>(null);
@@ -495,6 +569,7 @@ function Landing({ linkToken }: { linkToken: string }) {
         setPlayers(r.minSeats);
         setMode('friends');
         setBotCount(0);
+        setVisibility('private');
       } else {
         setError(r?.error ? r : { error: 'That private link does not exist.', status: 404 });
       }
@@ -505,6 +580,7 @@ function Landing({ linkToken }: { linkToken: string }) {
   const showSeatSetup = Boolean(game && players > 1);
   const effectiveBotCount = showSeatSetup && mode === 'bots' ? Math.max(1, clampBotCount(players, botCount)) : 0;
   const preview = game && players > 0 ? seatPreviewEntries(players, effectiveBotCount, nickname) : [];
+  const openTables = Array.isArray(game?.openTables) ? game.openTables : [];
 
   const selectPlayers = (nextPlayers: number) => {
     setPlayers(nextPlayers);
@@ -557,89 +633,142 @@ function Landing({ linkToken }: { linkToken: string }) {
     setError(null);
     const bots = trailingBotIndices(players, effectiveBotCount);
     const turnSeconds = turnTimer ? Number(turnTimer) : undefined;
-    const r = await startTable(linkToken, players, bots, nickname.trim(), turnSeconds);
+    const effectiveVisibility: TableVisibility = game?.publicListed ? visibility : 'private';
+    const r = await startTable(linkToken, players, bots, nickname.trim(), turnSeconds, effectiveVisibility);
     if ('tableId' in r) return location.assign(`/t/${r.tableId}`);
     setBusy(false);
     setError(r);
   };
 
   return (
-    <section className="card landing-card">
-      <h1>{game ? `Start a table of ${game.name}` : 'Start a table'}</h1>
-      <p className="landing-helper" data-testid="landing-helper">
-        {game ? landingSeatSummary(players, effectiveBotCount) : error ? 'Choose a valid game link to start a table.' : 'Loading game details…'}
-      </p>
-      <form onSubmit={submit} className="form">
-        <NicknameField value={nickname} onChange={setNickname} />
-        <label htmlFor="players">Players</label>
-        <select id="players" value={players} onChange={(e) => selectPlayers(Number(e.target.value))}>
-          {game && Array.from({ length: game.maxSeats - game.minSeats + 1 }, (_, i) => game.minSeats + i).map((n) => <option key={n} value={n}>{n}</option>)}
-        </select>
-        <label htmlFor="turn-timer">Turn timer</label>
-        <select id="turn-timer" data-testid="turn-timer" value={turnTimer} onChange={(e) => setTurnTimer(e.target.value)}>
-          {TURN_TIMER_PRESETS.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
-        </select>
-        {showSeatSetup && (
-          <div className="seat-setup">
-            <span className="field-label" id="seat-mode-label">Who are you playing with?</span>
-            <div className="seat-mode" role="radiogroup" aria-labelledby="seat-mode-label">
-              <button
-                ref={friendsBtnRef}
-                type="button"
-                role="radio"
-                aria-checked={mode === 'friends'}
-                data-testid="mode-friends"
-                onClick={chooseFriends}
-                onKeyDown={onModeKeyDown}
-              >
-                Play with friends
-              </button>
-              <button
-                ref={botsBtnRef}
-                type="button"
-                role="radio"
-                aria-checked={mode === 'bots'}
-                data-testid="mode-bots"
-                onClick={chooseBots}
-                onKeyDown={onModeKeyDown}
-              >
-                Play with bots
-              </button>
-            </div>
-            {mode === 'bots' && maxBots > 1 && (
-              <div className="bot-count-field">
-                <label htmlFor="bots">Bots</label>
-                <select
-                  id="bots"
-                  data-testid="bot-count"
-                  value={effectiveBotCount}
-                  onChange={(e) => setBotCount(clampBotCount(players, Number(e.target.value)))}
+    <div className="landing-stack">
+      {openTables.length > 0 && (
+        <section className="card landing-card landing-open-tables" aria-labelledby="landing-open-tables-heading" data-testid="landing-open-tables">
+          <h2 id="landing-open-tables-heading">Open tables waiting for players</h2>
+          <p className="landing-helper">Take an open seat now instead of starting an empty table.</p>
+          <ul className="open-tables-list">
+            {openTables.map((t) => {
+              const taken = t.humanSeatsTaken + t.botCount;
+              return (
+                <li key={t.tableId} className="open-table-row" data-testid={`open-table-${t.tableId}`}>
+                  <div className="open-table-info">
+                    <div className="open-table-head">
+                      <strong>{t.hostNickname ? `Hosted by ${t.hostNickname}` : 'Open table'}</strong>
+                      <span className="seat-pill">{taken}/{t.seats} seats</span>
+                    </div>
+                    <p className="open-table-meta">
+                      {formatTurnTimer(t.turnSeconds)} · {t.openHumanSeats} open {t.openHumanSeats === 1 ? 'seat' : 'seats'}
+                    </p>
+                  </div>
+                  <a className="btn primary" href={`/t/${encodeURIComponent(t.tableId)}`}>Join table</a>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
+      <section className="card landing-card">
+        <h1>{game ? `Start a table of ${game.name}` : 'Start a table'}</h1>
+        <p className="landing-helper" data-testid="landing-helper">
+          {game ? landingSeatSummary(players, effectiveBotCount) : error ? 'Choose a valid game link to start a table.' : 'Loading game details…'}
+        </p>
+        <form onSubmit={submit} className="form">
+          <NicknameField value={nickname} onChange={setNickname} />
+          <label htmlFor="players">Players</label>
+          <select id="players" value={players} onChange={(e) => selectPlayers(Number(e.target.value))}>
+            {game && Array.from({ length: game.maxSeats - game.minSeats + 1 }, (_, i) => game.minSeats + i).map((n) => <option key={n} value={n}>{n}</option>)}
+          </select>
+          <label htmlFor="turn-timer">Turn timer</label>
+          <select id="turn-timer" data-testid="turn-timer" value={turnTimer} onChange={(e) => setTurnTimer(e.target.value)}>
+            {TURN_TIMER_PRESETS.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
+          </select>
+          {game?.publicListed && (
+            <div className="seat-setup" data-testid="visibility-toggle">
+              <span className="field-label" id="visibility-label">Table visibility</span>
+              <div className="seat-mode" role="radiogroup" aria-labelledby="visibility-label">
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={visibility === 'private'}
+                  data-testid="visibility-private"
+                  onClick={() => setVisibility('private')}
                 >
-                  {Array.from({ length: maxBots }, (_, i) => i + 1).map((n) => (
-                    <option key={n} value={n}>
-                      {n} {n === 1 ? 'bot' : 'bots'}
-                    </option>
-                  ))}
-                </select>
+                  Private invite link
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={visibility === 'public'}
+                  data-testid="visibility-public"
+                  onClick={() => setVisibility('public')}
+                >
+                  Public directory
+                </button>
               </div>
-            )}
-          </div>
-        )}
-        {preview.length > 0 && (
-          <div className="seat-preview" aria-label="Seat preview" data-testid="seat-preview">
-            {preview.map((seat) => (
-              <span key={seat.seatNumber} className={`seat-pill${seat.kind === 'host' ? ' host' : ''}`} data-seat-kind={seat.kind}>
-                {seat.label}
-              </span>
-            ))}
-          </div>
-        )}
-        <button className="primary" aria-busy={busy || undefined} disabled={busy || !game}>
-          {busy ? 'Starting table…' : 'Start table'}
-        </button>
-      </form>
-      {error && <RecoveryPanel error={error} linkToken={linkToken} />}
-    </section>
+            </div>
+          )}
+          {showSeatSetup && (
+            <div className="seat-setup">
+              <span className="field-label" id="seat-mode-label">Who are you playing with?</span>
+              <div className="seat-mode" role="radiogroup" aria-labelledby="seat-mode-label">
+                <button
+                  ref={friendsBtnRef}
+                  type="button"
+                  role="radio"
+                  aria-checked={mode === 'friends'}
+                  data-testid="mode-friends"
+                  onClick={chooseFriends}
+                  onKeyDown={onModeKeyDown}
+                >
+                  Play with friends
+                </button>
+                <button
+                  ref={botsBtnRef}
+                  type="button"
+                  role="radio"
+                  aria-checked={mode === 'bots'}
+                  data-testid="mode-bots"
+                  onClick={chooseBots}
+                  onKeyDown={onModeKeyDown}
+                >
+                  Play with bots
+                </button>
+              </div>
+              {mode === 'bots' && maxBots > 1 && (
+                <div className="bot-count-field">
+                  <label htmlFor="bots">Bots</label>
+                  <select
+                    id="bots"
+                    data-testid="bot-count"
+                    value={effectiveBotCount}
+                    onChange={(e) => setBotCount(clampBotCount(players, Number(e.target.value)))}
+                  >
+                    {Array.from({ length: maxBots }, (_, i) => i + 1).map((n) => (
+                      <option key={n} value={n}>
+                        {n} {n === 1 ? 'bot' : 'bots'}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+            </div>
+          )}
+          {preview.length > 0 && (
+            <div className="seat-preview" aria-label="Seat preview" data-testid="seat-preview">
+              {preview.map((seat) => (
+                <span key={seat.seatNumber} className={`seat-pill${seat.kind === 'host' ? ' host' : ''}`} data-seat-kind={seat.kind}>
+                  {seat.label}
+                </span>
+              ))}
+            </div>
+          )}
+          <button className="primary" aria-busy={busy || undefined} disabled={busy || !game}>
+            {busy ? 'Starting table…' : 'Start table'}
+          </button>
+        </form>
+        {error && <RecoveryPanel error={error} linkToken={linkToken} />}
+      </section>
+    </div>
   );
 }
 

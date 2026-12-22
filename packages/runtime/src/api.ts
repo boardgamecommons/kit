@@ -5,7 +5,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { HOST_PROTOCOL_VERSIONS, licenceProblem, manifestProblem } from '@boardgamecommons/core';
 import QRCode from 'qrcode';
 import { gameAnalytics } from './analytics.ts';
-import type { Catalog } from './catalog.ts';
+import type { Catalog, Table, TableVisibility } from './catalog.ts';
 
 /** An admission problem; the seed and move are missing when the sandbox itself failed. */
 type Problem = { kind: string; message: string; seed?: number; seq?: number };
@@ -149,6 +149,28 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
       }
       return null;
     };
+    const buildOpenTableListing = (t: Table, gameId: string, gameName: string) => {
+      const bots = JSON.parse(t.bots) as number[];
+      const seated = catalog.seatsAt(t.table_id);
+      const humanSeatsTaken = seated.length;
+      const botCount = bots.length;
+      const openHumanSeats = t.seats - humanSeatsTaken - botCount;
+      if (openHumanSeats <= 0) return null;
+      const hostNickname = seated.find((s) => s.seat === 's0')?.nickname ?? seated[0]?.nickname ?? null;
+      return {
+        tableId: t.table_id,
+        gameId,
+        gameName,
+        seats: t.seats,
+        humanSeatsTaken,
+        botCount,
+        openHumanSeats,
+        hostNickname,
+        turnSeconds: t.turn_seconds,
+        created: t.created,
+        joinUrl: `${ctx.shellUrl}/t/${t.table_id}`,
+      };
+    };
     const quotaFor = (linkToken: string) => {
       const limit = hosted ? monthlyTableLimit() : Math.min(monthlyTableLimit(), ctx.budget.maxRooms);
       const started = catalog.tablesSince(monthStart());
@@ -226,11 +248,28 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         await Promise.all(tables.map((t) => ctx.room(t.table_id, 'revoke', { reason: catalog.version(v.version_id)!.revoked })));
         return send(200, { versionId: v.version_id, revoked: true, tables: tables.length });
       }
+      case 'GET tables': {
+        if (url.searchParams.get('visibility') !== 'public') throw new HttpError(404, 'No such API route.');
+        const gameId = url.searchParams.get('gameId')?.trim() || undefined;
+        const tables = catalog
+          .openPublicTables(gameId)
+          .map((row) => buildOpenTableListing(row, row.game_id, row.game_name))
+          .filter((item): item is NonNullable<typeof item> => item !== null);
+        return send(200, { tables });
+      }
       case 'POST tables': {
-        const { linkToken, seats, bots = [], turnSeconds, testerId: rawTesterId } = await readJson(req, 10_000);
+        const { linkToken, seats, bots = [], turnSeconds, testerId: rawTesterId, visibility: rawVisibility = 'private' } = await readJson(req, 10_000);
         const game = typeof linkToken === 'string' ? catalog.gameByLink(linkToken) : undefined;
         if (!game) throw new HttpError(404, 'That private link does not exist.');
         const v = liveVersion(game.latest);
+        if (rawVisibility !== 'private' && rawVisibility !== 'public')
+          throw new HttpError(400, 'visibility must be "private" or "public".');
+        const visibility: TableVisibility = rawVisibility;
+        if (visibility === 'public' && !game.public_listed) {
+          throw new HttpError(403, 'Only cleared public games can open a public table.', {
+            code: 'PUBLIC_LISTING_NOT_ALLOWED',
+          });
+        }
         if (!Number.isInteger(seats) || seats < v.min_seats || seats > v.max_seats)
           throw new HttpError(400, v.min_seats === v.max_seats ? `${v.name} is for exactly ${v.min_seats} players.` : `${v.name} is for ${v.min_seats} to ${v.max_seats} players.`);
         if (!Array.isArray(bots) || bots.some((b) => !Number.isInteger(b) || b < 0 || b >= seats) || new Set(bots).size !== bots.length)
@@ -266,20 +305,38 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         }
         const tableId = token();
         const seatIds = Array.from({ length: seats }, (_, i) => `s${i}`);
-        catalog.addTable({ table_id: tableId, version_id: v.version_id, link_token: linkToken, seats, bots: JSON.stringify(bots), turn_seconds: turnSeconds ?? null });
+        catalog.addTable({ table_id: tableId, version_id: v.version_id, link_token: linkToken, seats, bots: JSON.stringify(bots), turn_seconds: turnSeconds ?? null, visibility });
         const r = await ctx.room(tableId, 'init', { version: v.version_id, seats: seatIds, bots: bots.map((b: number) => seatIds[b]), seed: randomBytes(32).toString('hex'), turnSeconds });
         if (r.status !== 200) {
           catalog.dropTable(tableId);
           throw new HttpError(r.status === 409 ? 409 : 422, r.body?.error ?? 'The table could not start.');
         }
-        return send(200, { tableId, joinUrl: `${ctx.shellUrl}/t/${tableId}` });
+        return send(200, { tableId, joinUrl: `${ctx.shellUrl}/t/${tableId}`, visibility });
       }
       case 'GET links/:id': {
-        // What the game landing page needs to offer a table: the private link's current game, seat range, and non-sensitive quota headroom.
+        // What the game landing page needs to offer a table: the private link's current game, seat range, open tables, and non-sensitive quota headroom.
         const game = catalog.gameByLink(parts[1]);
         if (!game) throw new HttpError(404, 'That private link does not exist.');
         const v = liveVersion(game.latest);
-        return send(200, { gameId: game.game_id, name: v.name, versionId: v.version_id, minSeats: v.min_seats, maxSeats: v.max_seats, ...quotaFor(parts[1]) });
+        const openTables = catalog
+          .openTablesForLink(parts[1])
+          .map((candidate) => {
+            const ver = catalog.version(candidate.version_id);
+            if (!ver || ver.revoked) return null;
+            const listing = buildOpenTableListing(candidate, ver.game_id, ver.name);
+            return listing ? { ...listing, visibility: candidate.visibility ?? 'private' } : null;
+          })
+          .filter((item): item is NonNullable<typeof item> => item !== null);
+        return send(200, {
+          gameId: game.game_id,
+          name: v.name,
+          versionId: v.version_id,
+          minSeats: v.min_seats,
+          maxSeats: v.max_seats,
+          publicListed: Boolean(game.public_listed),
+          openTables,
+          ...quotaFor(parts[1]),
+        });
       }
       case 'GET tables/:id': {
         const t = table(parts[1]);
@@ -287,7 +344,22 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         const bots = new Set<number>(JSON.parse(t.bots));
         const taken = new Map(catalog.seatsAt(t.table_id).map((s) => [s.seat, s.nickname]));
         const seats = Array.from({ length: t.seats }, (_, i) => ({ seat: `s${i}`, bot: bots.has(i), nickname: taken.get(`s${i}`) ?? null }));
-        return send(200, { tableId: t.table_id, versionId: t.version_id, gameName: v?.name ?? null, ended: t.ended !== null, ranked: false, seats, linkToken: t.link_token, turnSeconds: t.turn_seconds, rematchTableId: t.rematch_table_id ?? null, frameUrl: frameUrl(t.version_id), revoked: v?.revoked ?? null });
+        const openHumanSeats = seats.filter((s) => !s.bot && s.nickname === null).length;
+        return send(200, {
+          tableId: t.table_id,
+          versionId: t.version_id,
+          gameName: v?.name ?? null,
+          ended: t.ended !== null,
+          ranked: false,
+          visibility: t.visibility ?? 'private',
+          seats,
+          linkToken: t.link_token,
+          turnSeconds: t.turn_seconds,
+          rematchTableId: t.rematch_table_id ?? null,
+          openTableId: openHumanSeats === 0 ? findOpenTable(t.link_token, t.table_id) : null,
+          frameUrl: frameUrl(t.version_id),
+          revoked: v?.revoked ?? null,
+        });
       }
       case 'POST tables/:id/rematch': {
         const t = table(parts[1]);

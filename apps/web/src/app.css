@@ -1110,6 +1110,19 @@ html.immersive .side .invite .url, html.immersive .side .invite .invite-status {
   .ballot-seat { padding: var(--bgc-space-1) var(--bgc-space-2) var(--bgc-space-2); }
 }
 
+.landing-stack, .home-stack { display: grid; gap: var(--bgc-space-4); }
+.landing-stack .landing-card { width: 100%; margin: 0 auto; }
+.landing-stack { margin: clamp(var(--bgc-space-2), 5vh, 3rem) auto; max-width: 30rem; }
+.open-tables-list { list-style: none; padding: 0; margin: 0; display: grid; gap: var(--bgc-space-3); }
+.open-table-row {
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--bgc-space-3);
+  padding: var(--bgc-space-3); border-radius: var(--bgc-radius);
+  border: 1px solid var(--bgc-line); background: var(--bgc-bg);
+}
+.open-table-info { display: grid; gap: 4px; min-width: 0; flex: 1 1 12rem; }
+.open-table-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--bgc-space-2); }
+.open-table-meta { margin: 0; color: var(--bgc-ink-soft); font-size: var(--bgc-text-sm); }
+
 @media (prefers-reduced-motion: reduce) {
   button, .btn, .ballot-option, .settings summary, .toggle-track, .toggle-thumb { transition: none !important; }
   button:active:not(:disabled), .btn:active { transform: none !important; }
