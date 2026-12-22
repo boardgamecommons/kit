@@ -120,6 +120,7 @@ export function PixiStage<S extends Scene>({ scene, draw, tier, drag, contrast, 
     let gone = false;
     let started = false;
     let dot: Texture | null = null;
+    let table: Container | null = null;
     let lastWritten: number | null = null;
     let syncQueued = false;
     // How many image textures the last frame drew with: checks read it to prove assets/ upload to the GPU.
@@ -147,7 +148,7 @@ export function PixiStage<S extends Scene>({ scene, draw, tier, drag, contrast, 
         app.canvas.setAttribute('aria-hidden', 'true');
         app.canvas.addEventListener('webglcontextlost', () => slower('compatibility'));
         host.current!.append(app.canvas);
-        const layer = new Container();
+        const layer = (table = new Container());
         app.stage.addChild(layer);
         live.current = { app, layer, scheduleTextureSync };
         if (!latest.current.draw.keepsPieces) dot = ambient(app, tier, () => app.screen.width, () => app.screen.height);
@@ -166,6 +167,8 @@ export function PixiStage<S extends Scene>({ scene, draw, tier, drag, contrast, 
       ready.then(() => {
         if (!started) return;
         dot?.destroy(true);
+        // Before the app: a painted table lets go of the app's ticker, which the app destroys first.
+        table?.destroy({ children: true });
         app.destroy({ removeView: true }, { children: true });
       });
     };
