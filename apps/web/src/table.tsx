@@ -352,7 +352,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
   }, [gameTitle, onGameName]);
   const [picked, setPicked] = useState<Picked>(null);
   const [shownSeq, setShownSeq] = useState<number | null>(null); // the seq the game frame last drew
-  const [ready, setReady] = useState(false); // the game's code and styles have loaded in its frame
+  const ready = shownSeq !== null; // the frame has a board to show: its code loading is not enough, and until then it is a blank page
   const [outdated, setOutdated] = useState(false); // the game speaks no Host protocol version this shell does
   const [drawer, setDrawer] = useState<boolean | null>(null); // null: open while seats are empty
   const [summaryDismissed, setSummaryDismissed] = useState(false);
@@ -629,7 +629,6 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
 
   const onFrameLoad = (e: SyntheticEvent<HTMLIFrameElement>) => {
     port.current?.close();
-    setReady(false);
     setShownSeq(null);
     setHudInfo(null);
     const ch = new MessageChannel();
@@ -650,7 +649,6 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
         // A ready with no v is a v1 game (Harbour Watch on 0.1.0). With no version in common the banner asks for an update.
         const speaks = agreeProtocol(HOST_PROTOCOL_VERSIONS, [msg.v ?? 1]) !== null;
         setOutdated(!speaks);
-        setReady(true);
         return speaks && (postPlatform(), postSettings(), postPanelOpen(latest.current.shellPanelOpen), post());
       }
       if (msg?.t === 'shown') return setShownSeq(msg.seq);
@@ -826,7 +824,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
     : outdated ? 'This game needs an update to play on this table.'
     : loadError && !info ? 'Could not load table'
     : lobby && !frame ? (lobbyOpenSeats > 0 ? `Waiting for ${lobbyOpenSeats} more ${lobbyOpenSeats === 1 ? 'player' : 'players'}` : 'Starting match…')
-    : !frame ? 'Connecting…'
+    : !frame || (!ready && !frame.outcome) ? 'Connecting…'
     : frame.outcome ? (hudInfo?.status ? hudInfo.status : `Game over · ${frame.outcome.winners.length ? `Winner: ${frame.outcome.winners.map(name).join(', ')}` : 'No winner'}`)
     : hudInfo?.status ? hudInfo.status
     : yourTurn ? (pending ? 'Your turn · confirm move' : 'Your turn')

@@ -298,7 +298,10 @@ main { max-width: 1200px; margin: 0 auto; padding: var(--bgc-space-4); }
 .invite { display: grid; justify-items: start; gap: var(--bgc-space-2); }
 .invite-send { display: flex; flex-wrap: wrap; gap: var(--bgc-space-2); width: 100%; }
 .invite-send button { flex: 1 1 auto; margin: 0; }
-.invite-qr summary { display: inline-flex; align-items: center; min-height: var(--bgc-target); font-size: var(--bgc-text-sm); font-weight: 600; cursor: pointer; }
+.invite-qr summary { display: inline-flex; align-items: center; gap: var(--bgc-space-2); min-height: var(--bgc-target); font-size: var(--bgc-text-sm); font-weight: 600; cursor: pointer; }
+.invite-qr summary::before { content: '▸'; transition: transform var(--bgc-motion) var(--bgc-ease); }
+.invite-qr[open] > summary::before { transform: rotate(90deg); }
+.invite-qr summary::-webkit-details-marker { display: none; }
 .invite-status { margin: 0; color: var(--bgc-ink-soft); font-size: var(--bgc-text-sm); }
 .invite img { background: #fff; padding: var(--bgc-space-3); border-radius: var(--bgc-radius); box-sizing: content-box; }
 .invite .url { overflow-wrap: anywhere; color: var(--bgc-ink-soft); font-size: var(--bgc-text-sm); margin: 0; }

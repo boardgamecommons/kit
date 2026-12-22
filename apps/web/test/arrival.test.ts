@@ -110,3 +110,35 @@ test('a host waiting for players can send the link without scrolling', async () 
     }
   });
 });
+
+test('nobody sees the frame before the game has drawn its board', async () => {
+  await withStack(async (stack) => {
+    const { linkToken } = await push(stack, `${root}/packages/games/hex`);
+    const b = await browser();
+    try {
+      const { joinUrl } = await createTable(stack, linkToken, 2, [1]);
+      const page = await b.newPage();
+      // A slow socket: the game's code is ready long before there is a board to draw.
+      let deliver = () => {};
+      const held = new Promise<void>((r) => (deliver = r));
+      await page.routeWebSocket(/\/ws/, (ws) => {
+        const server = ws.connectToServer();
+        server.onMessage((m) => void held.then(() => ws.send(m)));
+      });
+      await page.goto(joinUrl);
+      await page.getByRole('textbox', { name: 'Your name' }).fill('Sam');
+      await page.getByTestId('join').click();
+      await page.getByTestId('seated').waitFor();
+      const frame = page.getByTestId('game-frame');
+      await page.frameLocator('[data-testid=game-frame]').getByText('Setting the table').waitFor({ state: 'attached' });
+      await page.waitForTimeout(1000);
+      assert.equal(await frame.evaluate((el) => getComputedStyle(el).opacity), '0', 'the blank frame stays out of sight');
+      assert.match(await page.locator('[data-testid=seated] .banner-text').innerText(), /Connecting/);
+      deliver();
+      await waitYourTurn(page);
+      assert.equal(await frame.evaluate((el) => getComputedStyle(el).opacity), '1', 'the drawn board shows');
+    } finally {
+      await b.close();
+    }
+  });
+});
