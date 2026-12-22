@@ -1,13 +1,14 @@
 // A seated table: one WebSocket per seat, the game frame in a sandboxed iframe, and the platform's
 // TurnPhaseBanner, seats, ActionBar (confirm, UndoConfirmGuard, rematch), ActionLog and invite (PRD §9).
 // The table fills the viewport and never scrolls (ADR 0005 (b)5); seats, moves and invite live in a drawer.
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode, type SyntheticEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { CHAT_HISTORY_LIMIT, CHAT_MAX_LENGTH, HOST_PROTOCOL_VERSIONS, INIT, SEAT_SHAPES, agreeProtocol, legalIndex, type ChatMessage, type ClientMessage, type Frame, type GameEvent, type HudInfo, type HudTool, type Init, type Json, type Platform, type ReactionEvent, type ReactionId, type ServerMessage, type ToFrame, type ToShell } from '@boardgamecommons/core';
+import { CHAT_HISTORY_LIMIT, CHAT_MAX_LENGTH, HOST_PROTOCOL_VERSIONS, INIT, SEAT_SHAPES, agreeProtocol, legalIndex, type ChatMessage, type ClientMessage, type Frame, type GameEvent, type HudInfo, type HudTool, type Init, type Json, type Platform, type ReactionEvent, type ReactionId, type ServerMessage, type ToFrame, type ToGame, type ToShell } from '@boardgamecommons/core';
 import { api, apiUrl, isStorageFailed, joinTable, removeSeat, saveSettings, settings, updateSeatMeta, wsUrl, type ApiError } from './store.ts';
 import { isCapError, RecoveryPanel } from './recovery.tsx';
 import { computeSkewMs, formatCountdown, isLowTime, notifyTurn, playTurnChime, remainingTurnMs } from './turn-clock.ts';
 import { inviteAvailability, type TableSeatInfo } from './seats.ts';
+import { onFrame, onKeep, posted, type Picked } from './pick.ts';
 import { mergeFrameMessage, mergeSpectatorFrame, shouldAckMove } from './frame-sync.ts';
 import { describe } from './log.ts';
 import { rulebookFor, type RuleSectionId } from './rules.ts';
@@ -289,7 +290,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
     if (!gameTitle || !onGameName) return;
     onGameName(gameTitle);
   }, [gameTitle, onGameName]);
-  const [picked, setPicked] = useState<{ seq: number; move: Json } | null>(null);
+  const [picked, setPicked] = useState<Picked>(null);
   const [shownSeq, setShownSeq] = useState<number | null>(null); // the seq the game frame last drew
   const [outdated, setOutdated] = useState(false); // the game speaks no Host protocol version this shell does
   const [drawer, setDrawer] = useState<boolean | null>(null); // null: open while seats are empty or the game is over
@@ -430,7 +431,11 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   useEffect(() => setSlot(document.getElementById('top-slot')), []);
 
-  const pending = picked && frame && picked.seq === frame.seq ? picked.move : null;
+  // A chosen move lapses with the frame it was chosen on, unless the game keeps it.
+  useLayoutEffect(() => {
+    if (frame) setPicked((was) => onFrame(was, frame));
+  }, [frame]);
+  const { pending, lapsed } = frame ? posted(onFrame(picked, frame), frame) : { pending: null };
   const openSeats = info?.seats.filter((x) => !x.bot && x.nickname === null).length ?? 0;
   // At the end the game shows its own result: open the drawer only where it leaves the table in view.
   const drawerOpen = drawer ?? (!shared && (openSeats > 0 || (!!frame?.outcome && roomy)));
@@ -481,10 +486,10 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
     setReactionToast(null);
   };
   const shellPanelOpen = drawerOpen || settingsOpen || toolsOpen;
-  const latest = useRef({ frame, pending, busy, shellPanelOpen });
-  latest.current = { frame, pending, busy, shellPanelOpen };
-  const post = () => latest.current.frame && port.current?.postMessage({ t: 'frame', frame: latest.current.frame, pending: latest.current.pending });
-  useEffect(() => void post(), [frame, pending]);
+  const latest = useRef({ frame, pending, lapsed, busy, shellPanelOpen });
+  latest.current = { frame, pending, lapsed, busy, shellPanelOpen };
+  const post = () => latest.current.frame && port.current?.postMessage({ t: 'frame', frame: latest.current.frame, pending: latest.current.pending, lapsed: latest.current.lapsed } satisfies ToGame);
+  useEffect(() => void post(), [frame, pending, lapsed]);
   // The frame applies the player's settings and platform tokens itself (sdk.ts connectToShell); changes reach an open table live.
   const postSettings = () => {
     const s = settings();
@@ -556,6 +561,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
         return;
       }
       if (msg?.t === 'cancel') return setPicked(null);
+      if (msg?.t === 'keep') return setPicked((was) => onKeep(was, msg.seq));
       if (msg?.t === 'confirm') {
         if (p === null || b || !f || f.outcome || f.seat === null || !f.activeSeats.includes(f.seat)) return;
         setPicked(null);
@@ -568,7 +574,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
       if (msg?.t !== 'propose' || !f || token === null) return;
       setMessage('');
       // A legal move waits for the player's confirm; anything else goes to the server, whose refusal explains it.
-      if (legalIndex(f, msg.move) >= 0) setPicked({ seq: f.seq, move: msg.move });
+      if (legalIndex(f, msg.move) >= 0) setPicked({ seq: f.seq, move: msg.move, lapsed: false });
       else send({ t: 'move', move: msg.move, clientMoveId: newId() });
     };
     // The sandboxed frame's origin is opaque, so '*' is the only target that reaches it; the port is private.
@@ -978,7 +984,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
         <span className="banner-dot" aria-hidden="true" />
         {spectating && (
           <span className="banner-badge spectator-badge" data-testid="spectating-badge">
-            {online && !revokedReason ? 'Spectating · Live' : 'Spectating'}
+            Watching{online && !revokedReason && <span className="live"> · Live</span>}
           </span>
         )}
         {hudInfo?.badge && !revokedReason && frame && !frame.outcome && (

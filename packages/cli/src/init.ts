@@ -1,4 +1,4 @@
-// bgc init: a new game folder from the cards template. Rules run in a sandbox with no file access, so the
+// bgc init: a new game folder from a template: `cards`, `grid` (pieces on a board) or `bluff` (secret choices made at once). Rules run in a sandbox with no file access, so the
 // CSV (the template's, or --csv with its images/ folder beside it) is baked into src/cards.ts here and the card
 // images are copied to assets/. The game-frame UI (ui/, on ADR 0005's stack) is copied as it is. The agent skills go to
 // .agents/skills/ (.claude/skills is a relative link to it), AGENTS.md lists the upstream skills, and the worked rules.json is locked for the id.
@@ -8,6 +8,7 @@ import { importComponents } from '@boardgamecommons/tabletop';
 import { lockedFor } from './rules.ts';
 
 const templates = resolve(import.meta.dirname, '../templates');
+const TEMPLATES = ['cards', 'grid', 'bluff'];
 
 // ADR 0006 (e): a managed block naming the upstream skills that match the installed versions. Never vendored.
 const AGENTS = `# Agent notes
@@ -24,7 +25,7 @@ Upstream skills, version-matched by \`npm install\`:
 <!-- bgc:end -->
 `;
 
-const readme = (title: string) => `# ${title}
+const readme = (title: string, cards: boolean) => `# ${title}
 
 A board game made with the Board Game Commons Kit.
 
@@ -38,14 +39,16 @@ npx bgc bots .               # many bot matches; deadlocks fail
 npx bgc push . --registry <url>
 \`\`\`
 
-The cards are in \`src/cards.ts\` (images in \`assets/\`); the rules are \`src/index.ts\`, the table is \`ui/\`.
+${cards ? 'The cards are in \`src/cards.ts\` (images in \`assets/\`); the' : 'The'} rules are \`src/index.ts\`. The table is \`ui/model.ts\` (what is where) and \`ui/art.ts\` (how it looks).
 Agent skills are in \`.agents/skills/\` (Claude Code reads the same folder as \`.claude/skills\`). Start with \`bgc-brief\`.
 `;
 
 export async function init(name: string | undefined, template = 'cards', csv?: string) {
-  if (!name) throw new Error('Usage: bgc init <name> [--template cards]');
+  if (!name) throw new Error('Usage: bgc init <name> [--template cards|grid|bluff]');
   if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(name)) throw new Error('The name must be lower-case letters, digits and dashes, such as my-game.');
-  if (template !== 'cards') throw new Error(`There is no "${template}" template. The one template is cards.`);
+  if (!TEMPLATES.includes(template)) throw new Error(`There is no "${template}" template. Choose ${TEMPLATES.join(', ')}.`);
+  const cards = template === 'cards';
+  if (csv !== undefined && !cards) throw new Error(`--csv goes with the cards template; ${template} has no cards.`);
   const dest = resolve(name);
   if (existsSync(dest)) throw new Error(`${name} already exists here, so init will not overwrite it.`);
 
@@ -54,8 +57,8 @@ export async function init(name: string | undefined, template = 'cards', csv?: s
   const src = join(templates, template);
   const table = csv ? resolve(csv) : join(src, 'cards.csv');
   const imagesDir = join(dirname(table), 'images');
-  const { components } = await importComponents({ csv: table, images: imagesDir });
-  const imagesRoot = realpathSync(resolve(imagesDir));
+  const { components } = cards ? await importComponents({ csv: table, images: imagesDir }) : { components: [] };
+  const imagesRoot = cards ? realpathSync(resolve(imagesDir)) : '';
   const seenAssets = new Set<string>();
   const assets: { src: string; name: string }[] = [];
   for (const c of components) {
@@ -72,25 +75,28 @@ export async function init(name: string | undefined, template = 'cards', csv?: s
     assets.push({ src: canonical, name: asset });
   }
   mkdirSync(join(dest, 'src'), { recursive: true });
-  mkdirSync(join(dest, 'assets'));
+  if (cards) mkdirSync(join(dest, 'assets'));
   copyFileSync(join(src, 'src/index.ts'), join(dest, 'src/index.ts'));
   cpSync(join(src, 'ui'), join(dest, 'ui'), { recursive: true });
   cpSync(join(src, 'test'), join(dest, 'test'), { recursive: true });
   for (const asset of assets) copyFileSync(asset.src, join(dest, 'assets', asset.name));
 
   const title = name.split('-').map((w) => w[0].toUpperCase() + w.slice(1)).join(' ');
-  const cards = components.map((c, i) => ({ id: c.id, image: `assets/${assets[i].name}`, fields: c.fields }));
-  writeFileSync(
-    join(dest, 'src/cards.ts'),
-    `// Made by bgc init from cards.csv. The rules cannot read files, so the cards live here as data.\nexport const GAME_ID = ${JSON.stringify(name)};\nexport const GAME_NAME = ${JSON.stringify(title)};\nexport const CARDS: { id: string; image: string; fields: Record<string, string> }[] = ${JSON.stringify(cards, null, 2)};\n`,
-  );
+  const named = `export const GAME_ID = ${JSON.stringify(name)};\nexport const GAME_NAME = ${JSON.stringify(title)};\n`;
+  if (cards) {
+    const data = components.map((c, i) => ({ id: c.id, image: `assets/${assets[i].name}`, fields: c.fields }));
+    writeFileSync(
+      join(dest, 'src/cards.ts'),
+      `// Made by bgc init from cards.csv. The rules cannot read files, so the cards live here as data.\n${named}export const CARDS: { id: string; image: string; fields: Record<string, string> }[] = ${JSON.stringify(data, null, 2)};\n`,
+    );
+  } else writeFileSync(join(dest, 'src/id.ts'), `// Made by bgc init.\n${named}`);
   cpSync(resolve(import.meta.dirname, '../skills'), join(dest, '.agents/skills'), { recursive: true });
   // Made here, not shipped: npm may drop a symlink from the package.
   mkdirSync(join(dest, '.claude'));
   // A Windows symlink needs admin rights; a junction doesn't, but must be absolute.
   if (process.platform === 'win32') symlinkSync(join(dest, '.agents/skills'), join(dest, '.claude/skills'), 'junction');
   else symlinkSync('../.agents/skills', join(dest, '.claude/skills'));
-  writeFileSync(join(dest, 'README.md'), readme(title));
+  writeFileSync(join(dest, 'README.md'), readme(title, cards));
   writeFileSync(join(dest, 'AGENTS.md'), AGENTS);
   const rules = lockedFor(JSON.parse(readFileSync(join(src, 'rules.json'), 'utf8')), name);
   writeFileSync(join(dest, 'rules.json'), `${JSON.stringify(rules, null, 2)}
@@ -123,7 +129,7 @@ export async function init(name: string | undefined, template = 'cards', csv?: s
   writeFileSync(join(dest, 'bgc.json'), `${JSON.stringify({ id: name, name: title, version: '1.0.0', rules: 'src/index.ts', ui: 'ui/index.html', ai: { art: 'none', audio: 'none', text: 'none', code: 'none' }, licence: 'MIT', assetLicences: ['CC0-1.0'], hostProtocol: 1 }, null, 2)}\n`);
   // The columns the template's rules read, taken from the rules themselves so they cannot drift.
   // shortcut: only matches `fields.<name>`, not `fields['name']` or destructuring; declare the columns if the template ever uses those.
-  const needs = [...new Set([...readFileSync(join(src, 'src/index.ts'), 'utf8').matchAll(/fields\.(\w+)/g)].map((m) => m[1]))];
+  const needs = !cards ? [] : [...new Set([...readFileSync(join(src, 'src/index.ts'), 'utf8').matchAll(/fields\.(\w+)/g)].map((m) => m[1]))];
   const have = Object.keys(components[0]?.fields ?? {});
-  return { dir: dest, cards: cards.length, needs, missing: needs.filter((c) => !have.includes(c)) };
+  return { dir: dest, cards: components.length, needs, missing: needs.filter((c) => !have.includes(c)) };
 }

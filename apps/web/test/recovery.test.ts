@@ -1,22 +1,25 @@
 // Browser tests for progressive /queue streaming, seat pruning, and /t/:id recovery controls.
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer, type IncomingMessage } from 'node:http';
+import { tmpdir } from 'node:os';
 import type { AddressInfo } from 'node:net';
 import type { Duplex } from 'node:stream';
 import { join } from 'node:path';
 import { browser } from '../../../checks/lib.ts';
 
-const distDir = join(import.meta.dirname, '..', 'dist');
+// A build of its own: apps/web/dist belongs to the tests that need the shell's test hooks.
+const distDir = mkdtempSync(join(tmpdir(), 'bgc-shell-'));
+after(() => rmSync(distDir, { recursive: true, force: true }));
 
 let distAssets: Record<string, { body: Buffer; type: string }> | null = null;
 
 function loadDist() {
   if (!distAssets) {
-    const res = spawnSync(process.execPath, [join(import.meta.dirname, '..', 'build.ts')], { encoding: 'utf8' });
+    const res = spawnSync(process.execPath, [join(import.meta.dirname, '..', 'build.ts'), '--out', distDir], { encoding: 'utf8' });
     if (res.status !== 0) throw new Error(`build failed: ${res.stderr || res.stdout}`);
     distAssets = {
       '/app.js': { body: readFileSync(join(distDir, 'app.js')), type: 'application/javascript; charset=utf-8' },
@@ -364,11 +367,11 @@ test('floating .live .msg alerts dismiss on click or Escape, Rematch guards doub
         await fallbackInput.waitFor();
         assert.equal(await fallbackInput.inputValue(), `${baseUrl}/t/fin1`);
         await page.getByText(/Clipboard unavailable/i).waitFor();
-        const selected = await page.evaluate(() => {
+        // The address is selected just after the field appears, ready to copy by hand.
+        await page.waitForFunction((want: string) => {
           const el = document.querySelector<HTMLInputElement>('input.invite-url-input');
-          return el ? el.value.slice(el.selectionStart ?? 0, el.selectionEnd ?? 0) : '';
-        });
-        assert.equal(selected, `${baseUrl}/t/fin1`, 'fallback input text is selected');
+          return el?.value.slice(el.selectionStart ?? 0, el.selectionEnd ?? 0) === want;
+        }, `${baseUrl}/t/fin1`, { timeout: 5000 });
 
         // 4. Open a second tab as co-player on fin1, then double-click Rematch on tab 1.
         const coPlayer = await ctx.newPage();

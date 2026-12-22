@@ -562,6 +562,12 @@ html.immersive .top .drawer-toggle { padding: 0 10px; }
   html.immersive .top [data-compact-actions] button:not([data-custom-label="true"][data-ready="true"]) .turn-action-label,
   html.immersive .top [data-compact-actions] .kbd-badge,
   html.immersive .top .banner-badge:not(.spectator-badge) { display: none; }
+  /* The word alone fits beside the actions. */
+  html.immersive .top .banner[data-spectating] { padding-inline: 6px; justify-content: center; }
+  html.immersive .top .banner[data-spectating] .banner-dot { display: none; }
+  html.immersive .top .banner[data-spectating] .banner-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  html.immersive .top .spectator-badge { flex: 0 1 auto; min-width: 0; padding: 0; letter-spacing: 0; font-size: 12px; border: 0; background: none; overflow: hidden; text-overflow: ellipsis; }
+  html.immersive .top .spectator-badge .live { display: none; }
 }
 html.immersive .top .settings summary {
   width: var(--bgc-target); padding: 0;

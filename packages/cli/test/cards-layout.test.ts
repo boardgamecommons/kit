@@ -43,10 +43,10 @@ function overlaps(a: { x: number; y: number; w: number; h: number }, b: { x: num
   return a.x < b.x + b.w && a.x + a.w > b.x && a.y < b.y + b.h && a.y + a.h > b.y;
 }
 
-test('cards template opponent plates have positive gaps and never overlap for 2 to 8 seats at 960px and 420px', async () => {
+test('cards template opponent plates have positive gaps and never overlap for 2 to 8 seats at 1200 and 420 wide', async () => {
   const model = await loadModel();
   for (const narrow of [false, true]) {
-    const expectedWidth = narrow ? 420 : 960;
+    const expectedWidth = narrow ? 420 : 1200;
     for (let seatCount = 2; seatCount <= 8; seatCount++) {
       const scene = model(makeMsg(seatCount), narrow);
       assert.equal(scene.width, expectedWidth);

@@ -93,10 +93,14 @@ test('the table highlights exactly the legal moves and explains a tap on an ille
       // Tester (first seat) moves; then compare highlights with the opponent-side legal list after the reply.
       const game = page.frameLocator('iframe[data-testid=game-frame]');
       await game.locator('[data-move-index]').first().click();
+      // Listen first: the frame can arrive before the click returns.
+      const after = (seq: number) => opp.next((m) => m.t === 'frame' && m.frame.seq > seq) as Promise<any>;
+      const moved = after(f.seq);
       await page.locator('[data-testid=confirm-move]').click();
-      f = ((await opp.next((m) => m.t === 'frame' && m.frame.seq > f.seq)) as any).frame;
+      f = (await moved).frame;
+      const replied = after(f.seq);
       opp.send({ t: 'move', move: f.legalMoves[0], clientMoveId: 'o1' });
-      f = ((await opp.next((m) => m.t === 'frame' && m.frame.seq > f.seq)) as any).frame;
+      f = (await replied).frame;
       await page.waitForFunction((s) => Number(document.querySelector('[data-testid=seat-view]')?.getAttribute('data-seq')) >= s, f.seq);
       const testerLegal = (await new Seat(stack, tableId, await page.evaluate(() => (window as any).__bgcToken)).connect()).legalMoves.length;
       assert.equal(await game.locator('[data-move-index]').count(), testerLegal);

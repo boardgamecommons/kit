@@ -1,8 +1,8 @@
 // Builds the platform shell into apps/web/dist (served by packages/runtime at the shell origin) and the
 // generic game UI into dist/generic-game (served at the sandbox origin for games without a UI of their own).
 // Usage: node apps/web/build.ts
-import { build, transform } from 'esbuild';
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { build, transform, type BuildOptions } from 'esbuild';
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { TOKENS_CSS } from '@boardgamecommons/core';
 
@@ -20,17 +20,25 @@ const common = {
   define: { 'process.env.NODE_ENV': '"production"', __BGC_TEST_HOOKS__: JSON.stringify(testHooks) },
 } as const;
 
-rmSync(dist, { recursive: true, force: true });
+// Test files build the shell side by side, so nothing is ever missing or half written: each file is replaced whole, and the folder is never cleared.
 mkdirSync(join(dist, 'generic-game'), { recursive: true });
+function put(path: string, data: string | Uint8Array) {
+  const part = `${path}.${process.pid}`;
+  writeFileSync(part, data);
+  renameSync(part, path);
+}
+async function bundle(options: BuildOptions) {
+  for (const f of (await build({ ...common, ...options, write: false })).outputFiles) put(f.path, f.contents);
+}
 
-await build({ ...common, entryPoints: { app: join(src, 'main.tsx') }, outdir: dist, format: 'esm', jsx: 'automatic' });
+await bundle({ entryPoints: { app: join(src, 'main.tsx') }, outdir: dist, format: 'esm', jsx: 'automatic' });
 const css = await transform(TOKENS_CSS + readFileSync(join(src, 'app.css'), 'utf8'), { loader: 'css', minify: true });
-writeFileSync(join(dist, 'app.css'), css.code);
-writeFileSync(
+put(join(dist, 'app.css'), css.code);
+put(
   join(dist, 'icon.svg'),
   '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="#141311"/><rect x="8" y="8" width="48" height="48" rx="10" fill="none" stroke="#e8c468" stroke-width="3"/><circle cx="32" cy="32" r="11" fill="#e8c468"/></svg>',
 );
-writeFileSync(
+put(
   join(dist, 'manifest.webmanifest'),
   `${JSON.stringify({
     name: 'Board Game Commons',
@@ -43,7 +51,7 @@ writeFileSync(
     icons: [{ src: '/icon.svg', sizes: 'any', type: 'image/svg+xml', purpose: 'any maskable' }],
   }, null, 2)}\n`,
 );
-writeFileSync(
+put(
   join(dist, 'index.html'),
   '<!doctype html><html lang="en-AU"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">' +
     '<meta name="theme-color" content="#141311"><title>Board Game Commons</title><link rel="manifest" href="/manifest.webmanifest"><link rel="icon" type="image/svg+xml" href="/icon.svg"><link rel="stylesheet" href="/app.css"><script type="module" src="/app.js"></script></head>' +
@@ -51,8 +59,8 @@ writeFileSync(
 );
 
 // The frame CSP allows scripts only from the sandbox origin, so the script is a file next to the page.
-await build({ ...common, entryPoints: [join(src, 'generic-game/main.ts')], outfile: join(dist, 'generic-game/main.js'), format: 'iife' });
-writeFileSync(
+await bundle({ entryPoints: [join(src, 'generic-game/main.ts')], outfile: join(dist, 'generic-game/main.js'), format: 'iife' });
+put(
   join(dist, 'generic-game/index.html'),
   '<!doctype html><html lang="en-AU"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">' +
     '<title>Game board</title><script src="main.js" defer></script></head><body><main id="game"><p>Loading the game…</p></main></body></html>',

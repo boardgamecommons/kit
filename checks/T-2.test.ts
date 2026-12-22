@@ -3,7 +3,7 @@
 // Proxy: three "days" are three full stack restarts (every room evicted and woken from storage); no real days pass.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Seat, browser, confirmMove, createTable, join, push, root, withStack } from './lib.ts';
+import { Seat, browser, confirmMove, createTable, join, push, root, waitSeq, withStack } from './lib.ts';
 
 test('a tester works through a Your-turn queue on 3 async Hex tables across 3 restarts, then rematches', async () => {
   await withStack(async (stack) => {
@@ -72,6 +72,7 @@ test('a tester works through a Your-turn queue on 3 async Hex tables across 3 re
         if (f.activeSeats.includes(f.seat!)) {
           opp.send({ t: 'move', move: f.legalMoves[0], clientMoveId: `fin-${i}` });
         } else {
+          await waitSeq(page, f.seq); // act on the position the tester sees, not the one the opponent's socket has
           await page.frameLocator('iframe[data-testid=game-frame]').locator('[data-move-index]').first().click();
           await confirmMove(page);
         }

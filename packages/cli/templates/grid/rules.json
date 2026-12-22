@@ -1,0 +1,107 @@
+{
+  "schemaVersion": "1",
+  "gameId": "crosslight",
+  "seats": {
+    "min": 2,
+    "max": 2
+  },
+  "status": "locked",
+  "lockedSha256": "5430f8becb4e0f8b89dca4711fb879ebcc21cb1267a82b9386d52b12bbb39e90",
+  "state": [
+    {
+      "name": "seats",
+      "type": "SeatId[]",
+      "visibility": "public",
+      "initial": "The two seats in join order."
+    },
+    {
+      "name": "turn",
+      "type": "integer index into seats",
+      "visibility": "public",
+      "initial": "0, the first seat."
+    },
+    {
+      "name": "moves",
+      "type": "integer",
+      "visibility": "public",
+      "initial": "0. The oil lasts 40 moves, both players together."
+    },
+    {
+      "name": "lamps",
+      "type": "{ id, seat, x, y, face }[]",
+      "visibility": "public",
+      "initial": "Four lamps each on the player's own edge, on columns 0, 2, 4 and 5 counted from their left, facing the rival."
+    }
+  ],
+  "phases": [
+    {
+      "id": "play",
+      "active": "turn",
+      "transitions": []
+    }
+  ],
+  "actions": [
+    {
+      "kind": "shine",
+      "phases": [
+        "play"
+      ],
+      "params": {
+        "lamp": "The id of one of the acting seat's lamps.",
+        "to": "The square it ends on, as x,y: its own, or up to two clear squares away in a straight line.",
+        "face": "0 up, 1 right, 2 down, 3 left: towards a square that is not a wall, a pillar or the seat's own lamp."
+      },
+      "revealsHidden": false,
+      "illegalReason": "A lamp slides up to two clear squares, then faces an open one."
+    }
+  ],
+  "invariants": [
+    {
+      "id": "same-seed-same-game",
+      "kind": "determinism",
+      "rule": "The same seed, seats and moves give the same state hash; all randomness comes from the match rng."
+    },
+    {
+      "id": "nothing-hidden",
+      "kind": "hidden-info",
+      "rule": "The whole state is public: every seat and spectator sees the same view."
+    },
+    {
+      "id": "one-lamp-a-square",
+      "kind": "conservation",
+      "rule": "No square ever holds two lamps, and no lamp stands on a pillar."
+    },
+    {
+      "id": "game-ends",
+      "kind": "termination",
+      "rule": "Every move burns one of 40 measures of oil, so the game ends after 40 moves at the latest."
+    },
+    {
+      "id": "two-beams",
+      "kind": "custom",
+      "rule": "After every move, each lamp of either seat that is caught in two or more rival beams goes out."
+    }
+  ],
+  "decisions": [
+    {
+      "id": "walk-into-light",
+      "tag": "[NEEDS DECISION]",
+      "question": "What happens to a lamp that moves into two rival beams?",
+      "options": [
+        "It goes out",
+        "It is safe until the rival's next move"
+      ],
+      "resolution": "It goes out: the rule is the same whoever moved."
+    },
+    {
+      "id": "end-and-ties",
+      "tag": "[NEEDS DECISION]",
+      "question": "When does the game end, and who wins a tie?",
+      "options": [
+        "Fewer than two lamps, or no oil; most lamps win and a tie is shared",
+        "Play until one side has no lamps"
+      ],
+      "resolution": "When a seat has fewer than two lamps or the oil runs out; most lamps win, and a tie is shared."
+    }
+  ]
+}

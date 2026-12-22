@@ -6,50 +6,83 @@ description: Build or change a Board Game Commons game's table in ui/ on the Rea
 # Board Game Commons presentation
 
 Use whenever `ui/` changes. Independent of the rules skills, but the engine's `projectView` is what the table shows,
-so build the engine first. `bgc init` gives a working table (Suit Streak); change it, don't start over.
+so build the engine first. `bgc init` gives a working table; change it, don't start over. Start from the nearest one:
+
+| Template | Its game | Shows how to do |
+| -------- | -------- | --------------- |
+| `cards` | Suit Streak | Hands, a deck, a row of plays, a move that says what it scores |
+| `grid` | Crosslight | Pieces on squares, a move made in three taps (piece, square, facing), lines of effect |
+| `bluff` | Salvage | Secret choices made at once, a reveal, two to four players round one table |
 
 The stack is fixed (ADR 0005): React 19, Base UI (`@base-ui/react`), Motion (`motion/react`), `@dnd-kit/core`,
 Howler.js and PixiJS v8. **Never replace it with a plain HTML/CSS page**, and never write a second game for devices
 without WebGL: the Compatibility renderer draws the same model.
 
 Read `table-design-rules.md` beside this file first: game actions are played on in-world objects, chrome is pressed,
-and text lives in DOM. Then, before any PixiJS code, read the upstream skill `node_modules/pixi.js/skills/pixijs/SKILL.md` and the topic files
+and text lives in DOM. Only if you write a stage of your own, read the upstream skill `node_modules/pixi.js/skills/pixijs/SKILL.md` and the topic files
 it routes you to. Don't copy it here.
 
-## The files
+## Draw it once
+
+You say where things are and paint each kind of thing once, with the browser's 2D canvas calls. The Kit draws that on the
+PixiJS stage and on Compatibility, casts the shadows, and moves, flips, deals and stacks the pieces. You write no
+animation code and no PixiJS code.
 
 | File | Owns |
 | ---- | ---- |
 | `ui/model.ts` | The semantic presentation model: frame in, `Scene` out (items with position, size, label, move, selection). Every decision about what shows lives here. |
-| `ui/draw.ts` | PixiJS: draws the `Scene` onto the stage. Effects follow `ctx.tier` and `ctx.contrast`. Loaded on demand, so only PixiJS code goes here. |
-| `ui/compat.tsx` | Compatibility renderer: the same `Scene` as SVG. Draws only. |
-| `ui/hud.tsx` | Text the player reads (scores, seats), as DOM in `rem`. |
-| `ui/main.ts` | Wires them into `mount()` (`stage: () => import('./draw.ts')`), and plays sounds in `onFrame`. |
-| `@boardgamecommons/presentation` | Shared shell, mirror, Pixi stage, Adaptive Quality, sound, imported by every game at the Kit's version. To change a file for one game, copy it into `ui/` and import the copy. |
+| `ui/art.ts` | The look, a `TableArt`: `surface`, `board()`, `piece()`, and `moments()` for one-shot celebrations. Paints only what the item says. |
+| `ui/main.ts` | `mount({ model, ...painted(art), board: 'Name for screen readers' })`, and sounds in `onFrame`. |
+| `@boardgamecommons/presentation` | Shared shell, mirror, both renderers, motion, Adaptive Quality, materials and ready-made pieces, imported by every game at the Kit's version. |
+
+## Make the table feel physical
+
+- **A thing is one piece wherever it lies.** Give the card in the hand and the same card on the table one `piece`. Say
+  where it comes `from` (a deck, a seat) and where it goes `to`; when only the new frame knows, such as who won it, use the
+  Scene's `gone`. Change `side` to turn it over, `tilt` to lay it askew.
+- **Never leak through motion.** A face-down card's `piece` and `id` must not name the card. `bluff` uses the seat and round.
+- **Paint from the pieces the Kit has** before drawing your own: `cardStock`, `playingCard`, `cardBack`, `cardFan`, `stone`,
+  `socket`, `frame`, `outline`, and `p.material('felt' | 'walnut' | 'slate' | ...)`.
+- `height` says how thick a piece is (0 printed on the table, 1 a card, 3 a chunky stone). `cut` gives a figure or a round
+  piece a shadow of its own shape.
+- Lay hands out with `handLayout`, boards with `hexLayout`.
+
+## Help the player decide
+
+- **`preview` explains a move before it is made**: `light` names the items it concerns, `value` is a few characters such as
+  `2×2 = 4`. Work it out in the model from the view, and say the same in the item's `label`.
+- **`choose(msg, local, ['card', 'wreck'])`** makes a move in several taps. It narrows `legalMoves` a field at a time, so
+  the table never offers a step that leads nowhere. Spread `c.tap(field, value)` into the item. `settle` proposes one of the
+  moves left, so the last field is optional. Where players choose at once, pass the round as `turn`,
+  and give `mount()` a `decision`, such as the round: otherwise a rival's move empties your hand. It must change with every
+  new question, even one with the same answers.
+- **`path`** is a lit line for a fact that stays, such as a winning chain. `fx` in `moments()` is decoration and may not play.
+- **`fit` and `short`** on a label that sits in a box: enlarged text that no longer fits says `short`, such as the seat's shape, instead of a
+  cut-off name.
+- **`aim: true`** on a board of many small cells opens a lens under a finger, so the whole board fits a phone. Give each cell
+  a `short` name.
 
 ## Rules
 
-- Change `model.ts` first, then both renderers. If one renderer needs a fact the other lacks, it belongs in the model.
+- Change `model.ts` first, then `art.ts`. A painter that needs a fact the item lacks means the model should say it.
 - Every item a player can try gets `move` (and `moveIndex` when legal). The mirror turns it into a real button over the
   stage, at least 44 px, with `data-move-index`; the shell explains a refused move. Set `minWidth` on the `Scene` when
   small targets would otherwise shrink below 44 px on a phone.
 - Every drag has a tap: set `draggable` and `dropTarget`, never make drag the only way.
 - The game frame's CSP has no `unsafe-eval`, no `connect-src` and no `media-src`:
-  - import PixiJS through `pixi.js/unsafe-eval` (`@boardgamecommons/presentation`'s stage does);
-  - never use `Assets.load`, which fetches: get textures with `ctx.texture(src)`, which loads an `<img>` with
-    `crossOrigin = 'anonymous'` and calls `Texture.from(img)`. The frame's origin is opaque, so its own `assets/` are
-    cross-origin; without `crossOrigin` WebGL refuses them ("contains cross-origin data");
+  - never `fetch` a picture: `p.image('../assets/a.webp')` gives it, or null until it arrives, and the piece is painted
+    again then;
   - import sounds (`import hit from './hit.wav'`): `bgc push` bundles them as `data:` URIs that Howler decodes with
     Web Audio. Never `html5: true`.
 - Colours come from `--bgc-*` tokens or the game's own palette (`bgc-art-direction`); pair every colour with a shape.
-- PixiJS loads only when a GPU tier first draws (`ui/index.html` loads `main.js` as a module, so `bgc push` splits it
-  at `import()`). Nothing outside `draw.ts` may import `draw.ts` or `pixi.js`: put colours and helpers both
-  renderers share in `model.ts`, or PixiJS returns to the first download.
-- High Contrast: the Display menu's toggle (the OS setting by default) switches the `--bgc-*` tokens, rings every
-  legal target in the mirror, and redraws the stage with `ctx.contrast`; drop glows and soft fills when it is on.
-- Canvas text scales by `ctx.textScale`, so the player's text setting reaches it.
-- Adaptive Quality: `ctx.tier` is `ultra`, `standard` or `low`; turn off blur, particles and gradients as it drops.
-  Software WebGL and slow frames go to Compatibility on their own; players override it in the Display menu.
+- PixiJS loads only when a GPU tier first draws. Never import `pixi.js` from `ui/`, or it returns to the first download.
+  A game that needs its own stage passes `stage: () => import('./draw.ts')` and `Compat` to `mount()` instead of
+  `...painted(art)`, and imports PixiJS only in that file.
+- High Contrast: `p.contrast` is on. Use solid fills and strong outlines, in black and white by `p.dark`. The Kit drops its
+  own shadows, grain and effects.
+- Names, counts and scores are `labels`, not paint. Printed words on a piece scale by `p.textScale`.
+- Adaptive Quality belongs to the Kit: effects drop with the tier, and software WebGL and slow frames go to Compatibility.
+  Players override it in the Display menu.
 
 ## Check
 

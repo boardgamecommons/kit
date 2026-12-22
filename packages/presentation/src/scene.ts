@@ -1,8 +1,20 @@
 // The semantic presentation model (ADR 0005 (b) 4): one description of what the table shows. The PixiJS stage,
-// the Compatibility (SVG) renderer and the accessibility mirror all read it, so the Compatibility renderer is
+// the Compatibility (2D canvas) renderer and the accessibility mirror all read it, so the Compatibility renderer is
 // never a second game. Positions are in the scene's own units; renderers scale them to the screen.
 // Part of @boardgamecommons/presentation, which every Kit game's frame imports.
-import type { Json } from '@boardgamecommons/core';
+import { canonicalJson, type Json } from '@boardgamecommons/core';
+
+/** Explains a move on the board itself. The model works it out from the view; the Kit lights it up on every renderer. Say the same in the
+ * item's `label`, for players who hear the table. */
+export interface Preview {
+  /** Ids of the items it concerns: the tiles it joins, the squares it threatens. Neighbours share one outline. */
+  light?: string[];
+  /** A few characters beside it, such as +5. */
+  value?: string;
+}
+
+/** The lift of a chosen piece, unless its item says otherwise. */
+export const LIFT = 14;
 
 export interface Item {
   id: string;
@@ -28,9 +40,50 @@ export interface Item {
   data?: Record<string, string>;
   /** Accepts a dragged item: dropping one here proposes the dragged item's move. */
   dropTarget?: boolean;
-  /** May be dragged onto a drop target (tap still works: drag never replaces tap). */
+  /** May be dragged onto a drop target (tap still works: drag never replaces tap). Dragging an item with only a `select`
+   * chooses it, and dropping it does what tapping the target does, so one model serves tap, drag and keyboard. */
   draggable?: boolean;
+  /** The physical piece this item shows, when it is not `id`: a card in the hand and the same card on the table share one,
+   * so it travels between them. A piece appears once in a Scene. */
+  piece?: string;
+  /** Id of the item this piece comes from when it first appears, such as a deck or a seat. */
+  from?: string;
+  /** Id of the item this piece goes to when it leaves the Scene. */
+  to?: string;
+  /** Which way up it is, such as 'back' or 'face'. The piece turns over when this changes. */
+  side?: string;
+  /** Degrees it lies turned, clockwise, such as a card in a fanned hand. */
+  tilt?: number;
+  /** What playing this would do, shown on the table while the pointer, the keyboard or a finger is on it, and once it is chosen. */
+  preview?: Preview;
+  /** Its short name on the aim lens, such as F6. */
+  short?: string;
+  /** How far it lifts when chosen, in scene units. Default 14; 0 for something set into the board. */
+  raise?: number;
 }
+
+/** Words on the table: names, counts, scores. They are page text over the stage, so they stay sharp and follow the player's text size.
+ * Screen readers read the items' own labels, not these. */
+export interface Label {
+  id: string;
+  x: number;
+  y: number;
+  text: string;
+  /** Text size in scene units. Default 16. It never draws under 12 px. */
+  size?: number;
+  /** Which point of the text sits at (x, y). Default 'middle'. */
+  align?: 'start' | 'middle' | 'end';
+  /** Widest it may be, in scene units: a name that is longer, or enlarged, ends in an ellipsis. Default: as wide as its words. */
+  fit?: number;
+  /** Said instead of `text` where that does not fit, such as a seat's shape alone for `● Greta`. */
+  short?: string;
+  /** `strong` for the number or name that matters, `badge` for text on a pill. */
+  look?: 'plain' | 'strong' | 'badge';
+  colour?: string;
+}
+
+/** An item's id (or its piece's), or a point in scene units. */
+export type Spot = string | { x: number; y: number };
 
 export interface Scene<I extends Item = Item> {
   width: number;
@@ -48,6 +101,15 @@ export interface Scene<I extends Item = Item> {
   /** Short phase/hand badge shown in the shell top bar (e.g. "Hand 1 · Passing"). */
   badge?: string;
   items: I[];
+  labels?: Label[];
+  /** Where pieces that have left the table went, by piece: the seat that won the coins. For what only the new frame knows; it overrides
+   * the `to` a piece had while it was here. */
+  gone?: Record<string, string>;
+  /** A lit line through places in order, such as a winning chain. It draws itself when it first appears and stays while the Scene has it. */
+  path?: { through: Spot[]; colour?: string; width?: number };
+  /** For a board of many small cells. A finger on it opens a lens over the nearest one; sliding aims and lifting chooses, so the whole board
+   * fits a phone and cells may be smaller than a fingertip. */
+  aim?: boolean;
 }
 
 const FINE_TARGET = 24;
@@ -70,8 +132,8 @@ export function minWidthFine(scene: Scene): number | undefined {
 
 /** Legal index of a move, or undefined, for building items. */
 export const indexOf = (legal: Json[], move: Json): number | undefined => {
-  const key = JSON.stringify(move);
-  const i = legal.findIndex((m) => JSON.stringify(m) === key);
+  const key = canonicalJson(move);
+  const i = legal.findIndex((m) => canonicalJson(m) === key);
   return i < 0 ? undefined : i;
 };
 

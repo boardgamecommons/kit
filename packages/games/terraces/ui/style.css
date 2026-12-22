@@ -1,6 +1,1 @@
-/* Terraces' own styles. The shared frame shell comes from @boardgamecommons/presentation, as ui/main.css. */
-.stage { background: #e7dcc0; }
-.scores { display: flex; flex-wrap: wrap; gap: var(--bgc-space-1) var(--bgc-space-3); margin: 0; padding: 0; list-style: none; font-size: var(--bgc-text-sm); color: var(--bgc-ink-soft); flex: none; }
-.scores .is-active { color: var(--bgc-ink); font-weight: 650; }
-.scores b { color: var(--bgc-ink); }
-.action:disabled { opacity: 0.6; cursor: default; border-color: var(--bgc-line); background: var(--bgc-surface); }
+/* Terraces has no styles of its own: art.ts paints it, on the shared frame shell from ui/main.css. */

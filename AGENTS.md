@@ -21,7 +21,7 @@ agent skills, a sandbox, and the Reference host for local play. Names are in `GL
 
 ## Rules
 
-- `npm run check` must pass: the name check, `scripts/check-boundaries.ts`, `scripts/check-docs.ts`, every package and reference game's own tests, then
+- `npm run check` must pass: the name check, `scripts/check-boundaries.ts`, `scripts/check-docs.ts`, every package and reference game's own tests (`scripts/test.ts`), then
   `scripts/mvp-check`.
 - Import another Kit package by name, through its `exports`, never by relative path.
 - `scripts/pack-kit.ts` builds the npm tarballs. The published Kit packages share one version. A local pack is
@@ -30,10 +30,10 @@ agent skills, a sandbox, and the Reference host for local play. Names are in `GL
   `latest` (ticket 61).
 - The project was called Boardfolk until 2026-11-28. Only `GLOSSARY.md` and `scripts/check-names.ts` keep
   the old name; the check fails on it anywhere else.
-- Game UIs (the `cards` template and every Reference game) use ADR 0005's stack: React 19, Base UI, Motion,
+- Game UIs (every template and every Reference game) use ADR 0005's stack: React 19, Base UI, Motion,
   `@dnd-kit`, Howler.js and PixiJS v8, with one semantic presentation model read by the PixiJS stage, the
   Compatibility renderer and the accessibility mirror. Never a plain HTML/CSS game UI. Shared UI code lives in
-  `packages/presentation`, which the template and the Reference games import (ticket 60); never copy it back into a
+  `packages/presentation`, which the templates and the Reference games import (ticket 60); never copy it back into a
   game.
 - Tables follow `packages/cli/skills/bgc-presentation/table-design-rules.md`: game actions are played on in-world objects,
   only chrome uses buttons, text lives in DOM, one chrome row at compact width. It ships with the skills, so Designers get it too.

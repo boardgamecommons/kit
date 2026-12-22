@@ -15,8 +15,8 @@ test('init makes a folder that fuzzes clean', async () => {
     const made = await cli(['init', 'demo', '--template', 'cards'], { cwd });
     assert.equal(made.code, 0, made.stderr);
     // bgc is on the PATH only once the new folder's own install has run, so the next steps say so.
-    assert.match(made.stdout, /Next: cd demo && npm install, then npx bgc fuzz \./);
-    assert.ok(existsSync(join(cwd, 'demo/assets/card-01.png')));
+    assert.match(made.stdout, /Next: cd demo && npm install, then npx bgc dev \./);
+    assert.ok(existsSync(join(cwd, 'demo/assets/card-01.webp')));
     assert.ok(existsSync(join(cwd, 'demo/tsconfig.json')), 'init writes tsconfig.json');
     const pkg = JSON.parse(readFileSync(join(cwd, 'demo/package.json'), 'utf8'));
     assert.equal(pkg.scripts.typecheck, 'tsc --noEmit', 'init adds a typecheck script');
@@ -61,7 +61,7 @@ test('init without --template uses cards, the one template', async () => {
   try {
     const made = await cli(['init', 'plain'], { cwd });
     assert.equal(made.code, 0, made.stderr);
-    assert.ok(existsSync(join(cwd, 'plain/assets/card-01.png')));
+    assert.ok(existsSync(join(cwd, 'plain/assets/card-01.webp')));
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }
@@ -98,7 +98,7 @@ test('dev starts a host, pushes the game, seats bots at every seat but one and p
 // A one-card CSV beside an images/ folder, with the given header and row.
 const csvIn = (dir: string, header: string, row: string) => {
   mkdirSync(join(dir, 'in/images'), { recursive: true });
-  cpSync(join(import.meta.dirname, '../templates/cards/images/card-01.png'), join(dir, 'in/images/card-01.png'));
+  cpSync(join(import.meta.dirname, '../templates/cards/images/card-01.webp'), join(dir, 'in/images/card-01.webp'));
   writeFileSync(join(dir, 'in/cards.csv'), `${header}\n${row}\n`);
   return join(dir, 'in/cards.csv');
 };
@@ -106,10 +106,10 @@ const csvIn = (dir: string, header: string, row: string) => {
 test('init --csv names the columns the rules read and warns when the CSV lacks them', async () => {
   const cwd = mkdtempSync(join(tmpdir(), 'bgc-cli-'));
   try {
-    const lacking = await cli(['init', 'bare', '--csv', csvIn(cwd, 'id,name,image', 'a,A,card-01.png')], { cwd });
+    const lacking = await cli(['init', 'bare', '--csv', csvIn(cwd, 'id,name,image', 'a,A,card-01.webp')], { cwd });
     assert.equal(lacking.code, 0, lacking.stderr);
     for (const column of ['suit', 'value']) assert.match(lacking.stderr, new RegExp(`lacks the columns.*\\b${column}\\b`), column);
-    const having = await cli(['init', 'full', '--csv', csvIn(cwd, 'id,name,suit,value,image', 'a,A,Ember,1,card-01.png')], { cwd });
+    const having = await cli(['init', 'full', '--csv', csvIn(cwd, 'id,name,suit,value,image', 'a,A,Ember,1,card-01.webp')], { cwd });
     assert.equal(having.code, 0, having.stderr);
     assert.equal(having.stderr, '');
     for (const column of ['suit', 'value']) assert.match(having.stdout, new RegExp(`rules read the columns.*\\b${column}\\b`), column);
@@ -266,14 +266,14 @@ test('init --csv refuses image path traversal and duplicate destination basename
     assert.match(trav.stderr, /must stay inside/);
     assert.ok(!existsSync(join(cwd, 'demo-game/assets/marker.txt')));
 
-    cpSync(join(import.meta.dirname, '../templates/cards/images/card-01.png'), join(csvDir, 'images/a/card.png'));
-    cpSync(join(import.meta.dirname, '../templates/cards/images/card-02.png'), join(csvDir, 'images/b/card.png'));
-    writeFileSync(join(csvDir, 'dup-basename.csv'), 'id,image\nc1,a/card.png\nc2,b/card.png\n');
+    cpSync(join(import.meta.dirname, '../templates/cards/images/card-01.webp'), join(csvDir, 'images/a/card.webp'));
+    cpSync(join(import.meta.dirname, '../templates/cards/images/card-02.webp'), join(csvDir, 'images/b/card.webp'));
+    writeFileSync(join(csvDir, 'dup-basename.csv'), 'id,image\nc1,a/card.webp\nc2,b/card.webp\n');
 
     const dup = await cli(['init', 'dup-game', '--csv', join(csvDir, 'dup-basename.csv')], { cwd });
     assert.notEqual(dup.code, 0);
-    assert.match(dup.stderr, /Duplicate asset filename "card\.png"/);
-    assert.ok(!existsSync(join(cwd, 'dup-game/assets/card.png')));
+    assert.match(dup.stderr, /Duplicate asset filename "card\.webp"/);
+    assert.ok(!existsSync(join(cwd, 'dup-game/assets/card.webp')));
   } finally {
     rmSync(cwd, { recursive: true, force: true });
   }

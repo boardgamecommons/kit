@@ -1,21 +1,16 @@
-// The game frame's entry: bgc bundles this file, and the .tsx it imports, into ui/main.js.
-// The stack is ADR 0005's: React 19, Base UI, Motion, @dnd-kit, Howler.js and PixiJS v8. Plain DOM is only the
-// Compatibility renderer, and it reads the same model as the PixiJS stage.
-import { mount } from '@boardgamecommons/presentation';
-import { Compat } from './compat.tsx';
-import { Hud } from './hud.tsx';
-import { model } from './model.ts';
-import { play } from '@boardgamecommons/presentation';
+// The game frame's entry: bgc bundles this file, and what it imports, into ui/main.js.
+// model.ts says what the table shows, art.ts paints it, and the Kit does the rest on ADR 0005's stack (React 19, PixiJS v8, @dnd-kit, Howler.js).
+import { mount, painted, play } from '@boardgamecommons/presentation';
 import { CARDS } from '../src/cards.ts';
+import { art } from './art.ts';
+import { model } from './model.ts';
 
 const suit = (id: string) => CARDS.find((c) => c.id === id)?.fields.suit;
 let streak = 0;
 
 mount({
   model,
-  stage: () => import('./draw.ts'),
-  Compat,
-  Hud,
+  ...painted(art),
   board: 'Suit Streak table',
   onFrame(next, prev) {
     const last = (next.frame.view as { last: string | null }).last;

@@ -6,9 +6,26 @@ body { font-family: var(--bgc-font); background: var(--bgc-surface); color: var(
 .loading { margin: 0; padding: var(--bgc-space-4); }
 
 .table { height: 100%; display: flex; flex-direction: column; gap: var(--bgc-space-2); padding: var(--bgc-space-2); }
+/* The game's table, edge to edge. Text and quiet controls on it take their colour from it, not from the page theme. */
+.table { position: relative; }
+.table > :not(.table-top, .display-backdrop) { position: relative; }
+.table-top { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.table[data-surface] .stage { background: none; }
+.table[data-surface] .stage-canvas, .table[data-surface] .stage-svg { border-radius: 0; overflow: visible; }
+.table[data-surface=dark] :is(.hud-strip, .tray, .labels) { --bgc-ink: #f8f1e3; --bgc-ink-soft: #ded5c3; --bgc-surface: #1b1510; --bgc-line: #8d8471; --bgc-legal: #f0c060; --bgc-legal-bg: #1b1510; }
+.table[data-surface=light] :is(.hud-strip, .tray, .labels) { --bgc-ink: #1d1712; --bgc-ink-soft: #40362b; --bgc-surface: #fffaf0; --bgc-line: #7a6d5b; --bgc-legal: #245a31; --bgc-legal-bg: #fffaf0; }
+
+/* Words on the stage, placed in scene units, never under 12 px, and as many times larger as the player's text setting says. */
+.labels { position: absolute; inset: 0; pointer-events: none; container-type: inline-size; color: var(--bgc-ink); }
+.label { position: absolute; transform: translate(var(--pull), -50%); font-size: max(calc(var(--size) * 100cqw), 0.75rem); line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.label[data-look=strong] { font-weight: 750; }
+.label[data-look=badge] { font-weight: 700; padding: 0.1em 0.6em; border-radius: 999px; background: var(--bgc-surface); }
 .hud-strip { display: flex; flex-wrap: wrap; align-items: center; gap: var(--bgc-space-2); flex: none; min-width: 0; max-width: 100%; }
 .hud-strip > * { flex: 1 1 auto; min-width: 0; max-width: 100%; }
 .hud-strip:empty { display: none; }
+/* For ears only: a Hud whose facts already show on the table. */
+.said { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.hud-strip:has(> .said:only-child) { position: absolute; }
 
 .display-backdrop {
   position: fixed; inset: 0; z-index: 40; display: flex; align-items: flex-start; justify-content: flex-end;
@@ -40,12 +57,19 @@ body { font-family: var(--bgc-font); background: var(--bgc-surface); color: var(
 /* The stage keeps the Scene's aspect and fits the space left (container units). A Scene with minWidth pans
    sideways inside this area on a narrow screen; the page itself never scrolls. */
 .stage-area { flex: 1; min-height: 0; container-type: size; display: flex; padding: 8px; overflow: auto; overscroll-behavior: contain; }
+/* A painted table runs edge to edge, so a phone gives the board its whole width. */
+@media (max-width: 600px) { .table[data-surface] { padding-inline: 0; } .table[data-surface] .stage-area { padding-inline: 0; } }
 .stage { position: relative; margin: auto; flex: none; width: min(100cqw, 100cqh * var(--aspect)); min-width: var(--min-width-fine, 0); aspect-ratio: var(--aspect); border-radius: 18px; overflow: visible; }
 .stage-canvas, .stage-svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; border-radius: 18px; overflow: hidden; }
 .stage-canvas canvas { display: block; border-radius: inherit; }
 .mirror { position: absolute; inset: 0; }
+.mirror[data-aim] { touch-action: none; }
+.lens { position: absolute; z-index: 3; transform: translate(-50%, -50%); pointer-events: none; }
+.lens canvas { width: 100%; height: 100%; border-radius: 50%; border: 3px solid #f6e7c0; box-shadow: 0 0 0 2px rgb(0 0 0 / 0.7), 0 12px 30px rgb(0 0 0 / 0.55); }
+.lens b { position: absolute; left: 50%; bottom: -10px; transform: translateX(-50%); padding: 2px 12px; border-radius: 999px; background: #1b1510; color: #fff8e6; border: 2px solid #f6e7c0; font-size: 1rem; line-height: 1.3; }
 .mirror-target, .mirror-zone {
-  position: absolute; transform: translate(-50%, -50%); margin: 0; padding: 0; border: 0; border-radius: 12px;
+  /* `translate`, not `transform`: it comes before a tilt's `rotate`, so a turned target stays over its piece. */
+  position: absolute; translate: -50% -50%; margin: 0; padding: 0; border: 0; border-radius: 12px;
   background: transparent; color: inherit; cursor: pointer; touch-action: none;
 }
 /* Fine-pointer targets are at least 24 px (WCAG 2.2 SC 2.5.8, C42); touch targets are at least 44 px. */
@@ -70,6 +94,9 @@ body { font-family: var(--bgc-font); background: var(--bgc-surface); color: var(
   }
 }
 .mirror-target[data-legal=true]:hover { background: rgb(255 255 255 / 0.06); }
+.mirror-target { -webkit-tap-highlight-color: transparent; }
+/* A painted table shows what is under the pointer itself. */
+.table[data-surface] .mirror-target[data-legal=true]:hover { background: none; }
 .mirror-zone[data-over] { outline: 3px dashed #f0c060; outline-offset: -6px; }
 
 .tray { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--bgc-space-2); }

@@ -6,7 +6,7 @@ description: Implement or change a Board Game Commons game's rules engine (src/i
 # Board Game Commons engine
 
 Use once `bgc rules check <game folder>` passes. `src/index.ts` must default-export a `Game` from
-`@boardgamecommons/core`; the template's Suit Streak is a complete example to change.
+`@boardgamecommons/core`; the template's game is a complete example to change.
 
 ## Rules
 

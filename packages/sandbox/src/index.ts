@@ -24,6 +24,11 @@ const MiB = 1024 * 1024;
 // QuickJS checks its interrupt only between bytecodes, so one long builtin call (a huge Array.fill) can
 // overrun the deadline. Past it by this much, the host terminates the whole slot and respawns it.
 const WATCHDOG_GRACE_MS = 50;
+// The watchdog reads the slot's own CPU time, so rules that are waiting for a turn on a busy machine are left alone: a bot
+// killed for that would stall its table for good. A slot still going after this long is stopped whatever it has used.
+const WATCHDOG_WALL_MS = 2000;
+/** How far past its CPU budget a late slot may be before it counts as stuck in a builtin. */
+const OVERRUN_MS = 10;
 const DIGEST_CACHE_LIMIT = 16;
 
 type Job = {
@@ -123,11 +128,25 @@ export function createSandboxPool(opts: { size?: number; cpuMs?: number; memoryB
       const call: Call = hit
         ? { id: job.id, digest: job.digest, op: job.op, argsJson: job.argsJson, cpuMs: job.cpuMs, fresh: false }
         : { id: job.id, digest: job.digest, bundle: job.bundle, op: job.op, argsJson: job.argsJson, cpuMs: job.cpuMs, fresh: job.fresh };
-      slot.timer = setTimeout(() => {
+      const kill = () => {
+        if (slot.job !== job) return;
         slot.ready = false; // no new job may land on a slot that is being terminated
         finish(slot, { error: new SandboxError('cpu', limitMessage('cpu', job.cpuMs)) });
         void slot.worker.terminate();
-      }, job.cpuMs + WATCHDOG_GRACE_MS);
+      };
+      const budget = job.cpuMs + WATCHDOG_GRACE_MS;
+      const usedMs = (from?: NodeJS.CpuUsage) => slot.worker.cpuUsage(from).then((u) => (u.user + u.system) / 1000);
+      const base = slot.worker.cpuUsage().catch(() => undefined);
+      const began = performance.now();
+      const watch = async () => {
+        const wall = performance.now() - began;
+        if (wall >= budget + WATCHDOG_WALL_MS) return kill();
+        // No answer in a grace period means one long builtin call: stop it.
+        const used = await Promise.race([base.then(usedMs), new Promise<number>((done) => setTimeout(done, WATCHDOG_GRACE_MS, Infinity).unref())]).catch(() => Infinity);
+        if (used >= job.cpuMs + OVERRUN_MS) return kill();
+        if (slot.job === job) slot.timer = setTimeout(watch, Math.max(5, job.cpuMs + OVERRUN_MS - used));
+      };
+      slot.timer = setTimeout(watch, budget);
       slot.worker.postMessage(call);
     }
   }
