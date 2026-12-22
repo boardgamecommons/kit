@@ -29,7 +29,7 @@ export type ApiCtx = {
 
 type ErrorMeta = { code?: string; resetsAt?: string; openTableId?: string | null };
 
-class HttpError extends Error {
+export class HttpError extends Error {
   status: number;
   code?: string;
   resetsAt?: string;
@@ -220,7 +220,10 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
           throw new HttpError(409, `${manifest.id}@${manifest.version} already exists, and versions are immutable. Raise "version" in bgc.json and push again.`);
         // Admission before storage, so a refused version holds no bytes and no semver.
         const seats = Array.from({ length: manifest.maxSeats }, (_, i) => `s${i}`);
-        const admission = await ctx.admit(Buffer.from(files['rules.js']).toString('utf8'), seats).catch((e: Error) => ({ problems: [{ kind: 'stuck', message: e.message }] as Problem[], moves: 0, matches: 0 }));
+        const admission = await ctx.admit(Buffer.from(files['rules.js']).toString('utf8'), seats).catch((e: Error) => {
+          if (e instanceof HttpError) throw e; // the host failed, not the version
+          return { problems: [{ kind: 'stuck', message: e.message }] as Problem[], moves: 0, matches: 0 };
+        });
         if (admission.problems.length)
           throw new HttpError(422, `This version did not pass admission (${admission.problems.length} problem${admission.problems.length === 1 ? '' : 's'}): ${admission.problems.map((p) => (p.seed === undefined ? p.message : `seed ${p.seed}, move ${p.seq}: ${p.message}`)).join('; ')}. Run bgc fuzz with --seed to play a seed again.`);
         // Bytes first: a catalog row never points at a bundle that is not in R2.
@@ -288,7 +291,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         const r = await ctx.room(tableId, 'init', { version: v.version_id, seats: seatIds, bots: bots.map((b: number) => seatIds[b]), seed: randomBytes(32).toString('hex'), turnSeconds });
         if (r.status !== 200) {
           catalog.dropTable(tableId);
-          throw new HttpError(r.status === 409 ? 409 : 422, r.body?.error ?? 'The table could not start.');
+          throw new HttpError(r.status === 409 || r.status === 503 ? r.status : 422, r.body?.error ?? 'The table could not start.');
         }
         return send(200, { tableId, joinUrl: `${ctx.shellUrl}/t/${tableId}` });
       }
@@ -337,7 +340,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
             });
             if (r.status !== 200) {
               catalog.clearRematch(t.table_id, nextTableId);
-              throw new HttpError(r.status === 409 ? 409 : 422, r.body?.error ?? 'The rematch table could not start.');
+              throw new HttpError(r.status === 409 || r.status === 503 ? r.status : 422, r.body?.error ?? 'The rematch table could not start.');
             }
             await ctx.room(t.table_id, 'rematch', { tableId: nextTableId, initiatedBy: seat.nickname });
           })();

@@ -5,6 +5,8 @@
   "main": "src/api.ts",
   "compatibility_date": "2026-07-01",
   "compatibility_flags": ["nodejs_compat"],
+  // Rules run inside this Worker (src/rules.ts). Admission plays thousands of calls in one invocation.
+  "limits": { "cpu_ms": 300000 },
   "assets": { "directory": "../../apps/web/dist", "binding": "ASSETS", "not_found_handling": "single-page-application", "run_worker_first": true },
   "durable_objects": {
     "bindings": [
@@ -15,8 +17,6 @@
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Catalog", "MatchRoom"] }],
   "r2_buckets": [{ "binding": "BUNDLES", "bucket_name": "bgc-bundles" }],
   "services": [
-    // The hosted rules sandbox is spike S-1; until it lands, this names the Worker that will run it.
-    { "binding": "SANDBOX", "service": "bgc-host-sandbox" },
     // MatchRoom reports each commit here; TelemetryEntrypoint routes POST /commit to the Catalog.
     { "binding": "TELEMETRY", "service": "bgc-host-api", "entrypoint": "TelemetryEntrypoint" }
   ],
