@@ -194,6 +194,20 @@ export async function browser(args: string[] = []) {
   });
 }
 
+/**
+ * Waits until the browser has drawn the page as it now stands. The game frame runs in its own process, and until the next picture is
+ * out a click goes to whatever the last one showed there: the game, not the drawer that has just opened over it. Two animation frames
+ * are not enough on a busy machine; a screenshot is.
+ */
+export const drawn = (page: Page) => page.screenshot({ clip: { x: 0, y: 0, width: 1, height: 1 } });
+
+/** Opens the Table drawer from the top bar, ready to be clicked in. */
+export async function openDrawer(page: Page) {
+  await page.locator('button.drawer-toggle').click();
+  await page.locator('#table-drawer[data-open="true"]').waitFor();
+  await drawn(page);
+}
+
 /** What a seated page shows: the seq, whose turn, the banner and any refusal. A stalled browser row prints it. */
 async function tableShows(page: Page) {
   return page.evaluate(() => {

@@ -1,7 +1,16 @@
 // The shell's only persistent state, in localStorage: this browser's seat tokens, one per table, and its settings.
-import type { Settings } from '@boardgamecommons/core';
+import type { BotDifficulty, Settings } from '@boardgamecommons/core';
+import type { MatchOutcomeResult } from './match-summary.ts';
 
-export type SeatEntry = { token: string; nickname: string; game?: string; status?: string };
+export type SeatEntry = {
+  token: string;
+  nickname: string;
+  game?: string;
+  status?: string;
+  result?: MatchOutcomeResult;
+  score?: number | null;
+  endedAt?: number;
+};
 type Seats = Record<string, SeatEntry>;
 export type LocalSeat = { token: string; nickname: string; id?: string };
 
@@ -46,6 +55,9 @@ export function saveSeat(tableId: string, token: string, nickname: string, game?
   } catch {
     markStorageFailed();
   }
+  try {
+    dispatchEvent(new CustomEvent('bgc:seat-saved', { detail: { tableId, token } }));
+  } catch {}
   return entry;
 }
 
@@ -95,7 +107,10 @@ export function clearHotSeats(tableId: string) {
   try { sessionStorage.removeItem(key); } catch {}
 }
 
-export function updateSeatMeta(tableId: string, patch: { game?: string; status?: string }) {
+export function updateSeatMeta(
+  tableId: string,
+  patch: { game?: string; status?: string; result?: MatchOutcomeResult; score?: number | null; endedAt?: number },
+) {
   const prev = seats();
   const existing = prev[tableId];
   if (!existing) return;
@@ -103,6 +118,9 @@ export function updateSeatMeta(tableId: string, patch: { game?: string; status?:
     ...existing,
     ...(patch.game ? { game: patch.game } : {}),
     ...(patch.status ? { status: patch.status } : {}),
+    ...(patch.result !== undefined ? { result: patch.result } : {}),
+    ...(patch.score !== undefined ? { score: patch.score } : {}),
+    ...(patch.endedAt !== undefined ? { endedAt: patch.endedAt } : {}),
   };
   if (tableId in memorySeats) memorySeats[tableId] = next;
   try {
@@ -112,12 +130,18 @@ export function updateSeatMeta(tableId: string, patch: { game?: string; status?:
 
 export function removeSeat(tableId: string) {
   const all = { ...seats() };
+  const removed = all[tableId];
   delete memorySeats[tableId];
   if (!(tableId in all)) return;
   delete all[tableId];
   try {
     localStorage.setItem('bgc:seats', JSON.stringify(all));
   } catch {}
+  if (removed?.token) {
+    try {
+      dispatchEvent(new CustomEvent('bgc:seat-removed', { detail: { tableId, token: removed.token } }));
+    } catch {}
+  }
 }
 
 export const lastNickname = () => {
@@ -186,6 +210,26 @@ export function saveSettings(s: Settings) {
   dispatchEvent(new Event('bgc:settings'));
 }
 
+const PUSH_WARN_KEY = 'bgc:push-warn-low-time';
+
+/** Whether pre-timeout warning pushes (at 25% remaining time) are enabled on this device; defaults to true. */
+export function pushWarnLowTime(): boolean {
+  try {
+    return localStorage.getItem(PUSH_WARN_KEY) !== '0';
+  } catch {
+    return true;
+  }
+}
+
+export function setPushWarnLowTime(enabled: boolean) {
+  try {
+    localStorage.setItem(PUSH_WARN_KEY, enabled ? '1' : '0');
+  } catch {}
+  try {
+    dispatchEvent(new Event('bgc:push-prefs'));
+  } catch {}
+}
+
 /** JSON from the runtime API, or `{error, status, code?, resetsAt?, openTableId?}` with a sentence a player can read. */
 export async function api(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<any> {
   try {
@@ -208,6 +252,13 @@ export async function api(method: string, path: string, body?: unknown, headers:
     return { error: 'Board Game Commons could not reach the server. Check your connection and try again.', status: 0 } satisfies ApiError;
   }
 }
+
+/** Whether `token` has stopped holding a seat at this table: a bot plays it, or it moved to another device. False when the host can't say. */
+export async function seatLost(tableId: string, token: string): Promise<boolean> {
+  return (await api('GET', `/tables/${tableId}`, undefined, { authorization: `Bearer ${token}` })).seat === null;
+}
+
+export const SEAT_LOST = 'This seat is no longer yours.';
 
 /** Where the API lives: '' (this origin, the default) or another origin's URL (ticket 62). */
 let base = '';
@@ -233,10 +284,27 @@ export async function joinTable(tableId: string, nickname: string) {
   return { token: j.token as string };
 }
 
+export type TableVisibility = 'private' | 'public';
+
+export type OpenTableListing = {
+  tableId: string;
+  gameId: string;
+  gameName: string;
+  seats: number;
+  humanSeatsTaken: number;
+  botCount: number;
+  openHumanSeats: number;
+  hostNickname: string | null;
+  turnSeconds: number | null;
+  created: number;
+  joinUrl: string;
+  visibility?: TableVisibility;
+};
+
 /** Starts a table on a private link with bots in `bots`, seats this browser, and returns the table id. */
-export async function startTable(linkToken: string, seatCount: number, bots: number[], nickname: string, turnSeconds?: number) {
+export async function startTable(linkToken: string, seatCount: number, bots: number[], nickname: string, turnSeconds?: number, botDifficulty?: BotDifficulty, visibility: TableVisibility = 'private') {
   const id = testerId();
-  const t = await api('POST', '/tables', { linkToken, seats: seatCount, bots, turnSeconds, testerId: id });
+  const t = await api('POST', '/tables', { linkToken, seats: seatCount, bots, ...(botDifficulty ? { botDifficulty } : {}), turnSeconds, testerId: id, visibility });
   if (t.error) return t as ApiError;
   const j = await joinTable(t.tableId, nickname);
   if ('error' in j) return j;

@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import type { AddressInfo } from 'node:net';
 import type { Duplex } from 'node:stream';
 import { join } from 'node:path';
-import { browser } from '../../../checks/lib.ts';
+import { browser, openDrawer } from '../../../checks/lib.ts';
 
 // A build of its own: apps/web/dist belongs to the tests that need the shell's test hooks.
 const distDir = mkdtempSync(join(tmpdir(), 'bgc-shell-'));
@@ -353,8 +353,9 @@ test('floating .live .msg alerts dismiss on click or Escape, Rematch guards doub
         assert.equal(await msg.count(), 0, 'alert closed on Escape');
 
         // 3. Invite clipboard fallback when clipboard.writeText rejects.
+        await page.locator('[data-testid=summary-inspect]').click();
         if (!(await drawer.isVisible())) {
-          await page.locator('.drawer-toggle').click();
+          await openDrawer(page);
         }
         await page.evaluate(() => {
           Object.defineProperty(navigator, 'clipboard', {
@@ -402,3 +403,583 @@ test('floating .live .msg alerts dismiss on click or Escape, Rematch guards doub
     },
   );
 });
+
+test('rematch 403/409/429 without quota code render dismissible .msg alerts, while rematch 429 with MONTHLY_TABLE_CAP_REACHED renders player RecoveryPanel without waitlist', async () => {
+  let rematchMode: '403' | '409' | '429-bare' | '429' = '403';
+  await withMockShellServer(
+    {
+      api: (req, url) => {
+        if (req.method === 'GET' && url.pathname === '/api/v1/tables/rem1') {
+          return {
+            status: 200,
+            body: {
+              tableId: 'rem1',
+              versionId: 'hex@1.0.0+a',
+              linkToken: 'lnk1',
+              frameUrl: `${url.origin}/mock-frame.html`,
+              turnSeconds: null,
+              seats: [{ seat: 's0', bot: false, nickname: 'Alice' }, { seat: 's1', bot: false, nickname: 'Bob' }],
+            },
+          };
+        }
+        if (req.method === 'POST' && url.pathname === '/api/v1/tables/rem1/rematch') {
+          if (rematchMode === '403') {
+            return { status: 403, body: { error: 'Only a player seated at this table can start a rematch.' } };
+          }
+          if (rematchMode === '409') {
+            return { status: 409, body: { error: 'This match has not finished, so a rematch cannot start yet.' } };
+          }
+          if (rematchMode === '429-bare') {
+            return { status: 429, body: { error: 'Too many requests. Please wait a moment.' } };
+          }
+          return {
+            status: 429,
+            body: {
+              error: 'This host has started its 500 tables for the month, so no new table can start until the 1st.',
+              code: 'MONTHLY_TABLE_CAP_REACHED',
+              resetsAt: '2027-01-01T00:00:00.000Z',
+              openTableId: 'open99',
+            },
+          };
+        }
+        return { status: 404, body: { error: 'Not found' } };
+      },
+      ws: (_url, ws) => {
+        ws.send({ t: 'frame', frame: makeFrame({ activeSeats: [], outcome: { winners: ['s0'] } }) });
+      },
+    },
+    async (baseUrl) => {
+      const b = await browser();
+      try {
+        const ctx = await b.newContext();
+        const page = await ctx.newPage();
+        await page.addInitScript(() => {
+          localStorage.setItem('bgc:seats', JSON.stringify({ rem1: { token: 't1', nickname: 'Alice' } }));
+        });
+        await page.goto(`${baseUrl}/t/rem1`);
+        await page.locator('[data-testid=summary-rematch]').waitFor();
+
+        // 1. Rematch 403 without quota code -> standard dismissible .msg alert, no RecoveryPanel.
+        rematchMode = '403';
+        await page.locator('[data-testid=summary-rematch]').click();
+        const msg = page.locator('[data-testid=message]');
+        await msg.waitFor();
+        assert.match((await msg.textContent()) ?? '', /Only a player seated/);
+        assert.equal(await page.locator('[data-testid=recovery-panel]').count(), 0);
+        await msg.getByRole('button', { name: /Dismiss/i }).click();
+
+        // 2. Rematch 409 without quota code -> standard dismissible .msg alert, no RecoveryPanel.
+        rematchMode = '409';
+        await page.locator('[data-testid=summary-rematch]').click();
+        await msg.waitFor();
+        assert.match((await msg.textContent()) ?? '', /has not finished/);
+        assert.equal(await page.locator('[data-testid=recovery-panel]').count(), 0);
+        await msg.getByRole('button', { name: /Dismiss/i }).click();
+
+        // 3. Rematch bare 429 without quota code -> standard dismissible .msg alert, no RecoveryPanel.
+        rematchMode = '429-bare';
+        await page.locator('[data-testid=summary-rematch]').click();
+        await msg.waitFor();
+        assert.match((await msg.textContent()) ?? '', /Too many requests/);
+        assert.equal(await page.locator('[data-testid=recovery-panel]').count(), 0);
+        await msg.getByRole('button', { name: /Dismiss/i }).click();
+
+        // 4. Rematch 429 with MONTHLY_TABLE_CAP_REACHED -> player RecoveryPanel with open-table link, NO waitlist form.
+        rematchMode = '429';
+        await page.locator('[data-testid=summary-rematch]').click();
+        const panel = page.locator('[data-testid=recovery-panel]');
+        await panel.waitFor();
+        assert.match((await panel.textContent()) ?? '', /Monthly table limit reached/);
+        assert.equal(await panel.locator('[data-testid=join-open-table]').getAttribute('href'), '/t/open99');
+        assert.equal(await panel.locator('[data-testid=waitlist-form]').count(), 0);
+
+        await ctx.close();
+      } finally {
+        await b.close();
+      }
+    },
+  );
+});
+
+test('Join TABLE_FULL and TESTER_CAP_REACHED are player-scoped without waitlist, while host Landing and Dashboard show waitlist', async () => {
+  let joinMode: 'TABLE_FULL' | 'TESTER_CAP_REACHED' = 'TABLE_FULL';
+  let landingMode: 'TESTER_CAP_REACHED' | 'MONTHLY_TABLE_CAP_REACHED' = 'TESTER_CAP_REACHED';
+  await withMockShellServer(
+    {
+      api: (req, url) => {
+        if (req.method === 'GET' && url.pathname === '/api/v1/tables/tbl1') {
+          return {
+            status: 200,
+            body: {
+              tableId: 'tbl1',
+              versionId: 'hex@1.0.0+a',
+              linkToken: 'lnk-host',
+              frameUrl: `${url.origin}/mock-frame.html`,
+              turnSeconds: null,
+              seats: [{ seat: 's0', bot: false, nickname: 'Alice' }, { seat: 's1', bot: false, nickname: null }],
+            },
+          };
+        }
+        if (req.method === 'POST' && url.pathname === '/api/v1/tables/tbl1/join') {
+          if (joinMode === 'TABLE_FULL') {
+            return {
+              status: 409,
+              body: {
+                error: 'Every seat at this table is taken.',
+                code: 'TABLE_FULL',
+                openTableId: 'open-tbl-2',
+              },
+            };
+          }
+          return {
+            status: 403,
+            body: {
+              error: 'This private link has reached its 50-tester invite limit.',
+              code: 'TESTER_CAP_REACHED',
+              resetsAt: '2027-01-01T00:00:00.000Z',
+              openTableId: 'open-tbl-2',
+            },
+          };
+        }
+        if (req.method === 'GET' && url.pathname === '/api/v1/links/lnk-host') {
+          return {
+            status: 200,
+            body: {
+              gameId: 'hex',
+              name: 'Hex',
+              versionId: 'hex@1.0.0+a',
+              minSeats: 2,
+              maxSeats: 2,
+              testersUsed: 50,
+              testersLimit: 50,
+              monthlyTablesRemaining: 10,
+              monthlyTablesLimit: 500,
+              resetsAt: '2027-01-01T00:00:00.000Z',
+            },
+          };
+        }
+        if (req.method === 'POST' && url.pathname === '/api/v1/tables') {
+          if (landingMode === 'TESTER_CAP_REACHED') {
+            return {
+              status: 403,
+              body: {
+                error: 'This private link has reached its 50-tester invite limit.',
+                code: 'TESTER_CAP_REACHED',
+                resetsAt: '2027-01-01T00:00:00.000Z',
+                openTableId: null,
+              },
+            };
+          }
+          return {
+            status: 429,
+            body: {
+              error: 'This host has started its 500 tables for the month, so no new table can start until the 1st.',
+              code: 'MONTHLY_TABLE_CAP_REACHED',
+              resetsAt: '2027-01-01T00:00:00.000Z',
+              openTableId: null,
+            },
+          };
+        }
+        if (req.method === 'GET' && url.pathname === '/api/v1/games/hex/analytics') {
+          return {
+            status: 200,
+            body: {
+              gameId: 'hex',
+              name: 'Hex',
+              testersUsed: 50,
+              testersLimit: 50,
+              monthlyTablesRemaining: 10,
+              monthlyTablesLimit: 500,
+              resetsAt: '2027-01-01T00:00:00.000Z',
+              versions: [],
+            },
+          };
+        }
+        return { status: 404, body: { error: 'Not found' } };
+      },
+      ws: (_url, ws) => {
+        ws.send({ t: 'frame', frame: makeFrame() });
+      },
+    },
+    async (baseUrl) => {
+      const b = await browser();
+      try {
+        const ctx = await b.newContext();
+        const page = await ctx.newPage();
+
+        // 1. Join 409 TABLE_FULL: single unified full-table view with Watch live, Join an open table, Start a new table, no waitlist.
+        joinMode = 'TABLE_FULL';
+        await page.goto(`${baseUrl}/t/tbl1`);
+        await page.getByRole('textbox', { name: 'Nickname' }).fill('Sam');
+        await page.getByTestId('join').click();
+        await page.getByTestId('recovery-panel').waitFor();
+        assert.equal(await page.getByTestId('table-full').count(), 1);
+        assert.equal(await page.getByTestId('recovery-panel').count(), 1);
+        assert.equal(await page.getByTestId('watch-live').count(), 1);
+        assert.ok((await page.getByTestId('watch-live').getAttribute('class'))?.includes('primary'));
+        assert.equal(await page.getByTestId('join-open-table').getAttribute('href'), '/t/open-tbl-2');
+        assert.equal(await page.getByTestId('start-new-table').getAttribute('href'), '/g/lnk-host');
+        assert.equal(await page.getByTestId('waitlist-form').count(), 0);
+
+        // 2. Join 403 TESTER_CAP_REACHED: Playtest invite limit reached, no Phase 1, no monthly reset text, Watch live, no waitlist.
+        joinMode = 'TESTER_CAP_REACHED';
+        await page.goto(`${baseUrl}/t/tbl1`);
+        await page.getByRole('textbox', { name: 'Nickname' }).fill('NewPlayer');
+        await page.getByTestId('join').click();
+        const testerPanel = page.getByTestId('recovery-panel');
+        await testerPanel.waitFor();
+        const testerText = (await testerPanel.textContent()) ?? '';
+        assert.match(testerText, /Playtest invite limit reached/);
+        assert.doesNotMatch(testerText, /Phase 1/i);
+        assert.doesNotMatch(testerText, /monthly host tables reset/i);
+        assert.equal(await page.getByTestId('watch-live').count(), 1);
+        assert.equal(await page.getByTestId('waitlist-form').count(), 0);
+
+        // 3. Host Landing (/g/:linkToken) shows waitlist on TESTER_CAP_REACHED and MONTHLY_TABLE_CAP_REACHED.
+        landingMode = 'TESTER_CAP_REACHED';
+        await page.goto(`${baseUrl}/g/lnk-host`);
+        await page.getByRole('textbox', { name: 'Nickname' }).fill('Host');
+        await page.getByRole('button', { name: 'Start table' }).click();
+        await page.getByTestId('recovery-panel').waitFor();
+        assert.match((await page.getByTestId('recovery-panel').textContent()) ?? '', /Playtest invite limit reached/);
+        assert.equal(await page.getByTestId('waitlist-form').count(), 1);
+
+        landingMode = 'MONTHLY_TABLE_CAP_REACHED';
+        await page.getByRole('button', { name: 'Start table' }).click();
+        await page.locator('[data-testid=recovery-panel][data-error-code="MONTHLY_TABLE_CAP_REACHED"]').waitFor();
+        assert.match((await page.getByTestId('recovery-panel').textContent()) ?? '', /Monthly table limit reached/);
+        assert.equal(await page.getByTestId('waitlist-form').count(), 1);
+
+        // 4. Host Dashboard (/g/:linkToken/dashboard) shows waitlist on cap reached.
+        await page.goto(`${baseUrl}/g/lnk-host/dashboard`);
+        await page.getByTestId('recovery-panel').waitFor();
+        assert.match((await page.getByTestId('recovery-panel').textContent()) ?? '', /Playtest invite limit reached/);
+        assert.equal(await page.getByTestId('waitlist-form').count(), 1);
+
+        await ctx.close();
+      } finally {
+        await b.close();
+      }
+    },
+  );
+});
+
+test('RecoveryPanel dismiss button and inline HudTool buttons satisfy WCAG 2.2 SC 2.5.3 label-in-name', async () => {
+  await withMockShellServer(
+    {
+      api: (req, url) => {
+        if (req.method === 'GET' && url.pathname === '/api/v1/tables/cap1') {
+          return {
+            status: 200,
+            body: {
+              tableId: 'cap1',
+              versionId: 'hex@1.0.0+a',
+              linkToken: 'lnk1',
+              frameUrl: `${url.origin}/mock-tools-frame.html`,
+              turnSeconds: null,
+              seats: [{ seat: 's0', bot: false, nickname: 'Alice' }, { seat: 's1', bot: true, nickname: null }],
+            },
+          };
+        }
+        if (req.method === 'POST' && url.pathname === '/api/v1/tables/cap1/rematch') {
+          return {
+            status: 429,
+            body: { error: 'Monthly table limit reached.', code: 'MONTHLY_TABLE_CAP_REACHED', resetsAt: '2027-01-01T00:00:00Z' },
+          };
+        }
+        return { status: 404, body: { error: 'Not found' } };
+      },
+      ws: (_url, ws) => {
+        ws.send({ t: 'frame', frame: makeFrame({ activeSeats: [], outcome: { winners: ['s0'] } }) });
+      },
+    },
+    async (baseUrl) => {
+      const b = await browser();
+      try {
+        const ctx = await b.newContext({ viewport: { width: 1440, height: 900 } });
+        const page = await ctx.newPage();
+        await page.route('**/mock-tools-frame.html', (route) => {
+          route.fulfill({
+            status: 200,
+            contentType: 'text/html; charset=utf-8',
+            body: `<!doctype html><html><body><p>Mock game</p><script>
+              addEventListener('message', (e) => {
+                if (e.data && e.data.t === 'bgc-init' && e.ports[0]) {
+                  const port = e.ports[0];
+                  port.postMessage({ t: 'ready', v: 1 });
+                  port.postMessage({
+                    t: 'hud',
+                    hud: {
+                      tools: [
+                        { id: 'log', label: 'Game history', shortLabel: 'Log' },
+                        { id: 'ledger', label: 'Score ledger', shortLabel: 'Ledger', badge: '4' },
+                        { id: 'dossier', label: 'Dossier details', shortLabel: 'Dossier' },
+                      ],
+                    },
+                  });
+                }
+              });
+            </script></body></html>`,
+          });
+        });
+        await page.addInitScript(() => {
+          localStorage.setItem('bgc:seats', JSON.stringify({ cap1: { token: 't1', nickname: 'Alice' } }));
+        });
+        await page.goto(`${baseUrl}/t/cap1`);
+        await page.locator('[data-testid=game-frame]').waitFor();
+
+        // 1. Inline HudTool buttons include their visible label at the start of aria-label.
+        await page.locator('.tool-btn[data-tool-id="log"]').waitFor();
+        const tools = await page.locator('.tool-btn').evaluateAll((els) =>
+          els.map((el) => ({
+            id: el.getAttribute('data-tool-id'),
+            visible: el.querySelector('.tool-label')?.textContent?.trim() ?? '',
+            ariaLabel: el.getAttribute('aria-label') ?? '',
+          })),
+        );
+        assert.equal(tools.length, 3);
+        for (const t of tools) {
+          assert.ok(
+            t.ariaLabel.toLowerCase().startsWith(t.visible.toLowerCase()),
+            `inline tool ${t.id}: aria-label "${t.ariaLabel}" must start with visible "${t.visible}"`,
+          );
+        }
+        assert.equal(tools.find((t) => t.id === 'log')?.ariaLabel, 'Log: Game history');
+        assert.equal(tools.find((t) => t.id === 'ledger')?.ariaLabel, 'Ledger: Score ledger 4');
+        assert.equal(tools.find((t) => t.id === 'dossier')?.ariaLabel, 'Dossier details');
+
+        // 2. RecoveryPanel dismiss button starts its accessible name with visible text "Close".
+        await page.locator('[data-testid=summary-rematch]').click();
+        const panel = page.locator('[data-testid=recovery-panel]');
+        await panel.waitFor();
+        const dismissBtn = panel.locator('.recovery-dismiss');
+        const visibleText = ((await dismissBtn.textContent()) ?? '').trim();
+        const ariaLabel = (await dismissBtn.getAttribute('aria-label')) ?? '';
+        assert.equal(visibleText, 'Close');
+        assert.equal(ariaLabel, 'Close limit notice');
+        assert.ok(ariaLabel.toLowerCase().startsWith(visibleText.toLowerCase()));
+        await dismissBtn.click();
+        assert.equal(await panel.count(), 0, 'RecoveryPanel dismissed on Close click');
+
+        await ctx.close();
+      } finally {
+        await b.close();
+      }
+    },
+  );
+});
+
+test('/queue protects live rows with inline confirmation and distinguishes bot takeover from creator withdrawal', async () => {
+  const leaveCalls: string[] = [];
+  await withMockShellServer(
+    {
+      api: (req, url) => {
+        if (req.method === 'POST' && url.pathname.endsWith('/leave')) {
+          const tableId = url.pathname.split('/')[4]!;
+          leaveCalls.push(tableId);
+          return { status: 200, body: { seq: 5, bots: ['s0'] } };
+        }
+        return { status: 404, body: { error: 'Not found' } };
+      },
+      ws: (url, ws) => {
+        const tableId = url.pathname.split('/')[4];
+        if (tableId === 'live1') {
+          ws.send({ t: 'frame', frame: makeFrame({ version: 'quarto@1.0.0+a', seat: 's0', activeSeats: ['s0'], turnDeadlineMs: Date.now() + 14 * 60_000, serverNowMs: Date.now() }) });
+        } else if (tableId === 'live2') {
+          ws.send({ t: 'frame', frame: makeFrame({ version: 'hive@1.0.0+b', seat: 's0', activeSeats: ['s1'] }) });
+        } else if (tableId === 'bot1') {
+          ws.send({ t: 'revoked', reason: 'Your seat was handed to a bot after timing out.', kind: 'bot_takeover' });
+          ws.close();
+        } else if (tableId === 'withdrawn1') {
+          ws.send({ t: 'revoked', reason: 'Critical bug', kind: 'withdrawn' });
+          ws.close();
+        }
+      },
+    },
+    async (baseUrl) => {
+      const b = await browser();
+      try {
+        const ctx = await b.newContext({ viewport: { width: 1280, height: 800 } });
+        const page = await ctx.newPage();
+        await page.addInitScript(() => {
+          if (!localStorage.getItem('bgc:seats')) {
+            localStorage.setItem(
+              'bgc:seats',
+              JSON.stringify({
+                live1: { token: 't-live1', nickname: 'Alice', game: 'quarto' },
+                live2: { token: 't-live2', nickname: 'Alice', game: 'hive' },
+                bot1: { token: 't-bot1', nickname: 'Alice', game: 'chess' },
+                withdrawn1: { token: 't-withdrawn1', nickname: 'Alice', game: 'catan' },
+              }),
+            );
+          }
+        });
+
+        await page.goto(`${baseUrl}/queue`);
+
+        // Verify distinct revocation labels for bot takeover vs creator withdrawal.
+        const botRow = page.locator('li.queue-row', { has: page.locator('[data-table-id="bot1"]') });
+        await botRow.getByText('Bot took over your seat').waitFor();
+        const withdrawnRow = page.locator('li.queue-row', { has: page.locator('[data-table-id="withdrawn1"]') });
+        await withdrawnRow.getByText('Withdrawn by its creator').waitFor();
+
+        // Clicking Leave on a live row opens inline confirmation without deleting localStorage.
+        const live1Row = page.locator('li.queue-row', { has: page.locator('[data-table-id="live1"]') });
+        await live1Row.locator('[data-testid="dismiss-live1"]').waitFor();
+        assert.equal((await live1Row.locator('[data-testid="dismiss-live1"]').textContent())?.trim(), 'Leave');
+        await live1Row.locator('[data-testid="dismiss-live1"]').click();
+        await page.locator('[data-testid="queue-confirm-live1"]').waitFor();
+        if (process.env.BGC_QUEUE_SCREENSHOT) {
+          await page.screenshot({ path: process.env.BGC_QUEUE_SCREENSHOT });
+        }
+
+        const seatsDuringConfirm = await page.evaluate(() => JSON.parse(localStorage.getItem('bgc:seats') ?? '{}'));
+        assert.equal('live1' in seatsDuringConfirm, true, 'live1 token must remain in localStorage before confirmation');
+
+        // Cancel closes confirmation strip without deleting seat.
+        await page.locator('[data-testid="queue-cancel-live1"]').click();
+        assert.equal(await page.locator('[data-testid="queue-confirm-live1"]').count(), 0);
+
+        // Re-open and confirm Leave table (hand to bot): calls POST /leave and removes seat.
+        await live1Row.locator('[data-testid="dismiss-live1"]').click();
+        await page.locator('[data-testid="queue-leave-live1"]').click();
+        await page.waitForFunction(() => !document.querySelector('[data-table-id="live1"]'));
+        assert.deepEqual(leaveCalls, ['live1']);
+        const afterLeave = await page.evaluate(() => JSON.parse(localStorage.getItem('bgc:seats') ?? '{}'));
+        assert.equal('live1' in afterLeave, false);
+
+        // Remove from device only deletes localStorage without calling POST /leave.
+        const live2Row = page.locator('li.queue-row', { has: page.locator('[data-table-id="live2"]') });
+        await live2Row.locator('[data-testid="dismiss-live2"]').click();
+        await page.locator('[data-testid="queue-remove-local-live2"]').click();
+        await page.waitForFunction(() => !document.querySelector('[data-table-id="live2"]'));
+        assert.deepEqual(leaveCalls, ['live1'], 'Remove from device only must not call POST /leave');
+        const afterLocalRemove = await page.evaluate(() => JSON.parse(localStorage.getItem('bgc:seats') ?? '{}'));
+        assert.equal('live2' in afterLocalRemove, false);
+
+        // Revoked rows still remove in one click without confirmation.
+        await botRow.locator('[data-testid="dismiss-bot1"]').click();
+        assert.equal(await page.locator('[data-table-id="bot1"]').count(), 0);
+        await withdrawnRow.locator('[data-testid="dismiss-withdrawn1"]').click();
+        assert.equal(await page.locator('[data-table-id="withdrawn1"]').count(), 0);
+
+        await ctx.close();
+      } finally {
+        await b.close();
+      }
+    },
+  );
+});
+
+test('spectator rematch banner avoids 400 join errors, hides unread chat badges, and table banner omits Withdrawn prefix on bot takeover', async () => {
+  let joinCalls = 0;
+  const specSockets: Array<{ send(msg: unknown): void }> = [];
+  await withMockShellServer(
+    {
+      api: (req, url) => {
+        if (req.method === 'POST' && url.pathname.endsWith('/join')) {
+          joinCalls++;
+          return { status: 400, body: { error: 'Choose a nickname to join.' } };
+        }
+        if (url.pathname === '/api/v1/tables/spec1' || url.pathname === '/api/v1/tables/next1' || url.pathname === '/api/v1/tables/expel1' || url.pathname === '/api/v1/tables/withdraw1') {
+          return {
+            status: 200,
+            body: {
+              tableId: url.pathname.split('/').at(-1),
+              versionId: 'hex@1.0.0+a',
+              linkToken: 'lnk1',
+              frameUrl: `${url.origin}/mock-frame.html`,
+              turnSeconds: null,
+              rematchTableId: url.pathname.endsWith('/spec1') ? 'next1' : null,
+              seats: [{ seat: 's0', bot: false, nickname: 'Alice' }, { seat: 's1', bot: false, nickname: null }],
+            },
+          };
+        }
+        return { status: 404, body: { error: 'Not found' } };
+      },
+      ws: (url, ws) => {
+        const tableId = url.pathname.split('/')[4];
+        if (tableId === 'spec1') {
+          specSockets.push(ws);
+          ws.send({ t: 'frame', frame: makeFrame({ seat: null, activeSeats: [], outcome: { winners: ['s0'] } }) });
+          ws.send({ t: 'rematch', tableId: 'next1', initiatedBy: 'Alice' });
+        } else if (tableId === 'next1') {
+          ws.send({ t: 'frame', frame: makeFrame({ seat: null, activeSeats: ['s0'], outcome: null }) });
+        } else if (tableId === 'expel1') {
+          ws.send({ t: 'revoked', reason: 'Your seat was handed to a bot after timing out.', kind: 'bot_takeover' });
+          ws.close();
+        } else if (tableId === 'withdraw1') {
+          ws.send({ t: 'revoked', reason: 'Rule fix needed', kind: 'withdrawn' });
+          ws.close();
+        }
+      },
+    },
+    async (baseUrl) => {
+      const b = await browser();
+      try {
+        const ctx = await b.newContext({ viewport: { width: 1280, height: 800 } });
+        const page = await ctx.newPage();
+
+        // 1. Spectator opens finished table with rematch banner and incoming player chat.
+        await page.goto(`${baseUrl}/t/spec1?watch=1`);
+        const banner = page.locator('[data-testid=rematch-banner]');
+        await banner.waitFor();
+        assert.equal(await banner.locator('[data-testid=rematch-join]').count(), 0, 'spectator must not see Join rematch');
+        await banner.locator('[data-testid=rematch-watch]').waitFor();
+        await banner.locator('[data-testid=rematch-join-nickname]').waitFor();
+
+        // Incoming player chat must not increment spectator unread badges.
+        specSockets[0]!.send({ t: 'chat', message: { id: 'c1', seat: 's0', text: 'GG!', ts: Date.now() } });
+        await page.waitForTimeout(150);
+        assert.equal(await page.locator('[data-testid=chat-unread-badge]').count(), 0, 'no unread badge on Table menu for spectator');
+        if (!(await page.locator('#table-drawer').isVisible())) {
+          await openDrawer(page);
+        }
+        assert.equal(await page.locator('[data-testid=tab-unread-badge]').count(), 0, 'no unread badge on Chat tab for spectator');
+        await page.locator('[data-testid=tab-chat]').click();
+        await page.getByText('Join a seat to use table chat').waitFor();
+        assert.equal(await page.locator('[data-testid=chat-take-seat]').count(), 0, 'a finished match offers no seat');
+        if (process.env.BGC_SPECTATOR_REMATCH_SCREENSHOT) {
+          await page.screenshot({ path: process.env.BGC_SPECTATOR_REMATCH_SCREENSHOT });
+        }
+
+        // Clicking Watch rematch navigates to /t/next1?watch=1 in spectator mode without POST /join.
+        await banner.locator('[data-testid=rematch-watch]').click();
+        await page.waitForURL(`${baseUrl}/t/next1?watch=1`);
+        await page.locator('[data-testid=spectating-badge]').waitFor();
+        assert.equal(joinCalls, 0, 'Watch rematch must not call POST /tables/:id/join');
+
+        // Clicking Join with nickname navigates to /t/next1 join form without POST /join.
+        await page.goto(`${baseUrl}/t/spec1?watch=1`);
+        await page.locator('[data-testid=rematch-join-nickname]').click();
+        await page.waitForURL(`${baseUrl}/t/next1`);
+        await page.locator('input[name=nickname]').waitFor();
+        assert.equal(joinCalls, 0, 'Join with nickname must open nickname form without calling POST /join');
+
+        // 2. Expelled player sees timeout reason without "Withdrawn: " prefix.
+        await page.addInitScript(() => {
+          localStorage.setItem(
+            'bgc:seats',
+            JSON.stringify({
+              expel1: { token: 't-expel', nickname: 'Alice' },
+              withdraw1: { token: 't-withdraw', nickname: 'Alice' },
+            }),
+          );
+        });
+        await page.goto(`${baseUrl}/t/expel1`);
+        await page.locator('.banner', { hasText: 'Your seat was handed to a bot after timing out.' }).waitFor();
+        const expelBannerText = (await page.locator('.banner').textContent()) ?? '';
+        assert.equal(expelBannerText.includes('Withdrawn:'), false, 'bot takeover banner must not include Withdrawn: prefix');
+
+        // 3. Creator withdrawal still shows "Withdrawn: <reason>".
+        await page.goto(`${baseUrl}/t/withdraw1`);
+        await page.locator('.banner', { hasText: 'Withdrawn: Rule fix needed' }).waitFor();
+
+        await ctx.close();
+      } finally {
+        await b.close();
+      }
+    },
+  );
+});
+

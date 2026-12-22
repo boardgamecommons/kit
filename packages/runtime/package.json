@@ -7,11 +7,13 @@
     ".": "./src/stack.ts",
     "./api": "./src/api.ts",
     "./catalog": "./src/catalog.ts",
+    "./push": "./src/push.ts",
     "./room": "./src/worker/index.ts",
     "./security": "./src/security.ts"
   },
   "dependencies": {
     "@boardgamecommons/core": "*",
+    "@types/qrcode": "*",
     "qrcode": "*"
   },
   "optionalDependencies": {

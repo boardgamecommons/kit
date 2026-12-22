@@ -80,25 +80,24 @@ function ambient(app: Application, tier: DrawContext['tier'], width: () => numbe
   return dot;
 }
 
-export interface StageProps<S extends Scene> { scene: S; draw: Draw<S>; tier: DrawContext['tier']; drag: Drag; contrast: boolean; pointer: Pointer; onSlower: (t: Tier) => void }
+export interface StageProps<S extends Scene> { scene: S; draw: Draw<S>; tier: DrawContext['tier']; drag: Drag; contrast: boolean; pointer: Pointer; textScale: number; onSlower: (t: Tier) => void }
 
 /** Draws `scene` with `draw` into a canvas the size of its parent. `onSlower` hears when frames call for a lower tier. */
-export function PixiStage<S extends Scene>({ scene, draw, tier, drag, contrast, pointer, onSlower }: StageProps<S>) {
+export function PixiStage<S extends Scene>({ scene, draw, tier, drag, contrast, pointer, textScale, onSlower }: StageProps<S>) {
   const host = useRef<HTMLDivElement>(null);
   const live = useRef<{ app: Application; layer: Container; scheduleTextureSync: () => void } | null>(null);
-  const latest = useRef({ scene, draw, drag, contrast, onSlower });
-  latest.current = { scene, draw, drag, contrast, onSlower };
+  const latest = useRef({ scene, draw, drag, contrast, textScale, onSlower });
+  latest.current = { scene, draw, drag, contrast, textScale, onSlower };
   const epoch = useRef(0);
   const slower = (t: Tier) => latest.current.onSlower(t);
 
   const redraw = () => {
     const l = live.current;
     if (!l) return;
-    const { scene, draw, drag, contrast } = latest.current;
+    const { scene, draw, drag, contrast, textScale } = latest.current;
     if (!draw.keepsPieces) for (const c of l.layer.removeChildren()) c.destroy({ children: true });
     const scale = l.app.screen.width / scene.width;
     l.layer.scale.set(scale);
-    const textScale = parseFloat(getComputedStyle(document.documentElement).fontSize) / 16;
     draw(l.layer, scene, {
       tier, drag, texture: (src) => load(src, redraw), textScale, contrast,
       motion: !motionOff(), speed: motionSpeed(), hover: pointer.id, pixels: scale * l.app.renderer.resolution, epoch: epoch.current, repaint, ticker: l.app.ticker,
@@ -174,7 +173,7 @@ export function PixiStage<S extends Scene>({ scene, draw, tier, drag, contrast, 
     };
   }, [tier]);
 
-  useEffect(redraw, [scene, draw, drag, contrast]);
+  useEffect(redraw, [scene, draw, drag, contrast, textScale]);
   useEffect(() => pointer.listen(() => latest.current.draw.keepsPieces && redraw()), [pointer]);
 
   useEffect(() => {

@@ -5,6 +5,7 @@ import { DurableObject, WorkerEntrypoint, type DurableObjectState } from 'cloudf
 import { admit, type GameHost, type Problem, type SeatId } from '@boardgamecommons/core';
 import { HttpError, handleApi } from '@boardgamecommons/runtime/api';
 import { catalogOn, type Db } from '@boardgamecommons/runtime/catalog';
+import { dispatchPushForTable, type PushRuntime } from '@boardgamecommons/runtime/push';
 import { MatchRoom as Room } from '@boardgamecommons/runtime/room';
 import { shellSecurityHeaders } from '@boardgamecommons/runtime/security';
 import { queue } from './queue.ts';
@@ -23,6 +24,10 @@ export interface Env {
   MAX_ROOMS?: string;
   /** A Worker secret: issues and withdraws Designer tokens and revokes any version (ticket 63). */
   ADMIN_SECRET?: string;
+  /** Optional Web Push VAPID keys; if omitted, the Catalog generates and stores a keypair automatically. */
+  VAPID_PUBLIC_KEY?: string;
+  VAPID_PRIVATE_KEY_JWK?: string;
+  VAPID_SUBJECT?: string;
 }
 
 const DAY = 86_400_000;
@@ -98,17 +103,61 @@ export class Catalog extends DurableObject<Env> {
       if (!body || typeof body !== 'object' || Array.isArray(body)) {
         return Response.json({ error: 'Invalid telemetry payload.' }, { status: 400 });
       }
-      const { tableId, moves, winners } = body as Record<string, unknown>;
+      const { tableId, moves, winners, bots, scores } = body as Record<string, unknown>;
+      // A table still waiting for its match has no moves to report, only the seats bots hold.
+      const waiting = moves === undefined && winners === undefined && scores === undefined && bots !== undefined;
+      const validScores =
+        scores === undefined ||
+        scores === null ||
+        (typeof scores === 'object' &&
+          !Array.isArray(scores) &&
+          Object.values(scores as Record<string, unknown>).every((v) => typeof v === 'number' && Number.isFinite(v)));
       if (
         typeof tableId !== 'string' ||
-        typeof moves !== 'number' ||
-        !Number.isInteger(moves) ||
-        moves < 0 ||
-        !(winners === null || (Array.isArray(winners) && winners.every((w) => typeof w === 'string')))
+        !(waiting || (typeof moves === 'number' && Number.isInteger(moves) && moves >= 0)) ||
+        !(waiting || winners === null || (Array.isArray(winners) && winners.every((w) => typeof w === 'string'))) ||
+        !(bots === undefined || (Array.isArray(bots) && bots.every((b) => typeof b === 'string' && /^s\d+$/.test(b)))) ||
+        !validScores
       ) {
         return Response.json({ error: 'Invalid telemetry payload.' }, { status: 400 });
       }
-      catalog.recordMoves(tableId, moves, winners, Date.now());
+      if (!waiting) catalog.recordMoves(tableId, moves as number, winners as string[] | null, Date.now(), (scores as Record<string, number> | null | undefined) ?? null);
+      if (Array.isArray(bots)) catalog.seatsToBots(tableId, bots);
+      return Response.json({});
+    }
+    const pushRuntime: PushRuntime = {
+      vapid: env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY_JWK
+        ? { publicKey: env.VAPID_PUBLIC_KEY, privateKeyJwk: env.VAPID_PRIVATE_KEY_JWK, subject: env.VAPID_SUBJECT }
+        : undefined,
+      subject: env.VAPID_SUBJECT,
+    };
+    if (url.pathname === '/internal/push') {
+      if (req.method !== 'POST') return Response.json({ error: 'Method not allowed.' }, { status: 405 });
+      let body: unknown;
+      try {
+        body = await req.json();
+      } catch {
+        return Response.json({ error: 'Invalid JSON.' }, { status: 400 });
+      }
+      if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        return Response.json({ error: 'Invalid push payload.' }, { status: 400 });
+      }
+      const { tableId, kind, seats, remainingMs } = body as Record<string, unknown>;
+      if (
+        typeof tableId !== 'string' ||
+        (kind !== 'turn' && kind !== 'low-time') ||
+        !Array.isArray(seats) ||
+        !seats.every((s) => typeof s === 'string')
+      ) {
+        return Response.json({ error: 'Invalid push payload.' }, { status: 400 });
+      }
+      await dispatchPushForTable(catalog, {
+        tableId,
+        kind,
+        seats,
+        remainingMs: typeof remainingMs === 'number' ? remainingMs : undefined,
+        runtime: pushRuntime,
+      });
       return Response.json({});
     }
     const handle = () => handleApi(req, {
@@ -133,6 +182,7 @@ export class Catalog extends DurableObject<Env> {
       analyticsStaleMs: 7 * DAY,
       // With no ADMIN_SECRET set, nobody is admin: the checks still hold.
       hosted: { adminSecret: env.ADMIN_SECRET ?? '' },
+      push: pushRuntime,
     });
     const res = await (url.pathname === '/api/v1/publish' ? this.publishing(handle) : handle());
     // A refusal can answer before the body is read. workerd then closes the connection, and the client's next request
@@ -149,7 +199,10 @@ export function sqlDb(ctx: Catalog['ctx']): Db {
     exec: (q) => void sql.exec(q),
     one: <T>(q: string, ...args: unknown[]) => sql.exec(q, ...args).toArray()[0] as T | undefined,
     all: <T>(q: string, ...args: unknown[]) => sql.exec(q, ...args).toArray() as T[],
-    run: (q, ...args) => ({ changes: sql.exec(q, ...args).rowsWritten }),
+    run(q, ...args) {
+      sql.exec(q, ...args);
+      return { changes: Number(sql.exec('SELECT changes() AS n').toArray()[0].n) }; // rowsWritten also counts index entries
+    },
     transaction: (fn) => ctx.storage.transactionSync(fn),
   };
 }
@@ -176,7 +229,7 @@ export class Admission extends WorkerEntrypoint<Env> {
       apply: (state, seat, move, rngSeed) => call('apply', { state, seat, move, rngSeed }),
       view: (state, seat) => call('view', { state, seat }),
       status: (state) => call('status', { state }),
-      bot: (state, seat, rngSeed) => call('bot', { state, seat, rngSeed }),
+      bot: (state, seat, rngSeed, difficulty) => call('bot', { state, seat, rngSeed, ...(difficulty ? { difficulty } : {}) }),
       abandon: (state, seat) => call('abandon', { state, seat }),
       secretAudiences: (state) => call('secretAudiences', { state }),
       secrets: (state, seat) => call('secrets', { state, seat }),
@@ -191,9 +244,10 @@ export class Admission extends WorkerEntrypoint<Env> {
 export class TelemetryEntrypoint extends WorkerEntrypoint<Env> {
   async fetch(req: Request): Promise<Response> {
     const url = new URL(req.url);
-    if (url.pathname !== '/commit') return new Response('Not found', { status: 404 });
     if (req.method !== 'POST') return new Response('Method not allowed', { status: 405 });
-    return catalogOf(this.env).fetch(new Request('http://catalog/internal/commit', { method: 'POST', body: req.body }));
+    if (url.pathname === '/commit') return catalogOf(this.env).fetch(new Request('http://catalog/internal/commit', { method: 'POST', body: req.body }));
+    if (url.pathname === '/push') return catalogOf(this.env).fetch(new Request('http://catalog/internal/push', { method: 'POST', body: req.body }));
+    return new Response('Not found', { status: 404 });
   }
 }
 

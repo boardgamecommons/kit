@@ -52,6 +52,89 @@ put(
   }, null, 2)}\n`,
 );
 put(
+  join(dist, 'sw.js'),
+  `// Board Game Commons standalone shell service worker: handles Web Push turn & low-time alerts.
+self.addEventListener('install', () => {
+  self.skipWaiting();
+});
+
+self.addEventListener('activate', (event) => {
+  event.waitUntil(self.clients.claim());
+});
+
+function parsePushPayload(event) {
+  try {
+    const raw = event.data ? event.data.json() : null;
+    if (raw && typeof raw === 'object') return raw;
+  } catch {}
+  return {};
+}
+
+function safeTableUrl(rawUrl, tableId) {
+  if (typeof rawUrl === 'string' && /^\\/t\\/[A-Za-z0-9_-]+$/.test(rawUrl)) return rawUrl;
+  if (typeof tableId === 'string' && /^[A-Za-z0-9_-]+$/.test(tableId)) return '/t/' + tableId;
+  return '/queue';
+}
+
+self.addEventListener('push', (event) => {
+  const data = parsePushPayload(event);
+  const kind = data.kind === 'low-time' || data.kind === 'test' ? data.kind : 'turn';
+  const gameName = typeof data.gameName === 'string' && data.gameName.trim() ? data.gameName.trim() : 'Board Game Commons';
+  const tableId = typeof data.tableId === 'string' ? data.tableId.trim() : '';
+  const shortId = typeof data.shortTableId === 'string' && data.shortTableId.trim()
+    ? data.shortTableId.trim()
+    : (tableId ? tableId.slice(0, 6) : '');
+  const url = safeTableUrl(data.url, tableId);
+  const tag = kind === 'test'
+    ? 'bgc-test-' + (tableId || 'device')
+    : tableId
+      ? 'bgc-table-' + tableId
+      : 'bgc-turn';
+  let title = 'Your turn — ' + gameName;
+  let body = shortId ? 'It is your turn at table ' + shortId + '.' : 'It is your turn.';
+  if (kind === 'low-time') {
+    const rem = typeof data.remainingText === 'string' && data.remainingText.trim() ? data.remainingText.trim() : '';
+    title = 'Time running low — ' + gameName;
+    body = rem
+      ? rem + ' left at table ' + (shortId || 'your table') + '.'
+      : 'Your turn clock is running low at table ' + (shortId || 'your table') + '.';
+  } else if (kind === 'test') {
+    title = 'Test alert — ' + gameName;
+    body = shortId ? 'Browser push alerts are active for table ' + shortId + '.' : 'Browser push alerts are active on this device.';
+  }
+  event.waitUntil(
+    self.registration.showNotification(title, {
+      body,
+      tag,
+      renotify: true,
+      icon: '/icon.svg',
+      data: { url },
+    }),
+  );
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const rawUrl = event.notification && event.notification.data ? event.notification.data.url : '';
+  const targetPath = typeof rawUrl === 'string' && rawUrl.startsWith('/') ? rawUrl : '/queue';
+  const targetUrl = new URL(targetPath, self.location.origin).href;
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
+      for (const client of clients) {
+        try {
+          const clientUrl = new URL(client.url);
+          if (clientUrl.origin === self.location.origin && clientUrl.pathname === targetPath) {
+            if (typeof client.focus === 'function') return client.focus();
+          }
+        } catch {}
+      }
+      if (typeof self.clients.openWindow === 'function') return self.clients.openWindow(targetUrl);
+    }),
+  );
+});
+`,
+);
+put(
   join(dist, 'index.html'),
   '<!doctype html><html lang="en-AU"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">' +
     '<meta name="theme-color" content="#141311"><title>Board Game Commons</title><link rel="manifest" href="/manifest.webmanifest"><link rel="icon" type="image/svg+xml" href="/icon.svg"><link rel="stylesheet" href="/app.css"><script type="module" src="/app.js"></script></head>' +

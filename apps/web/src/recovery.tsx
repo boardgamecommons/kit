@@ -30,8 +30,9 @@ export function formatCountdown(iso?: string, now = Date.now()): string {
 
 export function isCapError(err: ApiError | null | undefined): boolean {
   if (!err) return false;
-  return err.status === 403 || err.status === 429 || err.status === 409
-    || err.code === 'TESTER_CAP_REACHED' || err.code === 'MONTHLY_TABLE_CAP_REACHED' || err.code === 'TABLE_FULL';
+  return err.code === 'TESTER_CAP_REACHED'
+    || err.code === 'MONTHLY_TABLE_CAP_REACHED'
+    || err.code === 'TABLE_FULL';
 }
 
 type Tier = 'creator_pro' | 'host_pass';
@@ -39,15 +40,19 @@ type Tier = 'creator_pro' | 'host_pass';
 export function RecoveryPanel({
   error,
   linkToken,
+  audience = 'player',
+  onWatch,
   onDismiss,
 }: {
   error: ApiError;
   linkToken?: string;
+  audience?: 'host' | 'player';
+  onWatch?: () => void;
   onDismiss?: () => void;
 }) {
-  const isTesterCap = error.code === 'TESTER_CAP_REACHED' || error.status === 403;
-  const isTableCap = error.code === 'MONTHLY_TABLE_CAP_REACHED' || error.status === 429;
-  const isFull = error.code === 'TABLE_FULL' || error.status === 409;
+  const isTesterCap = error.code === 'TESTER_CAP_REACHED';
+  const isTableCap = error.code === 'MONTHLY_TABLE_CAP_REACHED';
+  const isFull = error.code === 'TABLE_FULL';
 
   const [tier, setTier] = useState<Tier>(isTableCap ? 'host_pass' : 'creator_pro');
   const [contact, setContact] = useState('');
@@ -65,18 +70,19 @@ export function RecoveryPanel({
   const countdown = formatCountdown(error.resetsAt);
 
   const heading = isTesterCap
-    ? 'Table limit reached'
+    ? 'Playtest invite limit reached'
     : isTableCap
       ? 'Monthly table limit reached'
       : 'Table is full';
 
   const explanation = isTesterCap
-    ? `This private link has reached its 50-tester limit for Phase 1 playtests. Returning testers can keep playing, and monthly host tables reset on ${resetDate}${countdown ? ` (${countdown})` : ''}.`
+    ? 'This private link has reached its 50-tester invite limit. Returning testers can keep playing.'
     : isTableCap
       ? `This host has reached its monthly table limit. New tables unlock on ${resetDate}${countdown ? ` (${countdown})` : ''}.`
-      : 'Every seat at this table is already taken. You can join another open table or start a new one.';
+      : 'All seats are occupied. Returning players can restore their seat below.';
 
-  const showWaitlist = isTesterCap || isTableCap;
+  const showWaitlist = audience === 'host' && (isTesterCap || isTableCap);
+  const showActions = Boolean(onWatch || error.openTableId || (isFull && linkToken));
 
   const submitWaitlist = async (e: FormEvent) => {
     e.preventDefault();
@@ -92,7 +98,7 @@ export function RecoveryPanel({
     <section
       className="card recovery-panel"
       data-testid="recovery-panel"
-      data-error-code={error.code ?? String(error.status)}
+      data-error-code={error.code}
       aria-label={heading}
     >
       <div className="recovery-callout" role="alert" data-testid="message">
@@ -106,24 +112,30 @@ export function RecoveryPanel({
             <p>{explanation}</p>
           </div>
           {onDismiss && (
-            <button type="button" className="quiet recovery-dismiss" aria-label="Dismiss limit notice" onClick={onDismiss}>
+            <button type="button" className="quiet recovery-dismiss" aria-label="Close limit notice" onClick={onDismiss}>
               Close
             </button>
           )}
         </div>
       </div>
 
-      {(error.openTableId || (isFull && linkToken)) && (
+      {showActions && (
         <div className="recovery-actions">
-          {error.openTableId ? (
+          {onWatch && (
+            <button type="button" className="primary recovery-action" data-testid="watch-live" onClick={onWatch}>
+              Watch live
+            </button>
+          )}
+          {error.openTableId && (
             <a className="btn secondary recovery-action" data-testid="join-open-table" href={`/t/${error.openTableId}`}>
               Join an open table
             </a>
-          ) : linkToken ? (
+          )}
+          {isFull && linkToken && (
             <a className="btn secondary recovery-action" data-testid="start-new-table" href={`/g/${linkToken}`}>
               Start a new table
             </a>
-          ) : null}
+          )}
         </div>
       )}
 

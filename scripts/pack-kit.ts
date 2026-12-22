@@ -26,9 +26,15 @@ const ENTRIES: Record<(typeof KIT)[number], string[]> = {
 // Subpaths served from the shipped src/ for a Worker bundler (host imports these; Node can't run them as TS).
 const SOURCE_EXPORTS: Partial<Record<(typeof KIT)[number], Record<string, string>>> = {
   sandbox: { './realm': './src/realm.ts' },
-  runtime: { './api': './src/api.ts', './catalog': './src/catalog.ts', './room': './src/worker/index.ts', './security': './src/security.ts' },
+  runtime: { './api': './src/api.ts', './catalog': './src/catalog.ts', './push': './src/push.ts', './room': './src/worker/index.ts', './security': './src/security.ts' },
 };
 const EXTRA: Partial<Record<(typeof KIT)[number], string[]>> = { cli: ['skills', 'templates', 'schemas'], runtime: ['src'], sandbox: ['src'] };
+// Unexported files omitted when staging source folders (shell exports ./dist/app.css; runtime exports ./dist/stack.js; sandbox exports ./dist/index.js & ./dist/worker.js).
+const EXCLUDE_SRC: Partial<Record<(typeof KIT)[number], string[]>> = {
+  shell: ['src/app.css'],
+  runtime: ['src/stack.ts', 'src/catalog-node.ts'],
+  sandbox: ['src/index.ts', 'src/worker.ts'],
+};
 
 const json = (p: string) => JSON.parse(readFileSync(p, 'utf8'));
 const pkgs = Object.fromEntries(KIT.map((k) => [k, json(join(dirOf(k), 'package.json'))]));
@@ -65,8 +71,10 @@ const tarballs: string[] = [];
 for (const k of KIT) {
   const src = dirOf(k);
   const stage = join(out, k);
+  const excluded = new Set((EXCLUDE_SRC[k] ?? []).map((rel) => join(src, rel)));
+  const keep = (p: string) => !excluded.has(p);
   if (!ENTRIES[k].length) {
-    cpSync(join(src, 'src'), join(stage, 'src'), { recursive: true });
+    cpSync(join(src, 'src'), join(stage, 'src'), { recursive: true, filter: keep });
     if (k === 'shell') cpSync(join(webDist, 'app.css'), join(stage, 'dist/app.css'));
     const p = pkgs[k];
     const manifest = {
@@ -83,14 +91,14 @@ for (const k of KIT) {
   await build({
     entryPoints: ENTRIES[k].map((e) => join(src, 'src', e)),
     outdir: join(stage, 'dist'),
-    bundle: true, packages: 'external', platform: 'node', format: 'esm', target: 'node26', logLevel: 'warning',
+    bundle: true, minify: true, packages: 'external', platform: 'node', format: 'esm', target: 'node26', logLevel: 'warning',
   });
   for (const f of walk(join(dts, 'packages', k, 'src'))) {
     const to = join(stage, 'dist', f.slice(join(dts, 'packages', k, 'src').length));
     mkdirSync(resolve(to, '..'), { recursive: true });
     writeFileSync(to, readFileSync(f, 'utf8').replace(/(from\s+['"]\.{1,2}\/[^'"]+)\.ts(['"])/g, '$1.js$2'));
   }
-  for (const e of EXTRA[k] ?? []) cpSync(join(src, e), join(stage, e), { recursive: true });
+  for (const e of EXTRA[k] ?? []) cpSync(join(src, e), join(stage, e), { recursive: true, filter: keep });
   if (k === 'runtime') cpSync(webDist, join(stage, 'shell'), { recursive: true });
   const p = pkgs[k];
   const main = ENTRIES[k][0].replace(/\.ts$/, '');

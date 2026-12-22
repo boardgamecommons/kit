@@ -2,13 +2,16 @@
 // the only client state worth keeping across them is the seat tokens in store.ts. Published as
 // @boardgamecommons/shell (ticket 62): a host mounts <Shell />; the Reference host's own page is main.tsx.
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { SEAT_SHAPES, applySettings, type Frame, type Platform, type ServerMessage, type Settings } from '@boardgamecommons/core';
-import { api, apiUrl, clearHotSeats, lastNickname, loadHotSeats, removeSeat, saveHotSeats, saveSeat, saveSettings, seats, setApiBase, settings, startTable, testerId, updateSeatMeta, wsUrl, type ApiError, type LocalSeat } from './store.ts';
+import { BOT_DIFFICULTIES, SEAT_SHAPES, applySettings, type BotDifficulty, type Frame, type Platform, type ServerMessage, type Settings } from '@boardgamecommons/core';
+import { SEAT_LOST, api, apiUrl, clearHotSeats, lastNickname, loadHotSeats, pushWarnLowTime, removeSeat, saveHotSeats, saveSeat, saveSettings, seats, setApiBase, setPushWarnLowTime, settings, startTable, testerId, updateSeatMeta, wsUrl, type ApiError, type LocalSeat, type OpenTableListing, type TableVisibility } from './store.ts';
 import { TURN_TIMER_PRESETS, computeSkewMs, formatCountdown, isLowTime, remainingTurnMs } from './turn-clock.ts';
+import { disablePushSubscriptions, ensurePushSubscription, getExistingPushSubscription, getPushSupport, pushSupportMessage, removeSeatPushSubscription, sendTestPushAlert, syncAllSeatPushSubscriptions, syncSeatPushSubscription } from './push.ts';
 import { Dashboard } from './dashboard.tsx';
-import { RecoveryPanel } from './recovery.tsx';
+import { isCapError, RecoveryPanel } from './recovery.tsx';
 import { SHELL_RULEBOOKS, rulebookFor, type RuleSectionId } from './rules.ts';
-import { clampBotCount, landingSeatSummary, normalizeBotSeats, resizeBotSeats, seatPreviewEntries, toggleBotSeat, trailingBotIndices } from './seats.ts';
+import { clampBotCount, formatBotDifficulty, landingSeatSummary, normalizeBotSeats, resizeBotSeats, seatPreviewEntries, toggleBotSeat, trailingBotIndices } from './seats.ts';
+import { computeMatchResult, formatCompletionDate, outcomeLabel, type MatchOutcomeResult } from './match-summary.ts';
+import { ModalShell } from './modal-shell.tsx';
 import { SharedBallot } from './shared-ballot.tsx';
 import { Invite, Table } from './table.tsx';
 
@@ -56,18 +59,28 @@ function App() {
     if (!detail.handled) setHelpOpen(true);
   };
   return (
-    <>
-      <header className="top">
-        <a className="brand" href="/queue">Board Game Commons</a>
-        {/* A seated table puts its turn banner and actions here, so a table has one bar above the game. */}
-        <div id="top-slot" className="slot" />
-        <a className="nav" href="/queue">Your turn</a>
-        <button type="button" className="nav help-nav" data-testid="shell-help" onClick={openHelp}>Help</button>
-        <Settings />
-      </header>
+    <ModalShell
+      header={(
+        <>
+          <a className="brand" href="/queue">Board Game Commons</a>
+          {/* A seated table puts its turn banner and actions here, so a table has one bar above the game. */}
+          <div id="top-slot" className="slot" />
+          <a className="nav" href="/queue">Your turn</a>
+          <button type="button" className="nav help-nav icon-btn quiet" data-testid="shell-help" aria-label="Help" data-tooltip="Help" onClick={openHelp}>
+            <svg className="icon" viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <circle cx="10" cy="10" r="7.5" />
+              <path d="M7.8 7.6a2.3 2.3 0 0 1 4.4.8c0 1.4-2.2 1.8-2.2 3.1" />
+              <circle cx="10" cy="14.3" r="0.65" fill="currentColor" stroke="none" />
+            </svg>
+            <span className="help-nav-label">Help</span>
+          </button>
+          <Settings />
+        </>
+      )}
+    >
       <main>{page}</main>
       <HelpDialog open={helpOpen} onClose={() => setHelpOpen(false)} />
-    </>
+    </ModalShell>
   );
 }
 
@@ -93,13 +106,10 @@ function HelpDialog({ open, onClose }: { open: boolean; onClose(): void }) {
   return (
     <dialog ref={ref} className="ballot-dialog help-dialog" aria-labelledby="help-dialog-title" onClose={onClose}>
       <div className="ballot-head">
-        <h2 id="help-dialog-title">Rules &amp; Bug Reports</h2>
+        <h2 id="help-dialog-title">Game Rules</h2>
         <button type="button" className="secondary ballot-close" onClick={onClose}>Close</button>
       </div>
       <div className="help-body">
-        <p className="ballot-intro">
-          Read game rules here, or open the <strong>Table</strong> drawer during any live match to read rules and send a mid-game bug report with your move sequence attached.
-        </p>
         <label htmlFor="help-game-select">Game rulebook</label>
         <select
           id="help-game-select"
@@ -153,14 +163,77 @@ function HelpDialog({ open, onClose }: { open: boolean; onClose(): void }) {
   );
 }
 
+function formatTurnTimer(turnSeconds: number | null): string {
+  if (turnSeconds === null || turnSeconds <= 0) return 'No turn timer';
+  if (turnSeconds >= 86_400) {
+    const days = Math.round(turnSeconds / 86_400);
+    return `${days}d turn timer`;
+  }
+  if (turnSeconds >= 3_600) {
+    const hours = Math.round(turnSeconds / 3_600);
+    return `${hours}h turn timer`;
+  }
+  if (turnSeconds >= 60 && turnSeconds % 60 === 0) {
+    return `${turnSeconds / 60}m turn timer`;
+  }
+  return `${turnSeconds}s turn timer`;
+}
+
 function Home() {
   useDocumentTitle(formatShellTitle('Play'));
+  const [tables, setTables] = useState<OpenTableListing[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    void api('GET', '/tables?visibility=public').then((r: any) => {
+      if (cancelled) return;
+      setTables(Array.isArray(r?.tables) ? r.tables : []);
+      setLoading(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   return (
-    <section className="card">
-      <h1>Board Game Commons</h1>
-      <p>Open a game link or a table invite to play. Tables you have joined on this device wait in your queue.</p>
-      <a className="btn primary" href="/queue">Open your queue</a>
-    </section>
+    <div className="home-stack">
+      <section className="card">
+        <h1>Board Game Commons</h1>
+        <p>Open a game link or a table invite to play. Tables you have joined on this device wait in your queue.</p>
+        <a className="btn secondary" href="/queue">Open your queue</a>
+      </section>
+      <section className="card" aria-labelledby="home-public-tables-heading" data-testid="home-public-tables">
+        <h2 id="home-public-tables-heading">Open public tables</h2>
+        {loading ? (
+          <p className="landing-helper">Loading…</p>
+        ) : tables.length === 0 ? (
+          <p className="landing-helper" data-testid="public-tables-empty">
+            No open tables
+          </p>
+        ) : (
+          <ul className="open-tables-list" data-testid="public-tables-list">
+            {tables.map((t) => {
+              const taken = t.humanSeatsTaken + t.botCount;
+              return (
+                <li key={t.tableId} className="open-table-row" data-testid={`public-table-${t.tableId}`}>
+                  <div className="open-table-info">
+                    <div className="open-table-head">
+                      <strong>{t.gameName}</strong>
+                      <span className="seat-pill">{taken}/{t.seats} seats</span>
+                    </div>
+                    <p className="open-table-meta">
+                      {t.hostNickname ? `Hosted by ${t.hostNickname}` : 'Open seat'} · {formatTurnTimer(t.turnSeconds)} · {t.openHumanSeats} open {t.openHumanSeats === 1 ? 'seat' : 'seats'}
+                    </p>
+                  </div>
+                  <a className="btn primary" href={`/t/${encodeURIComponent(t.tableId)}`}>Join table</a>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+    </div>
   );
 }
 
@@ -243,6 +316,8 @@ function Join({ tableId, onSeated, onWatch, shared = false, initialError = '' }:
   const [code, setCode] = useState('');
   const [recoverBusy, setRecoverBusy] = useState(false);
   const [full, setFull] = useState(false);
+  const [openTableId, setOpenTableId] = useState<string | null>(null);
+  const [linkToken, setLinkToken] = useState('');
   useEffect(() => {
     let stopped = false;
     void api('GET', `/tables/${tableId}`).then((r) => {
@@ -250,8 +325,10 @@ function Join({ tableId, onSeated, onWatch, shared = false, initialError = '' }:
       if (r.error) setError(r.error);
       else if (r.revoked) setError(`This game version was withdrawn: ${r.revoked}`);
       else {
+        setLinkToken(typeof r.linkToken === 'string' ? r.linkToken : '');
         const open = (r.seats ?? []).filter((x: { bot: boolean; nickname: string | null }) => !x.bot && x.nickname === null).length;
         setFull(open === 0);
+        setOpenTableId(typeof r.openTableId === 'string' ? r.openTableId : null);
       }
     });
     return () => { stopped = true; };
@@ -266,7 +343,10 @@ function Join({ tableId, onSeated, onWatch, shared = false, initialError = '' }:
     if (r.error) {
       setError(r.error);
       setJoinError(r);
-      if (r.status === 409) setFull(true);
+      if (r.status === 409) {
+        setFull(true);
+        if (typeof r.openTableId === 'string') setOpenTableId(r.openTableId);
+      }
     } else {
       onSeated(shared ? { token: r.token, nickname: nickname.trim(), id: r.seat } : saveSeat(tableId, r.token, nickname.trim(), r.gameName));
     }
@@ -282,19 +362,40 @@ function Join({ tableId, onSeated, onWatch, shared = false, initialError = '' }:
     if (r.error) setError(r.error);
     else onSeated(shared ? { token: r.token, nickname: r.nickname, id: r.seat } : saveSeat(tableId, r.token, r.nickname));
   };
+  const isFullError = joinError?.code === 'TABLE_FULL';
+  const hasCapError = isCapError(joinError);
+  const showFullView = full || isFullError;
   return (
     <div className="join">
       <section className="card">
-        <h1>{full ? 'This table is full' : 'Join this table'}</h1>
-        {full ? (
+        <h1>{showFullView ? 'This table is full' : 'Join this table'}</h1>
+        {showFullView ? (
           <>
-            <p data-testid="table-full">Every seat at this table is taken. You can still watch the match live.</p>
-            {onWatch && (
-              <div className="join-actions">
-                <button type="button" className="primary" data-testid="watch-live" onClick={onWatch}>Watch live</button>
-              </div>
+            <p data-testid="table-full">Every seat at this table is taken. You can watch the match live{openTableId ? ' or join another open table' : ' or jump into another open table'}.</p>
+            {isFullError && joinError ? (
+              <RecoveryPanel error={joinError} linkToken={linkToken || undefined} onWatch={onWatch} audience="player" />
+            ) : (
+              (onWatch || openTableId || linkToken) && (
+                <div className="join-actions">
+                  {onWatch && (
+                    <button type="button" className="primary" data-testid="watch-live" onClick={onWatch}>Watch live</button>
+                  )}
+                  {openTableId && (
+                    <a className="btn secondary" data-testid="join-open-table" href={`/t/${encodeURIComponent(openTableId)}`}>
+                      Join another open table
+                    </a>
+                  )}
+                  {linkToken && (
+                    <a className="btn secondary" data-testid="start-new-table" href={`/g/${linkToken}`}>
+                      Start a new table
+                    </a>
+                  )}
+                </div>
+              )
             )}
           </>
+        ) : hasCapError && joinError ? (
+          <RecoveryPanel error={joinError} linkToken={linkToken || undefined} onWatch={onWatch} audience="player" />
         ) : (
           <>
             <p>Pick a nickname. No account needed.</p>
@@ -338,7 +439,7 @@ function Join({ tableId, onSeated, onWatch, shared = false, initialError = '' }:
             )}
           </div>
         )}
-        {joinError ? <RecoveryPanel error={joinError} /> : error && <p className="msg" data-testid="message" role="alert">{error}</p>}
+        {!hasCapError && error && <p className="msg" data-testid="message" role="alert">{error}</p>}
       </section>
       {!shared && <Invite tableId={tableId} />}
     </div>
@@ -479,14 +580,21 @@ const EXTENDED_SHAPES = [...SEAT_SHAPES, '★', '✚', '⬟', '⬢'];
 
 function Landing({ linkToken }: { linkToken: string }) {
   const [nickname, setNickname] = useState(lastNickname);
-  const [game, setGame] = useState<{ name: string; minSeats: number; maxSeats: number } | null>(null);
+  const [game, setGame] = useState<{ name: string; minSeats: number; maxSeats: number; botDifficulty?: boolean; publicListed?: boolean; openTables?: OpenTableListing[] } | null>(null);
   const [players, setPlayers] = useState(0);
   const [botSeats, setBotSeats] = useState<number[]>([]);
+  const [botDifficulty, setBotDifficulty] = useState<BotDifficulty>('normal');
   const [turnTimer, setTurnTimer] = useState('');
+  const [visibility, setVisibility] = useState<TableVisibility>('private');
   const [error, setError] = useState<ApiError | null>(null);
   const [busy, setBusy] = useState(false);
   const friendsBtnRef = useRef<HTMLButtonElement>(null);
   const botsBtnRef = useRef<HTMLButtonElement>(null);
+  const difficultyBtnRefs = useRef<Record<BotDifficulty, HTMLButtonElement | null>>({
+    easy: null,
+    normal: null,
+    hard: null,
+  });
 
   useDocumentTitle(formatShellTitle(game ? `Start a Table of ${game.name}` : 'Start a Table'));
   useEffect(() => {
@@ -495,6 +603,8 @@ function Landing({ linkToken }: { linkToken: string }) {
         setGame(r);
         setPlayers(r.minSeats);
         setBotSeats([]);
+        setVisibility('private');
+        setBotDifficulty('normal');
       } else {
         setError(r?.error ? r : { error: 'That private link does not exist.', status: 404 });
       }
@@ -506,7 +616,9 @@ function Landing({ linkToken }: { linkToken: string }) {
   const effectiveBotSeats = showSeatSetup ? normalizeBotSeats(players, botSeats) : [];
   const effectiveBotCount = effectiveBotSeats.length;
   const mode: 'friends' | 'bots' = effectiveBotCount > 0 ? 'bots' : 'friends';
-  const preview = game && players > 0 ? seatPreviewEntries(players, effectiveBotSeats, nickname) : [];
+  const activeDifficulty = effectiveBotCount > 0 && game?.botDifficulty ? botDifficulty : undefined;
+  const preview = game && players > 0 ? seatPreviewEntries(players, effectiveBotSeats, nickname, activeDifficulty) : [];
+  const openTables = Array.isArray(game?.openTables) ? game.openTables : [];
 
   const selectPlayers = (nextPlayers: number) => {
     setPlayers(nextPlayers);
@@ -551,146 +663,249 @@ function Landing({ linkToken }: { linkToken: string }) {
     }
   };
 
+  const onDifficultyKeyDown = (e: ReactKeyboardEvent<HTMLButtonElement>) => {
+    const idx = BOT_DIFFICULTIES.indexOf(botDifficulty);
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      const next = BOT_DIFFICULTIES[(idx + 1) % BOT_DIFFICULTIES.length];
+      setBotDifficulty(next);
+      difficultyBtnRefs.current[next]?.focus();
+    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const prev = BOT_DIFFICULTIES[(idx - 1 + BOT_DIFFICULTIES.length) % BOT_DIFFICULTIES.length];
+      setBotDifficulty(prev);
+      difficultyBtnRefs.current[prev]?.focus();
+    }
+  };
+
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
     setError(null);
     const turnSeconds = turnTimer ? Number(turnTimer) : undefined;
-    const r = await startTable(linkToken, players, effectiveBotSeats, nickname.trim(), turnSeconds);
+    const effectiveVisibility: TableVisibility = game?.publicListed ? visibility : 'private';
+    const r = await startTable(linkToken, players, effectiveBotSeats, nickname.trim(), turnSeconds, activeDifficulty, effectiveVisibility);
     if ('tableId' in r) return location.assign(`/t/${r.tableId}`);
     setBusy(false);
     setError(r);
   };
 
   return (
-    <section className="card landing-card">
-      <h1>{game ? `Start a table of ${game.name}` : 'Start a table'}</h1>
-      <p className="landing-helper" data-testid="landing-helper">
-        {game ? landingSeatSummary(players, effectiveBotCount) : error ? 'Choose a valid game link to start a table.' : 'Loading game details…'}
-      </p>
-      <form onSubmit={submit} className="form">
-        <NicknameField value={nickname} onChange={setNickname} />
-        <label htmlFor="players">Players</label>
-        <select id="players" value={players} onChange={(e) => selectPlayers(Number(e.target.value))}>
-          {game && Array.from({ length: game.maxSeats - game.minSeats + 1 }, (_, i) => game.minSeats + i).map((n) => <option key={n} value={n}>{n}</option>)}
-        </select>
-        <label htmlFor="turn-timer">Turn timer</label>
-        <select id="turn-timer" data-testid="turn-timer" value={turnTimer} onChange={(e) => setTurnTimer(e.target.value)}>
-          {TURN_TIMER_PRESETS.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
-        </select>
-        {showSeatSetup && (
-          <div className="seat-setup">
-            <span className="field-label" id="seat-mode-label">Who are you playing with?</span>
-            <div className="seat-mode" role="radiogroup" aria-labelledby="seat-mode-label">
-              <button
-                ref={friendsBtnRef}
-                type="button"
-                role="radio"
-                aria-checked={mode === 'friends'}
-                data-testid="mode-friends"
-                onClick={chooseFriends}
-                onKeyDown={onModeKeyDown}
-              >
-                Play with friends
-              </button>
-              <button
-                ref={botsBtnRef}
-                type="button"
-                role="radio"
-                aria-checked={mode === 'bots'}
-                data-testid="mode-bots"
-                onClick={chooseBots}
-                onKeyDown={onModeKeyDown}
-              >
-                Play with bots
-              </button>
-            </div>
-            {mode === 'bots' && maxBots > 1 && (
-              <div className="bot-count-field">
-                <label htmlFor="bots">Bots</label>
-                <select
-                  id="bots"
-                  data-testid="bot-count"
-                  value={effectiveBotCount}
-                  onChange={(e) => setBotSeats(trailingBotIndices(players, clampBotCount(players, Number(e.target.value))))}
+    <div className="landing-stack">
+      {openTables.length > 0 && (
+        <section className="card landing-card landing-open-tables" aria-labelledby="landing-open-tables-heading" data-testid="landing-open-tables">
+          <h2 id="landing-open-tables-heading">Open tables</h2>
+          <ul className="open-tables-list">
+            {openTables.map((t) => {
+              const taken = t.humanSeatsTaken + t.botCount;
+              return (
+                <li key={t.tableId} className="open-table-row" data-testid={`open-table-${t.tableId}`}>
+                  <div className="open-table-info">
+                    <div className="open-table-head">
+                      <strong>{t.hostNickname ? `Hosted by ${t.hostNickname}` : 'Open table'}</strong>
+                      <span className="seat-pill">{taken}/{t.seats} seats</span>
+                    </div>
+                    <p className="open-table-meta">
+                      {formatTurnTimer(t.turnSeconds)} · {t.openHumanSeats} open {t.openHumanSeats === 1 ? 'seat' : 'seats'}
+                    </p>
+                  </div>
+                  <a className="btn primary" href={`/t/${encodeURIComponent(t.tableId)}`}>Join table</a>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
+      <section className="card landing-card">
+        <h1>{game ? `Start a table of ${game.name}` : 'Start a table'}</h1>
+        <p className="landing-helper" data-testid="landing-helper">
+          {game ? landingSeatSummary(players, effectiveBotCount) : error ? 'Choose a valid game link to start a table.' : 'Loading game details…'}
+        </p>
+        <form onSubmit={submit} className="form">
+          <NicknameField value={nickname} onChange={setNickname} />
+          <label htmlFor="players">Players</label>
+          <select id="players" value={players} onChange={(e) => selectPlayers(Number(e.target.value))}>
+            {game && Array.from({ length: game.maxSeats - game.minSeats + 1 }, (_, i) => game.minSeats + i).map((n) => <option key={n} value={n}>{n}</option>)}
+          </select>
+          <label htmlFor="turn-timer">Turn timer</label>
+          <select id="turn-timer" data-testid="turn-timer" value={turnTimer} onChange={(e) => setTurnTimer(e.target.value)}>
+            {TURN_TIMER_PRESETS.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
+          </select>
+          {game?.publicListed && (
+            <div className="seat-setup" data-testid="visibility-toggle">
+              <span className="field-label" id="visibility-label">Table visibility</span>
+              <div className="seat-mode" role="radiogroup" aria-labelledby="visibility-label">
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={visibility === 'private'}
+                  data-testid="visibility-private"
+                  onClick={() => setVisibility('private')}
                 >
-                  {Array.from({ length: maxBots }, (_, i) => i + 1).map((n) => (
-                    <option key={n} value={n}>
-                      {n} {n === 1 ? 'bot' : 'bots'}
-                    </option>
-                  ))}
-                </select>
+                  Invite only
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={visibility === 'public'}
+                  data-testid="visibility-public"
+                  onClick={() => setVisibility('public')}
+                >
+                  Public
+                </button>
               </div>
-            )}
-          </div>
-        )}
-        {preview.length > 0 && (
-          showSeatSetup ? (
-            <ul className="seat-list" aria-label="Seat setup" data-testid="seat-preview">
-              {preview.map((seat) => {
-                const shape = EXTENDED_SHAPES[seat.seatIndex % EXTENDED_SHAPES.length];
-                const style = { '--seat': `var(--bgc-seat-${seat.seatIndex % SEAT_SHAPES.length})` } as CSSProperties;
-                return (
-                  <li
-                    key={seat.seatNumber}
-                    className={`seat-row${seat.kind === 'host' ? ' host' : ''}`}
-                    data-testid={`seat-row-${seat.seatIndex}`}
-                    data-seat-kind={seat.kind}
-                    style={style}
-                  >
-                    <span className="seat-row-id">
-                      <span className="seat-shape" aria-hidden="true">{shape}</span>
-                      <span>Seat {seat.seatNumber}</span>
-                    </span>
-                    {seat.kind === 'host' ? (
-                      <span className="seat-host-name">{nickname.trim() || 'Player'} (Host)</span>
-                    ) : (
-                      <div className="seat-role-toggle" role="group" aria-label={`Seat ${seat.seatNumber} role`}>
-                        <button
-                          type="button"
-                          data-role="open"
-                          data-testid={`seat-${seat.seatIndex}-open`}
-                          aria-pressed={seat.kind === 'friend'}
-                          onClick={() => setSeatRole(seat.seatIndex, false)}
-                        >
-                          Open
-                        </button>
-                        <button
-                          type="button"
-                          data-role="bot"
-                          data-testid={`seat-${seat.seatIndex}-bot`}
-                          aria-pressed={seat.kind === 'bot'}
-                          onClick={() => setSeatRole(seat.seatIndex, true)}
-                        >
-                          Bot
-                        </button>
-                      </div>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-          ) : (
-            <div className="seat-preview" aria-label="Seat preview" data-testid="seat-preview">
-              {preview.map((seat) => (
-                <span key={seat.seatNumber} className={`seat-pill${seat.kind === 'host' ? ' host' : ''}`} data-seat-kind={seat.kind}>
-                  {seat.label}
-                </span>
-              ))}
             </div>
-          )
-        )}
-        <button className="primary" aria-busy={busy || undefined} disabled={busy || !game}>
-          {busy ? 'Starting table…' : 'Start table'}
-        </button>
-      </form>
-      {error && <RecoveryPanel error={error} linkToken={linkToken} />}
-    </section>
+          )}
+          {showSeatSetup && (
+            <div className="seat-setup">
+              <span className="field-label" id="seat-mode-label">Who are you playing with?</span>
+              <div className="seat-mode" role="radiogroup" aria-labelledby="seat-mode-label">
+                <button
+                  ref={friendsBtnRef}
+                  type="button"
+                  role="radio"
+                  aria-checked={mode === 'friends'}
+                  data-testid="mode-friends"
+                  onClick={chooseFriends}
+                  onKeyDown={onModeKeyDown}
+                >
+                  Play with friends
+                </button>
+                <button
+                  ref={botsBtnRef}
+                  type="button"
+                  role="radio"
+                  aria-checked={mode === 'bots'}
+                  data-testid="mode-bots"
+                  onClick={chooseBots}
+                  onKeyDown={onModeKeyDown}
+                >
+                  Play with bots
+                </button>
+              </div>
+              {mode === 'bots' && maxBots > 1 && (
+                <div className="bot-count-field">
+                  <label htmlFor="bots">Bots</label>
+                  <select
+                    id="bots"
+                    data-testid="bot-count"
+                    value={effectiveBotCount}
+                    onChange={(e) => setBotSeats(trailingBotIndices(players, clampBotCount(players, Number(e.target.value))))}
+                  >
+                    {Array.from({ length: maxBots }, (_, i) => i + 1).map((n) => (
+                      <option key={n} value={n}>
+                        {n} {n === 1 ? 'bot' : 'bots'}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              {activeDifficulty && (
+                <div className="bot-difficulty-field">
+                  <span className="field-label" id="bot-difficulty-label">Bot difficulty</span>
+                  <div className="bot-difficulty" role="radiogroup" aria-labelledby="bot-difficulty-label">
+                    {BOT_DIFFICULTIES.map((tier) => (
+                      <button
+                        key={tier}
+                        ref={(el) => { difficultyBtnRefs.current[tier] = el; }}
+                        type="button"
+                        role="radio"
+                        aria-checked={botDifficulty === tier}
+                        tabIndex={botDifficulty === tier ? 0 : -1}
+                        data-testid={`difficulty-${tier}`}
+                        onClick={() => setBotDifficulty(tier)}
+                        onKeyDown={onDifficultyKeyDown}
+                      >
+                        {formatBotDifficulty(tier)}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+          {preview.length > 0 && (
+            showSeatSetup ? (
+              <ul className="seat-list" aria-label="Seat setup" data-testid="seat-preview">
+                {preview.map((seat) => {
+                  const shape = EXTENDED_SHAPES[seat.seatIndex % EXTENDED_SHAPES.length];
+                  const style = { '--seat': `var(--bgc-seat-${seat.seatIndex % SEAT_SHAPES.length})` } as CSSProperties;
+                  return (
+                    <li
+                      key={seat.seatNumber}
+                      className={`seat-row${seat.kind === 'host' ? ' host' : ''}`}
+                      data-testid={`seat-row-${seat.seatIndex}`}
+                      data-seat-kind={seat.kind}
+                      style={style}
+                    >
+                      <span className="seat-row-id">
+                        <span className="seat-shape" aria-hidden="true">{shape}</span>
+                        <span>Seat {seat.seatNumber}</span>
+                      </span>
+                      {seat.kind === 'host' ? (
+                        <span className="seat-host-name">{nickname.trim() || 'Player'} (Host)</span>
+                      ) : (
+                        <div className="seat-role-toggle" role="group" aria-label={`Seat ${seat.seatNumber} role`}>
+                          <button
+                            type="button"
+                            data-role="open"
+                            data-testid={`seat-${seat.seatIndex}-open`}
+                            aria-pressed={seat.kind === 'friend'}
+                            onClick={() => setSeatRole(seat.seatIndex, false)}
+                          >
+                            Open
+                          </button>
+                          <button
+                            type="button"
+                            data-role="bot"
+                            data-testid={`seat-${seat.seatIndex}-bot`}
+                            aria-pressed={seat.kind === 'bot'}
+                            onClick={() => setSeatRole(seat.seatIndex, true)}
+                          >
+                            Bot
+                          </button>
+                        </div>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : (
+              <div className="seat-preview" aria-label="Seat preview" data-testid="seat-preview">
+                {preview.map((seat) => (
+                  <span key={seat.seatNumber} className={`seat-pill${seat.kind === 'host' ? ' host' : ''}`} data-seat-kind={seat.kind}>
+                    {seat.label}
+                  </span>
+                ))}
+              </div>
+            )
+          )}
+          <button className="primary" aria-busy={busy || undefined} disabled={busy || !game}>
+            {busy ? 'Starting table…' : 'Start table'}
+          </button>
+        </form>
+        {error && <RecoveryPanel error={error} linkToken={linkToken} audience="host" />}
+      </section>
+    </div>
   );
 }
 
 type QueueState = 'checking' | 'live' | 'finished' | 'unreachable' | 'revoked';
-type Item = { tableId: string; yourTurn: boolean; game: string; status: string; rank: number; state: QueueState; order: number; turnDeadlineMs?: number; skewMs?: number };
+type Item = {
+  tableId: string;
+  yourTurn: boolean;
+  game: string;
+  status: string;
+  rank: number;
+  state: QueueState;
+  order: number;
+  turnDeadlineMs?: number;
+  skewMs?: number;
+  revokedKind?: 'withdrawn' | 'bot_takeover';
+  result?: MatchOutcomeResult;
+  score?: number | null;
+  endedAt?: number;
+};
 type PeekResult = Omit<Item, 'tableId' | 'order'> | { missing: true };
 
 const PEEK_TIMEOUT_MS = 3_000;
@@ -702,7 +917,8 @@ function peek(tableId: string, token: string): { promise: Promise<PeekResult>; c
   let timer: ReturnType<typeof setTimeout> | undefined;
   let abortCtrl: AbortController | null = null;
   let finished = false;
-  const savedGame = seats()[tableId]?.game;
+  const saved = seats()[tableId];
+  const savedGame = saved?.game;
   let resolveDone!: (res: PeekResult) => void;
 
   const finish = (res: PeekResult) => {
@@ -739,14 +955,17 @@ function peek(tableId: string, token: string): { promise: Promise<PeekResult>; c
       const remaining = deadline - Date.now();
       if (remaining < 150) return finish(unknown);
       abortCtrl = new AbortController();
-      fetch(apiUrl(`/tables/${tableId}`), { signal: abortCtrl.signal })
+      fetch(apiUrl(`/tables/${tableId}`), { signal: abortCtrl.signal, headers: { authorization: `Bearer ${token}` } })
         .then(async (res) => {
           if (res.status === 404) return finish({ missing: true });
           if (res.ok) {
             const json = await res.json().catch(() => null);
             const game = typeof json?.versionId === 'string' ? json.versionId.split('@')[0] : '';
             if (json?.revoked) {
-              return finish({ yourTurn: false, game, status: 'Withdrawn by its creator', rank: 4, state: 'revoked' });
+              return finish({ yourTurn: false, game, status: 'Withdrawn by its creator', rank: 4, state: 'revoked', revokedKind: 'withdrawn' });
+            }
+            if (json?.seat === null) {
+              return finish({ yourTurn: false, game, status: SEAT_LOST, rank: 4, state: 'revoked', revokedKind: 'bot_takeover' });
             }
             return finish({ ...unknown, game });
           }
@@ -760,22 +979,95 @@ function peek(tableId: string, token: string): { promise: Promise<PeekResult>; c
       let m: ServerMessage;
       try { m = JSON.parse(e.data) as ServerMessage; } catch { return; }
       if (m.t === 'revoked') {
-        updateSeatMeta(tableId, { status: m.reason || 'Withdrawn by its creator' });
-        return finish({ yourTurn: false, game: savedGame ?? '', status: 'Withdrawn by its creator', rank: 4, state: 'revoked' });
+        const botTakeover = m.kind === 'bot_takeover';
+        const status = botTakeover ? 'Bot took over your seat' : 'Withdrawn by its creator';
+        updateSeatMeta(tableId, { status: m.reason || status });
+        return finish({
+          yourTurn: false,
+          game: savedGame ?? '',
+          status,
+          rank: 4,
+          state: 'revoked',
+          revokedKind: botTakeover ? 'bot_takeover' : 'withdrawn',
+        });
+      }
+      if (m.t === 'lobby') {
+        const l = m.lobby;
+        const game = savedGame || l.version.split('@')[0];
+        const open = l.seats.filter((s) => !l.bots.includes(s) && !l.seatNames[s]).length;
+        const status = open > 0 ? `Waiting for ${open} more ${open === 1 ? 'player' : 'players'}` : 'Waiting to start';
+        updateSeatMeta(tableId, { game, status });
+        return finish({
+          yourTurn: false,
+          game,
+          status,
+          rank: 1,
+          state: 'live',
+        });
       }
       if (m.t !== 'frame') return;
       const f: Frame = m.frame;
       const game = savedGame || f.version.split('@')[0];
       const yours = !f.outcome && f.seat !== null && f.activeSeats.includes(f.seat);
       const hasTimer = !f.outcome && typeof f.turnDeadlineMs === 'number';
-      const status = f.outcome ? 'Finished' : yours ? 'Your turn' : 'Waiting for others';
+      if (f.outcome) {
+        const result = computeMatchResult(f.outcome.winners, f.seat);
+        const rawScore = f.seat !== null ? f.outcome.scores?.[f.seat] : undefined;
+        const score = typeof rawScore === 'number' && Number.isFinite(rawScore) ? rawScore : null;
+        const status = result ? outcomeLabel(result) : 'Finished';
+        const doneWithEndedAt = (endedAt?: number) => {
+          if (finished) return;
+          updateSeatMeta(tableId, {
+            game,
+            status,
+            ...(result ? { result } : {}),
+            score,
+            ...(endedAt !== undefined ? { endedAt } : {}),
+          });
+          finish({
+            yourTurn: false,
+            game,
+            status,
+            rank: 3,
+            state: 'finished',
+            ...(result ? { result } : {}),
+            score,
+            ...(endedAt !== undefined ? { endedAt } : {}),
+          });
+        };
+        if (typeof saved?.endedAt === 'number') {
+          doneWithEndedAt(saved.endedAt);
+          return;
+        }
+        // The frame already said how it ended: neither closing nor running out of time may read as a lost connection.
+        clearTimeout(timer);
+        timer = setTimeout(() => doneWithEndedAt(undefined), Math.max(0, deadline - Date.now()));
+        if (ws) ws.onclose = null;
+        try { ws?.close(); } catch {}
+        const remaining = deadline - Date.now();
+        if (remaining < 150) {
+          doneWithEndedAt(undefined);
+          return;
+        }
+        abortCtrl = new AbortController();
+        fetch(apiUrl(`/tables/${tableId}`), { signal: abortCtrl.signal })
+          .then(async (res) => {
+            if (!res.ok) return doneWithEndedAt(undefined);
+            const json = await res.json().catch(() => null);
+            const endedAt = typeof json?.endedAt === 'number' ? json.endedAt : undefined;
+            doneWithEndedAt(endedAt);
+          })
+          .catch(() => doneWithEndedAt(undefined));
+        return;
+      }
+      const status = yours ? 'Your turn' : 'Waiting for others';
       updateSeatMeta(tableId, { game, status });
       finish({
         yourTurn: yours,
         game,
         status,
-        rank: yours ? 0 : f.outcome ? 3 : 1,
-        state: f.outcome ? 'finished' : 'live',
+        rank: yours ? 0 : 1,
+        state: 'live',
         ...(hasTimer ? { turnDeadlineMs: f.turnDeadlineMs, skewMs: computeSkewMs(f.serverNowMs) } : {}),
       });
     };
@@ -798,6 +1090,9 @@ const sortItems = (list: Item[]) => [...list].sort((a, b) => a.rank - b.rank || 
 function Queue() {
   useDocumentTitle(formatShellTitle('Your Turn'));
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [confirmingId, setConfirmingId] = useState<string | null>(null);
+  const [leavingId, setLeavingId] = useState<string | null>(null);
+  const [leaveError, setLeaveError] = useState<{ tableId: string; message: string } | null>(null);
   const tokensRef = useRef<Record<string, string>>({});
   const probesRef = useRef<Map<string, () => void>>(new Map());
   const dismissedRef = useRef<Set<string>>(new Set());
@@ -809,10 +1104,24 @@ function Queue() {
     const map: Record<string, string> = {};
     const initial = entries.map(([tableId, s], order): Item => {
       map[tableId] = s.token;
+      if (s.result) {
+        return {
+          tableId,
+          yourTurn: false,
+          game: s.game ?? '',
+          status: outcomeLabel(s.result),
+          rank: 3,
+          state: 'finished',
+          order,
+          result: s.result,
+          score: s.score ?? null,
+          endedAt: s.endedAt,
+        };
+      }
       return { tableId, yourTurn: false, game: s.game ?? '', status: 'Checking…', rank: 2, state: 'checking', order };
     });
     tokensRef.current = map;
-    return initial;
+    return sortItems(initial);
   });
 
   const flushPending = useCallback(() => {
@@ -831,6 +1140,8 @@ function Queue() {
         } else if ('missing' in update) {
           removeSeat(item.tableId);
           dismissedRef.current.add(item.tableId);
+        } else if (item.state === 'finished' && update.state === 'unreachable') {
+          next.push(item); // how it ended is saved here; it needs no answer from the table
         } else {
           next.push({
             ...item,
@@ -876,7 +1187,23 @@ function Queue() {
     probesRef.current.delete(tableId);
     pendingUpdatesRef.current.delete(tableId);
     removeSeat(tableId);
+    setConfirmingId((cur) => (cur === tableId ? null : cur));
+    setLeaveError((cur) => (cur?.tableId === tableId ? null : cur));
     setItems((prev) => prev.filter((i) => i.tableId !== tableId));
+  };
+
+  const leaveAndRemove = async (tableId: string) => {
+    const token = tokensRef.current[tableId];
+    if (!token || leavingId) return;
+    setLeavingId(tableId);
+    setLeaveError(null);
+    const r = await api('POST', `/tables/${tableId}/leave`, { token });
+    setLeavingId(null);
+    if (r.error) {
+      setLeaveError({ tableId, message: r.error });
+      return;
+    }
+    dismiss(tableId);
   };
 
   const retry = (tableId: string) => {
@@ -895,8 +1222,10 @@ function Queue() {
     return () => clearInterval(id);
   }, [hasTimed]);
 
-  const waiting = items.filter((i) => i.yourTurn).length;
-  const checking = items.filter((i) => i.state === 'checking').length;
+  const activeItems = items.filter((i) => i.state !== 'finished');
+  const completedItems = items.filter((i) => i.state === 'finished');
+  const waiting = activeItems.filter((i) => i.yourTurn).length;
+  const checking = activeItems.filter((i) => i.state === 'checking').length;
   const summary = !items.length
     ? 'You have no tables on this device yet. Open a game link or an invite to join one.'
     : waiting
@@ -905,72 +1234,179 @@ function Queue() {
         ? 'Checking your tables…'
         : 'Nothing waits on you right now.';
 
+  const renderRow = (i: Item) => {
+    const shortId = i.tableId.slice(0, 6);
+    const rem = typeof i.turnDeadlineMs === 'number' ? remainingTurnMs(i.turnDeadlineMs, nowMs, i.skewMs ?? 0) : null;
+    const low = rem !== null && isLowTime(rem);
+    const timeText = rem !== null ? formatCountdown(rem) : null;
+    // Only a table that is over, or a seat that is gone, can go without a question.
+    const needsConfirm = i.state === 'live' || i.state === 'checking' || i.state === 'unreachable';
+    const isConfirming = needsConfirm && confirmingId === i.tableId;
+    const isLeaving = leavingId === i.tableId;
+    const rowError = leaveError?.tableId === i.tableId ? leaveError.message : '';
+    const dismissLabel = i.state === 'revoked' ? 'Remove' : needsConfirm ? 'Leave' : 'Dismiss';
+    const completedDate = i.state === 'finished' ? formatCompletionDate(i.endedAt, nowMs) : null;
+    const hasScore = i.state === 'finished' && typeof i.score === 'number' && Number.isFinite(i.score);
+    const rowClass = `queue-row${i.yourTurn ? ' mine' : ''}${i.state === 'unreachable' || i.state === 'revoked' ? ' unreachable' : ''}${i.state === 'checking' ? ' checking' : ''}${i.state === 'finished' ? ' finished' : ''}${isConfirming ? ' confirming' : ''}`;
+    return (
+      <li key={i.tableId} className={rowClass} data-state={i.state} data-revoked-kind={i.revokedKind} data-result={i.result}>
+        <a
+          href={`/t/${i.tableId}`}
+          data-testid="queue-item"
+          data-table-id={i.tableId}
+          data-your-turn={String(i.yourTurn)}
+          className={`queue-link${i.yourTurn ? ' mine' : ''}`}
+        >
+          <span className="queue-info">
+            {i.game && <span className="game">{i.game}</span>}
+            <span className="table-id">
+              Table {shortId}
+              {completedDate && <> · {completedDate}</>}
+            </span>
+          </span>
+          {i.state === 'finished' ? (
+            <span className="queue-outcome">
+              {hasScore && (
+                <span className="queue-score" data-testid="queue-score">{i.score} pts</span>
+              )}
+              <span
+                className={`queue-badge${i.result ? ` queue-badge-${i.result}` : ''}`}
+                data-testid="queue-outcome-badge"
+                data-result={i.result}
+              >
+                {i.result ? outcomeLabel(i.result) : i.status}
+              </span>
+            </span>
+          ) : (
+            <span className="status">{i.status}</span>
+          )}
+          {timeText !== null && (
+            <span
+              className={`queue-timer${low ? ' low' : ''}`}
+              data-testid="queue-timer"
+              data-low={low || undefined}
+              aria-label={`${low ? 'Low time remaining' : 'Time remaining'}: ${timeText}`}
+            >
+              <svg className="timer-icon" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <circle cx="8" cy="8" r="6" />
+                <path d="M8 4.75V8l2.25 1.5" />
+              </svg>
+              <span>{timeText}</span>
+            </span>
+          )}
+        </a>
+        <div className="queue-actions">
+          {i.state === 'unreachable' && (
+            <button
+              type="button"
+              className="secondary queue-btn"
+              onClick={() => retry(i.tableId)}
+              aria-label={`Retry Table ${shortId}`}
+            >
+              Retry
+            </button>
+          )}
+          <button
+            type="button"
+            className={`${i.state === 'finished' || i.state === 'unreachable' || i.state === 'revoked' ? 'secondary' : 'quiet'} queue-btn`}
+            data-testid={`dismiss-${i.tableId}`}
+            aria-expanded={needsConfirm ? isConfirming : undefined}
+            aria-controls={needsConfirm ? `queue-confirm-${i.tableId}` : undefined}
+            onClick={() => {
+              if (needsConfirm) {
+                setLeaveError(null);
+                setConfirmingId((cur) => (cur === i.tableId ? null : i.tableId));
+              } else {
+                dismiss(i.tableId);
+              }
+            }}
+            aria-label={`${dismissLabel} Table ${shortId}`}
+          >
+            {dismissLabel}
+          </button>
+        </div>
+        {isConfirming && (
+          <div
+            id={`queue-confirm-${i.tableId}`}
+            className="queue-confirm"
+            data-testid={`queue-confirm-${i.tableId}`}
+            role="region"
+            aria-label={`Confirm leaving Table ${shortId}`}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                setConfirmingId(null);
+                setLeaveError(null);
+              }
+            }}
+          >
+            <p className="queue-confirm-copy">
+              Leaving gives your seat to a bot. Removing keeps the seat, but this device forgets it.
+            </p>
+            {rowError && (
+              <p className="queue-confirm-error" role="alert" data-testid={`queue-error-${i.tableId}`}>
+                {rowError}
+              </p>
+            )}
+            <div className="queue-confirm-actions">
+              <button
+                type="button"
+                className="danger queue-btn"
+                data-testid={`queue-leave-${i.tableId}`}
+                aria-busy={isLeaving || undefined}
+                disabled={isLeaving}
+                onClick={() => void leaveAndRemove(i.tableId)}
+              >
+                Leave table
+              </button>
+              <button
+                type="button"
+                className="secondary queue-btn"
+                data-testid={`queue-remove-local-${i.tableId}`}
+                disabled={isLeaving}
+                onClick={() => dismiss(i.tableId)}
+              >
+                Remove from this device
+              </button>
+              <button
+                type="button"
+                className="quiet queue-btn"
+                data-testid={`queue-cancel-${i.tableId}`}
+                disabled={isLeaving}
+                onClick={() => {
+                  setConfirmingId(null);
+                  setLeaveError(null);
+                }}
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
+      </li>
+    );
+  };
+
   return (
     <section className="card">
       <h1>Your turn</h1>
       <p className="queue-summary">{summary}</p>
-      <ul className="queue">
-        {items.map((i) => {
-          const shortId = i.tableId.slice(0, 6);
-          const rem = typeof i.turnDeadlineMs === 'number' ? remainingTurnMs(i.turnDeadlineMs, nowMs, i.skewMs ?? 0) : null;
-          const low = rem !== null && isLowTime(rem);
-          const timeText = rem !== null ? formatCountdown(rem) : null;
-          const dismissLabel = i.state === 'revoked' ? 'Remove' : 'Dismiss';
-          const rowClass = `queue-row${i.yourTurn ? ' mine' : ''}${i.state === 'unreachable' || i.state === 'revoked' ? ' unreachable' : ''}${i.state === 'checking' ? ' checking' : ''}`;
-          return (
-            <li key={i.tableId} className={rowClass} data-state={i.state}>
-              <a
-                href={`/t/${i.tableId}`}
-                data-testid="queue-item"
-                data-table-id={i.tableId}
-                data-your-turn={String(i.yourTurn)}
-                className={`queue-link${i.yourTurn ? ' mine' : ''}`}
-              >
-                <span className="queue-info">
-                  {i.game && <span className="game">{i.game}</span>}
-                  <span className="table-id">Table {shortId}</span>
-                </span>
-                <span className="status">{i.status}</span>
-                {timeText !== null && (
-                  <span
-                    className={`queue-timer${low ? ' low' : ''}`}
-                    data-testid="queue-timer"
-                    data-low={low || undefined}
-                    aria-label={`${low ? 'Low time remaining' : 'Time remaining'}: ${timeText}`}
-                  >
-                    <svg className="timer-icon" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                      <circle cx="8" cy="8" r="6" />
-                      <path d="M8 4.75V8l2.25 1.5" />
-                    </svg>
-                    <span>{timeText}</span>
-                  </span>
-                )}
-              </a>
-              <div className="queue-actions">
-                {i.state === 'unreachable' && (
-                  <button
-                    type="button"
-                    className="secondary queue-btn"
-                    onClick={() => retry(i.tableId)}
-                    aria-label={`Retry Table ${shortId}`}
-                  >
-                    Retry
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className={`${i.state === 'finished' || i.state === 'unreachable' || i.state === 'revoked' ? 'secondary' : 'quiet'} queue-btn`}
-                  data-testid={`dismiss-${i.tableId}`}
-                  onClick={() => dismiss(i.tableId)}
-                  aria-label={`${dismissLabel} Table ${shortId}`}
-                >
-                  {dismissLabel}
-                </button>
-              </div>
-            </li>
-          );
-        })}
-      </ul>
+      {activeItems.length > 0 && (
+        <ul className="queue">
+          {activeItems.map(renderRow)}
+        </ul>
+      )}
+      {completedItems.length > 0 && (
+        <details className="queue-completed" open data-testid="queue-completed">
+          <summary className="queue-completed-summary">
+            <span>Completed</span>
+            <span className="queue-completed-count">{completedItems.length}</span>
+          </summary>
+          <ul className="queue">
+            {completedItems.map(renderRow)}
+          </ul>
+        </details>
+      )}
     </section>
   );
 }
@@ -978,14 +1414,70 @@ function Queue() {
 // AccessibilitySettingsHub, minimal (PRD §9, T-8): text size, animation speed, contrast and turn alerts, kept per device.
 function Settings() {
   const [s, setS] = useState(settings);
+  const [warnLowTime, setWarnLowTime] = useState(pushWarnLowTime);
   const [notifHint, setNotifHint] = useState('');
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushSubscribed, setPushSubscribed] = useState(false);
+  const [seatCount, setSeatCount] = useState(() => Object.keys(seats()).length);
+  const [testAlertStatus, setTestAlertStatus] = useState('');
   const detailsRef = useRef<HTMLDetailsElement>(null);
   const summaryRef = useRef<HTMLElement>(null);
+  const pushSupport = getPushSupport();
+  const notificationsOn = Boolean(s.notifications) && (typeof Notification === 'undefined' || Notification.permission === 'granted');
+
   useEffect(() => {
     const sync = () => setS(settings());
+    const syncPrefs = () => setWarnLowTime(pushWarnLowTime());
+    const onSeatSaved = (ev: Event) => {
+      setSeatCount(Object.keys(seats()).length);
+      const detail = (ev as CustomEvent<{ tableId?: string; token?: string }>).detail;
+      if (detail?.tableId && detail?.token && settings().notifications && getPushSupport() === 'supported') {
+        void syncSeatPushSubscription(detail.tableId, detail.token, { warnLowTime: pushWarnLowTime() }).then((ok) => {
+          if (ok) setPushSubscribed(true);
+        });
+      }
+    };
+    const onSeatRemoved = (ev: Event) => {
+      setSeatCount(Object.keys(seats()).length);
+      const detail = (ev as CustomEvent<{ tableId?: string; token?: string }>).detail;
+      if (detail?.tableId && detail?.token) {
+        void removeSeatPushSubscription(detail.tableId, detail.token);
+      }
+    };
     window.addEventListener('bgc:settings', sync);
-    return () => window.removeEventListener('bgc:settings', sync);
+    window.addEventListener('bgc:push-prefs', syncPrefs);
+    window.addEventListener('bgc:seat-saved', onSeatSaved);
+    window.addEventListener('bgc:seat-removed', onSeatRemoved);
+    return () => {
+      window.removeEventListener('bgc:settings', sync);
+      window.removeEventListener('bgc:push-prefs', syncPrefs);
+      window.removeEventListener('bgc:seat-saved', onSeatSaved);
+      window.removeEventListener('bgc:seat-removed', onSeatRemoved);
+    };
   }, []);
+
+  useEffect(() => {
+    if (!notificationsOn || pushSupport !== 'supported') {
+      setPushSubscribed(false);
+      return;
+    }
+    let cancelled = false;
+    void getExistingPushSubscription().then((existing) => {
+      if (cancelled) return;
+      if (existing) {
+        setPushSubscribed(true);
+        void syncAllSeatPushSubscriptions({ subscription: existing, warnLowTime });
+      } else {
+        void syncAllSeatPushSubscriptions({ warnLowTime }).then((res) => {
+          if (!cancelled && res.subscription) setPushSubscribed(true);
+        });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [notificationsOn, pushSupport, warnLowTime]);
+
   useEffect(() => {
     applySettings(s);
     const cur = settings();
@@ -1032,35 +1524,78 @@ function Settings() {
     };
   }, []);
   const clearTooltipSuppression = () => summaryRef.current?.removeAttribute('data-tooltip-suppressed');
-  const notifyPanel = () => window.dispatchEvent(new Event('bgc:panel'));
+  const notifyPanel = () => {
+    setSeatCount(Object.keys(seats()).length);
+    window.dispatchEvent(new Event('bgc:panel'));
+  };
   const turnSoundOn = s.turnSound !== false;
-  const notificationsOn = Boolean(s.notifications) && (typeof Notification === 'undefined' || Notification.permission === 'granted');
   const toggleNotifications = async () => {
     setNotifHint('');
+    setTestAlertStatus('');
     if (notificationsOn) {
-      setS((cur) => ({ ...cur, notifications: false }));
+      setPushBusy(true);
+      try {
+        await disablePushSubscriptions();
+      } finally {
+        setPushBusy(false);
+        setPushSubscribed(false);
+        setS((cur) => ({ ...cur, notifications: false }));
+      }
       return;
     }
-    if (typeof Notification === 'undefined') {
-      setNotifHint('Notifications are not supported in this browser.');
+    const support = getPushSupport();
+    if (support === 'ios-home-screen-required' || support === 'unsupported' || support === 'denied') {
+      setNotifHint(pushSupportMessage(support));
       return;
     }
-    if (Notification.permission === 'granted') {
-      setS((cur) => ({ ...cur, notifications: true }));
-      return;
-    }
-    if (Notification.permission === 'denied') {
-      setNotifHint('Notifications are blocked in browser settings.');
-      return;
-    }
+    setPushBusy(true);
     try {
-      const perm = await Notification.requestPermission();
-      if (perm === 'granted') setS((cur) => ({ ...cur, notifications: true }));
-      else setNotifHint('Browser notification permission was not granted.');
+      let perm = Notification.permission;
+      if (perm !== 'granted') {
+        perm = await Notification.requestPermission();
+      }
+      if (perm !== 'granted') {
+        setNotifHint('Browser notification permission was not granted.');
+        return;
+      }
+      if (support === 'push-unsupported') {
+        setS((cur) => ({ ...cur, notifications: true }));
+        setNotifHint(pushSupportMessage(support));
+        return;
+      }
+      const ensured = await ensurePushSubscription();
+      if (!ensured.subscription) {
+        setS((cur) => ({ ...cur, notifications: true }));
+        setNotifHint(ensured.error ?? 'Could not subscribe to background push; tab alerts remain enabled.');
+        return;
+      }
+      setPushSubscribed(true);
+      setS((cur) => ({ ...cur, notifications: true }));
+      await syncAllSeatPushSubscriptions({ subscription: ensured.subscription, warnLowTime });
     } catch {
-      setNotifHint('Could not request notification permission.');
+      setNotifHint('Could not enable push alerts.');
+    } finally {
+      setPushBusy(false);
     }
   };
+  const toggleWarnLowTime = (checked: boolean) => {
+    setWarnLowTime(checked);
+    setPushWarnLowTime(checked);
+    if (notificationsOn && pushSupport === 'supported') {
+      void syncAllSeatPushSubscriptions({ warnLowTime: checked });
+    }
+  };
+  const handleTestAlert = async () => {
+    setNotifHint('');
+    setTestAlertStatus('Sending…');
+    const res = await sendTestPushAlert();
+    setTestAlertStatus(res.message);
+    setTimeout(() => setTestAlertStatus((cur) => (cur === res.message ? '' : cur)), 2500);
+  };
+  const supportNotice = !notificationsOn && pushSupport !== 'supported' ? pushSupportMessage(pushSupport) : '';
+  const activeStatusText = notificationsOn && pushSubscribed
+    ? (seatCount > 0 ? `Active on this device for ${seatCount} ${seatCount === 1 ? 'table' : 'tables'}` : 'Active on this device')
+    : '';
   return (
     <details ref={detailsRef} className="settings" onToggle={notifyPanel}>
       <summary
@@ -1104,7 +1639,6 @@ function Settings() {
         <div className="settings-toggle">
           <div className="settings-toggle-copy">
             <span className="settings-toggle-label" id="setting-turn-sound-label">Turn sound</span>
-            <span className="settings-toggle-desc">Short chime on your turn</span>
           </div>
           <button
             type="button"
@@ -1120,26 +1654,58 @@ function Settings() {
             </span>
           </button>
         </div>
-        <div className="settings-toggle">
-          <div className="settings-toggle-copy">
-            <span className="settings-toggle-label" id="setting-notifications-label">Browser notifications</span>
-            <span className="settings-toggle-desc">Alert when tab is in background</span>
+        <div className="settings-push-group">
+          <div className="settings-toggle">
+            <div className="settings-toggle-copy">
+              <span className="settings-toggle-label" id="setting-notifications-label">Browser push alerts</span>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={notificationsOn}
+              aria-labelledby="setting-notifications-label"
+              aria-busy={pushBusy || undefined}
+              disabled={pushBusy}
+              className="toggle-switch"
+              data-testid="setting-notifications"
+              onClick={() => void toggleNotifications()}
+            >
+              <span className="toggle-track" aria-hidden="true">
+                <span className="toggle-thumb" />
+              </span>
+            </button>
           </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={notificationsOn}
-            aria-labelledby="setting-notifications-label"
-            className="toggle-switch"
-            data-testid="setting-notifications"
-            onClick={() => void toggleNotifications()}
-          >
-            <span className="toggle-track" aria-hidden="true">
-              <span className="toggle-thumb" />
-            </span>
-          </button>
+          {activeStatusText && (
+            <p className="settings-push-status" data-testid="push-active-status" role="status">
+              <span className="settings-push-dot" aria-hidden="true" />
+              {activeStatusText}
+            </p>
+          )}
+          {notificationsOn && (
+            <>
+              <label className="settings-checkbox">
+                <input
+                  type="checkbox"
+                  checked={warnLowTime}
+                  data-testid="setting-warn-low-time"
+                  onChange={(e) => toggleWarnLowTime(e.target.checked)}
+                />
+                <span>Warn before turn timeout (at 25% time left)</span>
+              </label>
+              <button
+                type="button"
+                className="secondary settings-test-btn"
+                data-testid="send-test-alert"
+                onClick={() => void handleTestAlert()}
+              >
+                {testAlertStatus || 'Send test alert'}
+              </button>
+            </>
+          )}
+          {(notifHint || supportNotice) && (
+            <p className="settings-hint" role="status">{notifHint || supportNotice}</p>
+          )}
         </div>
-        {notifHint && <p className="settings-hint" role="status">{notifHint}</p>}
       </div>
     </details>
   );
