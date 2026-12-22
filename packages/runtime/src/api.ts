@@ -370,12 +370,14 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         if (!claimed) throw new HttpError(404, 'No such table.');
         const nextTableId = claimed.tableId;
         let work = pendingRematches.get(t.table_id);
-        // A host that stopped between claiming the table and starting its room left a link to nothing: start it now.
-        if (!work && (claimed.created || (await ctx.room(nextTableId, 'bots')).status === 404)) {
-          const bots: number[] = JSON.parse(t.bots);
-          const seatIds = Array.from({ length: t.seats }, (_, i) => `s${i}`);
+        if (!work) {
           const undo = () => catalog.clearRematch(t.table_id, nextTableId);
+          // Shared from before its first wait: two requests repairing one rematch must not undo each other's work.
           work = (async () => {
+            // A host that stopped between claiming the table and starting its room left a link to nothing: start it now.
+            if (!claimed.created && (await ctx.room(nextTableId, 'bots')).status !== 404) return;
+            const bots: number[] = JSON.parse(t.bots);
+            const seatIds = Array.from({ length: t.seats }, (_, i) => `s${i}`);
             const r = await roomOrUndo(nextTableId, 'init', {
               version: v.version_id,
               seats: seatIds,
@@ -384,10 +386,9 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
               seed: randomBytes(32).toString('hex'),
               turnSeconds: t.turn_seconds ?? undefined,
             }, undo);
-            // 409: another request has already started this same table.
-            if (r.status !== 200 && r.status !== 409) {
+            if (r.status !== 200) {
               undo();
-              throw new HttpError(r.status === 503 ? 503 : 422, r.body?.error ?? 'The rematch table could not start.');
+              throw new HttpError(r.status === 409 || r.status === 503 ? r.status : 422, r.body?.error ?? 'The rematch table could not start.');
             }
             // The rematch exists now, whether or not the old table hears of it: its players also find it by reloading.
             await ctx.room(t.table_id, 'rematch', { tableId: nextTableId, initiatedBy: seat.nickname })
@@ -397,7 +398,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
           try {
             await work;
           } finally {
-            if (pendingRematches.get(t.table_id) === work) pendingRematches.delete(t.table_id);
+            pendingRematches.delete(t.table_id);
           }
         } else await work;
         return send(200, { tableId: nextTableId, joinUrl: `${ctx.shellUrl}/t/${nextTableId}` });
@@ -441,7 +442,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         const body = await readJson(req, 10_000);
         const seatToken = typeof body.token === 'string' ? body.token : bearer;
         const { seat } = activeHumanSeat(t, seatToken, 'Only the table host can start the match early.');
-        const r = await ctx.room(t.table_id, 'start', { by: seat });
+        const r = await ctx.room(t.table_id, 'start', { by: seat, held: catalog.seatsAt(t.table_id).map((s) => s.seat) });
         if (r.status === 200) {
           catalog.seatsToBots(t.table_id, r.body.bots);
           catalog.markStarted(t.table_id);

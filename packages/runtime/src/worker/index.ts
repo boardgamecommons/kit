@@ -684,11 +684,13 @@ export class MatchRoom extends DurableObject<Env> {
       if (op === 'start') {
         if (this.meta!.revoked) return Response.json({ error: this.meta!.revoked }, { status: 410 });
         if (rec) return Response.json({ error: 'This match has already started.' }, { status: 409 });
-        const { by } = (await req.json()) as { by?: SeatId };
+        const { by, held } = (await req.json()) as { by?: SeatId; held?: SeatId[] };
         const { seats, bots } = this.lobby!;
         if (by !== seats.find((s) => !bots.includes(s)))
           return Response.json({ error: 'Only the table host can start the match early.' }, { status: 403 });
-        const started = await this.startFromLobby([...bots, ...this.openSeats()]);
+        // A seat named here that the catalogue doesn't hold belongs to a join whose answer was lost: nobody can play it.
+        const unheld = held ? seats.filter((s) => !bots.includes(s) && !held.includes(s)) : [];
+        const started = await this.startFromLobby([...new Set([...bots, ...this.openSeats(), ...unheld])]);
         return started.ok ? Response.json({ ok: true, seq: started.rec.seq, bots: started.rec.bots }) : started.refusal;
       }
       if (op === 'seatname' && this.meta!.revoked) return Response.json({ error: `This game version was withdrawn: ${this.meta!.revoked}` }, { status: 410 });

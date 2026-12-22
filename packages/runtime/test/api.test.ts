@@ -1212,13 +1212,17 @@ test('a room that cannot be reached leaves no half-made table, seat or rematch b
     const catalog = catalogOn(db);
     catalog.addVersion({ version_id: 'g@1.0.0+d', game_id: 'g', semver: '1.0.0', name: 'G', digest: 'd', ui: null, min_seats: 2, max_seats: 2, ai: null }, 'link1');
     let down = '';
+    let inits = 0;
     const rooms = new Set<string>();
     const ctx: ApiCtx = {
       ...makeCtx(catalog),
       budget: { maxRooms: 10, maxBundleBytes: 100 },
       room: async (id, op) => {
         if (op === down) throw new Error('Network connection lost.');
-        if (op === 'init') rooms.add(id);
+        if (op === 'init') {
+          rooms.add(id);
+          inits++;
+        }
         return rooms.has(id) ? { status: 200, body: { bots: [] } } : { status: 404, body: { error: 'No such table.' } };
       },
     };
@@ -1256,8 +1260,11 @@ test('a room that cannot be reached leaves no half-made table, seat or rematch b
     assert.equal(next.status, 200);
     down = '';
     rooms.delete(next.body.tableId); // as if the host stopped before the room started
-    assert.equal((await call(`tables/${tableId}/rematch`, { token })).body.tableId, next.body.tableId);
+    inits = 0;
+    const repaired = await Promise.all([1, 2].map(() => call(`tables/${tableId}/rematch`, { token })));
+    assert.deepEqual(repaired.map((r) => r.body.tableId), [next.body.tableId, next.body.tableId]);
     assert.ok(rooms.has(next.body.tableId));
+    assert.equal(inits, 1, 'two requests share one repair');
   } finally {
     db.close();
     rmSync(dir, { recursive: true, force: true });

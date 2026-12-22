@@ -816,16 +816,14 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
     setRematchError(null);
     setMessage('');
     try {
-      let nextTableId = rematchTableId;
+      // Asked even when the rematch is already known: the host then makes sure its table is really there.
+      const r = await api('POST', `/tables/${tableId}/rematch`, { token: rematchToken ?? token });
+      const nextTableId = (r.tableId as string | undefined) ?? rematchTableId;
       if (!nextTableId) {
-        const r = await api('POST', `/tables/${tableId}/rematch`, { token: rematchToken ?? token });
-        if (r.error) {
-          rematchLock.current = false;
-          setRematchBusy(false);
-          if (isCapError(r)) return setRematchError(r);
-          return setMessage(r.error);
-        }
-        nextTableId = r.tableId as string;
+        rematchLock.current = false;
+        setRematchBusy(false);
+        if (isCapError(r)) return setRematchError(r);
+        return setMessage(r.error);
       }
       if (shared) return location.assign(`/t/${nextTableId}?shared=1`);
       const j = await joinTable(nextTableId, nickname);

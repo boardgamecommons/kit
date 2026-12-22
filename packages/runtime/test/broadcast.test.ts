@@ -443,6 +443,12 @@ test('a lobby outlives a start that fails, refuses a seat a bot took, and passes
     // Someone who was joining as it started is told, rather than given a bot's seat.
     assert.equal((await room('l2', 'seatname', { seat: 's2', nickname: 'Cy' })).status, 409);
 
+    // A join whose answer was lost: the room has the name, the catalogue gave the seat back, so a bot plays it.
+    await room('l6', 'init', { ...init, seats: ['s0', 's1', 's2'] });
+    await room('l6', 'seatname', { seat: 's0', nickname: 'Ann' });
+    await room('l6', 'seatname', { seat: 's1', nickname: 'Lost' });
+    assert.deepEqual((await room('l6', 'start', { by: 's0', held: ['s0'] })).body.bots, ['s2', 's1']);
+
     // A seat left before the match is owed to the catalogue until it answers, though the room has no match yet.
     await room('l3', 'init', { ...init, seats: ['s0', 's1', 's2'] });
     await room('l3', 'seatname', { seat: 's0', nickname: 'Ann' });
