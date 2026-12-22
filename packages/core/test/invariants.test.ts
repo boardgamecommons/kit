@@ -62,13 +62,17 @@ test('undo barriers: randomized undo restores stateHash before reveals and is re
         const other = seats.find((s) => s !== picked.seat)!;
         assert.equal((await act(host, next, other, { kind: 'undo' })).ok, false, failCtx(game.id, seed, next.seq, `non-mover ${other} must not undo`));
 
-        if (last.reveal) {
+        if (status.outcome) {
+          const refused = await act(host, next, picked.seat, { kind: 'undo' });
+          assert.equal(refused.ok, false, failCtx(game.id, seed, next.seq, 'undo after outcome must be rejected'));
+          rec = next;
+        } else if (last.reveal) {
           const refused = await act(host, next, picked.seat, { kind: 'undo' });
           assert.equal(refused.ok, false, failCtx(game.id, seed, next.seq, 'undo after reveal barrier must be rejected'));
           assert.ok(!refused.ok && refused.error.length > 0, failCtx(game.id, seed, next.seq, 'reveal refusal must include a reason'));
           sawRevealBarrier = true;
           rec = next;
-        } else if (!status.outcome && rng.int(3) === 0) {
+        } else if (rng.int(3) === 0) {
           const undone = await act(host, next, picked.seat, { kind: 'undo' });
           assert.ok(undone.ok, failCtx(game.id, seed, next.seq, `undo before reveal barrier failed: ${undone.ok ? '' : undone.error}`));
           assert.equal(stateHash(undone.rec.state), prevHash, failCtx(game.id, seed, undone.rec.seq, 'undo did not restore exact stateHash'));
@@ -169,10 +173,11 @@ test('simultaneous phases: partial submissions stay hidden and resolution is sub
   assert.ok(sawSimultaneous, '[invariants] expected at least one reference game to exercise a simultaneous phase');
 });
 
-test('seat abandonment: host.abandon preserves valid projections, legal moves, and deterministic replay', async () => {
+test('seat abandonment: act abandon advances reveal barrier, blocks undo, preserves projections, and replays deterministically', async () => {
   for (const game of GAMES) {
     const host = hostOf(game);
     const seats = seatsOf(game);
+    let sawAbandon = false;
 
     for (let seed = 0; seed < 5; seed++) {
       const rng = createRng(`abandon:${game.id}:${seed}`);
@@ -188,33 +193,42 @@ test('seat abandonment: host.abandon preserves valid projections, legal moves, a
         rec = res.rec;
       }
 
-      const preLog = [...rec.log];
-      const preHash = stateHash(rec.state);
       const preStatus = await host.status(rec.state);
+      if (preStatus.outcome) continue;
+      sawAbandon = true;
+
       const abandonedSeat = seed % 2 === 0 && preStatus.activeSeats.length
         ? preStatus.activeSeats[rng.int(preStatus.activeSeats.length)]
         : seats[rng.int(seats.length)];
 
-      const abandonedState = await host.abandon(rec.state, abandonedSeat);
-      const abandonedHash = stateHash(abandonedState);
-      const postStatus = await host.status(abandonedState);
+      const abandoned = await act(host, rec, abandonedSeat, { kind: 'abandon' });
+      assert.ok(abandoned.ok, failCtx(game.id, seed, rec.seq, `abandon refused: ${abandoned.ok ? '' : abandoned.error}`));
+      rec = abandoned.rec;
+      assert.equal(rec.revealBarrierSeq, rec.seq, failCtx(game.id, seed, rec.seq, 'abandon must advance revealBarrierSeq'));
+      assert.ok(rec.bots.includes(abandonedSeat), failCtx(game.id, seed, rec.seq, 'abandon must add seat to bots'));
+      assert.equal(rec.log.at(-1)?.kind, 'abandon', failCtx(game.id, seed, rec.seq, 'abandon must log an abandon entry'));
+      assert.equal(rec.log.at(-1)?.reveal, true, failCtx(game.id, seed, rec.seq, 'abandon log entry must set reveal: true'));
+
+      const postStatus = await host.status(rec.state);
       for (const active of postStatus.activeSeats) {
         assert.ok(seats.includes(active), failCtx(game.id, seed, rec.seq, `unknown active seat ${active} after abandon`));
       }
       for (const viewer of [...seats, null]) {
-        const v = await host.view(abandonedState, viewer);
-        assert.notEqual(v.view, undefined, failCtx(game.id, seed, rec.seq, `undefined view after abandon for ${viewer}`));
-        assert.ok(Array.isArray(v.legalMoves), failCtx(game.id, seed, rec.seq, `invalid legalMoves after abandon for ${viewer}`));
+        const frame = await frameFor(host, rec, viewer);
+        assert.equal(frame.canUndo, false, failCtx(game.id, seed, rec.seq, `canUndo must be false after abandon for ${viewer}`));
+        assert.notEqual(frame.view, undefined, failCtx(game.id, seed, rec.seq, `undefined view after abandon for ${viewer}`));
+        assert.ok(Array.isArray(frame.legalMoves), failCtx(game.id, seed, rec.seq, `invalid legalMoves after abandon for ${viewer}`));
         if (!postStatus.outcome && viewer !== null && postStatus.activeSeats.includes(viewer)) {
-          assert.ok(v.legalMoves.length > 0, failCtx(game.id, seed, rec.seq, `active seat ${viewer} stuck after abandon`));
+          assert.ok(frame.legalMoves.length > 0, failCtx(game.id, seed, rec.seq, `active seat ${viewer} stuck after abandon`));
         }
-        const shown = JSON.stringify({ view: v.view, legalMoves: v.legalMoves, tableBallot: v.tableBallot });
-        for (const secret of await host.secrets!(abandonedState, viewer)) {
+        const shown = JSON.stringify({ view: frame.view, legalMoves: frame.legalMoves, tableBallot: frame.tableBallot });
+        for (const secret of await host.secrets!(rec.state, viewer)) {
           assert.ok(!shown.includes(JSON.stringify(secret)), failCtx(game.id, seed, rec.seq, `abandon leaked secret ${secret} to ${viewer}`));
         }
       }
+      const undoAfterAbandon = await act(host, rec, abandonedSeat, { kind: 'undo' });
+      assert.equal(undoAfterAbandon.ok, false, failCtx(game.id, seed, rec.seq, 'post-abandon undo must be rejected'));
 
-      rec = { ...rec, state: abandonedState, bots: [abandonedSeat] };
       for (let step = 0; step < 30; step++) {
         rec = await playBots(host, rec, 20);
         const picked = await pickMove(host, rec.state, rng);
@@ -224,17 +238,11 @@ test('seat abandonment: host.abandon preserves valid projections, legal moves, a
         rec = res.rec;
       }
 
-      const preReplay = await replay(host, init, preLog);
-      assert.equal(preReplay.hash, preHash, failCtx(game.id, seed, preLog.length, 'pre-abandon replay diverged'));
-      let replayState = await host.abandon(preReplay.state, abandonedSeat);
-      assert.equal(stateHash(replayState), abandonedHash, failCtx(game.id, seed, preLog.length, 'host.abandon was nondeterministic'));
-      for (const entry of rec.log.slice(preLog.length)) {
-        const applied = await host.apply(replayState, entry.seat, entry.move, `${seedStr}:move:${entry.seq}`);
-        assert.ok(applied.ok, failCtx(game.id, seed, entry.seq, `post-abandon replay refused: ${applied.ok ? '' : applied.error}`));
-        replayState = applied.state;
-      }
-      assert.equal(stateHash(replayState), stateHash(rec.state), failCtx(game.id, seed, rec.seq, 'post-abandon replay diverged'));
+      const replayed = await replay(host, init, rec.log);
+      assert.equal(replayed.hash, stateHash(rec.state), failCtx(game.id, seed, rec.seq, 'post-abandon replay diverged'));
     }
+
+    assert.ok(sawAbandon, failCtx(game.id, 0, 0, 'never exercised seat abandonment'));
   }
 });
 
@@ -256,6 +264,11 @@ test('bot determinism: playBots and botMove yield identical final stateHash acro
       const run1 = await playBots(host, await startMatch(host, init), 2000);
       const run2 = await playBots(host, await startMatch(host, init), 2000);
       assert.ok((await host.status(run1.state)).outcome !== null, failCtx(game.id, seed, run1.seq, 'all-bot match did not finish'));
+      for (const viewer of [...seats, null]) {
+        assert.equal((await frameFor(host, run1, viewer)).canUndo, false, failCtx(game.id, seed, run1.seq, `post-outcome canUndo must be false for ${viewer}`));
+      }
+      const lastMover = run1.log.at(-1)!.seat;
+      assert.equal((await act(host, run1, lastMover, { kind: 'undo' })).ok, false, failCtx(game.id, seed, run1.seq, 'post-outcome undo must be rejected'));
       assert.equal(run2.log.length, run1.log.length, failCtx(game.id, seed, run1.seq, 'all-bot rerun log length diverged'));
       assert.equal(stateHash(run2.state), stateHash(run1.state), failCtx(game.id, seed, run1.seq, 'all-bot rerun stateHash diverged'));
 

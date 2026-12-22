@@ -233,3 +233,20 @@ test('bot matches: pass direction rotates per hand, projections hold no other ha
   const scores = hearts.outcome(st)!.scores!;
   for (const w of winners) assert.equal(scores[w], Math.min(...Object.values(scores)));
 });
+
+test('bot difficulty tiers produce legal deterministic moves across pass and play phases', () => {
+  for (const tier of ['easy', 'normal', 'hard'] as const) {
+    let st: any = hearts.setup({ seats: SEATS, rng: createRng(`hearts-tier:${tier}`) });
+    for (let step = 0; step < 30 && !hearts.outcome(st); step++) {
+      const seat = hearts.activeSeats(st)[0];
+      const legal = hearts.getLegalMoves(st, seat).map((m) => JSON.stringify(m));
+      const m1 = hearts.computeBotMove(st, seat, createRng(`move:${tier}:${step}`), tier);
+      const m2 = hearts.computeBotMove(st, seat, createRng(`move:${tier}:${step}`), tier);
+      assert.deepEqual(m1, m2, `hearts ${tier} deterministic at step ${step}`);
+      assert.ok(legal.includes(JSON.stringify(m1)), `hearts ${tier} legal at step ${step}`);
+      const res = hearts.applyMove(st, seat, m1, createRng(`apply:${tier}:${step}`));
+      assert.ok(res.ok, !res.ok ? res.error : '');
+      if (res.ok) st = res.state;
+    }
+  }
+});

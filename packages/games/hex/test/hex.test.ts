@@ -91,3 +91,17 @@ test('the bot is deterministic for an rng seed', () => {
   const s = play(start(), 's0', { kind: 'place', q: 5, r: 5 });
   assert.deepEqual(hex.computeBotMove(s, 's1', createRng('z')), hex.computeBotMove(s, 's1', createRng('z')));
 });
+
+test('bot difficulty tiers produce legal deterministic moves within budget', () => {
+  const s = play(start(), 's0', { kind: 'place', q: 5, r: 5 });
+  const legal = hex.getLegalMoves(s, 's1').map((m) => JSON.stringify(m));
+  for (const tier of ['easy', 'normal', 'hard'] as const) {
+    const t0 = performance.now();
+    const m1 = hex.computeBotMove(s, 's1', createRng(`hex:${tier}`), tier);
+    const elapsed = performance.now() - t0;
+    const m2 = hex.computeBotMove(s, 's1', createRng(`hex:${tier}`), tier);
+    assert.ok(legal.includes(JSON.stringify(m1)), `hex ${tier} move is legal`);
+    assert.deepEqual(m1, m2, `hex ${tier} move is deterministic`);
+    assert.ok(elapsed < 1000, `hex ${tier} move took ${elapsed.toFixed(1)} ms (budget 1000 ms)`);
+  }
+});
