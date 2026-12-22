@@ -528,7 +528,8 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
   const arriving = arrival !== undefined;
   const docked = arriving || waiting; // a panel beside the table, not over it
   const fits = !flow || docked;
-  useEffect(() => {
+  // Before the first paint: an effect would show the panel in light colours, then fade it to the table's dark ones.
+  useLayoutEffect(() => {
     document.documentElement.classList.toggle('immersive', fits);
     return () => document.documentElement.classList.remove('immersive');
   }, [fits]);
