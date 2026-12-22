@@ -15,70 +15,42 @@ function mark(g: G, crew: number, cx: number, cy: number, r: number): void {
   else g.moveTo(cx, cy - r * 1.2), g.lineTo(cx + r * 1.2, cy), g.lineTo(cx, cy + r * 1.2), g.lineTo(cx - r * 1.2, cy), g.closePath();
 }
 
-/** A broken hull in ink and wash, lying on the sea bed. Every other one lists the other way. */
+/** The ships that went down, one for each wreck, as SVG paths on a square of 100: change them, or add your own. */
+const SHIPS = [
+  { wood: ['#a9774a', '#5f3d24'], cloth: '#faf0d6', rig: 'M34 50L30 8M20 20L44 17M62 50L65 22L78 12', sail: 'M21 20Q19 32 24 40L29 33L33 42Q37 30 43 18Z', side: 'M8 46Q30 56 62 50L90 38Q88 62 70 72L27 73Q12 66 8 46Z', hole: 'M70 58Q74 50 82 53Q80 62 72 62Z' },
+  { wood: ['#8d4a3c', '#4b2a26'], cloth: '#e8b23c', rig: 'M56 42L55 25L78 20L80 36M61 36V29H66V35M70 34V27H75V33M35 14L49 11', sail: 'M37 44L33 7L49 4L53 43Z', side: 'M4 40L46 46L40 56L47 64L38 74L16 73Q7 60 4 40ZM54 47L95 28L92 58Q88 70 78 72L56 76L62 65L54 57Z', hole: 'M14 54a5 5 0 1 0 10 0a5 5 0 1 0-10 0M76 53a5 5 0 1 0 10 0a5 5 0 1 0-10 0' },
+  { wood: ['#b98a3e', '#6b4720'], cloth: '#c8452e', rig: 'M50 50V3M26 11L74 6', sail: 'M28 11L38 10Q36 26 40 38L30 40Q24 26 28 11ZM50 8.5L62 7Q66 24 62 38L51 38Q54 24 50 8.5Z', side: 'M5 24Q-1 8 12 6Q20 7 18 14L11 14Q15 42 30 51L74 48Q88 40 88 14L82 15Q82 6 90 6Q101 8 96 26Q94 60 72 71L30 73Q8 62 5 24Z', hole: 'M15 56a5 5 0 1 0 10 0a5 5 0 1 0-10 0M75 54a5 5 0 1 0 10 0a5 5 0 1 0-10 0' },
+  { wood: ['#6d8a86', '#2f4a4c'], cloth: '#9db5ae', rig: 'M52 17V4H61M46 17V9M96 34V64M20 40L10 30', sail: 'M36 42L42 18L60 16L68 40Z', side: 'M3 56Q8 40 34 40L76 36Q92 38 97 49Q92 66 74 71L34 75Q9 72 3 56Z', hole: 'M13 55a4 4 0 1 0 8 0a4 4 0 1 0-8 0M75 52a4 4 0 1 0 8 0a4 4 0 1 0-8 0' },
+  { wood: ['#9c5a34', '#54301f'], cloth: '#efc88f', rig: 'M36 50L32 3M73 48L75 10M22 20L48 19M17 29L54 28M68 24L86 23M66 32L90 31', sail: 'M32 7Q56 16 56 39L13 41Q15 20 32 7ZM75 13Q91 20 92 39L64 41Q63 24 75 13Z', side: 'M4 32L20 51L76 49L97 27Q97 62 79 73L24 75Q8 62 4 32Z', hole: 'M16 58L26 56L24 65L18 66Z' },
+];
+
+/** One of them in ink and wash, listing on the sea bed. */
 function hull(g: G, w: number, n: number, p: Paint): void {
+  const ship = SHIPS[n % SHIPS.length];
+  const [ink, paper] = !p.contrast ? [INK, ''] : p.dark ? ['#ffffff', '#000000'] : ['#000000', '#ffffff'];
   g.save();
-  if (n % 2) g.translate(w, 0), g.scale(-1, 1);
-  const ink = p.contrast ? (p.dark ? '#ffffff' : '#000000') : INK;
-  [g.strokeStyle, g.lineWidth, g.lineJoin, g.lineCap] = [ink, w * 0.011, 'round', 'round'];
-  g.rotate(0.07);
-  // Masts, one snapped.
-  g.beginPath();
-  g.moveTo(w * 0.34, w * 0.5);
-  g.lineTo(w * 0.3, w * 0.08);
-  g.moveTo(w * 0.2, w * 0.2);
-  g.lineTo(w * 0.44, w * 0.17);
-  g.moveTo(w * 0.62, w * 0.5);
-  g.lineTo(w * 0.65, w * 0.22);
-  g.lineTo(w * 0.78, w * 0.12);
-  g.stroke();
-  // A rag of sail.
-  g.beginPath();
-  g.moveTo(w * 0.21, w * 0.2);
-  g.quadraticCurveTo(w * 0.19, w * 0.32, w * 0.24, w * 0.4);
-  g.lineTo(w * 0.29, w * 0.33);
-  g.lineTo(w * 0.33, w * 0.42);
-  g.quadraticCurveTo(w * 0.37, w * 0.3, w * 0.43, w * 0.18);
-  g.closePath();
-  g.fillStyle = p.contrast ? (p.dark ? '#000000' : '#ffffff') : 'rgba(250, 240, 214, 0.85)';
-  g.fill();
-  g.stroke();
-  const side = () => {
-    g.beginPath();
-    g.moveTo(w * 0.08, w * 0.46);
-    g.quadraticCurveTo(w * 0.3, w * 0.56, w * 0.62, w * 0.5);
-    g.lineTo(w * 0.9, w * 0.38);
-    g.quadraticCurveTo(w * 0.88, w * 0.62, w * 0.7, w * 0.72);
-    g.lineTo(w * 0.27, w * 0.73);
-    g.quadraticCurveTo(w * 0.12, w * 0.66, w * 0.08, w * 0.46);
-    g.closePath();
-  };
-  side();
-  if (p.contrast) g.fillStyle = p.dark ? '#000000' : '#ffffff';
-  else {
-    const wash = g.createLinearGradient(0, w * 0.4, w * 0.2, w * 0.76);
-    wash.addColorStop(0, '#a9774a');
-    wash.addColorStop(1, '#5f3d24');
-    g.fillStyle = wash;
-  }
-  g.fill();
+  g.scale(w / 100, w / 100);
+  g.translate(50, 50);
+  g.rotate(n % 2 ? -0.06 : 0.07);
+  g.translate(-50, -50);
+  [g.strokeStyle, g.lineWidth, g.lineJoin, g.lineCap] = [ink, 1.1, 'round', 'round'];
+  const [rig, sail, side, hole] = [ship.rig, ship.sail, ship.side, ship.hole].map((d) => new Path2D(d));
+  g.fillStyle = paper || ship.cloth;
+  g.fill(sail);
+  g.stroke(sail);
+  g.stroke(rig);
+  const wash = g.createLinearGradient(0, 40, 20, 76);
+  ship.wood.forEach((colour, i) => wash.addColorStop(i, colour));
+  g.fillStyle = paper || wash;
+  g.fill(side);
   g.save();
-  g.clip();
-  g.globalAlpha = 0.55;
-  for (const y of [0.57, 0.62, 0.67]) {
-    g.beginPath();
-    g.moveTo(0, w * y);
-    g.quadraticCurveTo(w * 0.45, w * (y + 0.05), w, w * (y - 0.08));
-    g.stroke();
-  }
+  g.clip(side);
+  g.globalAlpha = 0.45;
+  g.stroke(new Path2D('M0 57Q45 62 100 49M0 62Q45 67 100 54M0 67Q45 72 100 59'));
   g.restore();
-  side();
-  g.stroke();
-  // The hole it sank by.
-  g.beginPath();
-  g.ellipse(w * 0.74, w * 0.56, w * 0.06, w * 0.045, -0.3, 0, Math.PI * 2);
+  g.stroke(side);
   g.fillStyle = p.contrast ? ink : '#2c1a0d';
-  g.fill();
+  g.fill(hole);
   g.restore();
 }
 
@@ -232,7 +204,7 @@ export const art: TableArt<SeaScene> = {
       else if (t.select !== undefined) outline(g, t.w, t.h, { radius: t.w * 0.09, state: 'legal', colour: '#6b4a22' }, p);
     }
   },
-  look: (t) => JSON.stringify([t.kind, t.w, t.h, t.selected, t.moveIndex !== undefined, t.select !== undefined, 'crew' in t && t.crew, 'value' in t && t.value, 'won' in t && t.won, 'tied' in t && t.tied, 'hull' in t && t.hull % 2, 'coins' in t && t.coins, 'active' in t && t.active]),
+  look: (t) => JSON.stringify([t.kind, t.w, t.h, t.selected, t.moveIndex !== undefined, t.select !== undefined, 'crew' in t && t.crew, 'value' in t && t.value, 'won' in t && t.won, 'tied' in t && t.tied, 'hull' in t && t.hull, 'coins' in t && t.coins, 'active' in t && t.active]),
   height: (t) => ({ card: 1, coins: 3, wreck: 0, crew: 1 })[t.kind],
   cut: (t) => t.kind === 'coins',
 

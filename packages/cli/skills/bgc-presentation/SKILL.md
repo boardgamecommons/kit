@@ -53,9 +53,12 @@ animation code and no PixiJS code.
   `2×2 = 4`. Work it out in the model from the view, and say the same in the item's `label`.
 - **`choose(msg, local, ['card', 'wreck'])`** makes a move in several taps. It narrows `legalMoves` a field at a time, so
   the table never offers a step that leads nowhere. Spread `c.tap(field, value)` into the item. `settle` proposes one of the
-  moves left, so the last field is optional. Where players choose at once, pass the round as `turn`, or a rival's move
-  empties your hand.
+  moves left, so the last field is optional. Where players choose at once, pass the round as `turn`,
+  and give `mount()` a `decision`, such as the round: otherwise a rival's move empties your hand. It must change with every
+  new question, even one with the same answers.
 - **`path`** is a lit line for a fact that stays, such as a winning chain. `fx` in `moments()` is decoration and may not play.
+- **`fit` and `short`** on a label that sits in a box: enlarged text that no longer fits says `short`, such as the seat's shape, instead of a
+  cut-off name.
 - **`aim: true`** on a board of many small cells opens a lens under a finger, so the whole board fits a phone. Give each cell
   a `short` name.
 

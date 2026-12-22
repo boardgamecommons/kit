@@ -2,7 +2,7 @@
 // stage (PixiJS, or the Compatibility SVG renderer), the accessibility mirror and the HUD together. A game gives
 // it a model (frame to Scene), a PixiJS draw function and a Compatibility component, all reading the same Scene.
 // PixiJS and the draw function load only when a GPU tier first draws: a Compatibility device never downloads them.
-import { connectToShell, useTokens, type GameEvent, type GraphicsTier, type HudInfo, type HudTool, type Json, type SeatId, type Settings, type ShellBridge, type ToGame } from '@boardgamecommons/core';
+import { connectToShell, useTokens, type Frame, type GameEvent, type GraphicsTier, type HudInfo, type HudTool, type Json, type SeatId, type Settings, type ShellBridge, type ToGame } from '@boardgamecommons/core';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
@@ -17,6 +17,7 @@ import { minWidthFine, type Item, type Scene } from './scene.ts';
 import { buildSeatNames, formatSeat } from './seat.ts';
 import { onMutePersist, setMuted } from './sound.ts';
 // The frame's shared styles; esbuild emits them as ui/main.css, which the game's index.html links first.
+import { carried, hold, type Held } from './held.ts';
 import './table.css';
 
 export { buildSeatNames, formatSeat } from './seat.ts';
@@ -34,6 +35,10 @@ export interface GameUi<S extends Scene> {
   Lens?(props: { scene: S; aim: Aim; contrast: boolean }): ReactNode;
   /** The table under the stage, edge to edge behind the HUD and the tray, on every renderer. */
   surface?: Surface;
+  /** For games where players choose at the same time: what this player is being asked, such as the round. A move waiting for Confirm normally
+   * lapses when anything happens at the table. While this stays the same, and the move stays legal, a rival's move leaves it waiting. It must
+   * change with every new question, even one with the same answers. */
+  decision?(frame: Frame): string | number | undefined;
   /** Name of the board for screen readers, such as "Hex board". */
   board: string;
   /** Game-specific HUD facts above the stage (scores, seats, last trick); the status line goes to the shell banner. */
@@ -132,7 +137,7 @@ function lazyStage<S extends Scene>(ui: GameUi<S>): Stage<S> {
 function Table<S extends Scene>({
   ui,
   Stage,
-  msg,
+  msg: sent,
   propose,
   cancel,
   hud,
@@ -152,6 +157,17 @@ function Table<S extends Scene>({
   displayOpen: boolean;
   onCloseDisplay: () => void;
 }) {
+  const decision = ui.decision?.(sent.frame);
+  const held = useRef<Held | null>(null);
+  // Settled once for each message, so the table shows the kept move while the shell hears of it again.
+  const [msg, again] = useMemo(() => {
+    const move = carried(held.current, sent, decision);
+    return [move === null ? sent : { ...sent, pending: move }, move] as const;
+  }, [sent]);
+  useEffect(() => {
+    held.current = hold(msg, decision);
+    if (again !== null) propose(again);
+  }, [msg]);
   const [detected, setDetected] = useState<Tier>(detectTier);
   const [choice, setChoice] = useState<Tier | 'auto'>(() => {
     const saved = document.documentElement.dataset.graphics;

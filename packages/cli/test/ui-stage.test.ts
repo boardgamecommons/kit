@@ -209,7 +209,7 @@ test('the grid and bluff starters draw on both renderers, pass axe in High Contr
             return { frame, confirm, pick, bid: async () => (await pick('[aria-label^="Card"]'), await pick('[data-wreck][data-legal=true]'), await confirm.click()) };
           }),
         );
-        assert.match((await ada.frame.locator('#board-facts').textContent()) ?? '', /Wreck 1, \d coins/, 'the wrecks can be heard before a card is chosen');
+        assert.match((await ada.frame.locator('#board-facts').textContent()) ?? '', /Wreck 1, a galleon, \d coin/, 'the wrecks can be heard before a card is chosen');
         const ready = (n: number) => ada.frame.waitForFunction((n: number) => [...document.querySelectorAll('#board-facts')].some((e) => (e.textContent!.match(/, ready/g) ?? []).length === n), n);
         await ada.pick('[aria-label^="Card"]');
         await ben.bid();

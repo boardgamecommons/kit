@@ -69,7 +69,7 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean): TableScen
     const tx = x + plate.w * (fan && !narrow ? 0.52 : 0.5);
     const align = fan ? 'start' : 'middle';
     labels.push(
-      { id: `name:${seat}`, x: tx, y: y + plate.h * 0.3, text: say(seat), size: narrow ? 13 : 19, align, fit: plate.w * (fan ? 0.5 : 0.94) - 4 },
+      { id: `name:${seat}`, x: tx, y: y + plate.h * 0.3, text: say(seat), size: narrow ? 13 : 19, align, fit: plate.w * (fan ? 0.5 : 0.94) - 4, short: SEAT_SHAPES[f.seats.indexOf(seat) % SEAT_SHAPES.length] },
       { id: `score:${seat}`, x: tx, y: y + plate.h * 0.68, text: String(v.scores[seat] ?? 0), size: narrow ? 22 : 34, align, look: 'strong' },
     );
   }

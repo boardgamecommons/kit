@@ -1,7 +1,7 @@
 // Example rules tests: run them with `npm test`. The kernel here is the one the host runs, so a match played here plays the same way at a table.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { act, admit, describeProblem, hostOf, startMatch, type Json } from '@boardgamecommons/core';
+import { act, admit, describeProblem, frameFor, hostOf, startMatch, type Json } from '@boardgamecommons/core';
 import game, { winner } from '../src/index.ts';
 
 const host = hostOf(game);
@@ -31,7 +31,8 @@ test('a choice stays secret until everyone has made one', async () => {
   const other = await act(host, start, 's0', { kind: 'move', move: { card: 's0-6', wreck: 2 } });
   assert.ok(other.ok);
   for (const viewer of ['s1', null]) assert.deepEqual(await host.view(rec.state, viewer), await host.view(other.rec.state as Json, viewer));
-  assert.deepEqual(rec.log.at(-1)?.events, other.rec.log.at(-1)?.events, 'and the public log says the same');
+  // The whole of what reaches their screens, public log included.
+  for (const viewer of ['s1', null]) assert.deepEqual(await frameFor(host, rec, viewer), await frameFor(host, other.rec, viewer));
   const second = await act(host, rec, 's1', { kind: 'move', move: { card: 's1-2', wreck: 1 } });
   assert.ok(second.ok, second.ok ? '' : second.error);
   const after = second.rec.state as { round: number; last: { seat: string; won: number }[] };

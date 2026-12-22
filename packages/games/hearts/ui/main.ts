@@ -57,6 +57,11 @@ mount({
   ...painted(art),
   Hud,
   board: 'Hearts table',
+  // Everyone passes at once.
+  decision(frame) {
+    const v = frame.view as unknown as HeartsView;
+    return v.phase === 'pass' ? `pass ${v.handNo}` : undefined;
+  },
   describeEvent,
   onFrame(next, prev) {
     // Each card that lands on the trick ticks a little higher.

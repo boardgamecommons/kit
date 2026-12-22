@@ -25,3 +25,15 @@ test('labels side by side keep their line, and none leaves the table', () => {
   assert.equal(left.y, right.y);
   assert.ok(right.x + measure(name) * 40 <= scene.width);
 });
+
+test('at the edge of the table the words further in make the room', () => {
+  const [a, b] = arrange(scene, [{ ...name, y: 262 }, { ...score, y: 285 }], 2, measure);
+  assert.ok(b.y + 60 * 0.48 <= scene.height);
+  assert.ok(b.y - a.y >= (a.size + b.size) * 0.479, `${b.y - a.y} apart`);
+});
+
+test('words that no longer fit give way to their short form', () => {
+  const l: Label = { ...name, fit: 80, short: 'Gr' };
+  assert.equal(arrange(scene, [l], 1, measure)[0].text, 'Greta');
+  assert.equal(arrange(scene, [l], 2, measure)[0].text, 'Gr');
+});

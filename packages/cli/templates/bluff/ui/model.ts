@@ -19,6 +19,11 @@ export type SeaScene = Scene<Thing> & {
   hauls: { wreck: string; coins: number }[];
 };
 
+/** One ship for each wreck, so players can talk about them. art.ts draws them in this order. */
+export const HULLS = ['galleon', 'steamer', 'longship', 'submarine', 'junk'];
+
+const money = (n: number) => `${n} ${n === 1 ? 'coin' : 'coins'}`;
+
 export function model(msg: ToGame, narrow: boolean, local: string | null): SeaScene {
   const f: Frame = msg.frame;
   const v = f.view as unknown as View;
@@ -46,9 +51,9 @@ export function model(msg: ToGame, narrow: boolean, local: string | null): SeaSc
     const you = seat === f.seat;
     const ready = v.ready.includes(seat);
     const row = narrow && at.w > plate.w;
-    items.push({ id: `crew:${seat}`, kind: 'crew', ...at, crew: crewOf(seat), you, active: f.activeSeats.includes(seat), label: `${formatSeat(f, seat)}: ${v.coins[seat]} coins${ready ? ', ready' : ''}` });
+    items.push({ id: `crew:${seat}`, kind: 'crew', ...at, crew: crewOf(seat), you, active: f.activeSeats.includes(seat), label: `${formatSeat(f, seat)}: ${money(v.coins[seat])}${ready ? ', ready' : ''}` });
     labels.push(
-      { id: `name:${seat}`, x: at.x + 16, y: at.y + at.h * (row ? 0.5 : 0.3), text: `${SEAT_SHAPES[crewOf(seat)]} ${formatSeat(f, seat)}`, size: narrow ? 14 : 20, align: 'start', fit: at.w - 24 - (row ? 60 : you ? 0 : small.w), look: 'strong', colour: '#2a1c10' },
+      { id: `name:${seat}`, x: at.x + 16, y: at.y + at.h * (row ? 0.5 : 0.3), text: `${SEAT_SHAPES[crewOf(seat)]} ${formatSeat(f, seat)}`, size: narrow ? 14 : 20, align: 'start', fit: at.w - 24 - (row ? 60 : you ? 0 : small.w), short: SEAT_SHAPES[crewOf(seat)], look: 'strong', colour: '#2a1c10' },
       { id: `coins:${seat}`, x: row ? at.x + at.w - 16 : at.x + 16, y: at.y + at.h * (row ? 0.5 : 0.7), text: String(v.coins[seat]), size: narrow ? 22 : 34, align: row ? 'end' : 'start', look: 'strong', colour: '#2a1c10' },
     );
     // Its choice for this round, face down. Nobody else's frame says what it is, so there is nothing here to peek at.
@@ -72,7 +77,7 @@ export function model(msg: ToGame, narrow: boolean, local: string | null): SeaSc
       kind: 'wreck',
       ...at,
       ...wreck,
-      label: `Wreck ${i + 1}, ${w.coins} coins`,
+      label: `Wreck ${i + 1}, a ${HULLS[i]}, ${money(w.coins)}`,
       ...tap,
       raise: 0,
       dropTarget: mine,
@@ -111,7 +116,7 @@ export function model(msg: ToGame, narrow: boolean, local: string | null): SeaSc
       value: strength(p.card),
       won: p.won > 0,
       tied,
-      label: `${formatSeat(f, p.seat)} sent ${strength(p.card)} to wreck ${p.wreck + 1}${tied ? ', tied' : ''}${p.won ? ` and won ${p.won} coins` : ''}`,
+      label: `${formatSeat(f, p.seat)} sent ${strength(p.card)} to wreck ${p.wreck + 1}${tied ? ', tied' : ''}${p.won ? ` and won ${money(p.won)}` : ''}`,
     });
   });
 
@@ -132,7 +137,7 @@ export function model(msg: ToGame, narrow: boolean, local: string | null): SeaSc
     height: H,
     badge: `Round ${Math.min(v.round + 1, ROUNDS)}/${ROUNDS}`,
     status: f.outcome
-      ? `Game over: ${f.outcome.winners.map((s) => formatSeat(f, s)).join(' and ')} won with ${v.coins[f.outcome.winners[0]]} coins.`
+      ? `Game over: ${f.outcome.winners.map((s) => formatSeat(f, s)).join(' and ')} won with ${money(v.coins[f.outcome.winners[0]])}.`
       : mine ? `Your turn: choose a ${c.picked.card ? 'wreck' : 'card'}.`
       : 'Waiting for the other crews…',
     confirmLabel: c.whole ? `Send ${strength(c.picked.card!)}` : undefined,

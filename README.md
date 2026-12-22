@@ -30,6 +30,19 @@ npx bgc dev .
 
 Crosslight is a starter. Hex, Hearts and Terraces are in [`packages/games`](packages/games).
 
+## Change one rule
+
+In Crosslight a beam stops at the first lamp it meets. Let it shine through your own:
+
+```diff packages/cli/templates/grid/src/index.ts
+-    hits = lamps.find((l) => l.id !== from.id && l.x === x && l.y === y)?.id ?? null;
++    hits = lamps.find((l) => l.seat !== from.seat && l.x === x && l.y === y)?.id ?? null;
+```
+
+![The same move before and after the change. Before, the lower lamp's beam stops at the lamp in front. After, it passes through and joins that lamp's beam on Ben's lamp, which is crossed out; the button now reads C1 up, 1 out.](docs/images/one-rule.webp)
+
+The picture, the preview, the button, the screen reader's words and the bot all ask the rules, so nothing else changes.
+
 ## What the Kit does for you
 
 - **Rules are a pure function.** You write `setup`, `getLegalMoves`, `applyMove`, and `projectView`: what each seat may see. The Kit adds undo,

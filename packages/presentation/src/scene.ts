@@ -75,6 +75,8 @@ export interface Label {
   align?: 'start' | 'middle' | 'end';
   /** Widest it may be, in scene units: a name that is longer, or enlarged, ends in an ellipsis. Default: as wide as its words. */
   fit?: number;
+  /** Said instead of `text` where that does not fit, such as a seat's shape alone for `● Greta`. */
+  short?: string;
   /** `strong` for the number or name that matters, `badge` for text on a pill. */
   look?: 'plain' | 'strong' | 'badge';
   colour?: string;

@@ -9,6 +9,8 @@ mount({
   model,
   ...painted(art),
   board: 'Sea chart with wrecks',
+  // Everyone chooses at once: a rival's choice leaves yours waiting until the round is over.
+  decision: (frame) => (frame.view as unknown as View).round,
   // The move log in words.
   describeEvent: (e, names) =>
     e.type === 'reveal' ? `${names[String(e.seat)]} sent ${strength(String(e.card))} to wreck ${Number(e.wreck) + 1}${e.won ? `, +${e.won}` : ''}` : e.type === 'ready' ? 'chose' : null,
