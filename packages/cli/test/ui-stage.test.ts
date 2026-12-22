@@ -64,10 +64,21 @@ test('a bgc init game draws PixiJS with assets/ textures, falls back to Compatib
 
         const { page, frame, errors } = await seat(soft, stack, linkToken, 3);
 
+        // PixiJS takes a while to start, and longer on a phone. The painting must stay up until its canvas is there.
+        await frame.evaluate(() => {
+          const w = window as any;
+          w.blanks = 0;
+          const look = () => {
+            if (!document.querySelector('.stage-paint, .stage-canvas canvas')) w.blanks++;
+          };
+          new MutationObserver(look).observe(document.querySelector('.stage')!, { childList: true, subtree: true });
+        });
         // The shell's Display tool opens the Graphics dialog inside the frame: Ultra brings up the PixiJS stage.
         await page.getByRole('button', { name: 'Display' }).click();
         await frame.getByRole('radio', { name: 'Ultra' }).click();
-        await frame.locator('.stage[data-renderer=pixi] canvas').waitFor();
+        await frame.locator('.stage[data-renderer=pixi] .stage-canvas canvas').waitFor();
+        await frame.locator('.stage-paint').waitFor({ state: 'detached' });
+        assert.equal(await frame.evaluate(() => (window as any).blanks), 0, 'the table went blank while PixiJS started');
         // The stage counts textures only after a frame rendered with them, so a refused (tainted) upload never counts.
         await frame.waitForFunction(() => Number(document.querySelector('.stage-canvas')?.getAttribute('data-textures')) > 0, null, { timeout: 20_000 });
         // Let any remaining initial card images finish decoding before measuring the idle window.
