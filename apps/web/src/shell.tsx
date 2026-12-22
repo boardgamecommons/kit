@@ -1639,7 +1639,6 @@ function Settings() {
         <div className="settings-toggle">
           <div className="settings-toggle-copy">
             <span className="settings-toggle-label" id="setting-turn-sound-label">Turn sound</span>
-            <span className="settings-toggle-desc">Short chime on your turn</span>
           </div>
           <button
             type="button"
@@ -1659,7 +1658,6 @@ function Settings() {
           <div className="settings-toggle">
             <div className="settings-toggle-copy">
               <span className="settings-toggle-label" id="setting-notifications-label">Browser push alerts</span>
-              <span className="settings-toggle-desc">Alerts even when this tab is closed</span>
             </div>
             <button
               type="button"

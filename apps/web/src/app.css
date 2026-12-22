@@ -160,7 +160,6 @@ label { font-weight: 600; }
 .settings-toggle { display: flex; align-items: center; justify-content: space-between; gap: var(--bgc-space-3); }
 .settings-toggle-copy { display: grid; gap: 2px; min-width: 0; }
 .settings-toggle-label { font-weight: 600; font-size: var(--bgc-text-sm); line-height: 1.25; }
-.settings-toggle-desc { font-size: 0.78rem; color: var(--bgc-ink-soft); line-height: 1.25; }
 .toggle-switch {
   flex: none; padding: 0; border: 0; background: transparent; min-height: var(--bgc-target); min-width: 48px;
   display: inline-flex; align-items: center; justify-content: flex-end; cursor: pointer;
@@ -679,13 +678,13 @@ html.immersive .top .drawer-toggle { padding: 0 10px; }
   html.immersive .top [data-compact-actions] .btn-icon { display: block; }
   html.immersive .top [data-compact-actions] button:not([data-custom-label="true"][data-ready="true"]) .turn-action-label,
   html.immersive .top [data-compact-actions] .kbd-badge,
-  html.immersive .top .banner-badge:not(.spectator-badge) { display: none; }
+  html.immersive .top .banner-badge:not(.spectator-badge, .replay-badge) { display: none; }
   /* The word alone fits beside the actions. */
-  html.immersive .top .banner[data-spectating] { padding-inline: 6px; justify-content: center; }
-  html.immersive .top .banner[data-spectating] .banner-dot { display: none; }
-  html.immersive .top .banner[data-spectating] .banner-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  html.immersive .top .banner:is([data-spectating], [data-replay]) { padding-inline: 6px; justify-content: center; }
+  html.immersive .top .banner:is([data-spectating], [data-replay]) .banner-dot { display: none; }
+  html.immersive .top .banner:is([data-spectating], [data-replay]) .banner-text { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   html.immersive .top .spectator-badge { flex: 0 1 auto; min-width: 0; padding: 0; letter-spacing: 0; font-size: 12px; border: 0; background: none; overflow: hidden; text-overflow: ellipsis; }
-  html.immersive .top .spectator-badge .live { display: none; }
+  html.immersive .top .spectator-badge .live-mark { display: none; }
 }
 html.immersive .top .settings summary,
 html.immersive .top .help-nav {

@@ -780,7 +780,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
   const spectating = token === null && !shared;
   const canTakeSeat = spectating && openSeats > 0 && !!onTakeSeat && !revokedReason && !frame?.outcome;
   const lobbyTurnDuration = lobby?.turnSeconds ? formatTurnDuration(lobby.turnSeconds) : '';
-  const banner = replayMode ? `Replay · Move ${replayIndex} of ${replayTotal}`
+  const banner = replayMode ? `Move ${replayIndex} of ${replayTotal}`
     : leftTable ? 'You left this table · Bot took over'
     : revokedReason ? (revokedKind === 'bot_takeover' ? revokedReason : `Withdrawn: ${revokedReason}`)
     : outdated ? 'This game needs an update to play on this table.'
@@ -1394,6 +1394,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
         className={`banner${yourTurn ? ' mine' : ''}${confirmReady ? ' ready' : ''}${spectating ? ' spectating' : ''}`}
         data-testid="seated"
         data-spectating={spectating || undefined}
+        data-replay={replayMode || undefined}
         data-header-actions={headerActions || undefined}
         data-large-text={textPct >= 200 || undefined}
         aria-live="polite"
@@ -1406,7 +1407,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
         )}
         {!replayMode && spectating && (
           <span className="banner-badge spectator-badge" data-testid="spectating-badge">
-            Watching{online && !revokedReason && <span className="live"> · Live</span>}
+            Watching{online && !revokedReason && <span className="live-mark"> · Live</span>}
           </span>
         )}
         {hudInfo?.badge && !revokedReason && frame && !frame.outcome && (
