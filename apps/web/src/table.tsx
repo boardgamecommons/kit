@@ -12,6 +12,7 @@ import { onFrame, onKeep, posted, type Picked } from './pick.ts';
 import { mergeFrameMessage, mergeSpectatorFrame, shouldAckMove } from './frame-sync.ts';
 import { describe } from './log.ts';
 import { rulebookFor, type RuleSectionId } from './rules.ts';
+import { inlineToolAriaLabel } from './tool-label.ts';
 
 const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 const REACTION_TOAST_MS = 3000;
@@ -1022,7 +1023,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
         <div className="game-tools" role="group" aria-label="Game tools">
           {gameTools.map((tool) => {
             const visible = tool.shortLabel ?? tool.label;
-            const aria = tool.badge ? `${visible} ${tool.badge}` : tool.label;
+            const aria = inlineToolAriaLabel(tool);
             return (
               <button
                 key={tool.id}

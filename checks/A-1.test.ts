@@ -40,6 +40,40 @@ async function audit(frame: any, mobile: boolean, where: string) {
     return problems.slice(0, 10);
   }, mobile);
   assert.deepEqual(layout, [], `${where}: layout`);
+  const labelInName = await frame.evaluate(() => {
+    const strip = (s: string) => s.replace(/[\p{So}\p{Sk}\u2022\u00b7]/gu, ' ').replace(/\s+/g, ' ').trim();
+    const visibleText = (root: HTMLElement): string => {
+      const parts: string[] = [];
+      const walk = (node: Node) => {
+        if (node.nodeType === Node.TEXT_NODE) {
+          parts.push(node.textContent ?? '');
+          return;
+        }
+        if (node.nodeType !== Node.ELEMENT_NODE) return;
+        const el = node as HTMLElement;
+        if (el.tagName === 'KBD' || el.classList.contains('sr-only')) return;
+        const st = getComputedStyle(el);
+        if (st.display === 'none' || st.visibility === 'hidden') return;
+        for (const child of el.childNodes) walk(child);
+      };
+      walk(root);
+      return strip(parts.join(' '));
+    };
+    const mismatches: string[] = [];
+    for (const el of document.querySelectorAll<HTMLElement>('button[aria-label], a[href][aria-label], [role=button][aria-label]')) {
+      const r = el.getBoundingClientRect();
+      const st = getComputedStyle(el);
+      if (!r.width || !r.height || st.visibility === 'hidden' || st.display === 'none') continue;
+      const visible = visibleText(el);
+      if (!visible) continue;
+      const aria = strip(el.getAttribute('aria-label') ?? '');
+      if (!aria.toLowerCase().includes(visible.toLowerCase())) {
+        mismatches.push(`${el.tagName}.${el.className}: visible "${visible}" not in aria-label "${aria}"`);
+      }
+    }
+    return mismatches.slice(0, 10);
+  });
+  assert.deepEqual(labelInName, [], `${where}: label-in-name`);
 }
 
 // bypassCSP lets axe be injected into the frame; R-2 checks the frame's CSP itself.
@@ -296,6 +330,62 @@ test('fine-pointer targets stay at least 24x24 CSS px without overlap on zoomed 
         assert.deepEqual(check.overlaps, [], `${c.name}: overlapping targets`);
         await ctx.close();
       }
+    } finally {
+      await b.close();
+    }
+  });
+});
+
+test('Hearts pass cards satisfy label-in-name and expose aria-pressed in both batch-pass and non-batch pass modes', async () => {
+  await withStack(async (stack) => {
+    const hearts = (await push(stack, `${root}/packages/games/hearts`)).linkToken;
+    // Two human seats and two bots: after seat 0 confirms 3 pass cards, the table stays in pass phase with v.myPicks populated.
+    const { joinUrl } = await createTable(stack, hearts, 4, [2, 3]);
+    const b = await browser();
+    try {
+      const ctx = await b.newContext({ viewport: { width: 1440, height: 900 }, bypassCSP: true });
+      const page = await ctx.newPage();
+      await page.goto(joinUrl);
+      await page.locator('input[name=nickname]').fill('hearts-a11y');
+      await page.locator('[data-testid=join]').click();
+      await page.locator('[data-testid=seat-view][data-your-turn=true]').waitFor();
+
+      const game = page.frames().find((f) => f !== page.mainFrame())!;
+      const legalCards = game.locator('[data-card][data-move-index]');
+      await legalCards.first().waitFor();
+
+      // 1. Batch-pass mode: staging three cards sets aria-pressed="true" and includes "pick" in aria-label.
+      const pickedCodes: string[] = [];
+      for (let i = 0; i < 3; i++) {
+        const nextCard = game.locator('[data-card][data-move-index]').first();
+        const code = (await nextCard.getAttribute('data-card'))!;
+        pickedCodes.push(code);
+        await nextCard.click();
+        await game.waitForFunction((c) => document.querySelector(`[data-card="${c}"]`)?.getAttribute('aria-pressed') === 'true', code);
+        const stagedLabel = (await game.locator(`[data-card="${code}"]`).getAttribute('aria-label')) ?? '';
+        assert.match(stagedLabel, /pick/i, `staged batch-pass card label "${stagedLabel}" should include "pick"`);
+      }
+      await audit(game, false, 'hearts batch-pass staged');
+
+      // 2. Confirm pass: cards move into v.myPicks (non-batch pass mode) and expose aria-pressed="true" with "passed" in aria-label.
+      await page.locator('[data-testid=confirm-move]').click();
+      await game.waitForFunction(
+        (codes: string[]) =>
+          codes.every((c) => {
+            const el = document.querySelector(`[data-card="${c}"]`);
+            return el?.getAttribute('aria-pressed') === 'true' && /passed/i.test(el?.getAttribute('aria-label') ?? '');
+          }),
+        pickedCodes,
+        { timeout: 5000 },
+      );
+      for (const code of pickedCodes) {
+        const passedBtn = game.locator(`[data-card="${code}"]`);
+        assert.equal(await passedBtn.getAttribute('aria-pressed'), 'true');
+        assert.match((await passedBtn.getAttribute('aria-label')) ?? '', /passed/i);
+      }
+      await audit(game, false, 'hearts non-batch pass picked');
+
+      await ctx.close();
     } finally {
       await b.close();
     }

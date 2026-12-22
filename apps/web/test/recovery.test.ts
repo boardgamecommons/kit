@@ -402,3 +402,108 @@ test('floating .live .msg alerts dismiss on click or Escape, Rematch guards doub
     },
   );
 });
+
+test('RecoveryPanel dismiss button and inline HudTool buttons satisfy WCAG 2.2 SC 2.5.3 label-in-name', async () => {
+  await withMockShellServer(
+    {
+      api: (req, url) => {
+        if (req.method === 'GET' && url.pathname === '/api/v1/tables/cap1') {
+          return {
+            status: 200,
+            body: {
+              tableId: 'cap1',
+              versionId: 'hex@1.0.0+a',
+              linkToken: 'lnk1',
+              frameUrl: `${url.origin}/mock-tools-frame.html`,
+              turnSeconds: null,
+              seats: [{ seat: 's0', bot: false, nickname: 'Alice' }, { seat: 's1', bot: true, nickname: null }],
+            },
+          };
+        }
+        if (req.method === 'POST' && url.pathname === '/api/v1/tables/cap1/rematch') {
+          return {
+            status: 429,
+            body: { error: 'Monthly table limit reached.', code: 'MONTHLY_TABLE_CAP_REACHED', resetsAt: '2027-01-01T00:00:00Z' },
+          };
+        }
+        return { status: 404, body: { error: 'Not found' } };
+      },
+      ws: (_url, ws) => {
+        ws.send({ t: 'frame', frame: makeFrame({ activeSeats: [], outcome: { winners: ['s0'] } }) });
+      },
+    },
+    async (baseUrl) => {
+      const b = await browser();
+      try {
+        const ctx = await b.newContext({ viewport: { width: 1440, height: 900 } });
+        const page = await ctx.newPage();
+        await page.route('**/mock-tools-frame.html', (route) => {
+          route.fulfill({
+            status: 200,
+            contentType: 'text/html; charset=utf-8',
+            body: `<!doctype html><html><body><p>Mock game</p><script>
+              addEventListener('message', (e) => {
+                if (e.data && e.data.t === 'bgc-init' && e.ports[0]) {
+                  const port = e.ports[0];
+                  port.postMessage({ t: 'ready', v: 1 });
+                  port.postMessage({
+                    t: 'hud',
+                    hud: {
+                      tools: [
+                        { id: 'log', label: 'Game history', shortLabel: 'Log' },
+                        { id: 'ledger', label: 'Score ledger', shortLabel: 'Ledger', badge: '4' },
+                        { id: 'dossier', label: 'Dossier details', shortLabel: 'Dossier' },
+                      ],
+                    },
+                  });
+                }
+              });
+            </script></body></html>`,
+          });
+        });
+        await page.addInitScript(() => {
+          localStorage.setItem('bgc:seats', JSON.stringify({ cap1: { token: 't1', nickname: 'Alice' } }));
+        });
+        await page.goto(`${baseUrl}/t/cap1`);
+        await page.locator('[data-testid=game-frame]').waitFor();
+
+        // 1. Inline HudTool buttons include their visible label at the start of aria-label.
+        await page.locator('.tool-btn[data-tool-id="log"]').waitFor();
+        const tools = await page.locator('.tool-btn').evaluateAll((els) =>
+          els.map((el) => ({
+            id: el.getAttribute('data-tool-id'),
+            visible: el.querySelector('.tool-label')?.textContent?.trim() ?? '',
+            ariaLabel: el.getAttribute('aria-label') ?? '',
+          })),
+        );
+        assert.equal(tools.length, 3);
+        for (const t of tools) {
+          assert.ok(
+            t.ariaLabel.toLowerCase().startsWith(t.visible.toLowerCase()),
+            `inline tool ${t.id}: aria-label "${t.ariaLabel}" must start with visible "${t.visible}"`,
+          );
+        }
+        assert.equal(tools.find((t) => t.id === 'log')?.ariaLabel, 'Log: Game history');
+        assert.equal(tools.find((t) => t.id === 'ledger')?.ariaLabel, 'Ledger: Score ledger 4');
+        assert.equal(tools.find((t) => t.id === 'dossier')?.ariaLabel, 'Dossier details');
+
+        // 2. RecoveryPanel dismiss button starts its accessible name with visible text "Close".
+        await page.locator('[data-testid=rematch]').click();
+        const panel = page.locator('[data-testid=recovery-panel]');
+        await panel.waitFor();
+        const dismissBtn = panel.locator('.recovery-dismiss');
+        const visibleText = ((await dismissBtn.textContent()) ?? '').trim();
+        const ariaLabel = (await dismissBtn.getAttribute('aria-label')) ?? '';
+        assert.equal(visibleText, 'Close');
+        assert.equal(ariaLabel, 'Close limit notice');
+        assert.ok(ariaLabel.toLowerCase().startsWith(visibleText.toLowerCase()));
+        await dismissBtn.click();
+        assert.equal(await panel.count(), 0, 'RecoveryPanel dismissed on Close click');
+
+        await ctx.close();
+      } finally {
+        await b.close();
+      }
+    },
+  );
+});

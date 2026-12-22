@@ -106,7 +106,7 @@ export function RecoveryPanel({
             <p>{explanation}</p>
           </div>
           {onDismiss && (
-            <button type="button" className="quiet recovery-dismiss" aria-label="Dismiss limit notice" onClick={onDismiss}>
+            <button type="button" className="quiet recovery-dismiss" aria-label="Close limit notice" onClick={onDismiss}>
               Close
             </button>
           )}
