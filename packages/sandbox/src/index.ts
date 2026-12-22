@@ -2,7 +2,7 @@
 // threads, caching one isolated runtime per bundle digest with LRU recycling. A hung or crashed slot respawns alone.
 import { createHash } from 'node:crypto';
 import { Worker } from 'node:worker_threads';
-import { limitMessage, type FaultCode } from './realm.ts';
+import { limitMessage, type FaultCode } from './limits.ts';
 import type { Call, Reply } from './worker.ts';
 
 export type SandboxErrorCode = FaultCode | 'crash';

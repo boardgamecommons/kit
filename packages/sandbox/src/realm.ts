@@ -2,10 +2,10 @@
 // The Reference host runs it in worker threads (worker.ts), the hosted host inside its own Worker
 // (packages/host/src/rules.ts). They differ only in the Meter: how a call's CPU time is counted.
 import type { QuickJSContext, QuickJSHandle, QuickJSRuntime, QuickJSWASMModule } from 'quickjs-emscripten-core';
+import type { FaultCode, Limits, Outcome } from './limits.ts';
 
-export type FaultCode = 'cpu' | 'memory' | 'stack' | 'error';
-export type Outcome = { ok: true; value: string } | { ok: false; code: FaultCode; message: string };
-export type Limits = { memoryBytes: number; stackBytes: number };
+export * from './limits.ts';
+
 /** The most text one call may return, in UTF-8. A table's state is stored as one row, which holds 2 MB. */
 export const MAX_RESULT_BYTES = 1024 * 1024;
 const MAX_MESSAGE_CHARS = 1000;
@@ -23,11 +23,6 @@ export type Meter = {
 const MiB = 1024 * 1024;
 /** A character takes 1 to 3 bytes, so most text needs no counting. */
 const tooLong = (text: string) => text.length * 3 > MAX_RESULT_BYTES && new TextEncoder().encode(text).length > MAX_RESULT_BYTES;
-export const limitMessage = (code: FaultCode | 'crash', ms: number, { memoryBytes, stackBytes }: Limits) =>
-  code === 'cpu' ? `The game's rules ran past their ${ms} ms time limit and were stopped.`
-  : code === 'memory' ? `The game's rules used more than their ${Math.round(memoryBytes / MiB)} MiB memory limit and were stopped.`
-  : code === 'stack' ? `The game's rules nested calls past their ${Math.round(stackBytes / 1024)} KiB stack limit and were stopped.`
-  : `The game's rules crashed their sandbox and were stopped.`;
 
 // Runs once per cached realm before the bundle. QuickJS has no fetch, process or require to begin with.
 // Built-in prototypes and namespaces are frozen so calls on a warm context cannot pollute shared intrinsics.
