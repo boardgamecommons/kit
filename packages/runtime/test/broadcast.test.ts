@@ -28,6 +28,7 @@ interface SandboxControl {
   viewCalls: { seat: string | null; seq: number }[];
   failViewForSeat: string | null;
   onViewStart?: (seat: string | null, seq: number) => void;
+  telemetryPayloads: any[];
   resetMetrics(): void;
 }
 
@@ -39,6 +40,7 @@ async function startRoomHarness() {
     viewCalls: [],
     failViewForSeat: null,
     onViewStart: undefined,
+    telemetryPayloads: [],
     resetMetrics() {
       this.inFlight = 0;
       this.maxInFlight = 0;
@@ -60,7 +62,9 @@ async function startRoomHarness() {
           return new MfResponse(JSON.stringify({ value: JSON.stringify({ seq: 0, seats: args.seats, moves: [] }) }));
         }
         if (op === 'status') {
-          return new MfResponse(JSON.stringify({ value: JSON.stringify({ activeSeats: args.state.seats, outcome: null }) }));
+          const abandoned = new Set<string>(args.state.abandoned ?? []);
+          const activeSeats = args.state.seats.filter((s: string) => !abandoned.has(s));
+          return new MfResponse(JSON.stringify({ value: JSON.stringify({ activeSeats, outcome: null }) }));
         }
         if (op === 'apply') {
           const next = {
@@ -71,6 +75,14 @@ async function startRoomHarness() {
           return new MfResponse(
             JSON.stringify({ value: JSON.stringify({ ok: true, state: next, events: [{ type: 'step', seat: args.seat }] }) }),
           );
+        }
+        if (op === 'abandon') {
+          return new MfResponse(
+            JSON.stringify({ value: JSON.stringify({ ...args.state, abandoned: [...(args.state.abandoned ?? []), args.seat] }) }),
+          );
+        }
+        if (op === 'bot') {
+          return new MfResponse(JSON.stringify({ value: JSON.stringify({ kind: 'step' }) }));
         }
         if (op === 'view') {
           control.inFlight++;
@@ -102,7 +114,8 @@ async function startRoomHarness() {
         }
         return new MfResponse(JSON.stringify({ error: `unsupported op ${op}` }), { status: 422 });
       },
-      async TELEMETRY() {
+      async TELEMETRY(req: any) {
+        control.telemetryPayloads.push(await req.json());
         return new MfResponse('{}');
       },
     },
@@ -266,6 +279,114 @@ test('broadcast propagates RulesError without stalling this.chain', async () => 
     assert.equal(synced.frame.seat, 's1');
 
     for (const client of [s0, s1, s2]) client.ws.close();
+  } finally {
+    await mf.dispose();
+  }
+});
+
+test('broadcast sends a full frame when undo is followed by two bot moves', async () => {
+  let replayBots = false;
+  const mf = new Miniflare({
+    modules: true,
+    script: await bundleWorker(),
+    compatibilityDate: '2026-07-01',
+    durableObjects: { ROOMS: { className: 'MatchRoom', useSQLite: true } },
+    bindings: { INTERNAL_KEY: KEY },
+    serviceBindings: {
+      async SANDBOX(req: any) {
+        const { op, args: rawArgs } = await req.json();
+        const args = JSON.parse(rawArgs);
+        const active = (s: { moves: { seat: string }[] }) =>
+          replayBots && s.moves.length === 1 ? ['s1'] : replayBots && s.moves.length === 2 && s.moves[1].seat === 's1' ? ['s2'] : ['s0'];
+        if (op === 'setup') return new MfResponse(JSON.stringify({ value: JSON.stringify({ seq: 0, seats: args.seats, moves: [] }) }));
+        if (op === 'status') return new MfResponse(JSON.stringify({ value: JSON.stringify({ activeSeats: active(args.state), outcome: null }) }));
+        if (op === 'bot') return new MfResponse(JSON.stringify({ value: JSON.stringify({ kind: 'bot-step', by: args.seat }) }));
+        if (op === 'apply') {
+          const next = { ...args.state, seq: args.state.seq + 1, moves: [...args.state.moves, { seat: args.seat, move: args.move }] };
+          return new MfResponse(JSON.stringify({ value: JSON.stringify({ ok: true, state: next, events: [{ type: 'step', seat: args.seat }] }) }));
+        }
+        if (op === 'view') {
+          return new MfResponse(JSON.stringify({ value: JSON.stringify({ activeSeats: active(args.state), view: { seq: args.state.seq }, legalMoves: [{ kind: 'step' }], outcome: null }) }));
+        }
+        return new MfResponse(JSON.stringify({ error: `unsupported op ${op}` }), { status: 422 });
+      },
+      async TELEMETRY() { return new MfResponse('{}'); },
+    },
+  });
+
+  await mf.ready;
+  try {
+    const init = await mf.dispatchFetch('http://room/room/undo-bots/init', {
+      method: 'POST',
+      headers: { 'x-bgc-key': KEY, 'content-type': 'application/json' },
+      body: JSON.stringify({ version: 'stub@1.0.0', seats: ['s0', 's1', 's2'], bots: ['s1', 's2'], seed: 'seed-undo' }),
+    });
+    assert.equal(init.status, 200);
+
+    const wsRes = await mf.dispatchFetch('http://room/room/undo-bots/ws', { headers: { Upgrade: 'websocket', 'x-bgc-key': KEY, 'x-bgc-seat': 's0' } });
+    assert.equal(wsRes.status, 101);
+    const ws = wsRes.webSocket!;
+    const inbox: any[] = [];
+    const waiting: ((m: any) => void)[] = [];
+    ws.addEventListener('message', (e: any) => { const m = JSON.parse(String(e.data)); waiting.length ? waiting.shift()!(m) : inbox.push(m); });
+    ws.accept();
+    const next = () => new Promise<any>((done) => (inbox.length ? done(inbox.shift()) : waiting.push(done)));
+
+    assert.equal((await next()).frame.seq, 0);
+    ws.send(JSON.stringify({ t: 'move', move: { kind: 'step', n: 1 }, clientMoveId: 'm1' }));
+    assert.equal((await next()).logFromSeq, 0);
+    ws.send(JSON.stringify({ t: 'move', move: { kind: 'step', n: 2 }, clientMoveId: 'm2' }));
+    assert.equal((await next()).logFromSeq, 1);
+
+    // Undo move 2 and trigger two bot moves, advancing seq from 2 to 3 while replacing entry 2.
+    replayBots = true;
+    ws.send(JSON.stringify({ t: 'undo' }));
+    const afterUndo = await next();
+    assert.equal(afterUndo.t, 'frame');
+    assert.equal(afterUndo.logFromSeq, undefined, 'undo followed by bot replacement must send a full frame');
+    assert.equal(afterUndo.frame.seq, 3);
+    assert.deepEqual(
+      afterUndo.frame.log.map((e: any) => ({ seq: e.seq, seat: e.seat })),
+      [{ seq: 1, seat: 's0' }, { seq: 2, seat: 's1' }, { seq: 3, seat: 's2' }],
+    );
+    ws.close();
+  } finally {
+    await mf.dispose();
+  }
+});
+
+test('abandonSeat closes sockets, broadcast skips bot seats, and commit telemetry includes bots', async () => {
+  const { mf, control, initTable, connectSeat } = await startRoomHarness();
+  try {
+    await initTable('t3', ['s0', 's1']);
+    const s0 = await connectSeat('t3', 's0');
+    const s1 = await connectSeat('t3', 's1');
+    await Promise.all([s0.next(), s1.next()]);
+
+    control.resetMetrics();
+    const s0Closed = new Promise<number>((done) => s0.ws.addEventListener('close', (e: any) => done(e.code)));
+    const abRes = await mf.dispatchFetch('http://room/room/t3/abandon', {
+      method: 'POST',
+      headers: { 'x-bgc-key': KEY, 'content-type': 'application/json' },
+      body: JSON.stringify({ seat: 's0' }),
+    });
+    assert.equal(abRes.status, 200);
+
+    const revoked = await s0.next();
+    assert.equal(revoked.t, 'revoked');
+    assert.equal(await s0Closed, 4410);
+
+    const s1Frame = await s1.next();
+    assert.equal(s1Frame.t, 'frame');
+    assert.ok(s1Frame.frame.bots.includes('s0'));
+    assert.ok(!control.viewCalls.some((c) => c.seat === 's0'), 'broadcast must not project views for bot seats');
+
+    const lastTelemetry = control.telemetryPayloads.at(-1);
+    assert.deepEqual(lastTelemetry?.bots, ['s0']);
+    const bots = await mf.dispatchFetch('http://room/room/t3/bots', { headers: { 'x-bgc-key': KEY } });
+    assert.deepEqual(await bots.json(), { bots: ['s0'] });
+
+    s1.ws.close();
   } finally {
     await mf.dispose();
   }

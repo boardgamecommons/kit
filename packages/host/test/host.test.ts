@@ -80,7 +80,7 @@ test('the hosted host publishes, seats and plays a table, and serves frames with
     const { body: table } = await call('POST', '/api/v1/tables', { linkToken: pub.body.linkToken, seats: 2 });
     const seat = await call('POST', `/api/v1/tables/${table.tableId}/join`, { nickname: 'a' });
     assert.equal(seat.body.seat, 's0');
-    const seat2 = await call('POST', `/api/v1/tables/${table.tableId}/join`, { nickname: 'b' });
+    const seat2 = await call('POST', `/api/v1/tables/${table.tableId}/join`, { nickname: 'Bea' });
     assert.equal(seat2.body.seat, 's1');
 
     const ws = new WebSocket(`${String(url).replace('http', 'ws')}api/v1/tables/${table.tableId}/ws?token=${seat.body.token}`);
@@ -88,7 +88,9 @@ test('the hosted host publishes, seats and plays a table, and serves frames with
     const waiting: ((m: any) => void)[] = [];
     ws.addEventListener('message', (e) => (waiting.length ? waiting.shift()!(JSON.parse(String(e.data))) : inbox.push(JSON.parse(String(e.data)))));
     const next = () => new Promise<any>((done) => (inbox.length ? done(inbox.shift()) : waiting.push(done)));
-    assert.equal((await next()).frame.seq, 0);
+    const firstFrame = await next();
+    assert.equal(firstFrame.frame.seq, 0);
+    assert.equal(firstFrame.frame.seatNames.s1, 'Bea', 'the table learns the new name');
 
     // Tokenless spectator socket receives public frames live, allows sync, and rejects move/undo.
     const specWs = new WebSocket(`${String(url).replace('http', 'ws')}api/v1/tables/${table.tableId}/ws`);
@@ -101,6 +103,7 @@ test('the hosted host publishes, seats and plays a table, and serves frames with
     const specInitial = await specNext();
     assert.equal(specInitial.frame.seq, 0);
     assert.equal(specInitial.frame.seat, null);
+    assert.equal(specInitial.frame.seatNames.s1, 'Bea');
     assert.deepEqual(specInitial.frame.legalMoves, []);
 
     ws.send(JSON.stringify({ t: 'move', move: { kind: 'ok' }, clientMoveId: 'm1' }));
@@ -134,6 +137,14 @@ test('the hosted host publishes, seats and plays a table, and serves frames with
     const analytics = (await call('GET', `/api/v1/games/${manifest.id}/analytics`, undefined, pub.body.linkToken)).body;
     assert.equal(analytics.versions[0].matches.completed, 0);
     assert.equal(analytics.versions[0].matches.inProgress, 1);
+
+    // A seat recovery link works once on a Durable Object's SQLite too, where writing an indexed column writes two rows.
+    const recovery = (await call('POST', `/api/v1/tables/${table.tableId}/reclaim-token`, { token: seat2.body.token })).body;
+    const reclaimed = await call('POST', `/api/v1/tables/${table.tableId}/reclaim`, { token: recovery.reclaimToken });
+    assert.equal(reclaimed.status, 200, JSON.stringify(reclaimed.body));
+    assert.equal((await call('POST', `/api/v1/tables/${table.tableId}/reclaim`, { token: recovery.reclaimToken })).status, 403);
+    assert.equal((await call('POST', '/api/v1/waitlist', { contact: 'Ada@Example.com', tier: 'creator_pro' })).status, 201);
+    assert.equal((await call('POST', '/api/v1/waitlist', { contact: 'ada@example.com', tier: 'creator_pro' })).status, 201);
 
     // Operations (ticket 72): the admin's monthly table limit refuses new tables, and status reports it.
     assert.equal((await call('POST', '/api/v1/limits', { monthlyTables: 1 })).status, 403);
@@ -297,10 +308,27 @@ globalThis.__bgc = (op, a) => JSON.stringify(callGame(game, op, JSON.parse(a)));
       JSON.stringify({ tableId: table.tableId, moves: '1', winners: null }),
       JSON.stringify({ tableId: table.tableId, moves: 1, winners: 's0' }),
       JSON.stringify({ tableId: table.tableId, moves: 1, winners: ['s0', 42] }),
+      JSON.stringify({ tableId: table.tableId, moves: 1, winners: null, bots: null }),
+      JSON.stringify({ tableId: table.tableId, moves: 1, winners: null, bots: 's0' }),
+      JSON.stringify({ tableId: table.tableId, moves: 1, winners: null, bots: [0] }),
+      JSON.stringify({ tableId: table.tableId, moves: 1, winners: null, bots: ['bad'] }),
     ]) {
       const res = await TELEMETRY.fetch('http://telemetry/commit', { method: 'POST', body: badBody });
       assert.equal(res.status, 400, `expected 400 for payload: ${badBody}`);
     }
+
+    // Payloads omitting bots stay valid for rolling deployments; payloads with bots sync into Catalog.
+    assert.equal(
+      (await TELEMETRY.fetch('http://telemetry/commit', { method: 'POST', body: JSON.stringify({ tableId: table.tableId, moves: 0, winners: null }) })).status,
+      200,
+    );
+    assert.equal(
+      (await TELEMETRY.fetch('http://telemetry/commit', { method: 'POST', body: JSON.stringify({ tableId: table.tableId, moves: 0, winners: null, bots: ['s1'] }) })).status,
+      200,
+    );
+    const tableInfo = await call('GET', `/api/v1/tables/${table.tableId}`);
+    assert.equal(tableInfo.body.seats[1].bot, true);
+    assert.equal((await call('POST', `/api/v1/tables/${table.tableId}/seats/s1/reissue`, { token: seat.body.token })).status, 400);
 
     // Normal MatchRoom move still records telemetry through TelemetryEntrypoint.
     const ws = new WebSocket(`${String(url).replace('http', 'ws')}api/v1/tables/${table.tableId}/ws?token=${seat.body.token}`);
@@ -313,9 +341,29 @@ globalThis.__bgc = (op, a) => JSON.stringify(callGame(game, op, JSON.parse(a)));
     assert.equal((await next()).frame.seq, 1);
     ws.close();
 
+    // WebSocket abandon closes the seat socket with 4410 and syncs bot: true via TelemetryEntrypoint.
+    const { body: t2 } = await call('POST', '/api/v1/tables', { linkToken: pub.body.linkToken, seats: 2 });
+    const p0 = await call('POST', `/api/v1/tables/${t2.tableId}/join`, { nickname: 'c' });
+    const p1 = await call('POST', `/api/v1/tables/${t2.tableId}/join`, { nickname: 'd' });
+    const ws1 = new WebSocket(`${String(url).replace('http', 'ws')}api/v1/tables/${t2.tableId}/ws?token=${p1.body.token}`);
+    const ws1Msgs: any[] = [];
+    const ws1Closed = new Promise<number>((done) => ws1.addEventListener('close', (e) => done(e.code)));
+    const ws1First = new Promise<any>((done) => ws1.addEventListener('message', (e) => {
+      const m = JSON.parse(String(e.data));
+      ws1Msgs.push(m);
+      if (ws1Msgs.length === 1) done(m);
+    }));
+    assert.equal((await ws1First).frame.seq, 0);
+    ws1.send(JSON.stringify({ t: 'abandon' }));
+    assert.equal(await ws1Closed, 4410);
+    assert.ok(ws1Msgs.some((m) => m.t === 'revoked'));
+    const t2Info = await call('GET', `/api/v1/tables/${t2.tableId}`);
+    assert.equal(t2Info.body.seats[1].bot, true);
+    assert.equal((await call('POST', `/api/v1/tables/${t2.tableId}/seats/s1/reissue`, { token: p0.body.token })).status, 400);
+
     const analytics = (await call('GET', `/api/v1/games/${manifest.id}/analytics`, undefined, pub.body.linkToken)).body;
     assert.equal(analytics.versions[0].matches.completed, 1);
-    assert.equal(analytics.versions[0].matches.inProgress, 0);
+    assert.equal(analytics.versions[0].matches.inProgress, 1);
     assert.equal(analytics.versions[0].matchLength.avgMoves, 1);
     assert.equal(analytics.versions[0].winRateBySeat[0].seat, 's0');
     assert.equal(analytics.versions[0].winRateBySeat[0].winRate, 1);

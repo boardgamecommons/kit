@@ -53,6 +53,41 @@ test('hex connection uses the diagonal neighbours (q+1, r-1)', () => {
   assert.ok(!hexGrid.connected(hexGrid.set(g, 1, 1, null), 'x', 'top', 'bottom'));
 });
 
+test('hex connection handles 1x1, same-edge, empty, and winding paths', () => {
+  // Empty boards: n = 0 and n > 0 with no owned cells
+  assert.equal(hexGrid.connected(hexGrid.create(0), 'x', 'top', 'bottom'), false);
+  assert.equal(hexGrid.connected(hexGrid.create(4), 'x', 'top', 'bottom'), false);
+  assert.equal(hexGrid.connected(hexGrid.create(4), 'x', 'left', 'left'), false);
+
+  // 1x1 board
+  const oneEmpty = hexGrid.create(1);
+  assert.equal(hexGrid.connected(oneEmpty, 'x', 'top', 'bottom'), false);
+  const oneOwned = hexGrid.set(oneEmpty, 0, 0, 'x');
+  assert.equal(hexGrid.connected(oneOwned, 'x', 'top', 'bottom'), true);
+  assert.equal(hexGrid.connected(oneOwned, 'x', 'left', 'right'), true);
+  assert.equal(hexGrid.connected(oneOwned, 'x', 'top', 'top'), true);
+  assert.equal(hexGrid.connected(oneOwned, 'o', 'top', 'bottom'), false);
+
+  // Same-edge checks (a === b)
+  const edgeOnly = hexGrid.set(hexGrid.create(4), 3, 2, 'x');
+  assert.equal(hexGrid.connected(edgeOnly, 'x', 'right', 'right'), true);
+  assert.equal(hexGrid.connected(edgeOnly, 'x', 'left', 'left'), false);
+  assert.equal(hexGrid.connected(edgeOnly, 'x', 'right', 'left'), false);
+
+  // Winding path from top to bottom that goes down, right, up, right, and down via axial neighbours
+  let winding = hexGrid.create(5);
+  const path: [number, number][] = [
+    [0, 0], [0, 1], [0, 2], [0, 3],
+    [1, 3], [2, 2], [2, 1],
+    [3, 1], [4, 1], [4, 2], [3, 3], [3, 4],
+  ];
+  for (const [q, r] of path) winding = hexGrid.set(winding, q, r, 'x');
+  assert.equal(hexGrid.connected(winding, 'x', 'top', 'bottom'), true);
+  assert.equal(hexGrid.connected(winding, 'x', 'left', 'right'), true);
+  assert.equal(hexGrid.connected(hexGrid.set(winding, 2, 2, null), 'x', 'top', 'bottom'), false);
+  assert.equal(hexGrid.connected(hexGrid.set(winding, 2, 2, 'o'), 'x', 'left', 'right'), false);
+});
+
 test('graph neighbours and shortest path', () => {
   const g = graphMap.create(['a', 'b', 'c', 'd', 'e'], [['a', 'b'], ['b', 'c'], ['a', 'd'], ['d', 'c']]);
   assert.deepEqual(graphMap.neighbours(g, 'a').sort(), ['b', 'd']);
