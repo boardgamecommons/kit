@@ -9,7 +9,7 @@ That is Salvage, one of the starters: about 120 lines of rules, and a table desc
 on the right Ben's. Until the reveal, Ben's browser is never sent Ada's card, so there is nothing to peek at.
 
 ```sh
-npm install @boardgamecommons/cli@next
+npm install @boardgamecommons/cli
 npx bgc init my-game --template bluff
 cd my-game && npm install
 npx bgc dev .
