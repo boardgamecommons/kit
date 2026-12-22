@@ -1,23 +1,19 @@
 // The hosted host's two Workers under Miniflare, as wrangler would run them: publish through the Catalog Durable
 // Object, a table on a MatchRoom reached straight from the API Worker's WebSocket route, and frames with CORS from the
-// frame Worker. The sandbox binding is a Node function here; the hosted sandbox is spike S-1.
+// frame Worker.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { connect } from 'node:net';
 import { join, resolve } from 'node:path';
 import { build } from 'esbuild';
 import { Miniflare, Response as MfResponse } from 'miniflare';
-import { createSandboxPool } from '@boardgamecommons/sandbox';
 import { bundleGame } from '../../cli/src/bundle.ts';
 import framesWorker from '../src/frames.ts';
+import { workerModules } from './worker.ts';
 
 const root = resolve(import.meta.dirname, '../../..');
-const worker = async (entry: string) =>
-  (await build({ entryPoints: [join(import.meta.dirname, '../src', entry)], bundle: true, write: false, format: 'esm', platform: 'browser', target: 'es2022', external: ['cloudflare:workers', 'node:*'], logLevel: 'silent' })).outputFiles[0].text;
 
 test('the hosted host publishes, seats and plays a table, and serves frames with CORS', async () => {
-  const pool = createSandboxPool({ size: 2 });
-  let bucket: any;
   const SHELL_URL = 'https://play.test';
   const FRAMES_URL = 'https://frames.test';
   const mf = new Miniflare({
@@ -26,8 +22,7 @@ test('the hosted host publishes, seats and plays a table, and serves frames with
     workers: [
       {
         name: 'bgc-host-api',
-        modules: true,
-        script: await worker('api.ts'),
+        ...(await workerModules('src/api.ts')),
         compatibilityDate: '2026-07-01',
         compatibilityFlags: ['nodejs_compat'],
         durableObjects: { CATALOG: { className: 'Catalog', useSQLite: true }, ROOMS: { className: 'MatchRoom', useSQLite: true } },
@@ -36,21 +31,11 @@ test('the hosted host publishes, seats and plays a table, and serves frames with
         serviceBindings: {
           TELEMETRY: { name: 'bgc-host-api', entrypoint: 'TelemetryEntrypoint' },
           ASSETS: async () => new MfResponse('shell'),
-          async SANDBOX(req: any) {
-            const { version, rules, op, args, cpuMs } = await req.json();
-            try {
-              const code = rules ?? (await (await bucket.get(`bundle/${version}/rules.js`)).text());
-              return new MfResponse(JSON.stringify({ value: await pool.run(code, op, args, { cpuMs: Math.max(cpuMs ?? 0, 1000) }) }));
-            } catch (e) {
-              return new MfResponse(JSON.stringify({ error: (e as Error).message }), { status: 422 });
-            }
-          },
         },
       },
       {
         name: 'bgc-host-frames',
-        modules: true,
-        script: await worker('frames.ts'),
+        ...(await workerModules('src/frames.ts')),
         compatibilityDate: '2026-07-01',
         durableObjects: { CATALOG: { className: 'Catalog', scriptName: 'bgc-host-api', useSQLite: true } },
         r2Buckets: ['BUNDLES'],
@@ -61,7 +46,6 @@ test('the hosted host publishes, seats and plays a table, and serves frames with
   });
   try {
     const url = await mf.ready;
-    bucket = await mf.getR2Bucket('BUNDLES');
     const call = async (method: string, path: string, body?: unknown, bearer?: string) => {
       const headers: Record<string, string> = bearer ? { authorization: `Bearer ${bearer}` } : {};
       const res = await fetch(new URL(path, url), { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -212,13 +196,10 @@ test('the hosted host publishes, seats and plays a table, and serves frames with
     assert.equal((await frames.fetch(`${base}/ui/index.html`)).status, 410, 'a revoked version is gone from the frame Worker too');
   } finally {
     await mf.dispose();
-    await pool.close();
   }
 });
 
 test('telemetry commit is isolated behind TelemetryEntrypoint and validates payloads', async () => {
-  const pool = createSandboxPool({ size: 2 });
-  let bucket: any;
   const SHELL_URL = 'https://play.test';
   const FRAMES_URL = 'https://frames.test';
   const mf = new Miniflare({
@@ -227,8 +208,7 @@ test('telemetry commit is isolated behind TelemetryEntrypoint and validates payl
     workers: [
       {
         name: 'bgc-host-api',
-        modules: true,
-        script: await worker('api.ts'),
+        ...(await workerModules('src/api.ts')),
         compatibilityDate: '2026-07-01',
         compatibilityFlags: ['nodejs_compat'],
         durableObjects: { CATALOG: { className: 'Catalog', useSQLite: true }, ROOMS: { className: 'MatchRoom', useSQLite: true } },
@@ -237,22 +217,12 @@ test('telemetry commit is isolated behind TelemetryEntrypoint and validates payl
         serviceBindings: {
           TELEMETRY: { name: 'bgc-host-api', entrypoint: 'TelemetryEntrypoint' },
           ASSETS: async () => new MfResponse('shell'),
-          async SANDBOX(req: any) {
-            const { version, rules, op, args, cpuMs } = await req.json();
-            try {
-              const code = rules ?? (await (await bucket.get(`bundle/${version}/rules.js`)).text());
-              return new MfResponse(JSON.stringify({ value: await pool.run(code, op, args, { cpuMs: Math.max(cpuMs ?? 0, 1000) }) }));
-            } catch (e) {
-              return new MfResponse(JSON.stringify({ error: (e as Error).message }), { status: 422 });
-            }
-          },
         },
       },
     ],
   });
   try {
     const url = await mf.ready;
-    bucket = await mf.getR2Bucket('BUNDLES');
     const call = async (method: string, path: string, body?: unknown, bearer?: string) => {
       const headers: Record<string, string> = bearer ? { authorization: `Bearer ${bearer}` } : {};
       const res = await fetch(new URL(path, url), { method, headers, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -351,7 +321,6 @@ globalThis.__bgc = (op, a) => JSON.stringify(callGame(game, op, JSON.parse(a)));
     assert.equal(analytics.versions[0].winRateBySeat[0].winRate, 1);
   } finally {
     await mf.dispose();
-    await pool.close();
   }
 });
 
@@ -421,14 +390,13 @@ test('a request refused before its body arrives leaves the connection open for t
   const mf = new Miniflare({
     host: '127.0.0.1',
     port: 0,
-    modules: true,
-    script: await worker('api.ts'),
+    ...(await workerModules('src/api.ts')),
     compatibilityDate: '2026-07-01',
     compatibilityFlags: ['nodejs_compat'],
     durableObjects: { CATALOG: { className: 'Catalog', useSQLite: true }, ROOMS: { className: 'MatchRoom', useSQLite: true } },
     r2Buckets: ['BUNDLES'],
     bindings: { SHELL_URL: 'https://play.test', FRAMES_URL: 'https://frames.test', ADMIN_SECRET: 'admin-secret' },
-    serviceBindings: { ASSETS: async () => new MfResponse('shell'), SANDBOX: async () => new MfResponse('{}') },
+    serviceBindings: { ASSETS: async () => new MfResponse('shell') },
   });
   try {
     const url = await mf.ready;

@@ -38,7 +38,16 @@ const CHAT_RATE_WINDOW_MS = 10_000;
 const REACTION_RATE_WINDOW_MS = 2_000;
 const REACTION_SET = new Set<string>(REACTION_IDS);
 
-class RulesError extends Error {}
+/** A rules call that gave no answer: 422 if the rules are at fault, 503 if the host is. */
+class RulesError extends Error {
+  status: number;
+  constructor(message: string, status: number) {
+    super(message);
+    this.status = status;
+  }
+}
+/** The refusal for an action whose rules call failed. */
+const refused = (e: unknown) => Response.json({ error: (e as Error).message }, { status: e instanceof RulesError && e.status === 503 ? 503 : 422 });
 
 export class MatchRoom extends DurableObject<Env> {
   rec: MatchRecord | null | undefined;
@@ -143,7 +152,7 @@ export class MatchRoom extends DurableObject<Env> {
     const call = async (op: string, args: object, cpuMs?: number): Promise<any> => {
       const res = await this.env.SANDBOX.fetch('http://sandbox/run', { method: 'POST', body: JSON.stringify({ version, op, args: JSON.stringify(args), cpuMs }) });
       const body = (await res.json()) as { value?: string; error?: string };
-      if (!res.ok) throw new RulesError(body.error ?? `The rules sandbox answered ${res.status}.`);
+      if (!res.ok) throw new RulesError(body.error ?? `The rules sandbox answered ${res.status}.`, res.status);
       return JSON.parse(body.value!);
     };
     return {
@@ -395,7 +404,7 @@ export class MatchRoom extends DurableObject<Env> {
         try {
           settled = await this.bots(host, await startMatch(host, init));
         } catch (e) {
-          return Response.json({ error: (e as Error).message }, { status: 422 });
+          return refused(e);
         }
         this.put('meta', this.meta);
         await this.commit(host, null, settled.rec, settled.status);
@@ -584,7 +593,7 @@ export class MatchRoom extends DurableObject<Env> {
         try {
           res = await act(host, rec, seat, { kind: 'abandon' });
         } catch (e) {
-          return Response.json({ error: (e as Error).message }, { status: 422 });
+          return refused(e);
         }
         if (!res.ok) return Response.json({ error: res.error }, { status: 409 });
         this.clearTimeout(seat);
