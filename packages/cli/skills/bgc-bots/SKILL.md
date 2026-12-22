@@ -15,6 +15,10 @@ For games with hidden information, write a fair bot: read only what `projectView
 other seats' hands, hidden roles, or deck order in `state`. Do not use determinised MCTS (sampling hidden states and
 running MCTS across them); write a fast, pure policy over `projectView(state, seat)` instead.
 
+Bots can also play in tiers: `computeBotMove` takes a fourth argument, `'easy'`, `'normal'` or `'hard'` (default
+`'normal'`). Set `"botDifficulty": true` in `bgc.json` once each tier plays differently, and tables offer the choice.
+`mctsOptionsForDifficulty(difficulty, { baseIterations })` gives an MCTS bot its budget for a tier.
+
 Verify fairness with a hidden-state-swap test in `test/game.test.ts`: build two states whose `projectView(state, seat)`
 is identical while hidden information differs (swap or shuffle other seats' hands, hidden roles, or the unseen deck),
 call `computeBotMove(state, seat, createRng(seed))` on both with the same seed, and assert the returned moves are equal.

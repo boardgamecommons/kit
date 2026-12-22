@@ -1,12 +1,58 @@
 // A small generic UCT Monte Carlo tree search over any Game. Pure and deterministic for a given Rng.
-import type { Game, Json, Rng, SeatId } from './types.ts';
+import type { BotDifficulty, Game, Json, Rng, SeatId } from './types.ts';
 
 export interface MctsOptions<S extends Json> {
   iterations: number;
   /** UCT exploration weight; defaults to √2. */
   exploration?: number;
+  /** Probability in [0, 1] of choosing a random legal move instead of running search. Defaults to 0. */
+  randomMoveChance?: number;
   /** A cheap playout from `state` to the winning seats. Default: random legal moves until `outcome`. */
   rollout?: (state: S, rng: Rng) => SeatId[];
+}
+
+export interface MctsDifficultyConfig<S extends Json> {
+  /** Base iteration budget for 'normal' difficulty. */
+  baseIterations: number;
+  /** Upper bound on iterations in every tier, so bots stay safely within the sandbox CPU budget. Defaults to 2x baseIterations. */
+  maxIterations?: number;
+  /** Optional custom rollout passed through to MctsOptions. */
+  rollout?: (state: S, rng: Rng) => SeatId[];
+}
+
+/** Maps a bot difficulty tier to bounded MCTS iteration budgets and controlled exploration noise. */
+export function mctsOptionsForDifficulty<S extends Json>(
+  difficulty: BotDifficulty = 'normal',
+  config: MctsDifficultyConfig<S>,
+): MctsOptions<S> {
+  const base = Math.max(1, Math.floor(config.baseIterations));
+  const cap = Math.max(1, Math.floor(config.maxIterations ?? base * 2));
+  const clamp = (n: number) => Math.max(1, Math.min(cap, Math.round(n)));
+  const rollout = config.rollout ? { rollout: config.rollout } : {};
+  switch (difficulty) {
+    case 'easy':
+      return {
+        iterations: clamp(Math.max(4, Math.floor(base * 0.25))),
+        exploration: Math.SQRT2 * 1.4,
+        randomMoveChance: 0.35,
+        ...rollout,
+      };
+    case 'hard':
+      return {
+        iterations: clamp(base * 2),
+        exploration: Math.SQRT2 * 0.85,
+        randomMoveChance: 0,
+        ...rollout,
+      };
+    case 'normal':
+    default:
+      return {
+        iterations: clamp(base),
+        exploration: Math.SQRT2,
+        randomMoveChance: 0,
+        ...rollout,
+      };
+  }
 }
 
 type Node<S extends Json, M extends Json> = {
@@ -29,6 +75,9 @@ export function mcts<S extends Json, M extends Json>(game: Game<S, M, any>, stat
   const rootMoves = game.getLegalMoves(state, seat);
   if (rootMoves.length === 0) throw new Error(`${game.id}: seat ${seat} has no legal move`);
   if (rootMoves.length === 1) return rootMoves[0];
+  if (opts.randomMoveChance && opts.randomMoveChance > 0 && rng.next() < opts.randomMoveChance) {
+    return rootMoves[rng.int(rootMoves.length)];
+  }
   const c = opts.exploration ?? Math.SQRT2;
 
   const nextTurn = (s: S): { seat: SeatId; moves: M[] } | undefined => {

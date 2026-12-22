@@ -28,6 +28,8 @@ export interface Manifest {
   /** The game's SPDX licence and its assets' (ticket 64); a hosted host refuses ones outside ADR 0006 (c). */
   licence?: string;
   assetLicences?: string[];
+  /** The game's bots honour `difficulty`, so a table may offer easy, normal and hard. */
+  botDifficulty?: boolean;
 }
 
 export function readManifest(dir: string): Manifest {

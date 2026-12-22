@@ -2,13 +2,13 @@
 // the only client state worth keeping across them is the seat tokens in store.ts. Published as
 // @boardgamecommons/shell (ticket 62): a host mounts <Shell />; the Reference host's own page is main.tsx.
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { SEAT_SHAPES, applySettings, type Frame, type Platform, type ServerMessage, type Settings } from '@boardgamecommons/core';
+import { BOT_DIFFICULTIES, SEAT_SHAPES, applySettings, type BotDifficulty, type Frame, type Platform, type ServerMessage, type Settings } from '@boardgamecommons/core';
 import { api, apiUrl, clearHotSeats, lastNickname, loadHotSeats, removeSeat, saveHotSeats, saveSeat, saveSettings, seats, setApiBase, settings, startTable, testerId, updateSeatMeta, wsUrl, type ApiError, type LocalSeat } from './store.ts';
 import { TURN_TIMER_PRESETS, computeSkewMs, formatCountdown, isLowTime, remainingTurnMs } from './turn-clock.ts';
 import { Dashboard } from './dashboard.tsx';
 import { isCapError, RecoveryPanel } from './recovery.tsx';
 import { SHELL_RULEBOOKS, rulebookFor, type RuleSectionId } from './rules.ts';
-import { clampBotCount, landingSeatSummary, normalizeBotSeats, resizeBotSeats, seatPreviewEntries, toggleBotSeat, trailingBotIndices } from './seats.ts';
+import { clampBotCount, formatBotDifficulty, landingSeatSummary, normalizeBotSeats, resizeBotSeats, seatPreviewEntries, toggleBotSeat, trailingBotIndices } from './seats.ts';
 import { SharedBallot } from './shared-ballot.tsx';
 import { Invite, Table } from './table.tsx';
 
@@ -496,14 +496,20 @@ const EXTENDED_SHAPES = [...SEAT_SHAPES, '★', '✚', '⬟', '⬢'];
 
 function Landing({ linkToken }: { linkToken: string }) {
   const [nickname, setNickname] = useState(lastNickname);
-  const [game, setGame] = useState<{ name: string; minSeats: number; maxSeats: number } | null>(null);
+  const [game, setGame] = useState<{ name: string; minSeats: number; maxSeats: number; botDifficulty?: boolean } | null>(null);
   const [players, setPlayers] = useState(0);
   const [botSeats, setBotSeats] = useState<number[]>([]);
+  const [botDifficulty, setBotDifficulty] = useState<BotDifficulty>('normal');
   const [turnTimer, setTurnTimer] = useState('');
   const [error, setError] = useState<ApiError | null>(null);
   const [busy, setBusy] = useState(false);
   const friendsBtnRef = useRef<HTMLButtonElement>(null);
   const botsBtnRef = useRef<HTMLButtonElement>(null);
+  const difficultyBtnRefs = useRef<Record<BotDifficulty, HTMLButtonElement | null>>({
+    easy: null,
+    normal: null,
+    hard: null,
+  });
 
   useDocumentTitle(formatShellTitle(game ? `Start a Table of ${game.name}` : 'Start a Table'));
   useEffect(() => {
@@ -512,6 +518,7 @@ function Landing({ linkToken }: { linkToken: string }) {
         setGame(r);
         setPlayers(r.minSeats);
         setBotSeats([]);
+        setBotDifficulty('normal');
       } else {
         setError(r?.error ? r : { error: 'That private link does not exist.', status: 404 });
       }
@@ -523,7 +530,8 @@ function Landing({ linkToken }: { linkToken: string }) {
   const effectiveBotSeats = showSeatSetup ? normalizeBotSeats(players, botSeats) : [];
   const effectiveBotCount = effectiveBotSeats.length;
   const mode: 'friends' | 'bots' = effectiveBotCount > 0 ? 'bots' : 'friends';
-  const preview = game && players > 0 ? seatPreviewEntries(players, effectiveBotSeats, nickname) : [];
+  const activeDifficulty = effectiveBotCount > 0 && game?.botDifficulty ? botDifficulty : undefined;
+  const preview = game && players > 0 ? seatPreviewEntries(players, effectiveBotSeats, nickname, activeDifficulty) : [];
 
   const selectPlayers = (nextPlayers: number) => {
     setPlayers(nextPlayers);
@@ -568,12 +576,27 @@ function Landing({ linkToken }: { linkToken: string }) {
     }
   };
 
+  const onDifficultyKeyDown = (e: ReactKeyboardEvent<HTMLButtonElement>) => {
+    const idx = BOT_DIFFICULTIES.indexOf(botDifficulty);
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      const next = BOT_DIFFICULTIES[(idx + 1) % BOT_DIFFICULTIES.length];
+      setBotDifficulty(next);
+      difficultyBtnRefs.current[next]?.focus();
+    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const prev = BOT_DIFFICULTIES[(idx - 1 + BOT_DIFFICULTIES.length) % BOT_DIFFICULTIES.length];
+      setBotDifficulty(prev);
+      difficultyBtnRefs.current[prev]?.focus();
+    }
+  };
+
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
     setError(null);
     const turnSeconds = turnTimer ? Number(turnTimer) : undefined;
-    const r = await startTable(linkToken, players, effectiveBotSeats, nickname.trim(), turnSeconds);
+    const r = await startTable(linkToken, players, effectiveBotSeats, nickname.trim(), turnSeconds, activeDifficulty);
     if ('tableId' in r) return location.assign(`/t/${r.tableId}`);
     setBusy(false);
     setError(r);
@@ -637,6 +660,28 @@ function Landing({ linkToken }: { linkToken: string }) {
                     </option>
                   ))}
                 </select>
+              </div>
+            )}
+            {activeDifficulty && (
+              <div className="bot-difficulty-field">
+                <span className="field-label" id="bot-difficulty-label">Bot difficulty</span>
+                <div className="bot-difficulty" role="radiogroup" aria-labelledby="bot-difficulty-label">
+                  {BOT_DIFFICULTIES.map((tier) => (
+                    <button
+                      key={tier}
+                      ref={(el) => { difficultyBtnRefs.current[tier] = el; }}
+                      type="button"
+                      role="radio"
+                      aria-checked={botDifficulty === tier}
+                      tabIndex={botDifficulty === tier ? 0 : -1}
+                      data-testid={`difficulty-${tier}`}
+                      onClick={() => setBotDifficulty(tier)}
+                      onKeyDown={onDifficultyKeyDown}
+                    >
+                      {formatBotDifficulty(tier)}
+                    </button>
+                  ))}
+                </div>
               </div>
             )}
           </div>

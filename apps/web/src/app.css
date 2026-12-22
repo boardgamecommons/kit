@@ -196,29 +196,32 @@ main { max-width: 1200px; margin: 0 auto; padding: var(--bgc-space-4); }
 .field-label { display: block; font-weight: 600; }
 .seat-setup { display: grid; gap: var(--bgc-space-2); }
 .seat-mode { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--bgc-space-2); }
-.seat-mode button { margin-top: 0; width: 100%; padding: var(--bgc-space-2) var(--bgc-space-3); text-align: center; }
-.seat-mode button[aria-checked="true"] {
+.bot-difficulty { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--bgc-space-2); }
+.seat-mode button, .bot-difficulty button { margin-top: 0; width: 100%; padding: var(--bgc-space-2) var(--bgc-space-3); text-align: center; }
+.seat-mode button[aria-checked="true"], .bot-difficulty button[aria-checked="true"] {
   background: color-mix(in srgb, var(--bgc-accent) 12%, var(--bgc-surface));
   border-color: var(--bgc-accent);
   color: var(--bgc-ink);
   font-weight: 700;
   box-shadow: inset 0 0 0 1px var(--bgc-accent);
 }
-:root[data-contrast="more"] .seat-mode button[aria-checked="true"] {
+:root[data-contrast="more"] .seat-mode button[aria-checked="true"],
+:root[data-contrast="more"] .bot-difficulty button[aria-checked="true"] {
   background: var(--bgc-btn-primary-bg);
   border-color: var(--bgc-btn-primary-border);
   color: var(--bgc-btn-primary-fg);
   box-shadow: none;
 }
 @media (prefers-contrast: more) {
-  :root:not([data-contrast="standard"]) .seat-mode button[aria-checked="true"] {
+  :root:not([data-contrast="standard"]) .seat-mode button[aria-checked="true"],
+  :root:not([data-contrast="standard"]) .bot-difficulty button[aria-checked="true"] {
     background: var(--bgc-btn-primary-bg);
     border-color: var(--bgc-btn-primary-border);
     color: var(--bgc-btn-primary-fg);
     box-shadow: none;
   }
 }
-.bot-count-field { display: grid; gap: var(--bgc-space-1); margin-top: var(--bgc-space-1); }
+.bot-count-field, .bot-difficulty-field { display: grid; gap: var(--bgc-space-1); margin-top: var(--bgc-space-1); }
 .seat-preview { display: flex; flex-wrap: wrap; gap: var(--bgc-space-1) var(--bgc-space-2); }
 .seat-pill {
   display: inline-flex; align-items: center; min-height: 28px; padding: 2px 10px;

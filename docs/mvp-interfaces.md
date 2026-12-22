@@ -50,7 +50,8 @@ AI disclosure (C-7): `bgc.json` must carry `"ai": {"art", "audio", "text", "code
 
 Optional `bgc.json` fields (new fields are always optional, so a newer `bgc` reads an older file; ticket 66):
 `hostProtocol` (the Host protocol the frame speaks; a published bundle without it declares the Kit's, now 1),
-`licence` (the game's SPDX id) and `assetLicences` (an SPDX id for each asset licence). `bgc init` writes `MIT`, `["CC0-1.0"]` and `1`.
+`licence` (the game's SPDX id) and `assetLicences` (an SPDX id for each asset licence), and `botDifficulty`
+(`true` when `computeBotMove` plays its fourth argument, `easy`, `normal` or `hard`, differently; only then does a table offer the choice). `bgc init` writes `MIT`, `["CC0-1.0"]` and `1`.
 A hosted host refuses licences outside ADR 0006 (c).
 
 ## CLI
@@ -78,8 +79,8 @@ All commands take `--json` and then print one JSON line last.
 | `POST /api/v1/versions/:versionId/revoke` | stops live tables on it (`{t: 'revoked'}` then close) within 10 s; later joins and tables get 410 |
 | Hosted host only (ticket 63): `POST /api/v1/designers` `{name}` with the admin secret as `Authorization: Bearer` | 201 `{designerId, token}`; the token is shown once and only its hash is kept. `POST /api/v1/designers/:id/withdraw` withdraws it. On the hosted host, publish and revoke need `Authorization: Bearer <Designer token>` (401 without, 403 for another Designer's game; the admin may revoke anything), and publish refuses `licence` or `assetLicences` outside ADR 0006 (c) with 400. Both hosts refuse a `hostProtocol` they don't speak with 400 |
 | Hosted host only (ticket 72), admin: `GET /api/v1/status`; `POST /api/v1/limits` `{monthlyTables}` | `{protocols: {spoken, live, missing}, monthlyTables: {limit, started}}`: a deploy must not go ahead while `missing` is non-empty. New tables past the month's limit (500 until set) get 429 |
-| `POST /api/v1/tables` `{linkToken, seats, bots: [seatIndex], turnSeconds?}` | `{tableId, joinUrl}`; uses the link's latest version; 400 outside the game's seat range; 429 past `maxRooms` |
-| `GET /api/v1/links/:linkToken` | `{name, versionId, minSeats, maxSeats}` for the game landing page; 404 for an unknown link |
+| `POST /api/v1/tables` `{linkToken, seats, bots: [seatIndex], botDifficulty?, turnSeconds?}` | `{tableId, joinUrl, botDifficulty}`; `normal` for a game without `botDifficulty`; uses the link's latest version; 400 outside the game's seat range; 429 past `maxRooms` |
+| `GET /api/v1/links/:linkToken` | `{name, versionId, minSeats, maxSeats, botDifficulty}` for the game landing page; 404 for an unknown link |
 | `GET /api/v1/tables/:id` | `{tableId, versionId, ranked: false, seats}` |
 | `POST /api/v1/tables/:id/join` `{nickname}` | `{seat, token}`; 403 once the link has 50 testers; 410 if revoked |
 | `POST /api/v1/tables/:id/rematch` `{token}` | `{tableId, joinUrl}`; finished tables only, creates or joins the linked rematch table and broadcasts `{t: 'rematch', tableId, initiatedBy}`; 403 for non-seat, 409 while unfinished, 410 if revoked, 429 on room or monthly cap |

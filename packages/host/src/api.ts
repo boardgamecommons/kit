@@ -178,7 +178,7 @@ export class Admission extends WorkerEntrypoint<Env> {
       apply: (state, seat, move, rngSeed) => call('apply', { state, seat, move, rngSeed }),
       view: (state, seat) => call('view', { state, seat }),
       status: (state) => call('status', { state }),
-      bot: (state, seat, rngSeed) => call('bot', { state, seat, rngSeed }),
+      bot: (state, seat, rngSeed, difficulty) => call('bot', { state, seat, rngSeed, ...(difficulty ? { difficulty } : {}) }),
       abandon: (state, seat) => call('abandon', { state, seat }),
       secretAudiences: (state) => call('secretAudiences', { state }),
       secrets: (state, seat) => call('secrets', { state, seat }),
