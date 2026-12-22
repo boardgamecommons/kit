@@ -2052,7 +2052,7 @@ function WaitingLobby({ tableId, gameTitle, lobby, nickname, token, actions, ine
     <div className="lobby" data-testid="waiting-lobby" inert={inert}>
       <h1 className="lobby-title">{gameTitle ?? 'Waiting for players'}</h1>
       <div className="lobby-grid">
-        <section className="card lobby-card" aria-label="Seats">
+        <section className="card" aria-label="Seats">
           <h2 className="lobby-card-title">Seats · {filled} of {seats.length}</h2>
           <ul className="lobby-seats">
             {seats.map(({ seat, bot, nickname: joined }, i) => {
@@ -2060,19 +2060,19 @@ function WaitingLobby({ tableId, gameTitle, lobby, nickname, token, actions, ine
               return (
                 <li
                   key={seat}
-                  className={`lobby-seat${bot || joined ? ' filled' : ' open'}`}
+                  className={`lobby-seat${bot || joined ? '' : ' open'}`}
                   data-testid="seat"
                   data-seat={seat}
                   data-bot={String(bot)}
                   style={{ '--seat': `var(--bgc-seat-${i % SEAT_SHAPES.length})` } as CSSProperties}
                 >
                   <span className="lobby-seat-who">
-                    <span className={`lobby-shape${bot || joined ? '' : ' muted'}`} aria-hidden="true">{SEAT_SHAPES[i % SEAT_SHAPES.length]}</span>
+                    <span className="lobby-shape" aria-hidden="true">{SEAT_SHAPES[i % SEAT_SHAPES.length]}</span>
                     <span className="lobby-seat-name">
                       {bot ? `Bot ${lobby.bots.indexOf(seat) + 1}` : mine ? `${joined || nickname || 'You'} (you)` : joined || 'Open seat'}
                     </span>
                   </span>
-                  {joined && isLobbyHost(lobby, seat) && <span className="lobby-badge host">Host</span>}
+                  {joined && isLobbyHost(lobby, seat) && <span className="lobby-badge">Host</span>}
                 </li>
               );
             })}
