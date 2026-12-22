@@ -11,7 +11,7 @@
     "@boardgamecommons/core": "*",
     "@boardgamecommons/runtime": "*",
     "@boardgamecommons/sandbox": "*",
-    "@jitl/quickjs-wasmfile-release-sync": "*",
-    "quickjs-emscripten-core": "*"
+    "@jitl/quickjs-wasmfile-release-sync": "0.32.0",
+    "quickjs-emscripten-core": "0.32.0"
   }
 }

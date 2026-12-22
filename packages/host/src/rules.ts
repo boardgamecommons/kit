@@ -15,11 +15,12 @@ export const FUEL_PER_MS = 100_000;
 export const LIMITS = { memoryBytes: 32 * MiB, stackBytes: 256 * 1024 };
 const MOVE_MS = 25;
 const LOAD_MS = 1000;
-// An isolate has 128 MB. The engine starts at 16 MiB and can't pass its maximum; WebAssembly memory never shrinks, so
-// one that has grown past the keep size is replaced once the call is over.
+// An isolate has 128 MB for the tables' engine, one admission's engine and everything else. An engine starts at 16 MiB
+// and can't pass its maximum; WebAssembly memory never shrinks, so one that has grown past the keep size is replaced
+// once the call is over.
 const PAGE = 64 * 1024;
-const ENGINE_MAX_BYTES = 80 * MiB;
-const ENGINE_KEEP_BYTES = 48 * MiB;
+const ENGINE_MAX_BYTES = 56 * MiB;
+const ENGINE_KEEP_BYTES = 40 * MiB;
 const MAX_REALMS = 2;
 /** Rules text kept so that a new realm doesn't wait for storage. The Reference games' are under 30,000 characters each. */
 const MAX_TEXT_CHARS = 4 * MiB;
@@ -81,7 +82,8 @@ function runOn(engine: Engine, call: RealmCall): { outcome: Outcome; ms: number 
   return { outcome: outcome.ok || outcome.code === 'error' ? outcome : { ...outcome, message: limitMessage(outcome.code, call.cpuMs, LIMITS) }, ms };
 }
 
-/** Runs one call on this isolate's engine, and replaces an engine the call may have damaged or bloated. */
+/** Runs one call on this isolate's engine, and replaces an engine the call may have damaged or bloated. The other
+ * games then load again on their next call: a realm is a cache, and rules can't count on one lasting. */
 export async function runRules(call: RealmCall): Promise<{ outcome: Outcome; ms: number }> {
   await pause();
   let engine: Engine;
@@ -97,13 +99,25 @@ export async function runRules(call: RealmCall): Promise<{ outcome: Outcome; ms:
   return result;
 }
 
+/** Runs its jobs one after another. */
+export function queue() {
+  let last: Promise<unknown> = Promise.resolve();
+  return <T>(job: () => Promise<T>): Promise<T> => {
+    const done = last.then(job);
+    last = done.catch(() => {});
+    return done;
+  };
+}
+
 /** Runs one bundle with every call starting from the memory it had just after loading, so nothing a call leaves
- * behind reaches the next. It is a new realm per call without loading the bundle each time. */
+ * behind reaches the next. It is a new realm per call without loading the bundle each time. Calls made together take
+ * turns, so there is never more than one engine. */
 export function freshRules(bundle: string): (op: string, argsJson: string, cpuMs: number) => Promise<{ outcome: Outcome; ms: number }> {
   const digest = 'fresh';
   let engine: Engine | undefined;
   let loaded: Uint8Array;
-  return async (op, argsJson, cpuMs) => {
+  const inTurn = queue();
+  return (op, argsJson, cpuMs) => inTurn(async () => {
     await pause();
     if (engine) {
       // Above what was loaded lies only free memory, which the engine never reads before it writes.
@@ -124,7 +138,7 @@ export function freshRules(bundle: string): (op: string, argsJson: string, cpuMs
     // A call that broke a limit took its realm with it.
     if (engine.dead || !engine.realms.digests().includes(digest)) engine = undefined;
     return result;
-  };
+  });
 }
 
 export type Bundles = { get(key: string): Promise<{ text(): Promise<string> } | null> };
@@ -150,9 +164,19 @@ async function rulesText(bundles: Bundles, version: string): Promise<string | nu
   return text;
 }
 
+export type RulesSandbox = {
+  fetch(url: string, init: { body: string }): Promise<Response>;
+  /** Allows this many ms for all the calls from now on, on top of each call's own limit. */
+  allow(ms: number): void;
+};
+
 /** What MatchRoom calls as env.SANDBOX: POST {version, op, args, cpuMs}. 422 is the rules' fault, 503 is the host's. */
-export function rulesSandbox(bundles: Bundles): { fetch(url: string, init: { body: string }): Promise<Response> } {
+export function rulesSandbox(bundles: Bundles): RulesSandbox {
+  let allowed = Infinity;
   return {
+    allow(ms) {
+      allowed = ms;
+    },
     async fetch(_url, init) {
       const { version, op, args, cpuMs = MOVE_MS } = JSON.parse(init.body) as { version: string; op: string; args: string; cpuMs?: number };
       let bundle: string | null;
@@ -163,7 +187,9 @@ export function rulesSandbox(bundles: Bundles): { fetch(url: string, init: { bod
         return Response.json({ error: 'The host could not load this game. Try again.' }, { status: 503 });
       }
       if (bundle === null) return Response.json({ error: `The rules for ${version} are missing.` }, { status: 422 });
-      const { outcome } = await runRules({ digest: version, bundle, op, argsJson: args, cpuMs });
+      if (allowed <= 0) return Response.json({ error: "The game's rules took too long over one turn and were stopped." }, { status: 422 });
+      const { outcome, ms } = await runRules({ digest: version, bundle, op, argsJson: args, cpuMs });
+      allowed -= ms;
       return outcome.ok ? Response.json({ value: outcome.value }) : Response.json({ error: outcome.message }, { status: 422 });
     },
   };

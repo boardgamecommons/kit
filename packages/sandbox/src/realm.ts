@@ -6,8 +6,8 @@ import type { QuickJSContext, QuickJSHandle, QuickJSRuntime, QuickJSWASMModule }
 export type FaultCode = 'cpu' | 'memory' | 'stack' | 'error';
 export type Outcome = { ok: true; value: string } | { ok: false; code: FaultCode; message: string };
 export type Limits = { memoryBytes: number; stackBytes: number };
-/** The most text one call may return. A table's state is stored as one row, which holds 2 MB. */
-export const MAX_RESULT_CHARS = 1024 * 1024;
+/** The most text one call may return, in UTF-8. A table's state is stored as one row, which holds 2 MB. */
+export const MAX_RESULT_BYTES = 1024 * 1024;
 const MAX_MESSAGE_CHARS = 1000;
 
 /** Counts one call's CPU time. */
@@ -21,6 +21,8 @@ export type Meter = {
 };
 
 const MiB = 1024 * 1024;
+/** A character takes 1 to 3 bytes, so most text needs no counting. */
+const tooLong = (text: string) => text.length * 3 > MAX_RESULT_BYTES && new TextEncoder().encode(text).length > MAX_RESULT_BYTES;
 export const limitMessage = (code: FaultCode | 'crash', ms: number, { memoryBytes, stackBytes }: Limits) =>
   code === 'cpu' ? `The game's rules ran past their ${ms} ms time limit and were stopped.`
   : code === 'memory' ? `The game's rules used more than their ${Math.round(memoryBytes / MiB)} MiB memory limit and were stopped.`
@@ -179,9 +181,13 @@ export function createRealms(QuickJS: QuickJSWASMModule, limits: Limits, meter: 
         else {
           const type = ctx.typeof(r.value);
           if (type !== 'string') outcome = { ok: false, code: 'error', message: `The game's rules returned ${type} instead of text.` };
-          else if (ctx.getProp(r.value, 'length').consume((n) => ctx.getNumber(n)) > MAX_RESULT_CHARS)
-            outcome = { ok: false, code: 'error', message: `The game's rules returned more than ${MAX_RESULT_CHARS / MiB} MiB of text.` };
-          else outcome = { ok: true, value: ctx.getString(r.value) };
+          else {
+            // Checked before the text is copied out, then again in bytes.
+            const value = ctx.getProp(r.value, 'length').consume((n) => ctx.getNumber(n)) > MAX_RESULT_BYTES ? null : ctx.getString(r.value);
+            outcome = value === null || tooLong(value)
+              ? { ok: false, code: 'error', message: `The game's rules returned more than ${MAX_RESULT_BYTES / MiB} MiB of text.` }
+              : { ok: true, value };
+          }
           r.value.dispose();
         }
       } catch (e) {
@@ -195,7 +201,8 @@ export function createRealms(QuickJS: QuickJSWASMModule, limits: Limits, meter: 
       if (!recycle && healthy) {
         try {
           recycle = memoryUsed(realm) > limits.memoryBytes / 2;
-        } catch {
+        } catch (e) {
+          crashed(e);
           recycle = true;
         }
       }

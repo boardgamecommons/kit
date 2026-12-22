@@ -2,12 +2,12 @@
 // host, on Cloudflare. A singleton Catalog Durable Object holds the catalogue and answers /api/v1; each table is a
 // MatchRoom, reached directly for its WebSocket; bundles live in R2. The shell is this Worker's static assets.
 import { DurableObject, WorkerEntrypoint, type DurableObjectState } from 'cloudflare:workers';
-import { admit, type GameHost, type SeatId } from '@boardgamecommons/core';
-import { handleApi } from '@boardgamecommons/runtime/api';
+import { admit, type GameHost, type Problem, type SeatId } from '@boardgamecommons/core';
+import { HttpError, handleApi } from '@boardgamecommons/runtime/api';
 import { catalogOn, type Db } from '@boardgamecommons/runtime/catalog';
 import { MatchRoom as Room } from '@boardgamecommons/runtime/room';
 import { shellSecurityHeaders } from '@boardgamecommons/runtime/security';
-import { freshRules, rulesSandbox, type Bundles } from './rules.ts';
+import { freshRules, queue, rulesSandbox, type Bundles, type RulesSandbox } from './rules.ts';
 
 type Fetcher = { fetch(input: string | Request, init?: RequestInit): Promise<Response> };
 type Namespace = { idFromName(name: string): unknown; get(id: unknown): Fetcher };
@@ -25,11 +25,25 @@ export interface Env {
 }
 
 const DAY = 86_400_000;
+/** What one invocation may spend on rules. Cloudflare ends it at 5 minutes of CPU (wrangler.api.jsonc), and the
+ * slowest rules take about three times their fuel. */
+const INVOCATION_MS = 90_000;
 /** A table. Its rules run inside this Worker, not across a service binding: one request may start only 32 Worker
  * invocations, and a turn with bots needs more rules calls than that. */
 export class MatchRoom extends Room {
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, { ...env, SANDBOX: rulesSandbox(env.BUNDLES) } as unknown as ConstructorParameters<typeof Room>[1]);
+  }
+
+  /** Bots may take up to 5,000 moves in one go, each inside its own limit, so all of them together get one too. */
+  async bots(...args: Parameters<Room['bots']>): ReturnType<Room['bots']> {
+    const rules = this.env.SANDBOX as unknown as RulesSandbox;
+    rules.allow(INVOCATION_MS);
+    try {
+      return await super.bots(...args);
+    } finally {
+      rules.allow(Infinity);
+    }
   }
 }
 
@@ -87,7 +101,12 @@ export class Catalog extends DurableObject<Env> {
         });
         return { status: res.status, body: await res.json() };
       },
-      admit: (rules, seats) => (this.ctx as unknown as { exports: { Admission: Admission } }).exports.Admission.admit(rules, seats),
+      // Sent as bytes: a string with one character outside Latin-1 doubles in size, past what a call may carry.
+      admit: (rules, seats) =>
+        (this.ctx as unknown as { exports: { Admission: Admission } }).exports.Admission.admit(new TextEncoder().encode(rules), seats).catch((e: Error) => {
+          console.error(`admission did not run: ${e.message}`);
+          throw new HttpError(503, 'The host could not check this version. Try again.');
+        }),
       shellUrl: env.SHELL_URL,
       sandboxUrl: env.FRAMES_URL,
       budget: { maxRooms: Number(env.MAX_ROOMS ?? 10_000), maxBundleBytes: 20 * 1024 * 1024 },
@@ -114,27 +133,36 @@ export function sqlDb(ctx: Catalog['ctx']): Db {
   };
 }
 
+/** One admission at a time in an isolate, because each has an engine of its own. */
+const oneAdmission = queue();
+
 /** Admission (R-7) as an invocation of its own: thousands of rules calls, on a CPU limit apart from the Catalog's.
- * Every call starts clean and gets the 1 s setup budget, as on the Reference host. */
+ * Every call starts clean and gets the 1 s setup budget, as on the Reference host. Whatever goes wrong in here is
+ * the version's fault, so it comes back as a problem; if the call itself fails, that is the host's. */
 export class Admission extends WorkerEntrypoint<Env> {
-  async admit(rules: string, seats: SeatId[]) {
-    const run = freshRules(rules);
-    const call = async (op: string, args: object): Promise<any> => {
-      const { outcome } = await run(op, JSON.stringify(args), 1000);
-      if (!outcome.ok) throw new Error(outcome.message);
-      return JSON.parse(outcome.value);
-    };
-    const host: GameHost = {
-      setup: (seats, rngSeed, options) => call('setup', { seats, rngSeed, options }),
-      apply: (state, seat, move, rngSeed) => call('apply', { state, seat, move, rngSeed }),
-      view: (state, seat) => call('view', { state, seat }),
-      status: (state) => call('status', { state }),
-      bot: (state, seat, rngSeed) => call('bot', { state, seat, rngSeed }),
-      abandon: (state, seat) => call('abandon', { state, seat }),
-      secretAudiences: (state) => call('secretAudiences', { state }),
-      secrets: (state, seat) => call('secrets', { state, seat }),
-    };
-    return admit(host, seats);
+  admit(rules: Uint8Array, seats: SeatId[]): Promise<{ problems: Problem[]; moves: number; matches: number }> {
+    return oneAdmission(async () => {
+      const run = freshRules(new TextDecoder().decode(rules));
+      let left = INVOCATION_MS;
+      const call = async (op: string, args: object): Promise<any> => {
+        if (left <= 0) throw new Error(`The game's rules took more than ${INVOCATION_MS / 1000} s to check in all.`);
+        const { outcome, ms } = await run(op, JSON.stringify(args), 1000);
+        left -= ms;
+        if (!outcome.ok) throw new Error(outcome.message);
+        return JSON.parse(outcome.value);
+      };
+      const host: GameHost = {
+        setup: (seats, rngSeed, options) => call('setup', { seats, rngSeed, options }),
+        apply: (state, seat, move, rngSeed) => call('apply', { state, seat, move, rngSeed }),
+        view: (state, seat) => call('view', { state, seat }),
+        status: (state) => call('status', { state }),
+        bot: (state, seat, rngSeed) => call('bot', { state, seat, rngSeed }),
+        abandon: (state, seat) => call('abandon', { state, seat }),
+        secretAudiences: (state) => call('secretAudiences', { state }),
+        secrets: (state, seat) => call('secrets', { state, seat }),
+      };
+      return admit(host, seats).catch((e: Error) => ({ problems: [{ kind: 'stuck', message: e.message }] as Problem[], moves: 0, matches: 0 }));
+    });
   }
 }
 
