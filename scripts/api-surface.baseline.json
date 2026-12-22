@@ -70,7 +70,7 @@
         "Rng": "interface Rng { next(): number; int(n: number): number; shuffle<T>(items: readonly T[]): T[]; }",
         "SEAT_SHAPES": "readonly [\"●\", \"■\", \"▲\", \"◆\", \"★\", \"✦\", \"✚\", \"▼\"]",
         "SeatId": "type SeatId = string;",
-        "ServerMessage": "type ServerMessage = { t: 'frame'; frame: Frame; logFromSeq?: number; } | { t: 'error'; error: string; clientMoveId?: string; clientMessageId?: string; } | { t: 'revoked'; reason: string; } | { t: 'chat'; message: ChatMessage; } | { t: 'chat-history'; messages: ChatMessage[]; } | { t: 'reaction'; event: ReactionEvent; } | { t: 'rematch'; tableId: string; initiatedBy: string; };",
+        "ServerMessage": "type ServerMessage = { t: 'frame'; frame: Frame; logFromSeq?: number; } | { t: 'error'; error: string; clientMoveId?: string; clientMessageId?: string; } | { t: 'revoked'; reason: string; kind?: 'withdrawn' | 'bot_takeover'; } | { t: 'chat'; message: ChatMessage; } | { t: 'chat-history'; messages: ChatMessage[]; } | { t: 'reaction'; event: ReactionEvent; } | { t: 'rematch'; tableId: string; initiatedBy: string; };",
         "Settings": "type Settings = { text: number; motion: '1x' | '2x' | 'off'; contrast?: 'auto' | 'more' | 'standard'; muted?: boolean; ambient?: boolean; volume?: number; turnSound?: boolean; notifications?: boolean; graphics?: GraphicsTier; };",
         "SetupCtx": "interface SetupCtx { seats: readonly SeatId[]; rng: Rng; options?: Json; }",
         "sha256Hex": "(text: string) => string",

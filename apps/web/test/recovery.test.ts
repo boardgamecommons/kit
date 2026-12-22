@@ -402,3 +402,217 @@ test('floating .live .msg alerts dismiss on click or Escape, Rematch guards doub
     },
   );
 });
+
+test('/queue protects live rows with inline confirmation and distinguishes bot takeover from creator withdrawal', async () => {
+  const leaveCalls: string[] = [];
+  await withMockShellServer(
+    {
+      api: (req, url) => {
+        if (req.method === 'POST' && url.pathname.endsWith('/leave')) {
+          const tableId = url.pathname.split('/')[4]!;
+          leaveCalls.push(tableId);
+          return { status: 200, body: { seq: 5, bots: ['s0'] } };
+        }
+        return { status: 404, body: { error: 'Not found' } };
+      },
+      ws: (url, ws) => {
+        const tableId = url.pathname.split('/')[4];
+        if (tableId === 'live1') {
+          ws.send({ t: 'frame', frame: makeFrame({ version: 'quarto@1.0.0+a', seat: 's0', activeSeats: ['s0'], turnDeadlineMs: Date.now() + 14 * 60_000, serverNowMs: Date.now() }) });
+        } else if (tableId === 'live2') {
+          ws.send({ t: 'frame', frame: makeFrame({ version: 'hive@1.0.0+b', seat: 's0', activeSeats: ['s1'] }) });
+        } else if (tableId === 'bot1') {
+          ws.send({ t: 'revoked', reason: 'Your seat was handed to a bot after timing out.', kind: 'bot_takeover' });
+          ws.close();
+        } else if (tableId === 'withdrawn1') {
+          ws.send({ t: 'revoked', reason: 'Critical bug', kind: 'withdrawn' });
+          ws.close();
+        }
+      },
+    },
+    async (baseUrl) => {
+      const b = await browser();
+      try {
+        const ctx = await b.newContext({ viewport: { width: 1280, height: 800 } });
+        const page = await ctx.newPage();
+        await page.addInitScript(() => {
+          if (!localStorage.getItem('bgc:seats')) {
+            localStorage.setItem(
+              'bgc:seats',
+              JSON.stringify({
+                live1: { token: 't-live1', nickname: 'Alice', game: 'quarto' },
+                live2: { token: 't-live2', nickname: 'Alice', game: 'hive' },
+                bot1: { token: 't-bot1', nickname: 'Alice', game: 'chess' },
+                withdrawn1: { token: 't-withdrawn1', nickname: 'Alice', game: 'catan' },
+              }),
+            );
+          }
+        });
+
+        await page.goto(`${baseUrl}/queue`);
+
+        // Verify distinct revocation labels for bot takeover vs creator withdrawal.
+        const botRow = page.locator('li.queue-row', { has: page.locator('[data-table-id="bot1"]') });
+        await botRow.getByText('Bot took over your seat').waitFor();
+        const withdrawnRow = page.locator('li.queue-row', { has: page.locator('[data-table-id="withdrawn1"]') });
+        await withdrawnRow.getByText('Withdrawn by its creator').waitFor();
+
+        // Clicking Leave on a live row opens inline confirmation without deleting localStorage.
+        const live1Row = page.locator('li.queue-row', { has: page.locator('[data-table-id="live1"]') });
+        await live1Row.locator('[data-testid="dismiss-live1"]').waitFor();
+        assert.equal((await live1Row.locator('[data-testid="dismiss-live1"]').textContent())?.trim(), 'Leave');
+        await live1Row.locator('[data-testid="dismiss-live1"]').click();
+        await page.locator('[data-testid="queue-confirm-live1"]').waitFor();
+        if (process.env.BGC_QUEUE_SCREENSHOT) {
+          await page.screenshot({ path: process.env.BGC_QUEUE_SCREENSHOT });
+        }
+
+        const seatsDuringConfirm = await page.evaluate(() => JSON.parse(localStorage.getItem('bgc:seats') ?? '{}'));
+        assert.equal('live1' in seatsDuringConfirm, true, 'live1 token must remain in localStorage before confirmation');
+
+        // Cancel closes confirmation strip without deleting seat.
+        await page.locator('[data-testid="queue-cancel-live1"]').click();
+        assert.equal(await page.locator('[data-testid="queue-confirm-live1"]').count(), 0);
+
+        // Re-open and confirm Leave table (hand to bot): calls POST /leave and removes seat.
+        await live1Row.locator('[data-testid="dismiss-live1"]').click();
+        await page.locator('[data-testid="queue-leave-live1"]').click();
+        await page.waitForFunction(() => !document.querySelector('[data-table-id="live1"]'));
+        assert.deepEqual(leaveCalls, ['live1']);
+        const afterLeave = await page.evaluate(() => JSON.parse(localStorage.getItem('bgc:seats') ?? '{}'));
+        assert.equal('live1' in afterLeave, false);
+
+        // Remove from device only deletes localStorage without calling POST /leave.
+        const live2Row = page.locator('li.queue-row', { has: page.locator('[data-table-id="live2"]') });
+        await live2Row.locator('[data-testid="dismiss-live2"]').click();
+        await page.locator('[data-testid="queue-remove-local-live2"]').click();
+        await page.waitForFunction(() => !document.querySelector('[data-table-id="live2"]'));
+        assert.deepEqual(leaveCalls, ['live1'], 'Remove from device only must not call POST /leave');
+        const afterLocalRemove = await page.evaluate(() => JSON.parse(localStorage.getItem('bgc:seats') ?? '{}'));
+        assert.equal('live2' in afterLocalRemove, false);
+
+        // Revoked rows still remove in one click without confirmation.
+        await botRow.locator('[data-testid="dismiss-bot1"]').click();
+        assert.equal(await page.locator('[data-table-id="bot1"]').count(), 0);
+        await withdrawnRow.locator('[data-testid="dismiss-withdrawn1"]').click();
+        assert.equal(await page.locator('[data-table-id="withdrawn1"]').count(), 0);
+
+        await ctx.close();
+      } finally {
+        await b.close();
+      }
+    },
+  );
+});
+
+test('spectator rematch banner avoids 400 join errors, hides unread chat badges, and table banner omits Withdrawn prefix on bot takeover', async () => {
+  let joinCalls = 0;
+  const specSockets: Array<{ send(msg: unknown): void }> = [];
+  await withMockShellServer(
+    {
+      api: (req, url) => {
+        if (req.method === 'POST' && url.pathname.endsWith('/join')) {
+          joinCalls++;
+          return { status: 400, body: { error: 'Choose a nickname to join.' } };
+        }
+        if (url.pathname === '/api/v1/tables/spec1' || url.pathname === '/api/v1/tables/next1' || url.pathname === '/api/v1/tables/expel1' || url.pathname === '/api/v1/tables/withdraw1') {
+          return {
+            status: 200,
+            body: {
+              tableId: url.pathname.split('/').at(-1),
+              versionId: 'hex@1.0.0+a',
+              linkToken: 'lnk1',
+              frameUrl: `${url.origin}/mock-frame.html`,
+              turnSeconds: null,
+              rematchTableId: url.pathname.endsWith('/spec1') ? 'next1' : null,
+              seats: [{ seat: 's0', bot: false, nickname: 'Alice' }, { seat: 's1', bot: false, nickname: null }],
+            },
+          };
+        }
+        return { status: 404, body: { error: 'Not found' } };
+      },
+      ws: (url, ws) => {
+        const tableId = url.pathname.split('/')[4];
+        if (tableId === 'spec1') {
+          specSockets.push(ws);
+          ws.send({ t: 'frame', frame: makeFrame({ seat: null, activeSeats: [], outcome: { winners: ['s0'] } }) });
+          ws.send({ t: 'rematch', tableId: 'next1', initiatedBy: 'Alice' });
+        } else if (tableId === 'next1') {
+          ws.send({ t: 'frame', frame: makeFrame({ seat: null, activeSeats: ['s0'], outcome: null }) });
+        } else if (tableId === 'expel1') {
+          ws.send({ t: 'revoked', reason: 'Your seat was handed to a bot after timing out.', kind: 'bot_takeover' });
+          ws.close();
+        } else if (tableId === 'withdraw1') {
+          ws.send({ t: 'revoked', reason: 'Rule fix needed', kind: 'withdrawn' });
+          ws.close();
+        }
+      },
+    },
+    async (baseUrl) => {
+      const b = await browser();
+      try {
+        const ctx = await b.newContext({ viewport: { width: 1280, height: 800 } });
+        const page = await ctx.newPage();
+
+        // 1. Spectator opens finished table with rematch banner and incoming player chat.
+        await page.goto(`${baseUrl}/t/spec1?watch=1`);
+        const banner = page.locator('[data-testid=rematch-banner]');
+        await banner.waitFor();
+        assert.equal(await banner.locator('[data-testid=rematch-join]').count(), 0, 'spectator must not see Join rematch');
+        await banner.locator('[data-testid=rematch-watch]').waitFor();
+        await banner.locator('[data-testid=rematch-join-nickname]').waitFor();
+
+        // Incoming player chat must not increment spectator unread badges.
+        specSockets[0]!.send({ t: 'chat', message: { id: 'c1', seat: 's0', text: 'GG!', ts: Date.now() } });
+        await page.waitForTimeout(150);
+        assert.equal(await page.locator('[data-testid=chat-unread-badge]').count(), 0, 'no unread badge on Table menu for spectator');
+        if (!(await page.locator('#table-drawer').isVisible())) {
+          await page.locator('.drawer-toggle').click();
+        }
+        assert.equal(await page.locator('[data-testid=tab-unread-badge]').count(), 0, 'no unread badge on Chat tab for spectator');
+        await page.locator('[data-testid=tab-chat]').click();
+        await page.locator('[data-testid=chat-take-seat]').waitFor();
+        if (process.env.BGC_SPECTATOR_REMATCH_SCREENSHOT) {
+          await page.screenshot({ path: process.env.BGC_SPECTATOR_REMATCH_SCREENSHOT });
+        }
+
+        // Clicking Watch rematch navigates to /t/next1?watch=1 in spectator mode without POST /join.
+        await banner.locator('[data-testid=rematch-watch]').click();
+        await page.waitForURL(`${baseUrl}/t/next1?watch=1`);
+        await page.locator('[data-testid=spectating-badge]').waitFor();
+        assert.equal(joinCalls, 0, 'Watch rematch must not call POST /tables/:id/join');
+
+        // Clicking Join with nickname navigates to /t/next1 join form without POST /join.
+        await page.goto(`${baseUrl}/t/spec1?watch=1`);
+        await page.locator('[data-testid=rematch-join-nickname]').click();
+        await page.waitForURL(`${baseUrl}/t/next1`);
+        await page.locator('input[name=nickname]').waitFor();
+        assert.equal(joinCalls, 0, 'Join with nickname must open nickname form without calling POST /join');
+
+        // 2. Expelled player sees timeout reason without "Withdrawn: " prefix.
+        await page.addInitScript(() => {
+          localStorage.setItem(
+            'bgc:seats',
+            JSON.stringify({
+              expel1: { token: 't-expel', nickname: 'Alice' },
+              withdraw1: { token: 't-withdraw', nickname: 'Alice' },
+            }),
+          );
+        });
+        await page.goto(`${baseUrl}/t/expel1`);
+        await page.locator('.banner', { hasText: 'Your seat was handed to a bot after timing out.' }).waitFor();
+        const expelBannerText = (await page.locator('.banner').textContent()) ?? '';
+        assert.equal(expelBannerText.includes('Withdrawn:'), false, 'bot takeover banner must not include Withdrawn: prefix');
+
+        // 3. Creator withdrawal still shows "Withdrawn: <reason>".
+        await page.goto(`${baseUrl}/t/withdraw1`);
+        await page.locator('.banner', { hasText: 'Withdrawn: Rule fix needed' }).waitFor();
+
+        await ctx.close();
+      } finally {
+        await b.close();
+      }
+    },
+  );
+});
+

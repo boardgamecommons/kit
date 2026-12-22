@@ -18,9 +18,22 @@ test('voluntary leave converts seat to bot, revokes leaving socket, advances gam
     await ws1.connect();
     assert.deepEqual(f0.bots, []);
 
+    const leftRevoked = ws0.next((m) => m.t === 'revoked');
     const left = await api(stack, 'POST', `/api/v1/tables/${tableId}/leave`, { token: s0.token });
     assert.equal(left.status, 200);
     assert.ok(left.body.bots.includes('s0'));
+    const leftMsg = await leftRevoked;
+    assert.equal(leftMsg.t, 'revoked');
+    assert.equal(leftMsg.kind, 'bot_takeover');
+
+    // Reconnecting with the abandoned seat token also receives kind: 'bot_takeover'.
+    const reconnect = new Seat(stack, tableId, s0.token);
+    const reconnectRevoked = reconnect.next((m) => m.t === 'revoked');
+    reconnect.connect().catch(() => {});
+    const reconnectMsg = await reconnectRevoked;
+    assert.equal(reconnectMsg.t, 'revoked');
+    assert.equal(reconnectMsg.kind, 'bot_takeover');
+    reconnect.close();
 
     // Remaining player receives updated frame with s0 as a bot and s0's turn played by the bot.
     const next1 = await ws1.frameAtLeast(f0.seq + 2, 10_000);
@@ -67,9 +80,14 @@ test('expel is clock-gated (409 before timeout, 200 after alarm fires) and conve
     assert.ok(timedOutFrame.timedOutSeats?.includes('s0'), 's0 should be marked timed out after alarm fires');
 
     // Now s1 can expel s0 into a bot.
+    const expelledRevoked = ws0.next((m) => m.t === 'revoked');
     const expelled = await api(stack, 'POST', `/api/v1/tables/${tableId}/expel`, { token: s1.token, seat: 's0' });
     assert.equal(expelled.status, 200);
     assert.ok(expelled.body.bots.includes('s0'));
+    const expelledMsg = await expelledRevoked;
+    assert.equal(expelledMsg.t, 'revoked');
+    assert.equal(expelledMsg.kind, 'bot_takeover');
+    assert.equal(expelledMsg.reason, 'Your seat was handed to a bot after timing out.');
 
     // Remaining player sees s0 in bots and no longer in timedOutSeats.
     const after = await ws1.frameAtLeast(expelled.body.seq, 10_000);
