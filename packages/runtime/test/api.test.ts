@@ -583,28 +583,24 @@ test('handleApi blocks non-admin reads on a revoked table log while allowing adm
   }
 });
 
-test('GET versions/:id/rules.js serves read-only rules bundle for live versions and blocks revoked versions for non-admins', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'bgc-api-rules-'));
+test('GET versions/:id/rules.js is not served and GET tables/:id/replay/frame forwards move/seat and enforces revocation', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bgc-api-replay-frame-'));
   const db = nodeDb(join(dir, 'catalog.sqlite'));
   try {
     const catalog = catalogOn(db);
     const versionId = 'hearts@1.0.0+abc';
+    const tableId = '0123456789abcdef0123456789abcdef';
     const adminSecret = 'test-admin-secret';
     catalog.addVersion({ version_id: versionId, game_id: 'hearts', semver: '1.0.0', name: 'Hearts', digest: 'abc', ui: null, min_seats: 4, max_seats: 4, ai: null }, 'link1');
-    const stored = new Map<string, Uint8Array>([
-      [`bundle/${versionId}/rules.js`, new TextEncoder().encode('globalThis.__bgc = () => "{}";')],
-    ]);
-    const bucket = {
-      put: async (k: string, v: Uint8Array) => void stored.set(k, v),
-      get: async (k: string) => {
-        const bytes = stored.get(k);
-        return bytes ? { arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) } : null;
-      },
-    };
+    catalog.addTable({ table_id: tableId, version_id: versionId, link_token: 'link1', seats: 4, bots: '[0,1,2,3]', bot_difficulty: null, turn_seconds: null });
+    const roomCalls: string[] = [];
     const ctx: ApiCtx = {
       catalog,
-      bucket,
-      room: async () => ({ status: 200, body: {} }),
+      bucket: { put: async () => {} },
+      room: async (_tid, op) => {
+        roomCalls.push(op);
+        return { status: 200, body: { moveIndex: 5, totalMoves: 20, frame: { seq: 5 } } };
+      },
       admit: async () => ({ problems: [], moves: 0, matches: 0 }),
       shellUrl: 'https://shell.example',
       sandboxUrl: 'https://frames.example',
@@ -622,21 +618,22 @@ test('GET versions/:id/rules.js serves read-only rules bundle for live versions 
         ctx,
       );
 
-    const okRes = await call('GET', `versions/${encodeURIComponent(versionId)}/rules.js`);
-    assert.equal(okRes.status, 200);
-    assert.match(okRes.headers.get('content-type') ?? '', /^text\/javascript/);
-    assert.equal(await okRes.text(), 'globalThis.__bgc = () => "{}";');
+    // Designer rules must never be served to browsers on the shell origin.
+    const rulesRes = await call('GET', `versions/${encodeURIComponent(versionId)}/rules.js`);
+    assert.equal(rulesRes.status, 404);
 
-    const missingRes = await call('GET', `versions/${encodeURIComponent('nope@1.0.0+0')}/rules.js`);
-    assert.equal(missingRes.status, 404);
+    // Sandboxed replay frame route forwards move and seat to the room.
+    const okRes = await call('GET', `tables/${tableId}/replay/frame?move=5&seat=s0`);
+    assert.equal(okRes.status, 200);
+    assert.equal(roomCalls.at(-1), 'replayframe?move=5&seat=s0');
 
     const revokeRes = await call('POST', `versions/${encodeURIComponent(versionId)}/revoke`, { reason: 'withdrawn' }, { authorization: `Bearer ${adminSecret}` });
     assert.equal(revokeRes.status, 200);
 
-    const revokedRes = await call('GET', `versions/${encodeURIComponent(versionId)}/rules.js`);
+    const revokedRes = await call('GET', `tables/${tableId}/replay/frame?move=0`);
     assert.equal(revokedRes.status, 410);
 
-    const adminRes = await call('GET', `versions/${encodeURIComponent(versionId)}/rules.js`, undefined, { authorization: `Bearer ${adminSecret}` });
+    const adminRes = await call('GET', `tables/${tableId}/replay/frame?move=0`, undefined, { authorization: `Bearer ${adminSecret}` });
     assert.equal(adminRes.status, 200);
   } finally {
     db.close();

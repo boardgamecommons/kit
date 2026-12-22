@@ -1,5 +1,5 @@
-// End-to-end browser verification for post-match visual replay (Web Worker + ReplayBar),
-// searchable/paginated full move log (>50 moves), keyboard navigation, and publicReplay: false handling.
+// End-to-end browser verification for post-match visual replay (sandboxed server frames + ReplayBar),
+// searchable/paginated full move log (>50 moves), undo log consistency, keyboard navigation, and publicReplay: false handling.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -41,11 +41,14 @@ globalThis.__bgc = (op, argsJson) => {
 };
 `;
 
-test('finished Hearts match supports visual replay in Web Worker, ReplayBar keyboard controls, and searchable paginated full move log', async () => {
+test('finished Hearts match supports sandboxed visual replay, ReplayBar keyboard controls, and searchable paginated full move log', async () => {
   await withStack(async (stack) => {
-    const { linkToken } = await push(stack, `${root}/packages/games/hearts`);
+    const { linkToken, versionId } = await push(stack, `${root}/packages/games/hearts`);
     // 4 bots finish a full Hearts match (>50 moves) automatically on table creation.
     const { tableId, joinUrl } = await createTable(stack, linkToken, 4, [0, 1, 2, 3]);
+
+    // Designer rules are never served to browsers on the shell origin.
+    assert.equal((await fetch(`${stack.apiUrl}/api/v1/versions/${encodeURIComponent(versionId)}/rules.js`)).status, 404);
 
     // Confirm server log has >50 moves and replay endpoint is ready.
     const logRes = await fetch(`${stack.apiUrl}/api/v1/tables/${tableId}/log`);
@@ -58,7 +61,11 @@ test('finished Hearts match supports visual replay in Web Worker, ReplayBar keyb
       const ctx = await b.newContext({ viewport: { width: 1280, height: 860 }, bypassCSP: true });
       const page = await ctx.newPage();
       const pageErrors: string[] = [];
+      const workerRequests: string[] = [];
       page.on('pageerror', (err) => pageErrors.push(err.message));
+      page.on('request', (req) => {
+        if (req.url().includes('replay-worker') || req.url().includes('rules.js')) workerRequests.push(req.url());
+      });
 
       await page.goto(`${joinUrl}?watch=1`);
       await page.locator('[data-testid=seat-view]').waitFor();
@@ -161,6 +168,7 @@ test('finished Hearts match supports visual replay in Web Worker, ReplayBar keyb
         iframeHandleBefore,
       );
       assert.equal(sameIframe, true, 'exiting replay must preserve the existing game iframe without reloading');
+      assert.deepEqual(workerRequests, [], `browser must not request replay-worker or rules.js: ${workerRequests.join(', ')}`);
       assert.deepEqual(pageErrors, [], `unexpected page errors: ${pageErrors.join('; ')}`);
       await ctx.close();
     } finally {
@@ -214,6 +222,45 @@ test('finished table with publicReplay: false shows clear private-replay state w
       if (process.env.CAPTURE_REPLAY_SCREENSHOT) {
         await page.screenshot({ path: '/tmp/replay-private-desktop.png', fullPage: false });
       }
+      await ctx.close();
+    } finally {
+      await b.close();
+    }
+  });
+});
+
+test('log drawer immediately removes undone moves after an undo', async () => {
+  await withStack(async (stack) => {
+    const { linkToken } = await push(stack, `${root}/packages/games/hex`);
+    // Two human seats so s0 can make a move and immediately undo it before s1 acts.
+    const { joinUrl } = await createTable(stack, linkToken, 2, []);
+
+    const b = await browser();
+    try {
+      const ctx = await b.newContext({ viewport: { width: 1280, height: 860 } });
+      const page = await ctx.newPage();
+      await page.goto(joinUrl);
+      await page.locator('input[name=nickname]').fill('Alice');
+      await page.locator('[data-testid=join]').click();
+      await page.locator('[data-testid=seated]').waitFor();
+
+      // Open Table drawer (it starts open when seats are empty) and confirm empty log.
+      await page.locator('[data-testid=moves-section]').waitFor({ state: 'visible' });
+      assert.equal(await page.locator('[data-testid=move-log-list] > li').count(), 0);
+
+      // Make one move in Hex.
+      const frame = page.frameLocator('iframe[data-testid=game-frame]');
+      await frame.locator('[data-move-index]').first().click();
+      await page.locator('[data-testid=confirm-move]').click();
+      await page.locator('[data-testid=move-log-list] > li').waitFor({ state: 'visible' });
+      assert.equal(await page.locator('[data-testid=move-log-list] > li').count(), 1);
+      assert.equal(await page.locator('[data-testid=move-log-list] > li').first().getAttribute('data-seq'), '1');
+
+      // Undo the move and confirm the undone move disappears from the log drawer.
+      await page.locator('[data-testid=undo]').click();
+      await page.waitForFunction(() => document.querySelectorAll('[data-testid=move-log-list] > li').length === 0);
+      assert.equal(await page.locator('[data-testid=move-log-list] > li').count(), 0);
+
       await ctx.close();
     } finally {
       await b.close();

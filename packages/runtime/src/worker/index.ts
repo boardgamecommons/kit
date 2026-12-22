@@ -5,6 +5,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { CHAT_HISTORY_LIMIT, CHAT_MAX_LENGTH, REACTION_IDS, act, botMove, frameFor, frameFromView, playBotsWithStatus, startMatch, stateHash } from '@boardgamecommons/core';
 import type { Action, BotDifficulty, ChatMessage, ClientMessage, Frame, GameEvent, GameHost, Json, MatchRecord, ReactionId, SeatId, ServerMessage, Status } from '@boardgamecommons/core';
+import { createRoomReplay, type RoomReplay } from './replay.ts';
 
 interface Env {
   ROOMS: any;
@@ -65,6 +66,7 @@ export class MatchRoom extends DurableObject<Env> {
   private spectatorMessageTimes = new WeakMap<WebSocket, number[]>();
   private publicFrameCache: { seq: number; frame: Frame } | null = null;
   private pendingPublicFrame: Promise<{ rec: MatchRecord | null; revoked: boolean; frame: Frame | null }> | null = null;
+  private replayCache: { version: string; seq: number; engine: RoomReplay } | null = null;
 
   constructor(ctx: any, env: Env) {
     super(ctx, env);
@@ -311,6 +313,7 @@ export class MatchRoom extends DurableObject<Env> {
 
   private invalidatePublicFrame() {
     this.publicFrameCache = null;
+    this.replayCache = null;
   }
 
   private getCachedPublicFrame(): Frame | null {
@@ -627,6 +630,30 @@ export class MatchRoom extends DurableObject<Env> {
         if (status.publicReplay === false) return Response.json({ error: 'This game keeps its raw replay private.' }, { status: 403 });
         if (!status.outcome) return Response.json({ error: 'This match is still in play, so its replay is not public yet.' }, { status: 409 });
         return Response.json({ version: rec.version, seats: rec.seats, bots: rec.bots, seed: rec.seed, log: rec.log, finalHash: stateHash(rec.state) });
+      }
+      if (op === 'replayframe') {
+        const status = await host.status(rec.state);
+        if (status.publicReplay === false) return Response.json({ error: 'This game keeps its raw replay private.' }, { status: 403 });
+        if (!status.outcome) return Response.json({ error: 'This match is still in play, so its replay is not public yet.' }, { status: 409 });
+        const search = new URL(req.url).searchParams;
+        const moveParam = search.get('move');
+        if (moveParam === null || !/^\d+$/.test(moveParam)) {
+          return Response.json({ error: 'Send a non-negative integer move index.' }, { status: 400 });
+        }
+        const seatParam = search.get('seat');
+        let seat: SeatId | null = null;
+        if (seatParam) {
+          if (!rec.seats.includes(seatParam)) return Response.json({ error: 'No such seat at this table.' }, { status: 400 });
+          seat = seatParam;
+        }
+        try {
+          if (!this.replayCache || this.replayCache.version !== rec.version || this.replayCache.seq !== rec.seq) {
+            this.replayCache = { version: rec.version, seq: rec.seq, engine: createRoomReplay(rec, this.meta?.seatNames) };
+          }
+          return Response.json(await this.replayCache.engine.frameAt(host, Number(moveParam), seat));
+        } catch (e) {
+          return refused(e);
+        }
       }
       if (op === 'disconnect') {
         const { seat } = (await req.json()) as { seat: SeatId };

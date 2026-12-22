@@ -32,7 +32,6 @@ async function bundle(options: BuildOptions) {
 }
 
 await bundle({ entryPoints: { app: join(src, 'main.tsx') }, outdir: dist, format: 'esm', jsx: 'automatic' });
-await bundle({ entryPoints: [join(src, 'replay-worker.ts')], outfile: join(dist, 'replay-worker.js'), format: 'iife' });
 const css = await transform(TOKENS_CSS + readFileSync(join(src, 'app.css'), 'utf8'), { loader: 'css', minify: true });
 put(join(dist, 'app.css'), css.code);
 put(

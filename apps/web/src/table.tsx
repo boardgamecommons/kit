@@ -12,8 +12,6 @@ import { onFrame, onKeep, posted, type Picked } from './pick.ts';
 import { mergeFrameMessage, mergeSpectatorFrame, shouldAckMove } from './frame-sync.ts';
 import { describe } from './log.ts';
 import { liveTurnPhaseBadge, rulebookFor, type RuleSectionId } from './rules.ts';
-import { createReplayClient, type ReplayClient } from './replay-client.ts';
-import type { ReplayPayload } from './replay-engine.ts';
 import { ReplayBar, type ReplaySpeed } from './replay-bar.tsx';
 import { MOVE_LOG_PAGE_SIZE, queryMoveLog, type LogSortOrder, type PublicLogEntry } from './move-log.ts';
 
@@ -355,30 +353,25 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
   const [expelling, setExpelling] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [timeoutNotice, setTimeoutNotice] = useState('');
-  // Full public move log (GET /api/v1/tables/:id/log) + search, seat filter, sort, and pagination.
-  const [fullLog, setFullLog] = useState<PublicLogEntry[] | null>(null);
-  const [logLoading, setLogLoading] = useState(false);
-  const [logError, setLogError] = useState('');
+  // Searchable, filterable, paginated move log reading directly from the live frame.log.
   const [logQuery, setLogQuery] = useState('');
   const [logSeat, setLogSeat] = useState<string>('all');
   const [logOrder, setLogOrder] = useState<LogSortOrder>('newest');
   const [logVisibleCount, setLogVisibleCount] = useState(MOVE_LOG_PAGE_SIZE);
-  const lastFetchedLogSeqRef = useRef<number>(-1);
   const activeMoveRowRef = useRef<HTMLButtonElement | null>(null);
 
-  // Post-match visual replay state (Web Worker + ReplayBar).
+  // Post-match visual replay state (sandboxed frames from GET /api/v1/tables/:id/replay/frame + ReplayBar).
   const [replayMode, setReplayMode] = useState(false);
   const [replayLoading, setReplayLoading] = useState(false);
   const [replaySeeking, setReplaySeeking] = useState(false);
   const [replayStatus, setReplayStatus] = useState('');
   const [replayUnavailable, setReplayUnavailable] = useState<string | null>(null);
-  const [replayPayload, setReplayPayload] = useState<ReplayPayload | null>(null);
   const [replayFrame, setReplayFrame] = useState<Frame | null>(null);
   const [replayIndex, setReplayIndex] = useState(0);
   const [replayTotal, setReplayTotal] = useState(0);
   const [replayPlaying, setReplayPlaying] = useState(false);
   const [replaySpeed, setReplaySpeed] = useState<ReplaySpeed>(1);
-  const replayClientRef = useRef<ReplayClient | null>(null);
+  const replayFrameCacheRef = useRef<Map<number, Frame>>(new Map());
   const replaySeekReqRef = useRef(0);
   const replayIndexRef = useRef(0);
   replayIndexRef.current = replayIndex;
@@ -400,8 +393,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
   }, [token]);
   useEffect(() => () => {
     port.current?.close();
-    replayClientRef.current?.terminate();
-    replayClientRef.current = null;
+    replayFrameCacheRef.current.clear();
   }, []);
   useEffect(() => {
     const syncPanel = () => setSettingsOpen(Boolean(document.querySelector('details.settings[open], dialog[open]')));
@@ -735,60 +727,54 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
     : yourTurn ? (pending ? 'Your turn · confirm move' : 'Your turn')
     : `Waiting for ${waitingLabel()}`;
 
-  // Fetch full public move log when the Table drawer is open (and refresh as new moves arrive).
-  useEffect(() => {
-    if (!drawerOpen || drawerTab !== 'table' || revokedReason) return;
-    const currentSeq = frame?.seq ?? 0;
-    if (lastFetchedLogSeqRef.current >= currentSeq && fullLog !== null) return;
-    let cancelled = false;
-    setLogLoading(true);
-    setLogError('');
-    api('GET', `/tables/${tableId}/log`).then((r: any) => {
-      if (cancelled) return;
-      setLogLoading(false);
-      if (r.error) {
-        setLogError(r.error);
-        return;
-      }
-      if (Array.isArray(r.log)) {
-        lastFetchedLogSeqRef.current = currentSeq;
-        setFullLog(r.log as PublicLogEntry[]);
-      }
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, [drawerOpen, drawerTab, tableId, frame?.seq, revokedReason, fullLog]);
-
   // Reset pagination count when filter or sort changes.
   useEffect(() => {
     setLogVisibleCount(MOVE_LOG_PAGE_SIZE);
   }, [logQuery, logSeat, logOrder]);
 
+  const replayFramePath = useCallback(
+    (moveIndex: number, seat: string | null) =>
+      `/tables/${tableId}/replay/frame?move=${moveIndex}${seat ? `&seat=${encodeURIComponent(seat)}` : ''}`,
+    [tableId],
+  );
+
   const exitReplay = useCallback(() => {
+    replaySeekReqRef.current++;
     setReplayPlaying(false);
     setReplaySeeking(false);
     setReplayMode(false);
     setReplayFrame(null);
-    setReplayPayload(null);
     setReplayIndex(0);
     setReplayTotal(0);
-    replayClientRef.current?.terminate();
-    replayClientRef.current = null;
+    replayFrameCacheRef.current.clear();
   }, []);
 
   const seekReplay = useCallback(async (targetIndex: number) => {
-    const client = replayClientRef.current;
-    if (!client) return;
     const clamped = Math.max(0, Math.min(replayTotal, Math.floor(targetIndex)));
     setReplayIndex(clamped);
+    const cached = replayFrameCacheRef.current.get(clamped);
+    if (cached) {
+      replaySeekReqRef.current++;
+      setReplayFrame(cached);
+      setReplaySeeking(false);
+      return;
+    }
     setReplaySeeking(true);
     const reqId = ++replaySeekReqRef.current;
     try {
-      const res = await client.seek(clamped);
+      const res = await api('GET', replayFramePath(clamped, frame?.seat ?? null));
       if (reqId !== replaySeekReqRef.current || !replayModeRef.current) return;
-      setReplayIndex(res.moveIndex);
-      setReplayFrame(res.frame);
+      if (res.error) {
+        setReplaySeeking(false);
+        setReplayPlaying(false);
+        setReplayStatus(res.error);
+        return;
+      }
+      const nextFrame = res.frame as Frame;
+      const nextIndex = typeof res.moveIndex === 'number' ? res.moveIndex : clamped;
+      replayFrameCacheRef.current.set(nextIndex, nextFrame);
+      setReplayIndex(nextIndex);
+      setReplayFrame(nextFrame);
       setReplaySeeking(false);
     } catch (e) {
       if (reqId !== replaySeekReqRef.current) return;
@@ -796,14 +782,14 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
       setReplayPlaying(false);
       setReplayStatus(e instanceof Error ? e.message : 'Could not reconstruct that move.');
     }
-  }, [replayTotal]);
+  }, [replayTotal, replayFramePath, frame?.seat]);
 
   const startReplay = useCallback(async () => {
     if (!frame?.outcome || revokedReason || replayLoading || replayUnavailable) return;
     setReplayLoading(true);
     setReplayStatus('');
     try {
-      const res = await api('GET', `/tables/${tableId}/replay`);
+      const res = await api('GET', replayFramePath(0, frame.seat));
       if (res.error) {
         const status = (res as ApiError).status;
         if (status === 403) {
@@ -823,36 +809,24 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
         return;
       }
 
-      const payload = res as ReplayPayload;
-      replayClientRef.current?.terminate();
-      const client = createReplayClient();
-      replayClientRef.current = client;
+      const initialFrame = res.frame as Frame;
+      const initialMove = typeof res.moveIndex === 'number' ? res.moveIndex : 0;
+      const totalMoves = typeof res.totalMoves === 'number' ? res.totalMoves : frame.log.length;
+      replayFrameCacheRef.current.clear();
+      replayFrameCacheRef.current.set(initialMove, initialFrame);
 
-      const rulesUrl = apiUrl(`/versions/${encodeURIComponent(payload.version)}/rules.js`);
-      const seatNames = frame.seatNames;
-      const initial = await client.init({
-        rulesUrl,
-        payload,
-        seat: frame.seat,
-        seatNames,
-        initialMove: 0,
-      });
-
-      setReplayPayload(payload);
-      setReplayTotal(initial.totalMoves);
-      setReplayIndex(initial.moveIndex);
-      setReplayFrame(initial.frame);
+      setReplayTotal(totalMoves);
+      setReplayIndex(initialMove);
+      setReplayFrame(initialFrame);
       setReplayPlaying(false);
       setReplayMode(true);
       setLogOrder('oldest');
       setReplayLoading(false);
     } catch (e) {
-      replayClientRef.current?.terminate();
-      replayClientRef.current = null;
       setReplayLoading(false);
       setReplayStatus(e instanceof Error ? e.message : 'Could not start replay for this match.');
     }
-  }, [frame, revokedReason, replayLoading, replayUnavailable, tableId]);
+  }, [frame, revokedReason, replayLoading, replayUnavailable, replayFramePath]);
 
   const toggleReplayPlay = useCallback(() => {
     if (replayTotal <= 0) return;
@@ -919,15 +893,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
     return () => window.removeEventListener('keydown', onKey);
   }, [replayMode, replayTotal, overlayDrawer, toolsOpen, settingsOpen, toggleReplayPlay, seekReplay, exitReplay]);
 
-  // Map replay seq -> 1-based move index so clicking any log entry jumps straight to that move.
-  const replaySeqToIndex = useMemo(() => {
-    const map = new Map<number, number>();
-    if (!replayPayload) return map;
-    replayPayload.log.forEach((entry, idx) => map.set(entry.seq, idx + 1));
-    return map;
-  }, [replayPayload]);
-
-  const activeReplaySeq = replayMode && replayIndex > 0 && replayPayload ? (replayPayload.log[replayIndex - 1]?.seq ?? null) : null;
+  const activeReplaySeq = replayMode && replayIndex > 0 && frame ? (frame.log[replayIndex - 1]?.seq ?? null) : null;
 
   // Keep the highlighted log entry in view as the player steps or plays through replay.
   useEffect(() => {
@@ -940,8 +906,8 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
     });
   }, [replayMode, activeReplaySeq, replayIndex, logOrder, logVisibleCount]);
 
-  // Source entries for the Moves drawer: prefer full /log response, falling back to live frame.log.
-  const logEntries: readonly PublicLogEntry[] = fullLog ?? frame?.log ?? [];
+  // Read directly from the live frame.log so moves and undos always reflect the current log.
+  const logEntries: readonly PublicLogEntry[] = frame?.log ?? [];
   const moveLogPage = useMemo(
     () =>
       queryMoveLog(logEntries, {
@@ -1738,9 +1704,8 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
                     </select>
                   </div>
                 )}
-                {logError && <p className="msg" role="alert">{logError}</p>}
                 {moveLogPage.totalEntries === 0 ? (
-                  <p className="log-empty">{logLoading ? 'Loading moves…' : 'No moves yet.'}</p>
+                  <p className="log-empty">No moves yet.</p>
                 ) : moveLogPage.items.length === 0 ? (
                   <p className="log-empty" data-testid="log-no-matches">No moves match your filter.</p>
                 ) : (
@@ -1752,7 +1717,6 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
                       aria-label={logOrder === 'oldest' ? 'Move log, oldest first' : 'Move log, newest first'}
                     >
                       {moveLogPage.items.map((item) => {
-                        const targetMoveIndex = replaySeqToIndex.get(item.entry.seq) ?? item.moveIndex;
                         const isActive = replayMode && activeReplaySeq === item.entry.seq;
                         return (
                           <li key={item.entry.seq} className={`log-item${isActive ? ' active' : ''}`} data-seq={item.entry.seq} data-active={isActive || undefined}>
@@ -1765,7 +1729,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
                                 aria-current={isActive ? 'step' : undefined}
                                 onClick={() => {
                                   setReplayPlaying(false);
-                                  void seekReplay(targetMoveIndex);
+                                  void seekReplay(item.moveIndex);
                                 }}
                               >
                                 <span className="log-seq">{item.entry.seq}</span>
