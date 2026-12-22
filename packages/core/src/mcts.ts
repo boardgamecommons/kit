@@ -18,6 +18,7 @@ type Node<S extends Json, M extends Json> = {
   move: M | null;
   parent: Node<S, M> | null;
   children: Node<S, M>[];
+  legalMoves: M[] | null;
   untried: M[] | null;
   visits: number;
   wins: number;
@@ -30,7 +31,13 @@ export function mcts<S extends Json, M extends Json>(game: Game<S, M, any>, stat
   if (rootMoves.length === 1) return rootMoves[0];
   const c = opts.exploration ?? Math.SQRT2;
 
-  const nextMover = (s: S): SeatId | undefined => game.activeSeats(s).find((x) => game.getLegalMoves(s, x).length > 0);
+  const nextTurn = (s: S): { seat: SeatId; moves: M[] } | undefined => {
+    for (const x of game.activeSeats(s)) {
+      const moves = game.getLegalMoves(s, x);
+      if (moves.length > 0) return { seat: x, moves };
+    }
+    return undefined;
+  };
 
   const playout =
     opts.rollout ??
@@ -38,32 +45,37 @@ export function mcts<S extends Json, M extends Json>(game: Game<S, M, any>, stat
       for (let i = 0; i < 100_000; i++) {
         const out = game.outcome(s);
         if (out) return out.winners;
-        const who = nextMover(s);
-        if (who === undefined) return [];
-        const moves = game.getLegalMoves(s, who);
-        const res = game.applyMove(s, who, moves[rng.int(moves.length)], rng);
+        const turn = nextTurn(s);
+        if (!turn) return [];
+        const res = game.applyMove(s, turn.seat, turn.moves[rng.int(turn.moves.length)], rng);
         if (!res.ok) return [];
         s = res.state;
       }
       return [];
     });
 
-  const make = (s: S, mover: SeatId, move: M | null, parent: Node<S, M> | null): Node<S, M> => ({
+  const make = (s: S, mover: SeatId, move: M | null, parent: Node<S, M> | null, turn = nextTurn(s)): Node<S, M> => ({
     state: s,
-    toMove: nextMover(s),
+    toMove: turn?.seat,
     mover,
     move,
     parent,
     children: [],
+    legalMoves: turn?.moves ?? null,
     untried: null,
     visits: 0,
     wins: 0,
   });
-  const open = (n: Node<S, M>): M[] => (n.untried ??= game.outcome(n.state) || n.toMove === undefined ? [] : rng.shuffle(game.getLegalMoves(n.state, n.toMove)));
+  const open = (n: Node<S, M>): M[] => {
+    if (n.untried !== null) return n.untried;
+    const moves = n.legalMoves;
+    n.legalMoves = null;
+    return (n.untried = game.outcome(n.state) || n.toMove === undefined || !moves ? [] : rng.shuffle(moves));
+  };
   const uct = (n: Node<S, M>) => n.wins / n.visits + c * Math.sqrt(Math.log(n.parent!.visits) / n.visits);
 
-  const root = make(state, seat, null, null);
-  root.toMove = seat; // in a simultaneous phase `seat` need not be the first active seat
+  const root = make(state, seat, null, null, { seat, moves: rootMoves }); // in a simultaneous phase `seat` need not be the first active seat
+  root.legalMoves = null;
   root.untried = rng.shuffle(rootMoves);
   for (let i = 0; i < opts.iterations; i++) {
     let node = root;

@@ -88,3 +88,34 @@ test('mcts handles non-terminal states where no active seat has legal moves with
   const move = mcts(stuck, { moved: false }, 's1', createRng('stuck-seed'), { iterations: 50 });
   assert.ok(move === 'a' || move === 'b');
 });
+
+test('mcts performs single-pass legal move lookup per playout step and stays deterministic', () => {
+  let legalCalls = 0;
+  let applyCalls = 0;
+  const countedNim: Game<S, number, S> = {
+    ...nim,
+    getLegalMoves: (s, seat) => {
+      legalCalls++;
+      return nim.getLegalMoves(s, seat);
+    },
+    applyMove: (s, seat, move, rng) => {
+      applyCalls++;
+      return nim.applyMove(s, seat, move, rng);
+    },
+  };
+
+  const s = { pile: 15, turn: 's0', winner: null };
+  const moveA = mcts(countedNim, s, 's0', createRng('single-pass-seed'), { iterations: 100 });
+  assert.ok(applyCalls > 100, `expected >100 applyMove calls, got ${applyCalls}`);
+  // Single-pass lookup: 1 root lookup + at most 1 lookup per applyMove (node expansion or playout step).
+  assert.ok(legalCalls <= applyCalls + 1, `expected single-pass getLegalMoves (${legalCalls}) <= applyMove + 1 (${applyCalls + 1})`);
+
+  // Identical moves for fixed RNG seeds
+  const moveB = mcts(nim, s, 's0', createRng('single-pass-seed'), { iterations: 100 });
+  assert.equal(moveA, moveB);
+  for (const seed of ['det-1', 'det-2', 'det-3']) {
+    const first = mcts(nim, s, 's0', createRng(seed), { iterations: 80 });
+    const second = mcts(nim, s, 's0', createRng(seed), { iterations: 80 });
+    assert.equal(first, second);
+  }
+});
