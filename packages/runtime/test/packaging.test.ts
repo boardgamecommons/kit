@@ -12,7 +12,7 @@ const root = resolve(import.meta.dirname, '../../..');
 test('bundling @boardgamecommons/host/api for a Worker target succeeds without node:sqlite', async () => {
   const result = await build({
     stdin: {
-      contents: "export { default, Catalog, MatchRoom, sqlDb } from '@boardgamecommons/host/api';",
+      contents: "export { default, Admission, Catalog, MatchRoom, TelemetryEntrypoint, sqlDb } from '@boardgamecommons/host/api';",
       resolveDir: root,
       loader: 'ts',
     },
@@ -21,7 +21,7 @@ test('bundling @boardgamecommons/host/api for a Worker target succeeds without n
     format: 'esm',
     platform: 'browser',
     target: 'es2022',
-    external: ['cloudflare:workers', 'node:crypto'],
+    external: ['cloudflare:workers', 'node:crypto', '*.wasm'], // a Worker bundler compiles the engine
     logLevel: 'silent',
   });
   const code = result.outputFiles[0].text;
@@ -70,6 +70,14 @@ test('packed manifests preserve optional/peer/sideEffects metadata and startStac
     }
     assert.ok(!runtimeFiles.has('package/src/stack.ts'), 'runtime tarball should omit unexported src/stack.ts');
     assert.ok(!runtimeFiles.has('package/src/catalog-node.ts'), 'runtime tarball should omit unexported src/catalog-node.ts');
+
+    const sandboxFiles = filesOf('sandbox');
+    assert.ok(sandboxFiles.has('package/dist/index.js'), 'sandbox tarball should include dist/index.js');
+    assert.ok(sandboxFiles.has('package/dist/worker.js'), 'sandbox tarball should include dist/worker.js');
+    assert.ok(sandboxFiles.has('package/src/realm.ts'), 'sandbox tarball should include src/realm.ts');
+    assert.ok(sandboxFiles.has('package/src/limits.ts'), 'sandbox tarball should include src/limits.ts');
+    assert.ok(!sandboxFiles.has('package/src/index.ts'), 'sandbox tarball should omit unexported src/index.ts');
+    assert.ok(!sandboxFiles.has('package/src/worker.ts'), 'sandbox tarball should omit unexported src/worker.ts');
 
     const shellPkg = manifestOf('shell');
     assert.ok(shellPkg.peerDependencies?.react, 'shell should preserve peerDependencies');

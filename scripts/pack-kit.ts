@@ -25,13 +25,15 @@ const ENTRIES: Record<(typeof KIT)[number], string[]> = {
 // Folders copied as-is beside dist/: what the code reads by path at run time.
 // Subpaths served from the shipped src/ for a Worker bundler (host imports these; Node can't run them as TS).
 const SOURCE_EXPORTS: Partial<Record<(typeof KIT)[number], Record<string, string>>> = {
+  sandbox: { './realm': './src/realm.ts' },
   runtime: { './api': './src/api.ts', './catalog': './src/catalog.ts', './room': './src/worker/index.ts', './security': './src/security.ts' },
 };
-const EXTRA: Partial<Record<(typeof KIT)[number], string[]>> = { cli: ['skills', 'templates', 'schemas'], runtime: ['src'] };
-// Unexported files omitted when staging source folders (shell exports ./dist/app.css; runtime exports ./dist/stack.js).
+const EXTRA: Partial<Record<(typeof KIT)[number], string[]>> = { cli: ['skills', 'templates', 'schemas'], runtime: ['src'], sandbox: ['src'] };
+// Unexported files omitted when staging source folders (shell exports ./dist/app.css; runtime exports ./dist/stack.js; sandbox exports ./dist/index.js & ./dist/worker.js).
 const EXCLUDE_SRC: Partial<Record<(typeof KIT)[number], string[]>> = {
   shell: ['src/app.css'],
   runtime: ['src/stack.ts', 'src/catalog-node.ts'],
+  sandbox: ['src/index.ts', 'src/worker.ts'],
 };
 
 const json = (p: string) => JSON.parse(readFileSync(p, 'utf8'));
