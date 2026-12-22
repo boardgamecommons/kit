@@ -126,7 +126,8 @@ test('a bgc init game draws PixiJS with assets/ textures, falls back to Compatib
         // A keyboard player never has to Tab past the rest of the board to confirm.
         await frame.locator('[data-move-index]').first().focus();
         await page.keyboard.press('Enter');
-        await page.locator('[data-testid=confirm-move]:enabled').waitFor();
+        // The shell's Confirm wakes a message before the board shows the choice, and only a card shown as chosen confirms.
+        await frame.locator('[data-move-index][aria-pressed=true]').first().waitFor();
         await page.keyboard.press('Enter');
         const id = new URL(page.url()).pathname.split('/')[2];
         const moves = async () => ((await (await fetch(`${stack.shellUrl}/api/v1/tables/${id}/log`)).json()) as { log: { seat: string }[] }).log.filter((m) => m.seat === 's0').length;
