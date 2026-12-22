@@ -175,7 +175,7 @@ export function Dashboard({ linkToken, onGameName }: { linkToken: string; onGame
       </div>
       {capReachedError && (
         <aside className="dash-aside">
-          <RecoveryPanel error={capReachedError} linkToken={linkToken} />
+          <RecoveryPanel error={capReachedError} linkToken={linkToken} audience="host" />
         </aside>
       )}
     </div>

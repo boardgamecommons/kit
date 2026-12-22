@@ -240,7 +240,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         const testerId = parseTesterId(rawTesterId);
         // Validate tester-cap eligibility before creating a table so a 403 never leaves an orphaned table or consumes monthly quota.
         if (catalog.testers(linkToken) >= TESTER_LIMIT && (!testerId || !catalog.hasTester(linkToken, testerId))) {
-          throw new HttpError(403, 'This private link already has its 50 testers, the most a Phase 1 game may invite.', {
+          throw new HttpError(403, 'This private link has reached its 50-tester invite limit.', {
             code: 'TESTER_CAP_REACHED',
             resetsAt: nextMonthStart(),
             openTableId: findOpenTable(linkToken),
@@ -298,11 +298,19 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         const v = liveVersion(t.version_id);
         const claimed = catalog.claimRematch(t.table_id, token(), () => {
           if (catalog.tableCount() >= ctx.budget.maxRooms)
-            throw new HttpError(429, `The local budget guard caps this runtime at ${ctx.budget.maxRooms} rooms, so no new table can start.`);
+            throw new HttpError(429, `The local budget guard caps this runtime at ${ctx.budget.maxRooms} rooms, so no new table can start.`, {
+              code: 'MONTHLY_TABLE_CAP_REACHED',
+              resetsAt: nextMonthStart(),
+              openTableId: findOpenTable(t.link_token, t.table_id),
+            });
           if (hosted) {
             const limit = monthlyTableLimit();
             if (catalog.tablesSince(monthStart()) >= limit)
-              throw new HttpError(429, `This host has started its ${limit} tables for the month, so no new table can start until the 1st.`);
+              throw new HttpError(429, `This host has started its ${limit} tables for the month, so no new table can start until the 1st.`, {
+                code: 'MONTHLY_TABLE_CAP_REACHED',
+                resetsAt: nextMonthStart(),
+                openTableId: findOpenTable(t.link_token, t.table_id),
+              });
           }
         });
         if (!claimed) throw new HttpError(404, 'No such table.');
@@ -344,7 +352,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         if (!name) throw new HttpError(400, 'Choose a nickname to join.');
         const testerId = parseTesterId(rawTesterId);
         if (catalog.testers(t.link_token) >= TESTER_LIMIT && (!testerId || !catalog.hasTester(t.link_token, testerId))) {
-          throw new HttpError(403, 'This private link already has its 50 testers, the most a Phase 1 game may invite.', {
+          throw new HttpError(403, 'This private link has reached its 50-tester invite limit.', {
             code: 'TESTER_CAP_REACHED',
             resetsAt: nextMonthStart(),
             openTableId: findOpenTable(t.link_token),

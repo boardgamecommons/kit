@@ -1593,7 +1593,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
         ) : null}
         <div className="live" aria-live="assertive">
           {rematchError ? (
-            <RecoveryPanel error={rematchError} linkToken={info?.linkToken} onDismiss={() => setRematchError(null)} />
+            <RecoveryPanel error={rematchError} linkToken={info?.linkToken} audience="player" onDismiss={() => setRematchError(null)} />
           ) : message && (
             <div className="msg" data-testid="message" role="alert">
               <span className="msg-text">{message}</span>
