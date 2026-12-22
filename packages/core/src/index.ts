@@ -1,7 +1,7 @@
 // The Board Game Commons kernel (PRD C-1, C-2): seats, seeds, the action log, undo, projection and replay.
 // Game code never sees a seed or another seat's view; the kernel calls it through a GameHost, which is
 // either in-process (hostOf) or the sandbox (the runtime), so both run the same kernel.
-import { canonicalJson, createRng, sha256Hex, stateHash } from './rng.ts';
+import { canonicalJson, createRng, jsonEqual, sha256Hex, stateHash } from './rng.ts';
 import type { Action, Frame, Game, GameEvent, Json, LogEntry, MatchRecord, MoveResult, Outcome, SeatId, TableBallot } from './types.ts';
 
 export * from './types.ts';
@@ -65,8 +65,7 @@ export function callGame(game: Game, op: string, a: any): Json {
       return game.setup({ seats: a.seats, rng: createRng(a.rngSeed), options: a.options });
     case 'apply': {
       const legalMoves = game.getLegalMoves(a.state, a.seat);
-      const moveKey = legalMoves.length ? canonicalJson(a.move) : '';
-      const legal = legalMoves.some((m) => canonicalJson(m) === moveKey);
+      const legal = legalMoves.some((m) => jsonEqual(m, a.move));
       let res: MoveResult<Json>;
       try {
         res = game.applyMove(a.state, a.seat, a.move, createRng(a.rngSeed));

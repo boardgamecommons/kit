@@ -145,15 +145,15 @@ test('licenceProblem allows ADR 0006 (c) licences and names the first one outsid
   assert.match(licenceProblem({ licence: 'MIT OR GPL-3.0-only', assetLicences: ['CC0-1.0'] })!, /"licence"/);
 });
 
-test('callGame runs activeSeats once in view and computes canonicalJson(move) once in apply', () => {
+test('callGame runs activeSeats once in view and validates moves structurally in apply', () => {
   let activeSeatCalls = 0;
-  const trackedGame: Game<S, { kind: string; n?: number }, any> = {
+  const trackedGame: Game<S, { kind: string; n?: number; extra?: { a: number; b: number } }, any> = {
     ...race,
     activeSeats(s) {
       activeSeatCalls++;
       return race.activeSeats(s);
     },
-    getLegalMoves: () => Array.from({ length: 10 }, (_, n) => ({ kind: 'step', n })),
+    getLegalMoves: () => Array.from({ length: 10 }, (_, n) => ({ kind: 'step', n, extra: { a: n, b: n + 1 } })),
     applyMove: (s, seat) => ({ ok: true, state: { ...s, turn: s.turn + 1 }, events: [{ type: 'stepped', seat }] }),
   };
   const state = callGame(trackedGame as unknown as Game, 'setup', { seats: ['s0', 's1'], rngSeed: 'seed' });
@@ -168,20 +168,21 @@ test('callGame runs activeSeats once in view and computes canonicalJson(move) on
   assert.equal(activeSeatCalls, 1, 'view for spectator calls activeSeats once');
   assert.deepEqual(specView.legalMoves, []);
 
-  // Count how many times canonicalJson reads the submitted move object's property during apply.
-  let moveReads = 0;
-  const submittedMove = {
-    kind: 'step',
-    get n() {
-      moveReads++;
-      return 9;
-    },
-  };
-  const applied = callGame(trackedGame as unknown as Game, 'apply', { state, seat: 's0', move: submittedMove, rngSeed: 'seed:1' }) as any;
+  // Reordered keys and undefined properties must match the legal move structurally.
+  const reorderedMove = { extra: { b: 10, a: 9, ignored: undefined }, n: 9, kind: 'step', unused: undefined };
+  const applied = callGame(trackedGame as unknown as Game, 'apply', { state, seat: 's0', move: reorderedMove, rngSeed: 'seed:1' }) as any;
   assert.equal(applied.ok, true);
   assert.equal(applied.legal, true);
-  // canonicalJson filters keys (1 read) and serialises value (1 read) -> 2 reads total, NOT 20 across 10 legal moves.
-  assert.equal(moveReads, 2, 'canonicalJson(a.move) runs once before scanning legal moves');
+
+  // Mismatched nested values must be rejected as illegal.
+  const illegal = callGame(trackedGame as unknown as Game, 'apply', {
+    state,
+    seat: 's0',
+    move: { kind: 'step', n: 9, extra: { a: 9, b: 99 } },
+    rngSeed: 'seed:1',
+  }) as any;
+  assert.equal(illegal.ok, false);
+  assert.equal(illegal.legal, false);
 });
 
 test('instrumented GameHost sees zero same-state duplicate status/view calls across act, playBots, frameFromView, and admit', async () => {
