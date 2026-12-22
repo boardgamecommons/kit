@@ -96,6 +96,8 @@ test('the hosted host publishes, seats and plays a table, and serves frames with
     const { body: table } = await call('POST', '/api/v1/tables', { linkToken: pub.body.linkToken, seats: 2 });
     const seat = await call('POST', `/api/v1/tables/${table.tableId}/join`, { nickname: 'a' });
     assert.equal(seat.body.seat, 's0');
+    const seat2 = await call('POST', `/api/v1/tables/${table.tableId}/join`, { nickname: 'b' });
+    assert.equal(seat2.body.seat, 's1');
 
     const ws = new WebSocket(`${String(url).replace('http', 'ws')}api/v1/tables/${table.tableId}/ws?token=${seat.body.token}`);
     const inbox: any[] = [];
@@ -300,6 +302,7 @@ globalThis.__bgc = (op, a) => JSON.stringify(callGame(game, op, JSON.parse(a)));
 
     const { body: table } = await call('POST', '/api/v1/tables', { linkToken: pub.body.linkToken, seats: 2 });
     const seat = await call('POST', `/api/v1/tables/${table.tableId}/join`, { nickname: 'a' });
+    await call('POST', `/api/v1/tables/${table.tableId}/join`, { nickname: 'b' });
 
     // Public spoofed Host: telemetry request cannot mutate the table.
     const spoofed = await mf.dispatchFetch('http://telemetry/commit', {
