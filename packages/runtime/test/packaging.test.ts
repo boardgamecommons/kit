@@ -53,6 +53,24 @@ test('packed manifests preserve optional/peer/sideEffects metadata and startStac
     const tabletopPkg = manifestOf('tabletop');
     assert.equal(tabletopPkg.sideEffects, false);
 
+    const filesOf = (shortName: string) => {
+      const tgz = tarballs.find((t) => t.includes(`boardgamecommons-${shortName}-`));
+      assert.ok(tgz, `expected tarball for ${shortName}`);
+      return new Set(execFileSync('tar', ['-tf', tgz], { encoding: 'utf8' }).trim().split('\n'));
+    };
+
+    const shellFiles = filesOf('shell');
+    assert.ok(shellFiles.has('package/dist/app.css'), 'shell tarball should include dist/app.css');
+    assert.ok(!shellFiles.has('package/src/app.css'), 'shell tarball should omit unexported src/app.css');
+
+    const runtimeFiles = filesOf('runtime');
+    assert.ok(runtimeFiles.has('package/dist/stack.js'), 'runtime tarball should include dist/stack.js');
+    for (const rel of ['package/src/api.ts', 'package/src/catalog.ts', 'package/src/analytics.ts', 'package/src/security.ts', 'package/src/worker/index.ts']) {
+      assert.ok(runtimeFiles.has(rel), `runtime tarball should include ${rel}`);
+    }
+    assert.ok(!runtimeFiles.has('package/src/stack.ts'), 'runtime tarball should omit unexported src/stack.ts');
+    assert.ok(!runtimeFiles.has('package/src/catalog-node.ts'), 'runtime tarball should omit unexported src/catalog-node.ts');
+
     const shellPkg = manifestOf('shell');
     assert.ok(shellPkg.peerDependencies?.react, 'shell should preserve peerDependencies');
 
