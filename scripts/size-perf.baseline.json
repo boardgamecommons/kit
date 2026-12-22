@@ -1,21 +1,21 @@
 {
-  "commit": "32b9471",
+  "commit": "34528a5",
   "sizeHeadroomPct": 5,
   "perfHeadroomMultiplier": 4,
   "tarballs": {
     "core": { "bytes": 17815, "budgetBytes": 18706 },
     "tabletop": { "bytes": 4423, "budgetBytes": 4645 },
-    "sandbox": { "bytes": 4636, "budgetBytes": 4868 },
-    "runtime": { "bytes": 177366, "budgetBytes": 186235 },
-    "cli": { "bytes": 367312, "budgetBytes": 385678 },
-    "presentation": { "bytes": 53272, "budgetBytes": 55936 },
-    "shell": { "bytes": 82229, "budgetBytes": 86341 },
-    "host": { "bytes": 4738, "budgetBytes": 4975 }
+    "sandbox": { "bytes": 8865, "budgetBytes": 9309 },
+    "runtime": { "bytes": 178227, "budgetBytes": 187139 },
+    "cli": { "bytes": 367313, "budgetBytes": 385679 },
+    "presentation": { "bytes": 53271, "budgetBytes": 55935 },
+    "shell": { "bytes": 83503, "budgetBytes": 87679 },
+    "host": { "bytes": 247128, "budgetBytes": 259485 }
   },
-  "tarballsTotal": { "bytes": 711791, "budgetBytes": 747381 },
+  "tarballsTotal": { "bytes": 960545, "budgetBytes": 1008573 },
   "webDist": {
-    "app.css": { "rawBytes": 69911, "gzipBytes": 11141, "rawBudgetBytes": 73407, "gzipBudgetBytes": 11699 },
-    "app.js": { "rawBytes": 354448, "gzipBytes": 107555, "rawBudgetBytes": 372171, "gzipBudgetBytes": 112933 },
+    "app.css": { "rawBytes": 72048, "gzipBytes": 11345, "rawBudgetBytes": 75651, "gzipBudgetBytes": 11913 },
+    "app.js": { "rawBytes": 356149, "gzipBytes": 108018, "rawBudgetBytes": 373957, "gzipBudgetBytes": 113419 },
     "generic-game/index.html": { "rawBytes": 288, "gzipBytes": 224, "rawBudgetBytes": 303, "gzipBudgetBytes": 236 },
     "generic-game/main.js": { "rawBytes": 12453, "gzipBytes": 4339, "rawBudgetBytes": 13076, "gzipBudgetBytes": 4556 },
     "icon.svg": { "rawBytes": 262, "gzipBytes": 186, "rawBudgetBytes": 276, "gzipBudgetBytes": 196 },
@@ -23,8 +23,8 @@
     "manifest.webmanifest": { "rawBytes": 386, "gzipBytes": 233, "rawBudgetBytes": 406, "gzipBudgetBytes": 245 },
     "replay-worker.js": { "rawBytes": 15077, "gzipBytes": 5398, "rawBudgetBytes": 15831, "gzipBudgetBytes": 5668 }
   },
-  "webDistTotal": { "rawBytes": 453288, "gzipBytes": 129369, "rawBudgetBytes": 475953, "gzipBudgetBytes": 135838 },
-  "a1": { "shellJsCssGzipBytes": 118696, "shellJsCssGzipBudgetBytes": 124631, "tableJsCssGzipBytes": 260819, "tableJsCssGzipBudgetBytes": 273860 },
+  "webDistTotal": { "rawBytes": 457126, "gzipBytes": 130036, "rawBudgetBytes": 479983, "gzipBudgetBytes": 136538 },
+  "a1": { "shellJsCssGzipBytes": 119363, "shellJsCssGzipBudgetBytes": 125332, "tableJsCssGzipBytes": 260819, "tableJsCssGzipBudgetBytes": 273860 },
   "perf": {
     "sandboxNormalCallMs": { "p50": 0.833, "p95": 1.039, "opsPerSec": 1200.5, "p95Budget": 10 },
     "sandboxLoopKillMs": { "p50": 26.603, "p95": 26.671, "opsPerSec": 37.6, "p95Budget": 150 },
