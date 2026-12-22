@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { clampBotCount, inviteAvailability, landingSeatSummary, seatPreviewEntries, trailingBotIndices } from '../src/seats.ts';
+import { clampBotCount, inviteAvailability, landingSeatSummary, normalizeBotSeats, resizeBotSeats, seatPreviewEntries, toggleBotSeat, trailingBotIndices } from '../src/seats.ts';
 import { api, browser, push, root, withStack } from '../../../checks/lib.ts';
 
 test('seat helpers clamp bot count, compute trailing indices, and format summaries', () => {
@@ -38,6 +38,26 @@ test('seat helpers clamp bot count, compute trailing indices, and format summari
   assert.deepEqual(
     seatPreviewEntries(4, 2, 'Maya', 'hard').map((p) => p.label),
     ['Seat 1: Maya (Host)', 'Seat 2: Open for friend', 'Seat 3: Bot (Hard)', 'Seat 4: Bot (Hard)'],
+  );
+
+  assert.deepEqual(normalizeBotSeats(4, [3, 1, 0, 4, 1, -1, 2.5]), [1, 3]);
+  assert.deepEqual(toggleBotSeat(4, [], 1, true), [1]);
+  assert.deepEqual(toggleBotSeat(4, [1], 3, true), [1, 3]);
+  assert.deepEqual(toggleBotSeat(4, [1, 3], 1, false), [3]);
+  assert.deepEqual(toggleBotSeat(4, [3], 0, true), [3], 'seat s0 can never be toggled to bot');
+  assert.deepEqual(resizeBotSeats(4, 3, [1, 3]), [1]);
+  assert.deepEqual(resizeBotSeats(4, 2, [3]), [1], 'keeps at least one bot when shrinking non-empty bot selection');
+  assert.deepEqual(resizeBotSeats(2, 4, [1]), [1, 2, 3], 'all-bot table stays all-bot when growing');
+  assert.deepEqual(resizeBotSeats(4, 1, [1, 2, 3]), []);
+
+  const customPreview = seatPreviewEntries(4, [1, 3], 'Alex');
+  assert.deepEqual(
+    customPreview.map((p) => p.label),
+    ['Seat 1: Alex (Host)', 'Seat 2: Bot', 'Seat 3: Open for friend', 'Seat 4: Bot'],
+  );
+  assert.deepEqual(
+    seatPreviewEntries(4, [1, 3], 'Alex', 'hard').map((p) => p.label),
+    ['Seat 1: Alex (Host)', 'Seat 2: Bot (Hard)', 'Seat 3: Open for friend', 'Seat 4: Bot (Hard)'],
   );
 
   assert.deepEqual(inviteAvailability(null), {
@@ -185,7 +205,39 @@ test('friend table defaults to 0 bots, lets a friend join s1 with 200, and suppo
       assert.equal(await solo.locator('[data-testid=invite-copy]').count(), 0, 'Copy button hidden when no open seats');
       await botCtx.close();
 
-      // 4. Lowering player count clamps bot count, and 1-player games hide the bot selector.
+      // 4. Per-seat Open/Bot switch: pick non-trailing bots [1, 3], verify s2 stays joinable, and toggling back clears mode.
+      const customCtx = await b.newContext({ viewport: { width: 1440, height: 900 } });
+      const custom = await customCtx.newPage();
+      await custom.goto(link);
+      await custom.getByRole('heading', { name: /Hearts/ }).waitFor();
+      await custom.locator('input[name=nickname]').fill('Alex');
+      await custom.locator('[data-testid=seat-1-bot]').click();
+      assert.equal(await custom.locator('[data-testid=mode-bots]').getAttribute('aria-checked'), 'true');
+      assert.equal(await custom.locator('[data-testid=bot-count]').inputValue(), '1');
+      await custom.locator('[data-testid=seat-1-open]').click();
+      assert.equal(await custom.locator('[data-testid=mode-friends]').getAttribute('aria-checked'), 'true');
+
+      await custom.locator('[data-testid=seat-1-bot]').click();
+      await custom.locator('[data-testid=seat-3-bot]').click();
+      assert.equal(await custom.locator('[data-testid=seat-1-bot]').getAttribute('aria-pressed'), 'true');
+      assert.equal(await custom.locator('[data-testid=seat-2-open]').getAttribute('aria-pressed'), 'true');
+      assert.equal(await custom.locator('[data-testid=seat-3-bot]').getAttribute('aria-pressed'), 'true');
+      assert.equal(await custom.locator('[data-testid=bot-count]').inputValue(), '2');
+      assert.match(await custom.locator('[data-testid=landing-helper]').innerText(), /1 open seat for friends and 2 bots/);
+
+      const [customCreateRes] = await Promise.all([
+        custom.waitForResponse((r) => r.url().endsWith('/api/v1/tables') && r.request().method() === 'POST'),
+        custom.getByRole('button', { name: 'Start table' }).click(),
+      ]);
+      assert.deepEqual(customCreateRes.request().postDataJSON().bots, [1, 3], 'passes explicit per-seat bot indices');
+      await custom.locator('[data-testid=seated]').waitFor();
+      const customTableId = custom.url().match(/\/t\/([^/?#]+)/)?.[1]!;
+      const joinCustom = await api(stack, 'POST', `/api/v1/tables/${customTableId}/join`, { nickname: 'Taylor' });
+      assert.equal(joinCustom.status, 200);
+      assert.equal(joinCustom.body.seat, 's2', 'friend takes the open middle seat s2');
+      await customCtx.close();
+
+      // 5. Lowering player count clamps bot count, and 1-player games hide the bot selector.
       const clampCtx = await b.newContext({ viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true });
       const clampPage = await clampCtx.newPage();
       await clampPage.route('**/api/v1/links/*', async (route) => {
@@ -205,14 +257,19 @@ test('friend table defaults to 0 bots, lets a friend join s1 with 200, and suppo
       await clampPage.locator('select#players').selectOption('4');
       await clampPage.locator('[data-testid=mode-bots]').click();
       assert.equal(await clampPage.locator('[data-testid=bot-count]').inputValue(), '3');
-      // Check 44px touch targets on mobile.
+      // Check 44px touch targets on mobile for both mode buttons and per-seat toggles.
       const boxes = await Promise.all([
         clampPage.locator('[data-testid=mode-friends]').boundingBox(),
         clampPage.locator('[data-testid=mode-bots]').boundingBox(),
+        clampPage.locator('[data-testid=seat-1-open]').boundingBox(),
+        clampPage.locator('[data-testid=seat-1-bot]').boundingBox(),
       ]);
       for (const box of boxes) {
-        assert.ok(box && box.width >= 44 && box.height >= 44, 'seat mode button meets 44x44px hit target');
+        assert.ok(box && box.width >= 44 && box.height >= 44, 'seat setup button meets 44x44px hit target');
       }
+      const frame = (await clampPage.locator('[data-testid=seat-row-1] .seat-role-toggle').boundingBox())!;
+      const open = boxes[2]!;
+      assert.ok(Math.abs((open.y - frame.y) - (frame.y + frame.height - open.y - open.height)) < 1, 'the switch buttons sit centred in their frame');
       await clampPage.locator('select#players').selectOption('2');
       assert.match(await clampPage.locator('[data-testid=landing-helper]').innerText(), /1 bot will fill/);
       // Lower to 1 player -> bot selector hidden again.
@@ -220,7 +277,7 @@ test('friend table defaults to 0 bots, lets a friend join s1 with 200, and suppo
       assert.equal(await clampPage.locator('[data-testid=mode-bots]').count(), 0);
       await clampCtx.close();
 
-      // 5. Bot difficulty selector: defaults to Normal, supports keyboard arrows, updates seat pills, and sends botDifficulty.
+      // 6. Bot difficulty selector: defaults to Normal, supports keyboard arrows, updates helper copy, and sends botDifficulty.
       const diffCtx = await b.newContext({ viewport: { width: 1280, height: 800 } });
       const diffPage = await diffCtx.newPage();
       await diffPage.goto(link);
@@ -229,17 +286,17 @@ test('friend table defaults to 0 bots, lets a friend join s1 with 200, and suppo
       await diffPage.locator('[data-testid=mode-bots]').click();
 
       assert.equal(await diffPage.locator('[data-testid=difficulty-normal]').getAttribute('aria-checked'), 'true');
-      assert.match(await diffPage.locator('[data-testid=seat-preview]').innerText(), /Seat 2: Bot \(Normal\)/);
+      assert.match(await diffPage.locator('[data-testid=bot-difficulty-helper]').innerText(), /Normal bots/);
 
       // Keyboard arrow navigation cycles Normal -> Hard -> Easy
       await diffPage.locator('[data-testid=difficulty-normal]').focus();
       await diffPage.keyboard.press('ArrowRight');
       assert.equal(await diffPage.locator('[data-testid=difficulty-hard]').getAttribute('aria-checked'), 'true');
-      assert.match(await diffPage.locator('[data-testid=seat-preview]').innerText(), /Seat 2: Bot \(Hard\)/);
+      assert.match(await diffPage.locator('[data-testid=bot-difficulty-helper]').innerText(), /Hard bots/);
 
       await diffPage.keyboard.press('ArrowRight');
       assert.equal(await diffPage.locator('[data-testid=difficulty-easy]').getAttribute('aria-checked'), 'true');
-      assert.match(await diffPage.locator('[data-testid=seat-preview]').innerText(), /Seat 2: Bot \(Easy\)/);
+      assert.match(await diffPage.locator('[data-testid=bot-difficulty-helper]').innerText(), /Easy bots/);
 
       // Axe check with Bot difficulty visible
       await diffPage.evaluate(axeSource);

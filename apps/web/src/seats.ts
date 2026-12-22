@@ -15,6 +15,7 @@ export function formatBotDifficulty(difficulty: BotDifficulty): string {
 }
 
 export type SeatPreviewEntry = {
+  seatIndex: number;
   seatNumber: number;
   kind: 'host' | 'friend' | 'bot';
   label: string;
@@ -33,6 +34,39 @@ export function trailingBotIndices(players: number, botCount: number): number[] 
   return Array.from({ length: count }, (_, i) => players - count + i);
 }
 
+/** Sorts, deduplicates, and clamps explicit bot seat indices to non-host seats (1..players-1). */
+export function normalizeBotSeats(players: number, botSeats: readonly number[]): number[] {
+  const limit = Math.max(0, Math.floor(players));
+  const set = new Set<number>();
+  for (const idx of botSeats) {
+    if (Number.isInteger(idx) && idx >= 1 && idx < limit) set.add(idx);
+  }
+  return [...set].sort((a, b) => a - b);
+}
+
+/** Toggles a single non-host seat between Open (false) and Bot (true). */
+export function toggleBotSeat(players: number, botSeats: readonly number[], seatIndex: number, isBot: boolean): number[] {
+  const current = new Set(normalizeBotSeats(players, botSeats));
+  if (Number.isInteger(seatIndex) && seatIndex >= 1 && seatIndex < Math.floor(players)) {
+    if (isBot) current.add(seatIndex);
+    else current.delete(seatIndex);
+  }
+  return [...current].sort((a, b) => a - b);
+}
+
+/** Preserves per-seat bot choices across player-count changes while clamping to valid seats. */
+export function resizeBotSeats(prevPlayers: number, nextPlayers: number, botSeats: readonly number[]): number[] {
+  const next = Math.max(0, Math.floor(nextPlayers));
+  const current = normalizeBotSeats(prevPlayers, botSeats);
+  if (next <= 1 || current.length === 0) return [];
+  const prevMaxBots = Math.max(0, Math.floor(prevPlayers) - 1);
+  if (prevMaxBots > 0 && current.length >= prevMaxBots) {
+    return trailingBotIndices(next, next - 1);
+  }
+  const kept = current.filter((idx) => idx < next);
+  return kept.length > 0 ? kept : trailingBotIndices(next, 1);
+}
+
 /** Helper sentence describing open friend seats and bot seats for the current landing setup. */
 export function landingSeatSummary(players: number, botCount: number): string {
   if (players <= 1) return 'Solo table with 1 seat for you.';
@@ -47,17 +81,22 @@ export function landingSeatSummary(players: number, botCount: number): string {
   return `${open} open ${open === 1 ? 'seat' : 'seats'} for friends and ${bots} ${bots === 1 ? 'bot' : 'bots'} will fill the table.`;
 }
 
-/** Builds the seat preview pill labels matching the trailing bot seat assignment. */
-export function seatPreviewEntries(players: number, botCount: number, nickname: string, botDifficulty?: BotDifficulty): SeatPreviewEntry[] {
+/** Builds the seat preview entries matching either a trailing bot count or explicit bot seat indices. */
+export function seatPreviewEntries(
+  players: number,
+  bots: number | readonly number[],
+  nickname: string,
+  botDifficulty?: BotDifficulty,
+): SeatPreviewEntry[] {
   if (players <= 0) return [];
   const hostName = nickname.trim() || 'Player';
-  const botSet = new Set(trailingBotIndices(players, botCount));
+  const botSet = new Set(typeof bots === 'number' ? trailingBotIndices(players, bots) : normalizeBotSeats(players, bots));
   const botLabel = botDifficulty ? `Bot (${formatBotDifficulty(botDifficulty)})` : 'Bot';
   return Array.from({ length: players }, (_, i) => {
     const seatNumber = i + 1;
-    if (i === 0) return { seatNumber, kind: 'host', label: `Seat 1: ${hostName} (Host)` };
-    if (botSet.has(i)) return { seatNumber, kind: 'bot', label: `Seat ${seatNumber}: ${botLabel}` };
-    return { seatNumber, kind: 'friend', label: `Seat ${seatNumber}: Open for friend` };
+    if (i === 0) return { seatIndex: i, seatNumber, kind: 'host', label: `Seat 1: ${hostName} (Host)` };
+    if (botSet.has(i)) return { seatIndex: i, seatNumber, kind: 'bot', label: `Seat ${seatNumber}: ${botLabel}` };
+    return { seatIndex: i, seatNumber, kind: 'friend', label: `Seat ${seatNumber}: Open for friend` };
   });
 }
 
