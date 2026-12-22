@@ -28,8 +28,38 @@ export interface Item {
   data?: Record<string, string>;
   /** Accepts a dragged item: dropping one here proposes the dragged item's move. */
   dropTarget?: boolean;
-  /** May be dragged onto a drop target (tap still works: drag never replaces tap). */
+  /** May be dragged onto a drop target (tap still works: drag never replaces tap). Dragging an item with only a `select`
+   * chooses it, and dropping it does what tapping the target does, so one model serves tap, drag and keyboard. */
   draggable?: boolean;
+  /** The physical piece this item shows, when it is not `id`: a card in the hand and the same card on the table share one,
+   * so it travels between them. A piece appears once in a Scene. */
+  piece?: string;
+  /** Id of the item this piece comes from when it first appears, such as a deck or a seat. */
+  from?: string;
+  /** Id of the item this piece goes to when it leaves the Scene. */
+  to?: string;
+  /** Which way up it is, such as 'back' or 'face'. The piece turns over when this changes. */
+  side?: string;
+  /** Degrees it lies turned, clockwise, such as a card in a fanned hand. */
+  tilt?: number;
+  /** How far it lifts when chosen, in scene units. Default 14; 0 for something set into the board. */
+  raise?: number;
+}
+
+/** Words on the table: names, counts, scores. They are page text over the stage, so they stay sharp and follow the player's text size.
+ * Screen readers read the items' own labels, not these. */
+export interface Label {
+  id: string;
+  x: number;
+  y: number;
+  text: string;
+  /** Text size in scene units. Default 16. It never draws under 12 px. */
+  size?: number;
+  /** Which point of the text sits at (x, y). Default 'middle'. */
+  align?: 'start' | 'middle' | 'end';
+  /** `strong` for the number or name that matters, `badge` for text on a pill. */
+  look?: 'plain' | 'strong' | 'badge';
+  colour?: string;
 }
 
 export interface Scene<I extends Item = Item> {
@@ -48,6 +78,7 @@ export interface Scene<I extends Item = Item> {
   /** Short phase/hand badge shown in the shell top bar (e.g. "Hand 1 · Passing"). */
   badge?: string;
   items: I[];
+  labels?: Label[];
 }
 
 const FINE_TARGET = 24;

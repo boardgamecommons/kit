@@ -3,8 +3,11 @@
 // Read node_modules/pixi.js/skills/pixijs/SKILL.md before changing PixiJS code.
 import 'pixi.js/unsafe-eval';
 import 'pixi.js/accessibility';
-import { AccessibilitySystem, Application, Container, Graphics, Sprite, Texture, UPDATE_PRIORITY, extensions } from 'pixi.js';
+import { AccessibilitySystem, Application, Container, Graphics, Sprite, Texture, UPDATE_PRIORITY, extensions, type Ticker } from 'pixi.js';
 import { useEffect, useRef } from 'react';
+import { image, imagesReady } from './images.ts';
+import { motionOff, motionSpeed } from './paint.ts';
+import type { Pointer } from './pointer.ts';
 import { DPR, frameWatch, type Tier } from './quality.ts';
 import type { Drag } from './mirror.tsx';
 import type { Scene } from './scene.ts';
@@ -21,40 +24,31 @@ export interface DrawContext {
   textScale: number;
   /** High Contrast is on: draw solid fills and strong outlines, and skip glows and soft shadows. */
   contrast: boolean;
+  /** False under reduced motion and Instant. */
+  motion: boolean;
+  /** 2 when the player asked for double speed. */
+  speed: number;
+  /** Id of the item under the pointer or keyboard focus. */
+  hover: string | null;
+  /** Device pixels in one scene unit. */
+  pixels: number;
+  /** Goes up when everything must be painted again: a theme change, or a picture that arrived. */
+  epoch: number;
+  repaint(): void;
+  ticker: Ticker;
 }
-export type Draw<S extends Scene> = (layer: Container, scene: S, ctx: DrawContext) => void;
+/** Draws a Scene into a layer. The layer is emptied before each call, unless `keepsPieces` says the function looks after its own. */
+export type Draw<S extends Scene> = ((layer: Container, scene: S, ctx: DrawContext) => void) & { keepsPieces?: boolean };
 
-const textures = new Map<string, Texture | Promise<void>>();
-let loadedTextureCount = 0;
+const textures = new Map<string, Texture>();
 
 /** Images become textures without the Assets loader, which fetches and so breaks under connect-src 'none'. */
 function load(src: string, done: () => void): Texture | null {
-  const have = textures.get(src);
-  if (have instanceof Texture) return have;
-  if (!have) {
-    const img = new Image();
-    // The frame's origin is opaque, so its own assets/ are cross-origin to it. WebGL refuses an image that was not
-    // loaded with CORS ("contains cross-origin data"); the Reference host answers with access-control-allow-origin: *.
-    img.crossOrigin = 'anonymous';
-    img.src = src;
-    textures.set(
-      src,
-      img
-        .decode()
-        .then(
-          () => {
-            if (!(textures.get(src) instanceof Texture)) loadedTextureCount++;
-            textures.set(src, Texture.from(img));
-          },
-          () => {
-            if (textures.get(src) instanceof Texture) loadedTextureCount--;
-            textures.delete(src);
-          },
-        )
-        .then(done),
-    );
-  }
-  return null;
+  const img = image(src, done);
+  if (!img) return null;
+  let t = textures.get(src);
+  if (!t) textures.set(src, (t = Texture.from(img)));
+  return t;
 }
 
 /** Floating motes over the table: many on Ultra, a few on Standard, none on Low. */
@@ -86,25 +80,34 @@ function ambient(app: Application, tier: DrawContext['tier'], width: () => numbe
   return dot;
 }
 
-export interface StageProps<S extends Scene> { scene: S; draw: Draw<S>; tier: DrawContext['tier']; drag: Drag; contrast: boolean; onSlower: (t: Tier) => void }
+export interface StageProps<S extends Scene> { scene: S; draw: Draw<S>; tier: DrawContext['tier']; drag: Drag; contrast: boolean; pointer: Pointer; onSlower: (t: Tier) => void }
 
 /** Draws `scene` with `draw` into a canvas the size of its parent. `onSlower` hears when frames call for a lower tier. */
-export function PixiStage<S extends Scene>({ scene, draw, tier, drag, contrast, onSlower }: StageProps<S>) {
+export function PixiStage<S extends Scene>({ scene, draw, tier, drag, contrast, pointer, onSlower }: StageProps<S>) {
   const host = useRef<HTMLDivElement>(null);
   const live = useRef<{ app: Application; layer: Container; scheduleTextureSync: () => void } | null>(null);
   const latest = useRef({ scene, draw, drag, contrast, onSlower });
   latest.current = { scene, draw, drag, contrast, onSlower };
+  const epoch = useRef(0);
   const slower = (t: Tier) => latest.current.onSlower(t);
 
   const redraw = () => {
     const l = live.current;
     if (!l) return;
     const { scene, draw, drag, contrast } = latest.current;
-    for (const c of l.layer.removeChildren()) c.destroy({ children: true });
-    l.layer.scale.set(l.app.screen.width / scene.width);
+    if (!draw.keepsPieces) for (const c of l.layer.removeChildren()) c.destroy({ children: true });
+    const scale = l.app.screen.width / scene.width;
+    l.layer.scale.set(scale);
     const textScale = parseFloat(getComputedStyle(document.documentElement).fontSize) / 16;
-    draw(l.layer, scene, { tier, drag, texture: (src) => load(src, redraw), textScale, contrast });
+    draw(l.layer, scene, {
+      tier, drag, texture: (src) => load(src, redraw), textScale, contrast,
+      motion: !motionOff(), speed: motionSpeed(), hover: pointer.id, pixels: scale * l.app.renderer.resolution, epoch: epoch.current, repaint, ticker: l.app.ticker,
+    });
     l.scheduleTextureSync();
+  };
+  const repaint = () => {
+    epoch.current++;
+    redraw();
   };
 
   useEffect(() => {
@@ -116,15 +119,15 @@ export function PixiStage<S extends Scene>({ scene, draw, tier, drag, contrast, 
     let syncQueued = false;
     // How many image textures the last frame drew with: checks read it to prove assets/ upload to the GPU.
     const scheduleTextureSync = () => {
-      if (gone || syncQueued || loadedTextureCount === lastWritten) return;
+      if (gone || syncQueued || imagesReady() === lastWritten) return;
       syncQueued = true;
       app.ticker.addOnce(
         () => {
           syncQueued = false;
           if (gone || !host.current) return;
-          if (loadedTextureCount !== lastWritten) {
-            host.current.dataset.textures = String(loadedTextureCount);
-            lastWritten = loadedTextureCount;
+          if (imagesReady() !== lastWritten) {
+            host.current.dataset.textures = String(imagesReady());
+            lastWritten = imagesReady();
           }
         },
         null,
@@ -142,7 +145,7 @@ export function PixiStage<S extends Scene>({ scene, draw, tier, drag, contrast, 
         const layer = new Container();
         app.stage.addChild(layer);
         live.current = { app, layer, scheduleTextureSync };
-        dot = ambient(app, tier, () => app.screen.width, () => app.screen.height);
+        if (!latest.current.draw.keepsPieces) dot = ambient(app, tier, () => app.screen.width, () => app.screen.height);
         const watch = frameWatch(tier, slower);
         app.ticker.add((t) => watch(t.deltaMS));
         app.renderer.on('resize', redraw);
@@ -164,16 +167,17 @@ export function PixiStage<S extends Scene>({ scene, draw, tier, drag, contrast, 
   }, [tier]);
 
   useEffect(redraw, [scene, draw, drag, contrast]);
+  useEffect(() => pointer.listen(() => latest.current.draw.keepsPieces && redraw()), [pointer]);
 
   useEffect(() => {
     const scheme = matchMedia('(prefers-color-scheme: dark)');
     const more = matchMedia('(prefers-contrast: more)');
-    scheme.addEventListener('change', redraw);
-    more.addEventListener('change', redraw);
+    scheme.addEventListener('change', repaint);
+    more.addEventListener('change', repaint);
     window.addEventListener('bgc:settings', redraw);
     return () => {
-      scheme.removeEventListener('change', redraw);
-      more.removeEventListener('change', redraw);
+      scheme.removeEventListener('change', repaint);
+      more.removeEventListener('change', repaint);
       window.removeEventListener('bgc:settings', redraw);
     };
   }, [tier]);

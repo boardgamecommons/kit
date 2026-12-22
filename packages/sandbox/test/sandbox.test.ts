@@ -1,6 +1,8 @@
 import { test, after } from 'node:test';
 import assert from 'node:assert/strict';
+import { availableParallelism } from 'node:os';
 import { performance } from 'node:perf_hooks';
+import { Worker } from 'node:worker_threads';
 import { createSandboxPool, SandboxError } from '../src/index.ts';
 
 const bundle = (body: string) => `globalThis.__bgc = (op, argsJson) => { ${body} };`;
@@ -84,6 +86,25 @@ test('per-call cpuMs gives a bot a bigger budget than a move', async () => {
   const tight = await timed(pool.run(bundle(`for (;;) {}`), 'bot', '{}', { cpuMs: 5 }));
   assert.equal(tight.error?.code, 'cpu');
   assert.match(tight.error!.message, /5 ms/);
+});
+
+test('rules waiting for a busy machine are not stopped: only their own CPU time counts', async () => {
+  const single = createSandboxPool({ size: 1, cpuMs: 60 });
+  // More spinning threads than cores, so the slot spends most of its life waiting.
+  const hogs = Array.from({ length: availableParallelism() * 4 }, () => new Worker('for (;;);', { eval: true }));
+  try {
+    await Promise.all(hogs.map((h) => new Promise((up) => h.once('online', up))));
+    const spin = bundle(`let i = 0; while (i < 6e5) i++; return 'done';`);
+    let slowest = 0;
+    for (let i = 0; i < 8; i++) {
+      const r = await timed(single.run(spin, 'spin', '{}'));
+      assert.equal(r.value, 'done', r.error?.message);
+      slowest = Math.max(slowest, r.ms);
+    }
+    console.log(`slowest call on the busy machine: ${slowest.toFixed(0)} ms of wall clock under a 60 ms CPU limit`);
+  } finally {
+    await Promise.all([single.close(), ...hogs.map((h) => h.terminate())]);
+  }
 });
 
 test('1,000 sequential normal calls', async () => {

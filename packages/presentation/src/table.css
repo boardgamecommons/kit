@@ -6,6 +6,20 @@ body { font-family: var(--bgc-font); background: var(--bgc-surface); color: var(
 .loading { margin: 0; padding: var(--bgc-space-4); }
 
 .table { height: 100%; display: flex; flex-direction: column; gap: var(--bgc-space-2); padding: var(--bgc-space-2); }
+/* The game's table, edge to edge. Text and quiet controls on it take their colour from it, not from the page theme. */
+.table { position: relative; }
+.table > :not(.table-top, .display-backdrop) { position: relative; }
+.table-top { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.table[data-surface] .stage { background: none; }
+.table[data-surface] .stage-canvas, .table[data-surface] .stage-svg { border-radius: 0; overflow: visible; }
+.table[data-surface=dark] :is(.hud-strip, .tray, .labels) { --bgc-ink: #f8f1e3; --bgc-ink-soft: #ded5c3; --bgc-surface: #1b1510; --bgc-line: #8d8471; --bgc-legal: #f0c060; --bgc-legal-bg: #1b1510; }
+.table[data-surface=light] :is(.hud-strip, .tray, .labels) { --bgc-ink: #1d1712; --bgc-ink-soft: #40362b; --bgc-surface: #fffaf0; --bgc-line: #7a6d5b; --bgc-legal: #245a31; --bgc-legal-bg: #fffaf0; }
+
+/* Words on the stage, placed in scene units and never under 12 px. */
+.labels { position: absolute; inset: 0; pointer-events: none; container-type: inline-size; color: var(--bgc-ink); }
+.label { position: absolute; transform: translate(var(--pull), -50%); font-size: max(calc(var(--size) * 100cqw), 0.75rem); line-height: 1.2; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.label[data-look=strong] { font-weight: 750; }
+.label[data-look=badge] { font-weight: 700; padding: 0.1em 0.6em; border-radius: 999px; background: var(--bgc-surface); }
 .hud-strip { display: flex; flex-wrap: wrap; align-items: center; gap: var(--bgc-space-2); flex: none; min-width: 0; max-width: 100%; }
 .hud-strip > * { flex: 1 1 auto; min-width: 0; max-width: 100%; }
 .hud-strip:empty { display: none; }

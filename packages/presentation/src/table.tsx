@@ -7,8 +7,11 @@ import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ComponentTyp
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { LiveAnnouncerProvider } from './live-announcer.ts';
+import { Labels } from './labels.tsx';
+import { isDarkSurface, paintSurface, surfaceColour, type Surface } from './materials.ts';
 import { Mirror, type Drag } from './mirror.tsx';
 import type { Draw, StageProps } from './pixi-stage.tsx';
+import { makePointer, type Pointer } from './pointer.ts';
 import { detectTier, TIERS, type Tier } from './quality.ts';
 import { minWidthFine, type Item, type Scene } from './scene.ts';
 import { buildSeatNames, formatSeat } from './seat.ts';
@@ -26,7 +29,9 @@ export interface GameUi<S extends Scene> {
   /** The PixiJS draw function, loaded on demand: `stage: () => import('./draw.ts')`. Keep anything the
    * Compatibility renderer shares with it out of draw.ts, or PixiJS comes back into the first download. */
   stage(): Promise<{ draw: Draw<S> }>;
-  Compat(props: { scene: S; drag: Drag; contrast: boolean }): ReactNode;
+  Compat(props: { scene: S; drag: Drag; contrast: boolean; pointer?: Pointer }): ReactNode;
+  /** The table under the stage, edge to edge behind the HUD and the tray, on every renderer. */
+  surface?: Surface;
   /** Name of the board for screen readers, such as "Hex board". */
   board: string;
   /** Game-specific HUD facts above the stage (scores, seats, last trick); the status line goes to the shell banner. */
@@ -96,6 +101,18 @@ function DisplayDialog({ choice, tier, onChoice, onClose }: { choice: Tier | 'au
 function Unavailable({ onSlower }: { onSlower: (t: Tier) => void }) {
   useEffect(() => onSlower('compatibility'), []);
   return null;
+}
+
+/** The table itself, painted behind everything. A plain 2D canvas: Compatibility devices see the same felt. */
+function TableTop({ surface }: { surface: Surface }) {
+  const ref = useRef<HTMLCanvasElement>(null);
+  useEffect(() => {
+    const canvas = ref.current!;
+    const ro = new ResizeObserver(([e]) => paintSurface(canvas, surface, e.contentRect.width, e.contentRect.height, Math.min(devicePixelRatio, 1.5)));
+    ro.observe(canvas.parentElement!);
+    return () => ro.disconnect();
+  }, [surface]);
+  return <canvas ref={ref} className="table-top" aria-hidden="true" />;
 }
 
 type Stage<S extends Scene> = ComponentType<Omit<StageProps<S>, 'draw'>>;
@@ -175,6 +192,7 @@ function Table<S extends Scene>({
   // Portrait space gets the game's narrow layout: the stage then fills a phone held upright.
   const [narrow, setNarrow] = useState(innerWidth < innerHeight);
   const area = useRef<HTMLDivElement>(null);
+  const pointer = useMemo(makePointer, []);
   useEffect(() => {
     const ro = new ResizeObserver(([e]) => setNarrow(e.contentRect.width < e.contentRect.height));
     ro.observe(area.current!);
@@ -212,7 +230,8 @@ function Table<S extends Scene>({
   const fineMinWidth = minWidthFine(scene);
   return (
     <LiveAnnouncerProvider>
-      <div className="table">
+      <div className="table" data-surface={ui.surface && !contrast ? (isDarkSurface(ui.surface) ? 'dark' : 'light') : undefined} style={ui.surface && !contrast ? { backgroundColor: surfaceColour(ui.surface) } : undefined}>
+        {ui.surface && !contrast && <TableTop surface={ui.surface} />}
         {ui.Hud && (
           <div className="hud-strip">
             <ui.Hud scene={scene} msg={msg} />
@@ -221,14 +240,15 @@ function Table<S extends Scene>({
         <div className="stage-area" ref={area} data-scroll-x>
           <div className="stage" data-renderer={tier === 'compatibility' ? 'compat' : 'pixi'} data-tier={tier} style={{ '--aspect': scene.width / scene.height, '--min-width': scene.minWidth && `${scene.minWidth}px`, '--min-width-fine': fineMinWidth !== undefined ? `${fineMinWidth}px` : undefined } as CSSProperties}>
             {tier === 'compatibility' ? (
-              <ui.Compat scene={scene} drag={drag} contrast={contrast} />
+              <ui.Compat scene={scene} drag={drag} contrast={contrast} pointer={pointer} />
             ) : (
               // Until PixiJS arrives the same Scene shows as Compatibility, so the table is never blank.
-              <Suspense fallback={<ui.Compat scene={scene} drag={drag} contrast={contrast} />}>
-                <Stage scene={scene} tier={tier} drag={drag} contrast={contrast} onSlower={slower} />
+              <Suspense fallback={<ui.Compat scene={scene} drag={drag} contrast={contrast} pointer={pointer} />}>
+                <Stage scene={scene} tier={tier} drag={drag} contrast={contrast} pointer={pointer} onSlower={slower} />
               </Suspense>
             )}
-            <Mirror scene={scene} label={ui.board} onPick={pick} onDrag={setDrag} />
+            {scene.labels && <Labels scene={scene} labels={scene.labels} />}
+            <Mirror scene={scene} label={ui.board} onPick={pick} onDrag={setDrag} pointer={pointer} />
           </div>
         </div>
         {ui.Tray && <ui.Tray scene={scene} msg={msg} propose={propose} />}

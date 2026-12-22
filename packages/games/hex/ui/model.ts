@@ -1,8 +1,7 @@
-// Hex's semantic presentation model: the rhombus board, edge goals and stones, read by the PixiJS stage
-// (draw.ts), the Compatibility renderer (compat.tsx) and the mirror. Every cell is a target, legal or not, so a
-// tap on a taken cell is explained by the shell.
-import type { Frame, Json, ToGame } from '@boardgamecommons/core';
-import { formatSeat, indexOf, token, type Item, type Scene } from '@boardgamecommons/presentation';
+// Hex's semantic presentation model: the rhombus board, edge goals and stones. Both renderers (through art.ts) and the mirror
+// read it. Every cell is a target, legal or not, so a tap on a taken cell is explained by the shell.
+import { SEAT_SHAPES, type Frame, type ToGame } from '@boardgamecommons/core';
+import { formatSeat, hexLayout, indexOf, type HexLayout, type Item, type Label, type Scene } from '@boardgamecommons/presentation';
 
 export interface HexView {
   board: { n: number; cells: (string | null)[] };
@@ -12,234 +11,192 @@ export interface HexView {
   swapped: boolean;
   winner: string | null;
 }
+type Side = 0 | 1;
 
-export const R = 27;
-export const COL = Math.sqrt(3) * R;
-const ORIGIN = { x: 74, y: 60 };
 export const COLS = 'ABCDEFGHIJK';
-
-export type Cell = Item & { kind: 'cell'; q: number; r: number; cx: number; cy: number; owner: 0 | 1 | null; legal: boolean; preview: 0 | 1 | null };
-export type HexScene = Scene<Cell> & { n: number; seats: string[]; mine: 0 | 1; winner: string | null; swapMove: Json; swapIndex?: number; swapSelected: boolean };
-
-export const centre = (q: number, r: number): [number, number] => [ORIGIN.x + (q + r * 0.5) * COL, ORIGIN.y + r * 1.5 * R];
 export const coord = (q: number, r: number) => `${COLS[q] ?? q}${r + 1}`;
+
+export type Thing =
+  /** A socket. `offer` is whose stone would go here. */
+  | (Item & { kind: 'cell'; q: number; r: number; owner: Side | null; legal: boolean; offer: Side | null })
+  /** `won` stones are the chain that joined the edges. */
+  | (Item & { kind: 'stone'; owner: Side; last: boolean; won: boolean })
+  | (Item & { kind: 'seat'; owner: Side; active: boolean });
+export type HexScene = Scene<Thing> & { n: number; layout: HexLayout; radius: number; chain: string[] };
+
+const NEXT = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, -1], [-1, 1]] as const;
+
+/** The shortest joined chain between the winner's edges, for lighting up. The rules have already said who won. */
+export function winningChain(v: HexView): [number, number][] {
+  if (!v.winner) return [];
+  const n = v.board.n;
+  const vertical = v.winner === v.seats[0];
+  const mine = (q: number, r: number) => q >= 0 && r >= 0 && q < n && r < n && v.board.cells[r * n + q] === v.winner;
+  const from = new Map<number, number>();
+  let edge: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const [q, r] = vertical ? [i, 0] : [0, i];
+    if (mine(q, r)) from.set(r * n + q, -1), edge.push(r * n + q);
+  }
+  while (edge.length) {
+    const next: number[] = [];
+    for (const at of edge) {
+      const [q, r] = [at % n, Math.floor(at / n)];
+      if ((vertical ? r : q) === n - 1) {
+        const path: [number, number][] = [];
+        for (let k = at; k !== -1; k = from.get(k)!) path.unshift([k % n, Math.floor(k / n)]);
+        return path;
+      }
+      for (const [dq, dr] of NEXT) {
+        const key = (r + dr) * n + q + dq;
+        if (mine(q + dq, r + dr) && !from.has(key)) from.set(key, at), next.push(key);
+      }
+    }
+    edge = next;
+  }
+  return [];
+}
 
 function status(f: Frame, v: HexView): string {
   if (v.winner) return `Game over: ${formatSeat(f, v.winner)} connected their edges.`;
-  if (f.seat !== null && f.activeSeats.includes(f.seat)) return `Your turn: choose an empty hex (move ${v.ply + 1}).`;
+  if (f.seat !== null && f.activeSeats.includes(f.seat)) return `Your turn: join ${f.seat === v.seats[0] ? 'top to bottom' : 'left to right'} (move ${v.ply + 1}).`;
   return `Waiting for ${formatSeat(f, v.toMove)}…`;
 }
 
-export function model({ frame: f, pending }: ToGame): HexScene {
+export function model({ frame: f, pending }: ToGame, narrow = false): HexScene {
   const v = f.view as unknown as HexView;
   const n = v.board.n;
-  const key = pending === null ? null : JSON.stringify(pending);
-  const mine: 0 | 1 = f.seat === v.seats[1] ? 1 : 0;
-  const items: Cell[] = [];
+  const p = pending as { kind?: string; q?: number; r?: number } | null;
+  const mine: Side = f.seat === v.seats[1] ? 1 : 0;
+  const side = (seat: string | null | undefined): Side | null => (seat === v.seats[0] ? 0 : seat === v.seats[1] ? 1 : null);
+
+  // Wide, the rhombus leans right and leaves two corners free; upright it leans down and leaves the same two. The seats sit there.
+  const [W, H] = narrow ? [420, 690] : [1200, 700];
+  const radius = narrow ? 21.6 : 36;
+  const half = (Math.sqrt(3) * radius) / 2;
+  const layout = hexLayout({ radius, top: narrow ? 'flat' : 'pointy', x: narrow ? (W - 15 * radius) / 2 : W / 2 - 15 * half, y: narrow ? H / 2 - 15 * half : H / 2 - 7.5 * radius });
+
+  const placed = f.log.flatMap((e) => e.events).filter((e) => e.type === 'placed' || e.type === 'swapped');
+  const lastAt = placed.at(-1);
+  const swap = placed.find((e) => e.type === 'swapped');
+  // A swapped stone is the opening stone, moved and turned over; every other stone is known by where it lies.
+  const pieceAt = (q: number, r: number) => ((swap ? swap.q === q && swap.r === r : v.ply === 1 || (placed[0]?.q === q && placed[0]?.r === r)) ? 'stone:first' : `stone:${q},${r}`);
+  const swapMove = { kind: 'swap' };
+  const swapIndex = indexOf(f.legalMoves, swapMove);
+  const swapping = p?.kind === 'swap';
+  const chain = winningChain(v).map(([q, r]) => `stone:${q},${r}`);
+
+  const items: Thing[] = [];
+  const stones: Thing[] = [];
+  const labels: Label[] = [];
   for (let r = 0; r < n; r++)
     for (let q = 0; q < n; q++) {
       const at = v.board.cells[r * n + q];
-      const owner = at === v.seats[0] ? 0 : at === v.seats[1] ? 1 : null;
+      const owner = side(at);
       const move = { kind: 'place', q, r };
       const moveIndex = indexOf(f.legalMoves, move);
-      const selected = key === JSON.stringify(move);
-      const [cx, cy] = centre(q, r);
+      const selected = p?.kind === 'place' && p.q === q && p.r === r;
+      const box = layout.box(q, r);
+      // The swap rule is played on the stone it takes.
+      const take = owner !== null && swapIndex !== undefined;
       items.push({
         id: `cell:${q},${r}`,
         kind: 'cell',
-        // Targets tile the board: one column pitch wide and one row pitch tall, centred on the hex.
-        x: cx - COL / 2,
-        y: cy - 0.75 * R,
-        w: COL,
-        h: 1.5 * R,
-        cx,
-        cy,
+        ...box,
         q,
         r,
         owner,
         legal: moveIndex !== undefined,
-        preview: selected && owner === null ? mine : null,
-        label: `Hex ${coord(q, r)}, ${at ? `occupied by ${formatSeat(f, at)}` : selected ? 'selected' : moveIndex !== undefined ? 'empty, legal move' : 'empty'}`,
-        move,
-        moveIndex,
-        selected,
+        offer: owner === null && moveIndex !== undefined && !selected ? mine : null,
+        label: take ? `Hex ${coord(q, r)}, take this stone and swap sides` : `Hex ${coord(q, r)}, ${at ? `occupied by ${formatSeat(f, at)}` : selected ? 'selected' : moveIndex !== undefined ? 'empty, legal move' : 'empty'}`,
+        move: take ? swapMove : move,
+        moveIndex: take ? swapIndex : moveIndex,
+        selected: take ? swapping : selected,
         data: { cell: `${q},${r}` },
       });
+      const shown = owner ?? (selected ? mine : null);
+      if (shown === null) continue;
+      const [cx, cy] = layout.centre(q, r);
+      const id = `stone:${q},${r}`;
+      const s = radius * 1.5;
+      stones.push({
+        id,
+        piece: owner === null ? id : pieceAt(q, r),
+        from: `seat:${shown}`,
+        kind: 'stone',
+        x: cx - s / 2,
+        y: cy - s / 2,
+        w: s,
+        h: s,
+        label: '',
+        owner: shown,
+        side: String(shown),
+        selected: owner === null || (take && swapping),
+        raise: 8,
+        last: owner !== null && lastAt?.q === q && lastAt?.r === r && !v.winner,
+        won: chain.includes(id),
+      });
+      if (take) labels.push({ id: 'swap', x: cx, y: cy - radius * 1.28, text: '⇄ Swap', size: narrow ? 14 : 17, look: 'badge' });
     }
-  const swapMove = { kind: 'swap' };
-  return {
-    width: 852,
-    height: 532,
-    // 1.5 R row pitch at 44 px: the board's width when every cell is a full touch target.
-    minWidth: Math.ceil((852 * 44) / (1.5 * R)),
-    status: status(f, v),
-    items,
-    n,
-    seats: v.seats,
-    mine,
-    winner: v.winner,
-    swapMove,
-    swapIndex: indexOf(f.legalMoves, swapMove),
-    swapSelected: key === JSON.stringify(swapMove),
-  };
-}
 
-export type TokenReader = (name: string) => string;
+  // Coordinates along the free sides, as the move log names them.
+  if (!narrow)
+    for (let i = 0; i < n; i++) {
+      const [tx, ty] = layout.centre(i, 0);
+      const [lx, ly] = layout.centre(0, i);
+      labels.push({ id: `col:${i}`, x: tx + half * 0.55, y: ty - radius * 1.75, text: COLS[i], size: 14 }, { id: `row:${i}`, x: lx - half * 2.05, y: ly, text: String(i + 1), size: 14 });
+    }
 
-const readDocToken: TokenReader = (name) => (typeof document === 'undefined' ? '' : token(name));
-
-/** Parses #rgb, #rrggbb, or rgb(r, g, b) into 0..255 RGB channels. */
-export function parseColour(colour: string): [number, number, number] | null {
-  const s = colour.trim();
-  const hex = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(s);
-  if (hex) {
-    const h = hex[1];
-    if (h.length === 3) return [parseInt(h[0] + h[0], 16), parseInt(h[1] + h[1], 16), parseInt(h[2] + h[2], 16)];
-    return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
-  }
-  const rgb = /^rgba?\(\s*([\d.]+)[\s,]+([\d.]+)[\s,]+([\d.]+)/i.exec(s);
-  if (rgb) return [Number(rgb[1]), Number(rgb[2]), Number(rgb[3])];
-  return null;
-}
-
-/** WCAG 2.2 relative luminance in [0, 1]. */
-export function relativeLuminance(colour: string): number {
-  const rgb = parseColour(colour);
-  if (!rgb) return 0;
-  const [r, g, b] = rgb.map((v) => {
-    const c = v / 255;
-    return c <= 0.04045 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+  // Top right belongs to the opponent and bottom left to you, the two corners the board leaves free.
+  const plate = narrow ? { w: 128, h: 74 } : { w: 232, h: 104 };
+  v.seats.forEach((seat, i) => {
+    const owner = i as Side;
+    const you = f.seat === null ? owner === 0 : owner === mine;
+    const [x, y] = you ? [narrow ? 10 : 34, H - plate.h - (narrow ? 14 : 40)] : [W - plate.w - (narrow ? 10 : 34), narrow ? 14 : 40];
+    const goal = owner === 0 ? 'Top to bottom' : 'Left to right';
+    const name = formatSeat(f, seat);
+    items.push({ id: `seat:${i}`, kind: 'seat', x, y, ...plate, owner, active: !v.winner && f.activeSeats.includes(seat), label: `${SEAT_SHAPES[i]} ${name}: connects ${owner === 0 ? 'top ↔ bottom' : 'left ↔ right'}` });
+    const tx = x + (narrow ? 50 : 92);
+    labels.push(
+      { id: `name:${i}`, x: tx, y: y + plate.h * 0.34, text: name, size: narrow ? 15 : 23, align: 'start', look: 'strong' },
+      { id: `goal:${i}`, x: narrow ? x + 10 : tx, y: y + plate.h * 0.72, text: goal, size: narrow ? 13 : 16, align: 'start' },
+    );
   });
-  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-}
-
-/** WCAG 2.2 contrast ratio in [1, 21]. */
-export function contrastRatio(a: string, b: string): number {
-  const la = relativeLuminance(a);
-  const lb = relativeLuminance(b);
-  return (Math.max(la, lb) + 0.05) / (Math.min(la, lb) + 0.05);
-}
-
-/** Picks black or white ink with the higher contrast against `background`. */
-export function pickInk(background: string): '#000000' | '#ffffff' {
-  return contrastRatio('#000000', background) >= contrastRatio('#ffffff', background) ? '#000000' : '#ffffff';
-}
-
-export interface BoardPalette {
-  dark: boolean;
-  highContrast: boolean;
-  board: string;
-  boardStart: string;
-  boardEnd: string;
-  cellLegal: string;
-  cell: string;
-  cellSelected: string;
-  cellStroke: string;
-  cellSelectedStroke: string;
-  label: string;
-  legalDot: string;
-  seat: readonly [string, string];
-  stoneMark: readonly ['#000000' | '#ffffff', '#000000' | '#ffffff'];
-  stoneStroke: string;
-}
-
-/** A seat's stone colour. Shared by both renderers, so it lives here, not in draw.ts. */
-export const seatColour = (i: number, readToken: TokenReader = readDocToken) => readToken(`--bgc-seat-${i}`) || (i ? '#a3221b' : '#1f5fa8');
-
-/** Theme-paired colours for both Hex renderers, read from Kit's shared CSS tokens. */
-export function boardPalette(readToken: TokenReader = readDocToken, contrast = false): BoardPalette {
-  const bg = readToken('--bgc-bg') || '#f6f4ef';
-  const surface = readToken('--bgc-surface') || '#ffffff';
-  const dark = relativeLuminance(bg) < 0.2;
-  const ink = readToken('--bgc-ink') || (dark ? '#f1eee8' : '#1d1b18');
-  const line = readToken('--bgc-line') || (dark ? '#4a4f57' : '#c9c2b6');
-  const seat0 = seatColour(0, readToken);
-  const seat1 = seatColour(1, readToken);
-  const focus = readToken('--bgc-focus') || (dark ? '#f0a35e' : '#b4500f');
-  const legal = readToken('--bgc-legal') || (dark ? '#7fd29b' : '#1d6b3a');
-
-  const highContrast =
-    contrast ||
-    (contrastRatio(bg, ink) >= 20 && contrastRatio(bg, line) >= 20);
-
-  const board = bg;
-  const boardStart = highContrast ? bg : dark ? '#22252a' : '#faf8f4';
-  const boardEnd = highContrast ? bg : dark ? '#14171b' : '#ede9e0';
-
-  const cellLegal = highContrast ? surface : dark ? '#3a424d' : surface;
-  const cell = highContrast ? (dark ? '#141414' : '#f0f0f0') : dark ? '#2c323a' : '#e8e4dc';
-  const cellSelected = highContrast ? surface : dark ? '#4a4030' : '#f6e7c8';
-
-  const cellStroke =
-    contrastRatio(line, cellLegal) >= 3 && contrastRatio(line, cell) >= 3
-      ? line
-      : dark
-        ? '#929ead'
-        : '#6b655c';
-
-  const cellSelectedStroke =
-    contrastRatio(focus, cellSelected) >= 3 && contrastRatio(focus, board) >= 3
-      ? focus
-      : pickInk(cellSelected);
-
-  const label = contrastRatio(ink, board) >= 4.5 ? ink : pickInk(board);
-  const legalDot = contrastRatio(legal, cellLegal) >= 3 ? legal : pickInk(cellLegal);
 
   return {
-    dark,
-    highContrast,
-    board,
-    boardStart,
-    boardEnd,
-    cellLegal,
-    cell,
-    cellSelected,
-    cellStroke,
-    cellSelectedStroke,
-    label,
-    legalDot,
-    seat: [seat0, seat1] as const,
-    stoneMark: [pickInk(seat0), pickInk(seat1)] as const,
-    stoneStroke: highContrast ? ink : dark ? '#0d0f12' : '#1d1b18',
+    width: W,
+    height: H,
+    status: status(f, v),
+    confirmLabel: swapping ? 'Swap sides' : p?.kind === 'place' ? `Place ${coord(p.q!, p.r!)}` : undefined,
+    items: [...items, ...stones],
+    labels,
+    n,
+    layout,
+    radius,
+    chain,
   };
-}
-
-export interface RailSegment {
-  seat: 0 | 1;
-  edge: 'top' | 'bottom' | 'left' | 'right';
-  x1: number;
-  y1: number;
-  x2: number;
-  y2: number;
 }
 
 export interface RailMarker {
-  seat: 0 | 1;
+  owner: Side;
   edge: 'top' | 'bottom' | 'left' | 'right';
-  shape: 'circle' | 'square';
-  x: number;
-  y: number;
+  q: number;
+  r: number;
 }
 
-/** Shared geometry for the four edge goal rails and their non-colour shape markers. */
-export function railGeometry(n: number): { rails: RailSegment[]; markers: RailMarker[] } {
-  const half = (Math.sqrt(3) * R) / 2;
-  const [tl, tr, bl, br] = [centre(0, 0), centre(n - 1, 0), centre(0, n - 1), centre(n - 1, n - 1)];
-  const rails: RailSegment[] = [
-    { seat: 0, edge: 'top', x1: tl[0] - 18, y1: tl[1] - R - 11, x2: tr[0] + 18, y2: tr[1] - R - 11 },
-    { seat: 0, edge: 'bottom', x1: bl[0] - 18, y1: bl[1] + R + 11, x2: br[0] + 18, y2: br[1] + R + 11 },
-    { seat: 1, edge: 'left', x1: tl[0] - half - 14, y1: tl[1] - 12, x2: bl[0] - half - 14, y2: bl[1] + 12 },
-    { seat: 1, edge: 'right', x1: tr[0] + half + 14, y1: tr[1] - 12, x2: br[0] + half + 14, y2: br[1] + 12 },
-  ];
-  const stops = [0, 0.5, 1];
-  const markers: RailMarker[] = rails.flatMap((r) =>
-    stops.map((t) => ({
-      seat: r.seat,
-      edge: r.edge,
-      shape: r.seat === 0 ? 'circle' : 'square',
-      x: r.x1 + (r.x2 - r.x1) * t,
-      y: r.y1 + (r.y2 - r.y1) * t,
-    })),
-  );
-  return { rails, markers };
+/** Each goal edge carries its owner's shape at three places, so an edge never depends on colour. */
+export function railMarkers(n: number): RailMarker[] {
+  return [1, (n - 1) / 2, n - 2].flatMap((i) => [
+    { owner: 0 as const, edge: 'top' as const, q: i, r: 0 },
+    { owner: 0 as const, edge: 'bottom' as const, q: i, r: n - 1 },
+    { owner: 1 as const, edge: 'left' as const, q: 0, r: i },
+    { owner: 1 as const, edge: 'right' as const, q: n - 1, r: i },
+  ]);
 }
+
+/** The stone, rail and board colours of each display. Stones differ from the board by 3:1 and carry their owner's shape. */
+export const COLOURS = {
+  table: { board: '#39434e', cell: '#242c35', stone: ['#4b97ec', '#ec7357'], ink: '#ffffff' },
+  light: { board: '#ffffff', cell: '#ffffff', stone: ['#0b4a94', '#9a1f12'], ink: '#ffffff' },
+  dark: { board: '#000000', cell: '#000000', stone: ['#8cc4ff', '#ffa08c'], ink: '#000000' },
+} as const;
