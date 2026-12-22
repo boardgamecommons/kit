@@ -63,8 +63,9 @@ const formatJson = (obj: unknown) => `${JSON.stringify(obj, null, 2).replace(/\{
 
 function measureSizes() {
   const out = mkdtempSync(join(tmpdir(), 'bgc-size-'));
+  const env = { ...process.env, BGC_TEST_HOOKS: '0' }; // the published build, whatever the caller tests with
   try {
-    const stdout = execFileSync(process.execPath, [join(root, 'scripts/pack-kit.ts'), out], { cwd: root, encoding: 'utf8' });
+    const stdout = execFileSync(process.execPath, [join(root, 'scripts/pack-kit.ts'), out], { cwd: root, env, encoding: 'utf8' });
     const { version, tarballs: files } = JSON.parse(stdout.trim().split(/\r?\n/).filter(Boolean).at(-1)!) as { version: string; tarballs: string[] };
     const tarballs: Record<string, number> = {};
     for (const file of files) tarballs[basename(file).replace(`-${version}.tgz`, '').replace(/^boardgamecommons-/, '')] = statSync(file).size;
@@ -72,7 +73,7 @@ function measureSizes() {
     const distDir = join(out, 'web-dist');
     execFileSync(process.execPath, [join(root, 'apps/web/build.ts'), '--out', distDir], {
       cwd: root,
-      env: { ...process.env, BGC_TEST_HOOKS: '0' },
+      env,
       stdio: 'ignore',
     });
     const webDist: Record<string, { rawBytes: number; gzipBytes: number }> = {};

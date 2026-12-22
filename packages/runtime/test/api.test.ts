@@ -456,7 +456,7 @@ test('distinct tester accounting, atomic 403 pre-check, structured cap errors, a
     assert.match(cappedRematchBody.resetsAt, /^\d{4}-\d{2}-01T00:00:00\.000Z$/);
     assert.equal(cappedRematchBody.openTableId, returningTableId);
 
-    // Local budget guard 429 on rematch also returns MONTHLY_TABLE_CAP_REACHED, resetsAt, and openTableId.
+    // The local budget guard counts tables for good, so its refusal names no reset date.
     const budgetRematch = await handleApi(
       new Request(`https://api.example/api/v1/tables/${openTableId}/rematch`, {
         method: 'POST',
@@ -467,8 +467,8 @@ test('distinct tester accounting, atomic 403 pre-check, structured cap errors, a
     );
     assert.equal(budgetRematch.status, 429);
     const budgetRematchBody = await budgetRematch.json();
-    assert.equal(budgetRematchBody.code, 'MONTHLY_TABLE_CAP_REACHED');
-    assert.match(budgetRematchBody.resetsAt, /^\d{4}-\d{2}-01T00:00:00\.000Z$/);
+    assert.equal(budgetRematchBody.code, 'TABLE_CEILING_REACHED');
+    assert.equal(budgetRematchBody.resetsAt, undefined);
     assert.equal(budgetRematchBody.openTableId, returningTableId);
 
     // Analytics exposes quota headroom fields; GET /status stays admin-gated.

@@ -1,4 +1,3 @@
-/// <reference path="./qrcode.d.ts" />
 // The control plane's HTTP API (docs/mvp-interfaces.md, "HTTP API"). Rooms are reached through `room()`,
 // bundle bytes through `bucket`; everything else is the catalog. The handlers take a fetch `Request` and return a
 // `Response`, so the Reference host (Node) and the hosted host (Workers) share them (ticket 58).
@@ -268,8 +267,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         }
         if (catalog.tableCount() >= ctx.budget.maxRooms) {
           throw new HttpError(429, `The local budget guard caps this runtime at ${ctx.budget.maxRooms} rooms, so no new table can start.`, {
-            code: 'MONTHLY_TABLE_CAP_REACHED',
-            resetsAt: nextMonthStart(),
+            code: 'TABLE_CEILING_REACHED',
             openTableId: findOpenTable(linkToken),
           });
         }
@@ -318,8 +316,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         const claimed = catalog.claimRematch(t.table_id, token(), () => {
           if (catalog.tableCount() >= ctx.budget.maxRooms)
             throw new HttpError(429, `The local budget guard caps this runtime at ${ctx.budget.maxRooms} rooms, so no new table can start.`, {
-              code: 'MONTHLY_TABLE_CAP_REACHED',
-              resetsAt: nextMonthStart(),
+              code: 'TABLE_CEILING_REACHED',
               openTableId: findOpenTable(t.link_token, t.table_id),
             });
           if (hosted) {
