@@ -11,6 +11,7 @@ export { painted } from './painted.tsx';
 export type { Fx, G, Paint, TableArt } from './paint.ts';
 export * from './pieces.ts';
 export * from './layout.ts';
+export * from './choose.ts';
 export type { Pointer } from './pointer.ts';
 export { play } from './sound.ts';
 export type { Drag } from './mirror.tsx';

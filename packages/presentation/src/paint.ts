@@ -52,7 +52,7 @@ export interface TableArt<S extends Scene> {
   height?(item: S['items'][number]): number;
   /** True for a piece that is not a rounded box, such as a round stone or a figure: its shadow takes the outline of its painting. */
   cut?(item: S['items'][number]): boolean;
-  /** Traces an item's outline from (0, 0), for lighting it up in a preview. Default: its box, slightly rounded. */
+  /** Traces an item's outline from (0, 0), for lighting it up in a preview. Default: its box, so neighbours on a grid join without a seam. */
   edge?(g: G, item: S['items'][number]): void;
   /** Celebrate what changed between two frames. */
   moments?(next: S, prev: S, fx: Fx): void;
@@ -149,7 +149,7 @@ export class Paintings<S extends Scene> {
         g.translate(i.x - x, i.y - y);
         g.beginPath();
         if (this.art.edge) this.art.edge(g, i as S['items'][number]);
-        else g.roundRect(0, 0, i.w, i.h, 6);
+        else g.rect(0, 0, i.w, i.h);
         draw();
         g.restore();
       }

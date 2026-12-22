@@ -293,7 +293,6 @@ export const art: TableArt<GardenScene> = {
   height: (t) => ({ cell: 0, tile: 2.4, bag: 4, seat: 1.2 })[t.kind],
 
   cut: (t) => t.kind === 'bag',
-  edge: (g, t) => g.rect(0, 0, t.w, t.h),
 
   moments(next, prev, fx) {
     const had = new Set(prev.items.filter((t) => t.kind === 'tile' && t.laid).map((t) => t.data?.at));

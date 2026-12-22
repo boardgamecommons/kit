@@ -146,7 +146,7 @@ export const art: TableArt<TableScene> = {
       if (t.kind === 'seat') g.translate(t.w * 0.04, t.h * 0.1), cardFan(g, t.w * 0.42, t.h * 0.84, t.cards, p, back);
     }
   },
-  height: (t) => ({ card: 1, deck: 3, seat: 0, you: 0, zone: 0 })[t.kind],
+  height: (t) => (t.kind === 'card' ? 1 : t.kind === 'deck' && t.count ? 3 : 0),
 
   moments(next, prev, fx) {
     if (!next.play || next.play.card === prev.play?.card) return;

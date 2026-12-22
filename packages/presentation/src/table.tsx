@@ -251,7 +251,7 @@ function Table<S extends Scene>({
                 <Stage scene={scene} tier={tier} drag={drag} contrast={contrast} pointer={pointer} onSlower={slower} />
               </Suspense>
             )}
-            {scene.labels && <Labels scene={scene} labels={scene.labels} />}
+            {scene.labels && <Labels scene={scene} labels={scene.labels} pointer={pointer} />}
             <Mirror scene={scene} label={ui.board} onPick={pick} onDrag={setDrag} onAim={setAim} pointer={pointer} />
             {aim && ui.Lens && <ui.Lens scene={scene} aim={aim} contrast={contrast} />}
           </div>

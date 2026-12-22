@@ -71,9 +71,9 @@ export function Mirror({ scene, label, onPick, onDrag, onAim, pointer }: { scene
     pointer?.set(null);
     const item = scene.items.find((i) => i.id === e.active.id);
     if (!item || !e.over) return;
-    // A piece that is only a choice was chosen when the drag began, so the place it lands on holds the move.
+    // A piece that is a choice was chosen when the drag began, so the place it lands on holds the move.
     const target = scene.items.find((i) => `drop:${i.id}` === e.over!.id);
-    onPick(onlyChoice(item) && target?.move !== undefined ? target : item);
+    onPick(item.select !== undefined && target?.move !== undefined ? target : item);
   };
   const start = (e: DragStartEvent) => {
     const item = scene.items.find((i) => i.id === e.active.id);

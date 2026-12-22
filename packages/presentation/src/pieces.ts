@@ -98,11 +98,17 @@ export function frame(g: G, x: number, y: number, w: number, h: number, o: { wid
   };
   g.save();
   if (!p.contrast) {
+    // The shadow falls outside only, so the frame may be painted before or after what it holds.
+    g.save();
+    g.beginPath();
+    g.rect(x - 200, y - 200, w + 400, h + 400);
+    g.roundRect(x + t, y + t, w - 2 * t, h - 2 * t, Math.max(3, r - t * 0.7));
+    g.clip('evenodd');
     [g.shadowColor, g.shadowBlur, g.shadowOffsetX, g.shadowOffsetY] = ['rgba(0, 0, 0, 0.55)', 34 * p.scale, 6 * p.scale, 16 * p.scale];
     box(g, x + 2, y + 2, w - 4, h - 4, r);
     g.fillStyle = '#1a100a';
     g.fill();
-    g.shadowColor = 'transparent';
+    g.restore();
   }
   ring();
   g.fillStyle = p.material(o.material ?? 'walnut', o.tint);
@@ -309,8 +315,8 @@ const INDEX_FONT = 'Georgia, "Times New Roman", serif';
 
 /** Half a court card: a bust with its crown, turned about the middle for the other half. */
 function court(g: G, rank: string, suit: Suit, w: number, h: number): void {
-  const red = suit === 'D' || suit === 'H';
-  const [robe, trim, gold, deep] = [red ? '#b3202e' : '#23395d', red ? '#23395d' : '#b3202e', '#dca73a', '#1f2430'];
+  const [robe, trim] = { H: ['#b3202e', '#23395d'], D: ['#c4532d', '#2f5d50'], S: ['#23395d', '#b3202e'], C: ['#2f5d50', '#c4532d'] }[suit];
+  const [gold, deep, steel] = ['#dca73a', '#1f2430', '#c9ced6'];
   const u = w / 40;
   g.save();
   g.beginPath();
@@ -326,14 +332,39 @@ function court(g: G, rank: string, suit: Suit, w: number, h: number): void {
     [g.lineWidth, g.strokeStyle] = [0.7 * u, deep];
     g.stroke();
   };
-  // Shoulders and a patterned robe, meeting the other half on the waist line.
-  shape([-20, 2, -17, -8, -7, -13, 7, -13, 17, -8, 20, 2], robe);
-  shape([-6, -13, 0, 2, 6, -13], trim);
-  for (const x of [-13, -9, 9, 13]) {
+  const dot = (x: number, y: number, r: number, fill: string) => {
     g.beginPath();
-    g.arc(x * u, (Math.abs(x) > 10 ? -4.6 : -7.4) * u, 1.35 * u, 0, Math.PI * 2);
-    g.fillStyle = gold;
+    g.arc(x * u, y * u, r * u, 0, Math.PI * 2);
+    g.fillStyle = fill;
     g.fill();
+    [g.lineWidth, g.strokeStyle] = [0.5 * u, deep];
+    g.stroke();
+  };
+  // What each one holds, behind the shoulder: the king a sword, the jack a halberd.
+  if (rank === 'K') {
+    shape([12.6, -11, 12.6, -31, 14, -34.5, 15.4, -31, 15.4, -11], steel);
+    shape([9.6, -13.2, 9.6, -11.2, 18.4, -11.2, 18.4, -13.2], gold);
+  } else if (rank === 'J') {
+    shape([-14.7, 2, -14.7, -34, -13.3, -34, -13.3, 2], gold);
+    shape([-14, -36, -11.6, -31.5, -7.8, -31, -9, -25.5, -13.3, -26.5, -14.7, -26.5, -17.6, -28.5, -16.2, -31.5], steel);
+  }
+  // Shoulders, and a robe cut to the rank, meeting the other half on the waist line.
+  if (rank === 'K') {
+    shape([-20, 2, -19, -9, -9, -14, 9, -14, 19, -9, 20, 2], robe);
+    // An ermine collar.
+    shape([-13, -11.6, -8, -14.6, 8, -14.6, 13, -11.6, 9, -6.4, 0, -4, -9, -6.4], '#f6efe0');
+    for (const [x, y] of [[-8, -10.6], [-3.4, -7.4], [3.4, -7.4], [8, -10.6]]) g.fillStyle = deep, g.fillRect((x - 0.45) * u, (y - 0.9) * u, 0.9 * u, 1.8 * u);
+    shape([-3, -4.6, 0, 2, 3, -4.6], trim);
+  } else if (rank === 'Q') {
+    shape([-18, 2, -14, -8, -6, -12.4, 6, -12.4, 14, -8, 18, 2], robe);
+    shape([-6, -12.4, -3, -5, 0, -3.4, 3, -5, 6, -12.4], '#f7e3cb');
+    for (const [x, y] of [[-4.4, -8.4], [-2.4, -5.6], [0, -4.4], [2.4, -5.6], [4.4, -8.4]]) dot(x, y, 0.85, '#fffaf0');
+    for (const s of [-1, 1]) shape([s * 7, -11, s * 10.6, 2, s * 7.4, 2, s * 4.8, -5], trim);
+  } else {
+    // A tabard in quarters.
+    shape([-17, 2, -15, -9, -7, -13, 0, -13, 0, 2], robe);
+    shape([17, 2, 15, -9, 7, -13, 0, -13, 0, 2], trim);
+    for (const y of [-9, -5, -1]) dot(0, y, 0.95, gold);
   }
   // Hair, face, crown.
   if (rank === 'Q') shape([-8, -11, -9.5, -21, -6, -27, 6, -27, 9.5, -21, 8, -11], gold);
@@ -369,6 +400,14 @@ function court(g: G, rank: string, suit: Suit, w: number, h: number): void {
       g.fillStyle = trim;
       g.fill();
     }
+    // Her rose.
+    g.beginPath();
+    g.moveTo(-13 * u, 1 * u);
+    g.quadraticCurveTo(-15.4 * u, -8 * u, -14 * u, -16 * u);
+    [g.lineWidth, g.strokeStyle] = [1.1 * u, '#2f5d50'];
+    g.stroke();
+    for (let k = 0; k < 5; k++) dot(-14 + 2.1 * Math.cos(k * 1.257), -18 + 2.1 * Math.sin(k * 1.257), 1.7, k % 2 ? '#d9485a' : '#c23246');
+    dot(-14, -18, 1.3, gold);
   } else {
     shape([-8.4, -23.4, -7.6, -29, 6, -30.6, 9.4, -24.4], robe);
     g.beginPath();
@@ -415,7 +454,7 @@ export function playingCard(g: G, w: number, h: number, card: { rank: string; su
       else pip(g, suit, px, py, size, ink);
     }
   } else {
-    const [cw, ch] = [w * 0.58, h * 0.76];
+    const [cw, ch] = [w * 0.6, h * 0.8];
     box(g, (w - cw) / 2, (h - ch) / 2, cw, ch, w * 0.03);
     g.fillStyle = p.contrast ? '#ffffff' : '#fdf6e4';
     g.fill();

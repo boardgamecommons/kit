@@ -117,6 +117,8 @@ export class Motion {
         const resting = Math.abs(a.toX - x) < 0.5 && Math.abs(a.toY - y) < 0.5 && Math.abs(grew - 1) < 0.01 && a.toTilt === tilt;
         if (!resting) {
           [a.toX, a.toY, a.toTilt] = [x, y, tilt];
+          // Turning takes the short way round: 270 to 0 is a quarter turn, not three.
+          a.tilt = tilt + ((((a.tilt - tilt) % 360) + 540) % 360) - 180;
           if (o.move) {
             const far = Math.hypot(x - a.x, y - a.y);
             a.journey = { x: a.x, y: a.y, tilt: a.tilt, scale: a.scale * grew, alpha: a.alpha, age: 0, wait: 0, ms: Math.min(520, TRAVEL * (0.55 + far / 700)), arc: Math.min(34, far / 9) };
