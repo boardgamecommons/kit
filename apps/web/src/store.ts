@@ -1,5 +1,5 @@
 // The shell's only persistent state, in localStorage: this browser's seat tokens, one per table, and its settings.
-import type { Settings } from '@boardgamecommons/core';
+import type { BotDifficulty, Settings } from '@boardgamecommons/core';
 import type { MatchOutcomeResult } from './match-summary.ts';
 
 export type SeatEntry = {
@@ -249,9 +249,9 @@ export async function joinTable(tableId: string, nickname: string) {
 }
 
 /** Starts a table on a private link with bots in `bots`, seats this browser, and returns the table id. */
-export async function startTable(linkToken: string, seatCount: number, bots: number[], nickname: string, turnSeconds?: number) {
+export async function startTable(linkToken: string, seatCount: number, bots: number[], nickname: string, turnSeconds?: number, botDifficulty?: BotDifficulty) {
   const id = testerId();
-  const t = await api('POST', '/tables', { linkToken, seats: seatCount, bots, turnSeconds, testerId: id });
+  const t = await api('POST', '/tables', { linkToken, seats: seatCount, bots, ...(botDifficulty ? { botDifficulty } : {}), turnSeconds, testerId: id });
   if (t.error) return t as ApiError;
   const j = await joinTable(t.tableId, nickname);
   if ('error' in j) return j;

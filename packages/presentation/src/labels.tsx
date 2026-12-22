@@ -13,13 +13,12 @@ function ems(l: Label): number {
   return g.measureText(l.text).width / 97 + (l.look === 'badge' ? 1.2 : 0);
 }
 
-export function Labels({ scene, labels, pointer }: { scene: Scene; labels: Label[]; pointer: Pointer }) {
+export function Labels({ scene, labels, pointer, textScale }: { scene: Scene; labels: Label[]; pointer: Pointer; textScale: number }) {
   // A preview says its own value, so the badge under it stands aside.
   const told = useSyncExternalStore(pointer.listen, () => scene.items.find((i) => i.id === pointer.id && i.preview?.value) ?? null);
   const under = (l: Label) => told && l.look === 'badge' && l.x > told.x && l.x < told.x + told.w && l.y > told.y && l.y < told.y + told.h;
-  const text = parseFloat(getComputedStyle(document.documentElement).fontSize) / 16;
   // Enlarged bars above and below leave the stage up to a tenth smaller, so its words grow that much more to come out as large as asked.
-  const scale = text > 1 ? text * (1 + 0.1 * Math.min(1, text - 1)) : 1;
+  const scale = textScale > 1 ? textScale * (1 + 0.1 * Math.min(1, textScale - 1)) : 1;
   const placed = useMemo(() => arrange(scene, labels, scale, ems), [scene, labels, scale]);
   return (
     <div className="labels" aria-hidden="true">

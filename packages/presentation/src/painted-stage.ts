@@ -5,6 +5,7 @@ import { settle, Motion } from './motion.ts';
 import { explained, HAZE, litKey, makePaint, Paintings, SHADOW, softShadow, SPILL, spotIn, type Fx, type TableArt } from './paint.ts';
 import type { Draw, DrawContext } from './pixi-stage.tsx';
 import type { Item, Scene } from './scene.ts';
+import { scaleFontSize } from './text-scale.ts';
 
 interface Node { root: Container; shadow: NineSliceSprite | Sprite | null; art: Sprite; look: string; w: number; h: number; cast: 'none' | 'box' | 'cut' }
 type Effect = (ms: number) => boolean;
@@ -94,7 +95,7 @@ class Table<S extends Scene> {
       this.drop();
       for (const n of this.nodes.values()) n.shadow?.destroy(), n.root.destroy({ children: true });
       this.nodes.clear();
-      this.paintings = new Paintings(this.art, makePaint(ctx.contrast, ctx.pixels, ctx.repaint), ctx.pixels);
+      this.paintings = new Paintings(this.art, makePaint(ctx.contrast, ctx.pixels, ctx.repaint, ctx.textScale), ctx.pixels);
       this.theme = theme;
     }
     const boardKey = `${scene.width}x${scene.height}|${this.art.boardKey?.(scene) ?? ''}`;
@@ -312,7 +313,7 @@ class Table<S extends Scene> {
     rise: (at, words, { colour = '#fff6dd', size = 34 } = {}) => {
       const p = this.at(at);
       if (!p) return;
-      const label = new Text({ text: words, anchor: 0.5, resolution: this.ctx.pixels, style: { fontFamily: 'system-ui, sans-serif', fontWeight: '800', fontSize: size * Math.min(this.ctx.textScale, 1.4), fill: colour, stroke: { color: '#1b120c', width: 5, join: 'round' } } });
+      const label = new Text({ text: words, anchor: 0.5, resolution: this.ctx.pixels, style: { fontFamily: 'system-ui, sans-serif', fontWeight: '800', fontSize: scaleFontSize(size, this.ctx.textScale), fill: colour, stroke: { color: '#1b120c', width: 5, join: 'round' } } });
       this.play(label, 1100, (q) => {
         label.position.set(p.x, p.y - 18 - 46 * out(q));
         label.scale.set(0.6 + 0.4 * settle(Math.min(1, q * 4)));

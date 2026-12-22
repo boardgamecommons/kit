@@ -148,10 +148,11 @@ export async function startStack(opts: StackOptions) {
             return new MfResponse(JSON.stringify({ error: message }), { status: 422 });
           }
         },
-        // The room reports each commit here (R-6): log length, and the winners and optional scores once the match has an outcome.
+        // The room reports each commit here (R-6): log length, bot seats, and the winners and optional scores once the match has an outcome.
         async TELEMETRY(req: any) {
-          const { tableId, moves, winners, scores } = await req.json();
+          const { tableId, moves, winners, scores, bots } = await req.json();
           catalog.recordMoves(tableId, moves, winners, Date.now(), scores ?? null);
+          if (Array.isArray(bots)) catalog.seatsToBots(tableId, bots);
           return new MfResponse('{}');
         },
       },
@@ -169,7 +170,7 @@ export async function startStack(opts: StackOptions) {
         apply: (state, seat, move, rngSeed) => call('apply', { state, seat, move, rngSeed }),
         view: (state, seat) => call('view', { state, seat }),
         status: (state) => call('status', { state }),
-        bot: (state, seat, rngSeed) => call('bot', { state, seat, rngSeed }),
+        bot: (state, seat, rngSeed, difficulty) => call('bot', { state, seat, rngSeed, ...(difficulty ? { difficulty } : {}) }),
         abandon: (state, seat) => call('abandon', { state, seat }),
         secretAudiences: (state) => call('secretAudiences', { state }),
         secrets: (state, seat) => call('secrets', { state, seat }),

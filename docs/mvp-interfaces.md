@@ -13,9 +13,9 @@ and in the checks in the same commit, and say why in the commit message.
 | `packages/core/src/index.ts` | the types, plus `createRng(seed)`, `stateHash(json)` (SHA-256 of canonical JSON), `hostOf(game)`, `startMatch(host, {version, seats, bots, seed})`, `act(host, rec, seat, action)` → `{ok: true, rec}` or `{ok: false, error}`, `frameFor(host, rec, seat \| null)`, `playBots(host, rec)` (bot seats move until a human must act or the game ends), `replay(host, {version, seats, bots, seed}, log)` → `{state, hash}` (a move that no longer applies throws, with its `seq`), `admit(host, seats, {matches, moves, first})` → `{problems}`, each `{kind, message, seed, seq}`, and `describeProblem(p)`. A game made by `bgc init` has `test/game.test.ts`, an example `node:test` file using these |
 | `packages/tabletop/src/index.ts` | `deck`, `hand`, `zones`, `counters`, `squareGrid`, `hexGrid`, `graphMap`, `importComponents({csv, images})` → `{components: [{id, image, fields}]}`; tests in `packages/tabletop/test/` |
 | `packages/games/<hearts\|hex\|terraces>/src/index.ts` | default export: a `Game` |
-| `packages/sandbox/src/index.ts` | `@boardgamecommons/sandbox`: QuickJS-Wasm worker pool that runs a game's rules with no I/O |
+| `packages/sandbox/src/index.ts` | `@boardgamecommons/sandbox`: QuickJS-Wasm worker pool that runs a game's rules with no I/O. Subpath `./realm` (`src/realm.ts`) is the same engine inside one thread, for hosts without worker threads |
 | `packages/presentation/src/index.ts` | `@boardgamecommons/presentation`: shared table UI (`mount`, mirror, PixiJS stage, Adaptive Quality, sound) |
-| `packages/runtime/src/stack.ts` | `@boardgamecommons/runtime`: `startStack({dataDir, budget?: {maxRooms, maxBundleBytes}})` → `{apiUrl, shellUrl, sandboxUrl, dataDir, restart(), stop()}`; `restart()` keeps ports and storage. Subpaths `./api`, `./catalog`, `./room` ship source for Worker bundlers |
+| `packages/runtime/src/stack.ts` | `@boardgamecommons/runtime`: `startStack({dataDir, budget?: {maxRooms, maxBundleBytes}})` → `{apiUrl, shellUrl, sandboxUrl, dataDir, restart(), stop()}`; `restart()` keeps ports and storage. Subpaths `./api`, `./catalog`, `./room`, `./security` ship source for Worker bundlers |
 | `packages/runtime/src/worker/` | all code that runs inside workerd (rooms); no `setTimeout`/`setInterval` |
 | `packages/host` | `@boardgamecommons/host`: hosted Cloudflare Workers (`./api`, `./frames`), shipped as source. The API Worker runs rules itself (`src/rules.ts`): it needs `limits.cpu_ms`, and no sandbox binding |
 | `apps/web` | `@boardgamecommons/shell`: `<Shell apiBase>` component (`.`) and built stylesheet (`./shell.css`) |
@@ -24,8 +24,8 @@ and in the checks in the same commit, and say why in the commit message.
 `hostOf` adapts a `Game` to the async host the kernel calls, so the same kernel runs in-process (CLI,
 tests) and against the sandbox (rooms). The kernel validates the actor and seat before calling the game,
 and always calls the game's `applyMove` for an illegal move so the game's own reason reaches the player.
-Undo replays the log without its last entry; it is allowed only for the seat that made that entry, and
-only when the entry's `seq` is above `revealBarrierSeq`.
+Undo replays the log without its last entry; it is allowed only while the match has no `outcome`, only for the seat
+that made that entry, never on an `abandon` entry, and only when the entry's `seq` is above `revealBarrierSeq`.
 
 ## Game package
 
@@ -50,7 +50,8 @@ AI disclosure (C-7): `bgc.json` must carry `"ai": {"art", "audio", "text", "code
 
 Optional `bgc.json` fields (new fields are always optional, so a newer `bgc` reads an older file; ticket 66):
 `hostProtocol` (the Host protocol the frame speaks; a published bundle without it declares the Kit's, now 1),
-`licence` (the game's SPDX id) and `assetLicences` (an SPDX id for each asset licence). `bgc init` writes `MIT`, `["CC0-1.0"]` and `1`.
+`licence` (the game's SPDX id) and `assetLicences` (an SPDX id for each asset licence), and `botDifficulty`
+(`true` when `computeBotMove` plays its fourth argument, `easy`, `normal` or `hard`, differently; only then does a table offer the choice). `bgc init` writes `MIT`, `["CC0-1.0"]` and `1`.
 A hosted host refuses licences outside ADR 0006 (c).
 
 ## CLI
@@ -78,15 +79,24 @@ All commands take `--json` and then print one JSON line last.
 | `POST /api/v1/versions/:versionId/revoke` | stops live tables on it (`{t: 'revoked'}` then close) within 10 s; later joins and tables get 410 |
 | Hosted host only (ticket 63): `POST /api/v1/designers` `{name}` with the admin secret as `Authorization: Bearer` | 201 `{designerId, token}`; the token is shown once and only its hash is kept. `POST /api/v1/designers/:id/withdraw` withdraws it. On the hosted host, publish and revoke need `Authorization: Bearer <Designer token>` (401 without, 403 for another Designer's game; the admin may revoke anything), and publish refuses `licence` or `assetLicences` outside ADR 0006 (c) with 400. Both hosts refuse a `hostProtocol` they don't speak with 400 |
 | Hosted host only (ticket 72), admin: `GET /api/v1/status`; `POST /api/v1/limits` `{monthlyTables}` | `{protocols: {spoken, live, missing}, monthlyTables: {limit, started}}`: a deploy must not go ahead while `missing` is non-empty. New tables past the month's limit (500 until set) get 429 |
-| `POST /api/v1/tables` `{linkToken, seats, bots: [seatIndex], turnSeconds?}` | `{tableId, joinUrl}`; uses the link's latest version; 400 outside the game's seat range; 429 past `maxRooms` |
-| `GET /api/v1/links/:linkToken` | `{name, versionId, minSeats, maxSeats}` for the game landing page; 404 for an unknown link |
+| `POST /api/v1/tables` `{linkToken, seats, bots: [seatIndex], botDifficulty?, turnSeconds?}` | `{tableId, joinUrl, botDifficulty}`; `normal` for a game without `botDifficulty`; uses the link's latest version; 400 outside the game's seat range; 429 past `maxRooms` |
+| `GET /api/v1/links/:linkToken` | `{name, versionId, minSeats, maxSeats, botDifficulty}` for the game landing page; 404 for an unknown link |
 | `GET /api/v1/tables/:id` | `{tableId, versionId, ranked: false, seats}` |
 | `POST /api/v1/tables/:id/join` `{nickname}` | `{seat, token}`; 403 once the link has 50 testers; 410 if revoked |
-| `GET /api/v1/tables/:id/ws?token=` | WebSocket: `ClientMessage` in, `ServerMessage` out; a `frame` on connect |
+| `POST /api/v1/tables/:id/rematch` `{token}` | `{tableId, joinUrl}`; finished tables only, creates or joins the linked rematch table and broadcasts `{t: 'rematch', tableId, initiatedBy}`; 403 for non-seat, 409 while unfinished, 410 if revoked, 429 on room or monthly cap |
+| `POST /api/v1/tables/:id/leave` `{token}` | seated player leaves the table and hands their seat to a bot; 403 for non-seat, 410 if revoked |
+| `POST /api/v1/tables/:id/expel` `{token, seat}` | seated player expels a timed-out opponent seat into a bot; 400 if `seat` missing, 403 for non-seat, 410 if revoked |
+| `POST /api/v1/tables/:id/reclaim-token` `{token}` (or `Authorization: Bearer`) | `{seat, reclaimToken, code, reclaimUrl, expiresAt}`; 15-minute single-use seat recovery link and 6-character code; 403 for non-seat, 410 if revoked |
+| `POST /api/v1/tables/:id/reclaim` `{token}` or `{code}` | `{seat, token, nickname}`; redeems a recovery token or 6-character code and disconnects the prior session; 400 if both missing, 403 if invalid, used or expired, 410 if revoked |
+| `POST /api/v1/tables/:id/seats/:seat/reissue` `{token}` (or `Authorization: Bearer`) | `{seat, nickname, reclaimToken, code, reclaimUrl, expiresAt}`; table host (`s0`) rotates another human seat's token, disconnects them and issues a recovery link; 400 for bot seat, 403 if not `s0`, 404 if unoccupied, 410 if revoked |
+| `POST /api/v1/tables/:id/abandon` `{token}` | marks the caller's seat as abandoned (`handleAbandon`); 403 for non-seat, 410 if revoked |
+| `GET /api/v1/tables/:id/ws[?token=]` | WebSocket: `ClientMessage` in, `ServerMessage` out; sends a `frame` on connect. Omit `token` for a spectator connection (`seat: null`, public frames only; 403 for an invalid `token`, 404 if table unknown, 410 if revoked). Out-of-band chat and reactions stay outside `MatchRecord` (so they never affect replay hashes): clients send `{t: 'chat', text, clientMessageId}` (at most 280 chars) or `{t: 'reaction', reaction}` (`thumbs-up\|suspicious\|clap\|laugh\|shrug\|alert`), and rooms send `{t: 'chat', message}`, `{t: 'chat-history', messages}` (last 100), `{t: 'reaction', event}`, and `{t: 'rematch', tableId, initiatedBy}` |
 | `GET /api/v1/tables/:id/public-frame` | Spectator frame. Games may expose public `tableBallot` choices during a simultaneous vote. |
 | `POST /api/v1/tables/:id/ballot` `{key, votes: [{token, choice}]}` | `{seq}`. `key` is the `tableBallot.key` from the public frame; spectator frames carry only the ballot title and choice labels. Submit a zero-based choice per eligible human seat in one commit. Every remaining human seat needs a token from this table. An incomplete or invalid batch changes nothing. A ballot whose key no longer matches the table, including after an undo, returns 409. |
 | `GET /api/v1/tables/:id/log` | `{log: [{seq, seat, events, clientMoveId}]}`, public events only |
 | `GET /api/v1/tables/:id/replay` | finished tables only: `{version, seats, bots, seed, log, finalHash}`; 403 if the game sets `publicReplay: false`, 409 while the match is still in play, 410 once its version is revoked (on the hosted host the admin still gets it) |
+| `POST /api/v1/tables/:id/reports` `{token, category, note, seq?}` | 201 `{id, tableId, seat, category, seq, submitted}`; `category` is `rules\|display\|softlock\|other`, `note` up to 1,000 chars; 400 on invalid fields, 403 for non-seat, 429 after 5 reports in 10 minutes |
+| `POST /api/v1/waitlist` `{contact, tier}` | 201 `{ok: true, tier}` for a valid email and `creator_pro` or `host_pass`; 400 otherwise |
 | `GET /api/v1/qr?data=<text>` | SVG QR code (`image/svg+xml`) for `data`; 400 if `data` is missing or over 2000 characters |
 | `GET /api/v1/games` | 404: there is no public index in Phase 1 |
 

@@ -12,6 +12,7 @@ export type { Fx, G, Paint, TableArt } from './paint.ts';
 export * from './pieces.ts';
 export * from './layout.ts';
 export * from './choose.ts';
+export { scaleFontSize, useTextScale } from './text-scale.ts';
 export type { Pointer } from './pointer.ts';
 export { play } from './sound.ts';
 export type { Drag } from './mirror.tsx';
