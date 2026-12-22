@@ -194,14 +194,14 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
     };
     /** A table with room, for the player who found `t` full: from a public table, only one that is listed too. */
     const openTableLike = (t: Table): string | null => {
-      if (t.visibility !== 'public') return findOpenTable(t.link_token, t.table_id);
+      if (t.visibility === 'private') return findOpenTable(t.link_token, t.table_id);
       return publicTables(catalog.version(t.version_id)?.game_id).find((o) => o.tableId !== t.table_id)?.tableId ?? null;
     };
     const publicTables = (gameId?: string) => catalog.openPublicTables(gameId ?? null).flatMap((row) => buildOpenTableListing(row, row.game_id, row.game_name) ?? []);
     /** Null until the host has sat down: whoever holds the first seat no bot has runs the table, and that must be the player who made it. */
     const buildOpenTableListing = (t: Table, gameId: string, gameName: string) => {
       const bots = JSON.parse(t.bots) as number[];
-      const seated = catalog.seatsAt(t.table_id);
+      const seated = catalog.seatsAt(t.table_id).filter((s) => !bots.includes(Number(s.seat.slice(1)))); // a player who left keeps their row, but a bot has the seat
       const humanSeatsTaken = seated.length;
       const botCount = bots.length;
       const openHumanSeats = t.seats - humanSeatsTaken - botCount;
@@ -263,8 +263,9 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         const protocol = manifest.hostProtocol ?? 1;
         if (!HOST_PROTOCOL_VERSIONS.includes(protocol))
           throw new HttpError(400, `bgc.json: "hostProtocol" is ${JSON.stringify(protocol)}, and this host speaks ${HOST_PROTOCOL_VERSIONS.join(', ')}. Update the Kit the game is built with.`);
-        const held = catalog.game(manifest.id)?.owner;
-        if (hosted && held && held !== owner) throw new HttpError(403, `The game id "${manifest.id}" belongs to another Designer.`);
+        // A game with no owner is the host's own: a Designer who could push to it would take over its link and its public listing.
+        const held = catalog.game(manifest.id);
+        if (hosted && held && held.owner !== owner) throw new HttpError(403, `The game id "${manifest.id}" is already taken.`);
         for (const p of Object.keys(files)) if (!PATH.test(p) || p.split('/').includes('..')) throw new HttpError(400, `${p} is not a path a game version may hold.`);
         if (!files['rules.js']) throw new HttpError(400, 'A game version needs rules.js.');
         const digest = digestOf(files);
@@ -412,8 +413,10 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
           : {};
         // A caller who sends a seat token also learns which seat it still holds, if any.
         const held = bearer ? { seat: catalog.seatFor(t.table_id, bearer) ?? null } : {};
-        // The link token also opens the creator's dashboard, so a table strangers can find does not carry it.
-        return send(200, { ...held, tableId: t.table_id, versionId: t.version_id, gameName: v?.name ?? null, phase, ended: t.ended !== null, ...matchStats, ranked: false, visibility: t.visibility, seats, botDifficulty: (t.bot_difficulty as BotDifficulty | null) ?? 'normal', ...(t.visibility === 'public' ? {} : { linkToken: t.link_token }), turnSeconds: t.turn_seconds, rematchTableId: t.rematch_table_id ?? null, openTableId: seats.some((s) => !s.bot && s.nickname === null) ? null : openTableLike(t), frameUrl: frameUrl(t.version_id), revoked: v?.revoked ?? null });
+        // The link token also opens the creator's dashboard, so a table strangers can find, or its rematch, does not carry it.
+        // Its rematch is private to the players, so only they are told where it is.
+        const closed = t.visibility === 'private';
+        return send(200, { ...held, tableId: t.table_id, versionId: t.version_id, gameName: v?.name ?? null, phase, ended: t.ended !== null, ...matchStats, ranked: false, visibility: t.visibility === 'public' ? 'public' : 'private', seats, botDifficulty: (t.bot_difficulty as BotDifficulty | null) ?? 'normal', ...(closed ? { linkToken: t.link_token } : {}), turnSeconds: t.turn_seconds, rematchTableId: closed || held.seat ? t.rematch_table_id ?? null : null, openTableId: seats.some((s) => !s.bot && s.nickname === null) ? null : openTableLike(t), frameUrl: frameUrl(t.version_id), revoked: v?.revoked ?? null });
       }
       case 'POST tables/:id/rematch': {
         const t = table(parts[1]);
@@ -461,7 +464,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
               throw new HttpError(r.status === 409 || r.status === 503 ? r.status : 422, r.body?.error ?? 'The rematch table could not start.');
             }
             // The rematch exists now, whether or not the old table hears of it: its players also find it by reloading.
-            await ctx.room(t.table_id, 'rematch', { tableId: nextTableId, initiatedBy: seat.nickname })
+            await ctx.room(t.table_id, 'rematch', { tableId: nextTableId, initiatedBy: seat.nickname, playersOnly: t.visibility !== 'private' })
               .catch((e) => console.error(`rematch not announced: ${(e as Error).message}`));
           })();
           pendingRematches.set(t.table_id, work);

@@ -2,6 +2,7 @@
 // share them (ticket 58).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -1029,6 +1030,22 @@ test('public table directory lists only games cleared by name, filters closed/pr
 
     // 11. Strangers are not offered a table nobody filled in a day.
     assert.equal(catalog.openPublicTables(null, Date.now() + 25 * 60 * 60 * 1000).length, 0);
+
+    // A player who leaves the lobby keeps a row for their nickname, but a bot has the seat: it counts once.
+    const left = await (await call('POST', 'tables', { linkToken: 'link-hearts', seats: 4, bots: [], visibility: 'public' })).json();
+    for (const nickname of ['Ines', 'Omar']) await call('POST', `tables/${left.tableId}/join`, { nickname });
+    catalog.seatsToBots(left.tableId, ['s1']);
+    const leftItem = (await (await call('GET', 'tables?visibility=public')).json()).tables.find((t: any) => t.tableId === left.tableId);
+    assert.deepEqual([leftItem.humanSeatsTaken, leftItem.botCount, leftItem.openHumanSeats], [1, 1, 2]);
+
+    // A game with no owner is the host's own. A Designer who pushed to it would take its link and its listing.
+    catalog.addDesigner('designer-1', 'Dee', createHash('sha256').update('dee-token').digest('hex'));
+    const takeover = await handleApi(new Request('https://shell.example/api/v1/publish', {
+      method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer dee-token' },
+      body: JSON.stringify({ manifest: { id: 'hearts', name: 'Hearts', version: '9.0.0', minSeats: 4, maxSeats: 4, licence: 'MIT', assetLicences: ['CC0-1.0'], ai: { art: 'none', audio: 'none', text: 'none', code: 'none' } }, files: { 'rules.js': btoa('x') } }),
+    }), hosted);
+    assert.equal(takeover.status, 403, await takeover.clone().text());
+    assert.match((await takeover.json()).error, /already taken/);
 
     // 12. A Designer who takes one of our game ids first is not cleared with it.
     const other = nodeDb(join(dir, 'other.sqlite'));

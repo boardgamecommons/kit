@@ -13,6 +13,7 @@ import {
   MAX_PUSH_SUBSCRIPTIONS_PER_SEAT,
   base64UrlEncode,
   computeAlarmSchedule,
+  dispatchPushForTable,
   ensureVapidKeys,
   isAllowedPushEndpoint,
   type PushSendRequest,
@@ -397,6 +398,27 @@ test('per-seat push subscription cap blocks excess endpoints while allowing upda
     });
     assert.equal(replacement.status, 200);
   });
+});
+
+test('an alert being prepared when its seat changes hands is not sent', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bgc-push-race-'));
+  const catalog = openCatalog(join(dir, 'catalog.sqlite'));
+  try {
+    catalog.addVersion({ version_id: 'hex@1.0.0+x', game_id: 'hex', semver: '1.0.0', name: 'Hex', digest: 'x', ui: null, min_seats: 2, max_seats: 2, ai: null }, 'link');
+    catalog.addTable({ table_id: 't1', version_id: 'hex@1.0.0+x', link_token: 'link', seats: 2, bots: '[]', turn_seconds: null });
+    const { endpoint, keys } = await makeFakeSubscription();
+    const send = async () => { sent++; return { status: 201 }; };
+    let sent = 0;
+    catalog.upsertPushSubscription({ table_id: 't1', seat: 's0', endpoint, ...keys });
+    const underway = dispatchPushForTable(catalog, { tableId: 't1', seats: ['s0'], kind: 'turn', runtime: { send } });
+    catalog.dropSeat('t1', 's0');
+    assert.deepEqual(await underway, { sent: 0, removed: 1, failed: 0 });
+    assert.equal(sent, 0);
+    catalog.upsertPushSubscription({ table_id: 't1', seat: 's0', endpoint, ...keys });
+    assert.equal((await dispatchPushForTable(catalog, { tableId: 't1', seats: ['s0'], kind: 'turn', runtime: { send } })).sent, 1);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
 
 test('slow push service does not block the room queue or delay subsequent moves', async () => {

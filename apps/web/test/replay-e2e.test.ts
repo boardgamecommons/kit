@@ -61,7 +61,7 @@ test('finished Hearts match supports sandboxed visual replay, ReplayBar keyboard
     // Confirm server log has >50 moves and replay endpoint is ready.
     const logRes = await fetch(`${stack.apiUrl}/api/v1/tables/${tableId}/log`);
     assert.equal(logRes.status, 200);
-    const { log } = (await logRes.json()) as { log: { seq: number }[] };
+    const { log } = (await logRes.json()) as { log: { seq: number; seat: string | null }[] };
     assert.ok(log.length > 50, `expected >50 moves in Hearts match, got ${log.length}`);
 
     const b = await browser();
@@ -89,26 +89,26 @@ test('finished Hearts match supports sandboxed visual replay, ReplayBar keyboard
       const loadMore = page.locator('[data-testid=log-load-more]');
       await loadMore.waitFor({ state: 'visible' });
       await loadMore.click();
-      const expandedRows = await page.locator('[data-testid=move-log-list] > li').count();
-      assert.ok(expandedRows > 50, `expected >50 rows after Load older moves, got ${expandedRows}`);
+      await page.locator('[data-testid=move-log-list] > li').nth(50).waitFor();
 
       // Sort toggle.
       const sortBtn = page.locator('[data-testid=log-sort-toggle]');
       await sortBtn.click();
-      assert.equal(await sortBtn.getAttribute('aria-pressed'), 'true');
-      const firstSeqOldest = await page.locator('[data-testid=move-log-list] > li').first().getAttribute('data-seq');
-      assert.equal(firstSeqOldest, '1');
+      await page.locator('[data-testid=log-sort-toggle][aria-pressed=true]').waitFor();
+      await page.locator('[data-testid=move-log-list] > li:first-child[data-seq="1"]').waitFor();
 
       // Seat filter.
       await page.locator('[data-testid=log-seat-filter]').selectOption('s1');
-      const filteredCount = await page.locator('[data-testid=move-log-list] > li').count();
-      assert.ok(filteredCount > 0 && filteredCount < log.length);
+      const byS1 = new Set(log.filter((e) => e.seat === 's1').map((e) => String(e.seq)));
+      await page.waitForFunction((own) => {
+        const rows = [...document.querySelectorAll('[data-testid=move-log-list] > li')];
+        return rows.length > 0 && rows.every((li) => own.includes(li.getAttribute('data-seq')!));
+      }, [...byS1]);
       await page.locator('[data-testid=log-seat-filter]').selectOption('all');
 
       // Keyword search.
       await page.locator('[data-testid=log-search]').fill('#12');
-      assert.equal(await page.locator('[data-testid=move-log-list] > li').count(), 1);
-      assert.equal(await page.locator('[data-testid=move-log-list] > li').first().getAttribute('data-seq'), '12');
+      await page.locator('[data-testid=move-log-list] > li:only-child[data-seq="12"]').waitFor();
       await page.locator('[data-testid=log-search]').fill('');
 
       // Launch visual replay.
@@ -136,11 +136,29 @@ test('finished Hearts match supports sandboxed visual replay, ReplayBar keyboard
         (expected) => document.querySelector('[data-testid=replay-counter]')?.textContent === expected,
         `Move 20 of ${log.length}`,
       );
-      assert.equal(await page.locator('[data-testid=move-row-20]').getAttribute('aria-current'), 'step');
+      await page.locator('[data-testid=move-row-20][aria-current=step]').waitFor();
 
       // Verify speed toggle.
       await page.locator('[data-testid=replay-speed-2]').click();
-      assert.equal(await page.locator('[data-testid=replay-speed-2]').getAttribute('aria-pressed'), 'true');
+      await page.locator('[data-testid=replay-speed-2][aria-pressed=true]').waitFor();
+
+      // On a host slower than the playback, each step waits for the frame before it, so every move is shown.
+      const asked: number[] = [];
+      let underway = 0;
+      let overlapped = false;
+      await page.route('**/replay/frame?*', async (route) => {
+        overlapped ||= underway++ > 0;
+        asked.push(Number(new URL(route.request().url()).searchParams.get('move')));
+        await new Promise((done) => setTimeout(done, 700));
+        underway--;
+        await route.continue();
+      });
+      await page.locator('[data-testid=replay-play]').click();
+      await page.waitForFunction((n) => document.querySelector('[data-testid=replay-counter]')?.textContent === `Move 23 of ${n}`, log.length);
+      await page.locator('[data-testid=replay-play]').click();
+      assert.equal(overlapped, false);
+      assert.deepEqual(asked.slice(0, 3), [21, 22, 23]);
+      await page.unrouteAll({ behavior: 'wait' });
 
       if (process.env.CAPTURE_REPLAY_SCREENSHOT) {
         await page.screenshot({ path: '/tmp/replay-hearts-desktop.png', fullPage: false });

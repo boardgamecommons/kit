@@ -14,7 +14,9 @@ export type Db = {
   transaction<T>(fn: () => T): T;
 };
 
-export type TableVisibility = 'private' | 'public';
+/** `unlisted` is a rematch of a public table: private to its players, who may be strangers to the creator, so it is never
+ * listed and never shows the creator's link token. */
+export type TableVisibility = 'private' | 'public' | 'unlisted';
 /** Our own games and the names they may be listed under. Only a game no Designer owns gets this without the host admin. */
 const FIRST_PARTY_LISTED: Record<string, string> = { hearts: 'Hearts', hex: 'Hex', terraces: 'Terraces' };
 /** A public table nobody has filled in this long is no longer offered to strangers. */
@@ -167,8 +169,8 @@ export function catalogOn(db: Db) {
         if (current.rematch_table_id) return { tableId: current.rematch_table_id, created: false as const, table: current };
         beforeCreate?.();
         const now = Date.now();
-        run('INSERT INTO tables (table_id, version_id, link_token, seats, bots, bot_difficulty, turn_seconds, created, started) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
-          candidateId, current.version_id, current.link_token, current.seats, current.bots, current.bot_difficulty ?? null, current.turn_seconds, now, startedAtOnce(current, now));
+        run('INSERT INTO tables (table_id, version_id, link_token, seats, bots, bot_difficulty, turn_seconds, visibility, created, started) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          candidateId, current.version_id, current.link_token, current.seats, current.bots, current.bot_difficulty ?? null, current.turn_seconds, current.visibility === 'private' ? 'private' : 'unlisted', now, startedAtOnce(current, now));
         run('UPDATE tables SET rematch_table_id = ? WHERE table_id = ? AND rematch_table_id IS NULL', candidateId, tableId);
         return { tableId: candidateId, created: true as const, table: current };
       });

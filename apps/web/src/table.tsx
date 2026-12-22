@@ -915,17 +915,15 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
 
   // Auto-play timer while replayPlaying is true.
   useEffect(() => {
-    if (!replayMode || !replayPlaying || replayTotal <= 0) return;
-    const intervalMs = Math.round(1000 / replaySpeed);
-    const id = setInterval(() => {
-      if (replayIndexRef.current >= replayTotal) {
-        setReplayPlaying(false);
-        return;
-      }
-      void seekReplay(replayIndexRef.current + 1);
-    }, intervalMs);
-    return () => clearInterval(id);
-  }, [replayMode, replayPlaying, replaySpeed, replayTotal, seekReplay]);
+    // The next step waits for the frame on its way, or a slow host would never show one.
+    if (!replayMode || !replayPlaying || replaySeeking || replayTotal <= 0) return;
+    if (replayIndex >= replayTotal) {
+      setReplayPlaying(false);
+      return;
+    }
+    const id = setTimeout(() => void seekReplay(replayIndex + 1), Math.round(1000 / replaySpeed));
+    return () => clearTimeout(id);
+  }, [replayMode, replayPlaying, replaySeeking, replayIndex, replaySpeed, replayTotal, seekReplay]);
 
   // Keyboard shortcuts for ReplayBar (Space, Left/Right arrows, Home/End, Escape).
   useEffect(() => {

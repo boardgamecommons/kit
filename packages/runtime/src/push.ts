@@ -335,6 +335,9 @@ export async function sendPushNotification(
   };
 }
 
+/** Not an HTTP status: the subscription was deleted while its alert was being prepared. */
+const GONE = 0;
+
 /** Dispatches push alerts for a table to the target seats, removing any stale 404/410 subscriptions. */
 export async function dispatchPushForTable(
   catalog: Catalog,
@@ -373,8 +376,14 @@ export async function dispatchPushForTable(
   await Promise.all(
     subs.map(async (sub) => {
       try {
-        const res = await sendPushNotification(sub, sub.seat, payload, vapid, transport);
-        if (res.ok) {
+        const res = await sendPushNotification(sub, sub.seat, payload, vapid, async (req) => {
+          // Keys and encryption take time, and the seat may have changed hands since: its alerts are not for the last holder.
+          if (!catalog.pushSubscriptionsForSeats(opts.tableId, [sub.seat]).some((s) => s.endpoint === sub.endpoint)) return { status: GONE };
+          return transport(req);
+        });
+        if (res.status === GONE) {
+          removed++;
+        } else if (res.ok) {
           sent++;
         } else if (res.stale) {
           catalog.deletePushSubscriptionsByEndpoint(sub.endpoint);

@@ -27,6 +27,8 @@ type Meta = {
   timeouts?: Record<SeatId, number>;
   rematchTableId?: string;
   rematchInitiatedBy?: string;
+  /** The rematch is not for spectators: anyone could be watching a table that was public. */
+  rematchPlayersOnly?: boolean;
   seatNames?: Record<SeatId, string>;
   /** Log positions an undo has replaced: a reader who stopped between `from` and `to` may hold entries that are gone. */
   rewritten?: { from: number; to: number };
@@ -618,7 +620,8 @@ export class MatchRoom extends DurableObject<Env> {
     return { t: 'revoked', reason: this.meta!.revoked!, kind: 'withdrawn' };
   }
 
-  rematchMessage(): ServerMessage | null {
+  rematchMessage(seat: SeatId | null): ServerMessage | null {
+    if (seat === null && this.meta?.rematchPlayersOnly) return null;
     return this.meta?.rematchTableId
       ? { t: 'rematch', tableId: this.meta.rematchTableId, initiatedBy: this.meta.rematchInitiatedBy ?? 'A player' }
       : null;
@@ -645,7 +648,7 @@ export class MatchRoom extends DurableObject<Env> {
           this.sendLobby(server, null);
         } else if (cached) {
           this.send(server, { t: 'frame', frame: cached });
-          const rematch = this.rematchMessage();
+          const rematch = this.rematchMessage(null);
           if (rematch) this.send(server, rematch);
           const history = this.chatHistory();
           if (history.length > 0) this.send(server, { t: 'chat-history', messages: history });
@@ -658,7 +661,7 @@ export class MatchRoom extends DurableObject<Env> {
                 return server.close(4410, 'revoked');
               }
               if (frame) this.send(server, { t: 'frame', frame });
-              const rematch = this.rematchMessage();
+              const rematch = this.rematchMessage(null);
               if (rematch) this.send(server, rematch);
               const history = this.chatHistory();
               if (history.length > 0) this.send(server, { t: 'chat-history', messages: history });
@@ -690,7 +693,7 @@ export class MatchRoom extends DurableObject<Env> {
           return server.close(4410, 'abandoned');
         }
         this.send(server, { t: 'frame', frame: await this.makeFrame(this.host(rec.version), rec, seat) });
-        const rematch = this.rematchMessage();
+        const rematch = this.rematchMessage(seat);
         if (rematch) this.send(server, rematch);
         const history = this.chatHistory();
         if (history.length > 0) this.send(server, { t: 'chat-history', messages: history });
@@ -920,12 +923,14 @@ export class MatchRoom extends DurableObject<Env> {
         }
       }
       if (op === 'rematch') {
-        const { tableId, initiatedBy } = (await req.json()) as { tableId: string; initiatedBy: string };
-        this.meta = { ...this.meta, rematchTableId: tableId, rematchInitiatedBy: initiatedBy };
+        const { tableId, initiatedBy, playersOnly } = (await req.json()) as { tableId: string; initiatedBy: string; playersOnly?: boolean };
+        this.meta = { ...this.meta, rematchTableId: tableId, rematchInitiatedBy: initiatedBy, ...(playersOnly ? { rematchPlayersOnly: true } : {}) };
         this.put('meta', this.meta);
         this.invalidatePublicFrame();
-        const rematch = this.rematchMessage()!;
-        for (const ws of this.ctx.getWebSockets() as WebSocket[]) this.send(ws, rematch);
+        for (const ws of this.ctx.getWebSockets() as WebSocket[]) {
+          const rematch = this.rematchMessage(((ws as any).deserializeAttachment() as { seat: SeatId | null }).seat);
+          if (rematch) this.send(ws, rematch);
+        }
         return Response.json({ ok: true });
       }
       return Response.json({ error: 'Unknown room operation.' }, { status: 404 });
@@ -962,7 +967,7 @@ export class MatchRoom extends DurableObject<Env> {
       if (cached) {
         this.send(ws, { t: 'frame', frame: cached });
         this.send(ws, { t: 'chat-history', messages: this.chatHistory() });
-        const rematch = this.rematchMessage();
+        const rematch = this.rematchMessage(null);
         if (rematch) this.send(ws, rematch);
         return;
       }
@@ -976,7 +981,7 @@ export class MatchRoom extends DurableObject<Env> {
           if (revoked) return this.send(ws, this.revokedMessage());
           if (frame) this.send(ws, { t: 'frame', frame });
           this.send(ws, { t: 'chat-history', messages: this.chatHistory() });
-          const rematch = this.rematchMessage();
+          const rematch = this.rematchMessage(null);
           if (rematch) this.send(ws, rematch);
         })
         .catch((e) => this.send(ws, { t: 'error', error: (e as Error).message }));
@@ -1018,7 +1023,7 @@ export class MatchRoom extends DurableObject<Env> {
         if (!rec) return this.sendLobby(ws, seat);
         this.send(ws, { t: 'frame', frame: await this.makeFrame(this.host(rec.version), rec, seat) });
         this.send(ws, { t: 'chat-history', messages: this.chatHistory() });
-        const rematch = this.rematchMessage();
+        const rematch = this.rematchMessage(seat);
         if (rematch) this.send(ws, rematch);
         return;
       }

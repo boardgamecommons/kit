@@ -85,6 +85,49 @@ test('server-linked rematch deduplicates concurrent clicks, broadcasts live, and
   });
 });
 
+test('a rematch of a public table is told to its players only, and never shows the creator link token', async () => {
+  await withStack(async (stack) => {
+    const { linkToken } = await push(stack, `${root}/packages/games/hex`);
+    const { tableId } = await createTable(stack, linkToken, 2, [], { visibility: 'public' });
+    const p0 = await join(stack, tableId, 'Maya');
+    const p1 = await join(stack, tableId, 'Stranger');
+    await finishHexMatch(stack, tableId, p0.token, p1.token);
+
+    const player = new Seat(stack, tableId, p1.token);
+    await player.connect();
+    const watch = async () => {
+      const ws = new WebSocket(`${stack.apiUrl.replace(/^http/, 'ws')}/api/v1/tables/${tableId}/ws`);
+      const seen: string[] = [];
+      ws.addEventListener('message', (e) => seen.push(JSON.parse(String(e.data)).t));
+      await new Promise((done) => ws.addEventListener('open', done, { once: true }));
+      return { ws, seen, settled: async () => { while (!seen.includes('frame')) await new Promise((r) => setTimeout(r, 20)); } };
+    };
+    const early = await watch();
+    await early.settled();
+
+    const told = player.next((m) => m.t === 'rematch');
+    const next = (await api(stack, 'POST', `/api/v1/tables/${tableId}/rematch`, { token: p0.token })).body.tableId;
+    assert.equal(((await told) as { tableId: string }).tableId, next);
+    const late = await watch();
+    await late.settled();
+    late.ws.send(JSON.stringify({ t: 'sync' }));
+    await new Promise((r) => setTimeout(r, 300));
+    assert.equal(early.seen.includes('rematch'), false, 'a spectator who was there');
+    assert.equal(late.seen.includes('rematch'), false, 'a spectator who came later');
+    for (const w of [early, late]) w.ws.close();
+    player.close();
+
+    const info = async (id: string, token?: string) => (await (await fetch(`${stack.apiUrl}/api/v1/tables/${id}`, { headers: token ? { authorization: `Bearer ${token}` } : {} })).json()) as Record<string, unknown>;
+    assert.equal((await info(tableId)).rematchTableId, null);
+    assert.equal((await info(tableId, 'not-a-seat')).rematchTableId, null);
+    assert.equal((await info(tableId, p1.token)).rematchTableId, next);
+    const nextInfo = await info(next);
+    assert.equal(nextInfo.visibility, 'private');
+    assert.equal('linkToken' in nextInfo, false, 'the stranger who played would otherwise hold the creator link');
+    assert.equal((await api(stack, 'GET', '/api/v1/tables?visibility=public')).body.tables.length, 0);
+  });
+});
+
 test('browser rematch broadcasts live banner, joins in one click with saved nickname, survives reload, and preserves shared mode', async () => {
   await withStack(async (stack) => {
     const { linkToken } = await push(stack, `${root}/packages/games/hex`);
