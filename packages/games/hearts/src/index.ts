@@ -1,6 +1,6 @@
 // Hearts for four seats. Pure rules: every card lives in one tabletop zone, state is plain JSON.
 // Zones: `hand:<seat>`, `trick` (in play order, led by `leader`) and `won:<seat>` (tricks taken this hand).
-import type { Game, GameEvent, MoveResult, Outcome, Rng, SeatId } from '@boardgamecommons/core';
+import type { BotDifficulty, Game, GameEvent, MoveResult, Outcome, Rng, SeatId } from '@boardgamecommons/core';
 import { deck, hand, zones } from '@boardgamecommons/tabletop';
 import type { Zones } from '@boardgamecommons/tabletop';
 
@@ -212,10 +212,32 @@ function legalMoves(st: State, seat: SeatId): Move[] {
 }
 
 /** Passes the cards most likely to cost points; plays low, ducks the trick, and dumps the queen of spades when void. */
-function botMove(st: State, seat: SeatId): Move {
+function botMove(st: State, seat: SeatId, rng: Rng, difficulty: BotDifficulty = 'normal'): Move {
+  const qsPlayed = st.seats.some((s) => st.zones[W(s)].includes('QS')) || st.zones.trick.includes('QS');
   if (st.phase === 'pass') {
-    const danger = (c: string) => (c === 'QS' ? 100 : c === 'AS' || c === 'KS' ? 90 : suit(c) === 'H' ? 50 + rank(c) : rank(c));
     const remaining = st.zones[H(seat)].filter((c) => !st.picks[seat].includes(c));
+    if (difficulty === 'easy' && rng.next() < 0.45) {
+      const shuffled = rng.shuffle(remaining);
+      if (st.picks[seat].length === 0) {
+        const pick3 = shuffled.slice(0, 3).sort(byCard);
+        return { kind: 'pass', cards: [pick3[0], pick3[1], pick3[2]] };
+      }
+      return { kind: 'pass', card: shuffled[0] };
+    }
+    const suitCounts: Record<string, number> = { C: 0, D: 0, S: 0, H: 0 };
+    for (const c of remaining) suitCounts[suit(c)]++;
+    const danger = (c: string) => {
+      if (c === 'QS') return 100;
+      if (c === 'AS' || c === 'KS') return 90;
+      if (suit(c) === 'H') return 50 + rank(c);
+      if (difficulty === 'hard') {
+        const s = suit(c);
+        // Prefer creating a void in short minor suits so we can slough points early.
+        const voidBonus = (s === 'C' || s === 'D') && suitCounts[s] <= 3 ? (4 - suitCounts[s]) * 18 : 0;
+        return rank(c) + voidBonus;
+      }
+      return rank(c);
+    };
     const ranked = [...remaining].sort((a, b) => danger(b) - danger(a) || byCard(a, b));
     if (st.picks[seat].length === 0) {
       const top3 = ranked.slice(0, 3).sort(byCard);
@@ -224,13 +246,25 @@ function botMove(st: State, seat: SeatId): Move {
     return { kind: 'pass', card: ranked[0] };
   }
   const legal = legalMoves(st, seat);
+  if (difficulty === 'easy' && legal.length > 1 && rng.next() < 0.4) {
+    return legal[rng.int(legal.length)];
+  }
   const cards = legal.map((m) => (m as { kind: 'play'; card: string }).card);
   const pick = (f: (c: string) => number) => cards.reduce((a, b) => (f(b) > f(a) ? b : a));
   const trick = st.zones.trick;
   let card: string;
   if (trick.length === 0) {
     const safe = cards.filter((c) => suit(c) !== 'H');
-    card = (safe.length ? safe : cards).reduce((a, b) => (rank(b) < rank(a) ? b : a));
+    const pool = safe.length ? safe : cards;
+    if (difficulty === 'hard') {
+      const avoidSpade = !qsPlayed && pool.some((c) => c === 'AS' || c === 'KS')
+        ? pool.filter((c) => suit(c) !== 'S')
+        : pool;
+      const candidates = avoidSpade.length ? avoidSpade : pool;
+      card = candidates.reduce((a, b) => (rank(b) < rank(a) ? b : a));
+    } else {
+      card = pool.reduce((a, b) => (rank(b) < rank(a) ? b : a));
+    }
   } else {
     const led = suit(trick[0]);
     const following = cards.filter((c) => suit(c) === led);
@@ -239,13 +273,22 @@ function botMove(st: State, seat: SeatId): Move {
       const under = following.filter((c) => rank(c) < top);
       const lastAndClean = trick.length === 3 && sum(trick) === 0;
       const safeHigh = following.filter((c) => c !== 'QS');
-      card = under.length
-        ? under.reduce((a, b) => (rank(b) > rank(a) ? b : a))
-        : lastAndClean && safeHigh.length
-          ? safeHigh.reduce((a, b) => (rank(b) > rank(a) ? b : a))
-          : following.reduce((a, b) => (rank(b) < rank(a) ? b : a));
+      if (under.length) {
+        card = under.reduce((a, b) => (rank(b) > rank(a) ? b : a));
+      } else if (lastAndClean && safeHigh.length) {
+        card = safeHigh.reduce((a, b) => (rank(b) > rank(a) ? b : a));
+      } else if (difficulty === 'hard' && trick.length === 3 && safeHigh.length) {
+        // Forced to take points as last player: shed the highest safe card in this suit.
+        card = safeHigh.reduce((a, b) => (rank(b) > rank(a) ? b : a));
+      } else {
+        card = following.reduce((a, b) => (rank(b) < rank(a) ? b : a));
+      }
     } else {
-      card = pick((c) => (c === 'QS' ? 100 : suit(c) === 'H' ? 50 + rank(c) : rank(c)));
+      card = pick((c) => {
+        if (c === 'QS') return 100;
+        if (difficulty === 'hard' && !qsPlayed && (c === 'AS' || c === 'KS')) return 85 + rank(c);
+        return suit(c) === 'H' ? 50 + rank(c) : rank(c);
+      });
     }
   }
   return { kind: 'play', card };
@@ -312,7 +355,7 @@ const hearts: Game<State, Move, View> = {
       handPoints: record(st.seats, (s) => sum(st.zones[W(s)])),
     };
   },
-  computeBotMove: (st, seat) => botMove(st, seat),
+  computeBotMove: (st, seat, rng, difficulty) => botMove(st, seat, rng, difficulty),
   handleAbandon: (st) => st,
   outcome(st): Outcome | null {
     if (st.phase !== 'over') return null;

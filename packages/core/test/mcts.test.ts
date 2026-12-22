@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createRng, mcts, type Game } from '../src/index.ts';
+import { createRng, mcts, mctsOptionsForDifficulty, type BotDifficulty, type Game } from '../src/index.ts';
 
 // Take-away: a pile of 7; take 1–3; whoever takes the last stone wins. From 7 the winning move is to take 3 (leaving 4).
 type S = { pile: number; turn: string; winner: string | null };
@@ -87,4 +87,64 @@ test('mcts handles non-terminal states where no active seat has legal moves with
   };
   const move = mcts(stuck, { moved: false }, 's1', createRng('stuck-seed'), { iterations: 50 });
   assert.ok(move === 'a' || move === 'b');
+});
+
+test('mcts performs single-pass legal move lookup per playout step and stays deterministic', () => {
+  let legalCalls = 0;
+  let applyCalls = 0;
+  const countedNim: Game<S, number, S> = {
+    ...nim,
+    getLegalMoves: (s, seat) => {
+      legalCalls++;
+      return nim.getLegalMoves(s, seat);
+    },
+    applyMove: (s, seat, move, rng) => {
+      applyCalls++;
+      return nim.applyMove(s, seat, move, rng);
+    },
+  };
+
+  const s = { pile: 15, turn: 's0', winner: null };
+  const moveA = mcts(countedNim, s, 's0', createRng('single-pass-seed'), { iterations: 100 });
+  assert.ok(applyCalls > 100, `expected >100 applyMove calls, got ${applyCalls}`);
+  // Single-pass lookup: 1 root lookup + at most 1 lookup per applyMove (node expansion or playout step).
+  assert.ok(legalCalls <= applyCalls + 1, `expected single-pass getLegalMoves (${legalCalls}) <= applyMove + 1 (${applyCalls + 1})`);
+
+  // Identical moves for fixed RNG seeds
+  const moveB = mcts(nim, s, 's0', createRng('single-pass-seed'), { iterations: 100 });
+  assert.equal(moveA, moveB);
+  for (const seed of ['det-1', 'det-2', 'det-3']) {
+    const first = mcts(nim, s, 's0', createRng(seed), { iterations: 80 });
+    const second = mcts(nim, s, 's0', createRng(seed), { iterations: 80 });
+    assert.equal(first, second);
+  }
+});
+
+test('mctsOptionsForDifficulty maps tiers to bounded iteration budgets and deterministic exploration noise', () => {
+  const easy = mctsOptionsForDifficulty('easy', { baseIterations: 100, maxIterations: 220 });
+  const normal = mctsOptionsForDifficulty('normal', { baseIterations: 100, maxIterations: 220 });
+  const hard = mctsOptionsForDifficulty('hard', { baseIterations: 100, maxIterations: 220 });
+
+  assert.ok(easy.iterations < normal.iterations, 'easy uses fewer iterations than normal');
+  assert.equal(normal.iterations, 100);
+  assert.equal(hard.iterations, 200);
+  assert.ok(hard.iterations <= 220, 'hard stays within maxIterations');
+  assert.ok((easy.randomMoveChance ?? 0) > 0, 'easy introduces controlled exploration noise');
+  assert.equal(normal.randomMoveChance ?? 0, 0);
+  assert.equal(hard.randomMoveChance ?? 0, 0);
+
+  // Respects tighter maxIterations cap
+  const capped = mctsOptionsForDifficulty('hard', { baseIterations: 100, maxIterations: 150 });
+  assert.equal(capped.iterations, 150);
+  assert.equal(mctsOptionsForDifficulty('normal', { baseIterations: 100, maxIterations: 40 }).iterations, 40, 'the cap also holds below the base');
+
+  const s = nim.setup({ seats: ['s0', 's1'], rng: createRng('x') });
+  const legal = nim.getLegalMoves(s, 's0');
+  for (const tier of ['easy', 'normal', 'hard'] as BotDifficulty[]) {
+    const opts = mctsOptionsForDifficulty(tier, { baseIterations: 120 });
+    const m1 = mcts(nim, s, 's0', createRng(`tier:${tier}`), opts);
+    const m2 = mcts(nim, s, 's0', createRng(`tier:${tier}`), opts);
+    assert.ok(legal.includes(m1), `${tier} move is legal`);
+    assert.equal(m1, m2, `${tier} move is deterministic for rng seed`);
+  }
 });

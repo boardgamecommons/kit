@@ -27,6 +27,8 @@ Use once `bgc rules check <game folder>` passes. `src/index.ts` must default-exp
     shared among a subset of seats (never spectators); admission leak fuzzing enforces these audiences;
   - `publicReplay?: boolean`: set `false` when the seed or action log must stay private after the match ends (`GET /api/v1/tables/:id/replay` then returns `403`);
   - `tableBallot?(state)` returns `{ title, choices: { label, move }[] }` during a simultaneous vote on a shared table, or `null` outside the voting phase;
+  - `turnSecondsFor?(state)` returns a per-phase turn time limit in seconds, or `null` to pause the clock (omit to use the table's `turnSeconds`);
+  - `phaseKey?(state)` returns an optional phase key (`string | null`) for the turn clock so partial simultaneous moves with the same key keep the running deadline;
   - `handleAbandon(state, seat)` returns the state after `seat` leaves for good (a bot takes over or the seat is skipped);
   - `activeSeats` follows the phase's `active`; `outcome` returns null until the end, then `{ winners, scores }`.
 - Use `@boardgamecommons/tabletop` (`deck`, `hand`, `zones`, `counters`, `squareGrid`, `hexGrid`, `graphMap`) before writing your own helpers.
