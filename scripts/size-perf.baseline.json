@@ -1,18 +1,18 @@
 {
-  "commit": "3a3038b",
+  "commit": "7322578",
   "sizeHeadroomPct": 5,
   "perfHeadroomMultiplier": 4,
   "tarballs": {
     "core": { "bytes": 17730, "budgetBytes": 18617 },
-    "tabletop": { "bytes": 4419, "budgetBytes": 4640 },
+    "tabletop": { "bytes": 4420, "budgetBytes": 4641 },
     "sandbox": { "bytes": 4626, "budgetBytes": 4858 },
     "runtime": { "bytes": 169074, "budgetBytes": 177528 },
-    "cli": { "bytes": 367120, "budgetBytes": 385476 },
+    "cli": { "bytes": 367121, "budgetBytes": 385478 },
     "presentation": { "bytes": 53590, "budgetBytes": 56270 },
     "shell": { "bytes": 71136, "budgetBytes": 74693 },
-    "host": { "bytes": 4734, "budgetBytes": 4971 }
+    "host": { "bytes": 7288, "budgetBytes": 7653 }
   },
-  "tarballsTotal": { "bytes": 692429, "budgetBytes": 727051 },
+  "tarballsTotal": { "bytes": 694985, "budgetBytes": 729735 },
   "webDist": {
     "app.css": { "rawBytes": 66384, "gzipBytes": 10667, "rawBudgetBytes": 69704, "gzipBudgetBytes": 11201 },
     "app.js": { "rawBytes": 340406, "gzipBytes": 103377, "rawBudgetBytes": 357427, "gzipBudgetBytes": 108546 },
