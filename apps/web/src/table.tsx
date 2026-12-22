@@ -1,7 +1,7 @@
 // A seated table: one WebSocket per seat, the game frame in a sandboxed iframe, and the platform's
 // TurnPhaseBanner, seats, ActionBar (confirm, UndoConfirmGuard, rematch), ActionLog and invite (PRD §9).
 // The table fills the viewport and never scrolls (ADR 0005 (b)5); seats, moves and invite live in a drawer.
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode, type SyntheticEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { CHAT_HISTORY_LIMIT, CHAT_MAX_LENGTH, HOST_PROTOCOL_VERSIONS, INIT, SEAT_SHAPES, agreeProtocol, legalIndex, type ChatMessage, type ClientMessage, type Frame, type GameEvent, type HudInfo, type HudTool, type Init, type Json, type Platform, type ReactionEvent, type ReactionId, type ServerMessage, type ToFrame, type ToGame, type ToShell } from '@boardgamecommons/core';
 import { api, apiUrl, isStorageFailed, joinTable, removeSeat, saveSettings, settings, updateSeatMeta, wsUrl, type ApiError } from './store.ts';
@@ -16,6 +16,8 @@ import { rulebookFor, type RuleSectionId } from './rules.ts';
 const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 const REACTION_TOAST_MS = 3000;
 const CHAT_MUTE_STORAGE_KEY = 'bgc:chat-muted';
+const DRAWER_TABS = ['table', 'chat', 'rules', 'report'] as const;
+type DrawerTab = (typeof DRAWER_TABS)[number];
 
 const QUICK_REACTIONS: readonly { id: ReactionId; label: string; phrase: string; tone?: 'warn' }[] = [
   { id: 'thumbs-up', label: 'Thumbs up', phrase: 'thumbs up' },
@@ -241,7 +243,21 @@ function ReactionIcon({ reaction }: { reaction: ReactionId }) {
 export function Table({ tableId, token, rematchToken, nickname, sharedAction, shared, onTakeSeat, onGameName }: {
   tableId: string; token: string | null; rematchToken?: string | null; nickname: string; sharedAction?: (frame: Frame | null) => ReactNode; shared?: boolean; onTakeSeat?: () => void; onGameName?: (name: string) => void;
 }) {
-  const [drawerTab, setDrawerTab] = useState<'table' | 'chat' | 'rules' | 'report'>('table');
+  const [drawerTab, setDrawerTab] = useState<DrawerTab>('table');
+  const drawerTabRefs = useRef<Partial<Record<DrawerTab, HTMLButtonElement | null>>>({});
+  const onDrawerTabKeyDown = (e: ReactKeyboardEvent<HTMLButtonElement>, current: DrawerTab) => {
+    const idx = DRAWER_TABS.indexOf(current);
+    let nextIdx: number | null = null;
+    if (e.key === 'ArrowRight') nextIdx = (idx + 1) % DRAWER_TABS.length;
+    else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + DRAWER_TABS.length) % DRAWER_TABS.length;
+    else if (e.key === 'Home') nextIdx = 0;
+    else if (e.key === 'End') nextIdx = DRAWER_TABS.length - 1;
+    if (nextIdx === null) return;
+    e.preventDefault();
+    const next = DRAWER_TABS[nextIdx];
+    setDrawerTab(next);
+    drawerTabRefs.current[next]?.focus();
+  };
   const [unreadCount, setUnreadCount] = useState(0);
   const [chatMuted, setChatMuted] = useState<boolean>(() => readSessionMute());
   const [chatDraft, setChatDraft] = useState('');
@@ -440,6 +456,12 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
   // At the end the game shows its own result: open the drawer only where it leaves the table in view.
   const drawerOpen = drawer ?? (!shared && (openSeats > 0 || (!!frame?.outcome && roomy)));
   const overlayDrawer = drawerOpen && !wideDrawer;
+  useEffect(() => {
+    window.dispatchEvent(new CustomEvent('bgc:drawer-modal', { detail: { open: overlayDrawer } }));
+    return () => {
+      window.dispatchEvent(new CustomEvent('bgc:drawer-modal', { detail: { open: false } }));
+    };
+  }, [overlayDrawer]);
   chatViewStateRef.current = { drawerOpen, drawerTab, chatMuted, mySeat: frame?.seat ?? null };
   useEffect(() => {
     if (drawerOpen && drawerTab === 'chat') setUnreadCount(0);
@@ -1166,14 +1188,17 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
             </div>
             <div className="drawer-tabs" role="tablist" aria-label="Table drawer sections">
               <button
+                ref={(el) => { drawerTabRefs.current.table = el; }}
                 type="button"
                 role="tab"
                 id="tab-table"
                 data-testid="tab-table"
                 className={`quiet drawer-tab${drawerTab === 'table' ? ' active' : ''}`}
+                tabIndex={drawerTab === 'table' ? 0 : -1}
                 aria-selected={drawerTab === 'table'}
                 aria-controls="panel-table"
                 onClick={() => setDrawerTab('table')}
+                onKeyDown={(e) => onDrawerTabKeyDown(e, 'table')}
               >
                 <svg className="btn-icon" viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <circle cx="7.5" cy="7" r="2.5" />
@@ -1184,14 +1209,18 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
                 <span>Table</span>
               </button>
               <button
+                ref={(el) => { drawerTabRefs.current.chat = el; }}
                 type="button"
                 role="tab"
                 id="tab-chat"
                 data-testid="tab-chat"
                 className={`quiet drawer-tab${drawerTab === 'chat' ? ' active' : ''}`}
+                tabIndex={drawerTab === 'chat' ? 0 : -1}
                 aria-selected={drawerTab === 'chat'}
                 aria-controls="panel-chat"
+                aria-label={drawerTab !== 'chat' && visibleUnread > 0 ? `Chat, ${visibleUnread} unread ${visibleUnread === 1 ? 'message' : 'messages'}` : undefined}
                 onClick={() => setDrawerTab('chat')}
+                onKeyDown={(e) => onDrawerTabKeyDown(e, 'chat')}
               >
                 <svg className="btn-icon" viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                   <path d="M3.5 5.5A2 2 0 0 1 5.5 3.5H14.5A2 2 0 0 1 16.5 5.5V12A2 2 0 0 1 14.5 14H8L4.2 16.8C3.8 17.1 3.5 16.9 3.5 16.4V5.5Z" />
@@ -1202,24 +1231,32 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
                 )}
               </button>
               <button
+                ref={(el) => { drawerTabRefs.current.rules = el; }}
                 type="button"
                 role="tab"
                 id="tab-rules"
+                tabIndex={drawerTab === 'rules' ? 0 : -1}
                 aria-selected={drawerTab === 'rules'}
+                aria-controls="panel-rules"
                 data-testid="drawer-tab-rules"
                 className={`quiet drawer-tab${drawerTab === 'rules' ? ' active' : ''}`}
                 onClick={() => setDrawerTab('rules')}
+                onKeyDown={(e) => onDrawerTabKeyDown(e, 'rules')}
               >
                 <span>Rules</span>
               </button>
               <button
+                ref={(el) => { drawerTabRefs.current.report = el; }}
                 type="button"
                 role="tab"
                 id="tab-report"
+                tabIndex={drawerTab === 'report' ? 0 : -1}
                 aria-selected={drawerTab === 'report'}
+                aria-controls="panel-report"
                 data-testid="drawer-tab-report"
                 className={`quiet drawer-tab${drawerTab === 'report' ? ' active' : ''}`}
                 onClick={() => setDrawerTab('report')}
+                onKeyDown={(e) => onDrawerTabKeyDown(e, 'report')}
               >
                 <span>Report Bug</span>
               </button>
@@ -1518,7 +1555,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
               </div>
             </div>
           ) : drawerTab === 'rules' ? (
-            <div className="rules-panel" data-testid="rules-panel">
+            <div id="panel-rules" role="tabpanel" aria-labelledby="tab-rules" className="rules-panel" data-testid="rules-panel">
               <nav className="rule-pills" aria-label="Rulebook sections">
                 {rulebook.sections.map((sec) => (
                   <a
@@ -1564,7 +1601,9 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
               </button>
             </div>
           ) : (
-            <BugReport tableId={tableId} token={token} seq={frame?.seq ?? 0} revoked={Boolean(revoked)} />
+            <div id="panel-report" role="tabpanel" aria-labelledby="tab-report" className="drawer-panel drawer-panel-report">
+              <BugReport tableId={tableId} token={token} seq={frame?.seq ?? 0} revoked={Boolean(revoked)} />
+            </div>
           )}
         </aside>
         {info ? (
@@ -1646,7 +1685,7 @@ function getFocusable(container: HTMLElement): HTMLElement[] {
       'a[href], summary, button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
     ),
   ).filter((el) => {
-    if (el.hasAttribute('hidden') || el.closest('[hidden], [inert], details:not([open]) > :not(summary)')) return false;
+    if (el.getAttribute('tabindex') === '-1' || el.hasAttribute('hidden') || el.closest('[hidden], [inert], details:not([open]) > :not(summary)')) return false;
     const style = getComputedStyle(el);
     return style.display !== 'none' && style.visibility !== 'hidden' && el.getClientRects().length > 0;
   });

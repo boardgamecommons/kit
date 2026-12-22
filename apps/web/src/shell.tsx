@@ -1,7 +1,7 @@
 // The Board Game Commons platform shell (PRD §9): join, game landing, Your-turn queue, settings. Pages are full loads;
 // the only client state worth keeping across them is the seat tokens in store.ts. Published as
 // @boardgamecommons/shell (ticket 62): a host mounts <Shell />; the Reference host's own page is main.tsx.
-import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { applySettings, type Frame, type Platform, type ServerMessage, type Settings } from '@boardgamecommons/core';
 import { api, apiUrl, clearHotSeats, lastNickname, loadHotSeats, removeSeat, saveHotSeats, saveSeat, saveSettings, seats, setApiBase, settings, startTable, testerId, updateSeatMeta, wsUrl, type ApiError, type LocalSeat } from './store.ts';
 import { TURN_TIMER_PRESETS, computeSkewMs, formatCountdown, isLowTime, remainingTurnMs } from './turn-clock.ts';
@@ -44,6 +44,21 @@ export function useDocumentTitle(title: string) {
 function App() {
   const path = location.pathname;
   const [helpOpen, setHelpOpen] = useState(false);
+  const [headerInert, setHeaderInert] = useState(false);
+  const headerRef = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    const onDrawerModal = (ev: Event) => {
+      const open = Boolean((ev as CustomEvent<{ open?: boolean }>).detail?.open);
+      if (headerRef.current) {
+        headerRef.current.inert = open;
+        if (open) headerRef.current.setAttribute('aria-hidden', 'true');
+        else headerRef.current.removeAttribute('aria-hidden');
+      }
+      setHeaderInert(open);
+    };
+    window.addEventListener('bgc:drawer-modal', onDrawerModal);
+    return () => window.removeEventListener('bgc:drawer-modal', onDrawerModal);
+  }, []);
   let m: RegExpMatchArray | null;
   const page = (m = path.match(/^\/t\/([^/]+)/)) ? (new URLSearchParams(location.search).has('shared') ? <SharedTablePage tableId={m[1]} /> : <TablePage tableId={m[1]} />)
     : (m = path.match(/^\/g\/([^/]+)\/dashboard/)) ? <DashboardPage linkToken={m[1]} />
@@ -57,7 +72,7 @@ function App() {
   };
   return (
     <>
-      <header className="top">
+      <header ref={headerRef} className="top" inert={headerInert} aria-hidden={headerInert || undefined}>
         <a className="brand" href="/queue">Board Game Commons</a>
         {/* A seated table puts its turn banner and actions here, so a table has one bar above the game. */}
         <div id="top-slot" className="slot" />
