@@ -21,8 +21,9 @@ agent skills, a sandbox, and the Reference host for local play. Names are in `GL
 
 ## Rules
 
-- `npm run check` must pass: the name check, `scripts/check-boundaries.ts`, `scripts/check-docs.ts`, every package and reference game's own tests (`scripts/test.ts`), then
-  `scripts/mvp-check`.
+- `npm run check` must pass: `scripts/check-names.ts`, `scripts/check-boundaries.ts`, `scripts/check-api-surface.ts`,
+  `scripts/check-docs.ts`, `scripts/check-size-perf-baseline.ts`, every package and reference game's own tests (`scripts/test.ts`),
+  then `scripts/mvp-check`.
 - Import another Kit package by name, through its `exports`, never by relative path.
 - `scripts/pack-kit.ts` builds the npm tarballs. The published Kit packages share one version. A local pack is
   stamped `<version>-local.<commit>`; only `publish.yml` passes `--version`, and pack-kit refuses a version already

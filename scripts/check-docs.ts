@@ -1,7 +1,10 @@
 // Fails when tracked structured facts in the docs drift from source code:
 // 1. CLI commands registered in packages/cli/src/main.ts vs AGENTS.md and docs/mvp-interfaces.md
-// 2. Published packages in scripts/pack-kit.ts vs AGENTS.md and docs/mvp-interfaces.md
+// 2. Published packages and SOURCE_EXPORTS subpaths in scripts/pack-kit.ts vs AGENTS.md and docs/mvp-interfaces.md
 // 3. Key numeric CSS tokens in packages/core/src/frame-kit.ts and apps/web/src/app.css vs DESIGN.md
+// 4. scripts/check-*.ts entries in package.json scripts.check vs AGENTS.md ## Rules
+// 5. Optional Game interface hooks in packages/core/src/types.ts vs packages/cli/skills/bgc-engine/SKILL.md
+// 6. case '...' route handlers in packages/runtime/src/api.ts vs docs/mvp-interfaces.md ## HTTP API
 // Usage: node scripts/check-docs.ts   (npm run check runs it)
 import { readFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
@@ -58,6 +61,23 @@ for (const k of publishedKeys) {
   }
 }
 
+// 2b. SOURCE_EXPORTS subpaths from scripts/pack-kit.ts vs docs/mvp-interfaces.md ## Packages
+const sourceExportsBlock = mustMatch(packKitTs, /const SOURCE_EXPORTS\b[\s\S]*?=\s*\{([\s\S]*?)\n\};/, 'SOURCE_EXPORTS in scripts/pack-kit.ts');
+let sourceExportSubpaths = 0;
+if (sourceExportsBlock) {
+  for (const [, k, entries] of sourceExportsBlock[1].matchAll(/(\w+):\s*\{([^}]+)\}/g)) {
+    const pkgPath = k === 'shell' ? 'apps/web' : `packages/${k}`;
+    const pkgName = (JSON.parse(read(`${pkgPath}/package.json`)) as { name: string }).name;
+    const pkgRow = mvpPackagesSection.split('\n').find((l) => l.includes(pkgPath) || l.includes(pkgName)) ?? '';
+    for (const [, subpath] of entries.matchAll(/['"](\.\/[^'"]+)['"]\s*:/g)) {
+      sourceExportSubpaths++;
+      if (!pkgRow.includes(`\`${subpath}\``)) {
+        problems.push(`docs/mvp-interfaces.md ## Packages row for ${pkgName} is missing subpath "${subpath}"`);
+      }
+    }
+  }
+}
+
 // 3. Key numeric CSS tokens from frame-kit.ts and app.css vs DESIGN.md
 const frameKitTs = read('packages/core/src/frame-kit.ts');
 const appCss = read('apps/web/src/app.css');
@@ -100,8 +120,55 @@ if (backdropPct && !dialogsBullet.includes(`${backdropPct}%`))
 if (inputBorder && !pxRe(inputBorder).test(inputsBullet))
   problems.push(`DESIGN.md Inputs does not match input border (${inputBorder}px)`);
 
+// 4. scripts/check-*.ts entries in package.json scripts.check vs AGENTS.md ## Rules
+const pkgJson = JSON.parse(read('package.json')) as { scripts?: { check?: string } };
+const checkScripts = [...new Set(pkgJson.scripts?.check?.match(/scripts\/check-[a-z0-9-]+\.ts/g) ?? [])];
+if (!checkScripts.length) problems.push('could not parse scripts/check-*.ts entries in package.json scripts.check');
+const agentsRulesSection = agentsMd.match(/## Rules\n([\s\S]*?)(?:\n## |$)/)?.[1] ?? '';
+for (const script of checkScripts) {
+  if (!agentsRulesSection.includes(script)) {
+    problems.push(`AGENTS.md ## Rules is missing check script "${script}"`);
+  }
+}
+
+// 5. Optional Game interface hooks in packages/core/src/types.ts vs packages/cli/skills/bgc-engine/SKILL.md
+const typesTs = read('packages/core/src/types.ts');
+const engineSkillMd = read('packages/cli/skills/bgc-engine/SKILL.md');
+const gameInterfaceBlock = mustMatch(typesTs, /export interface Game\b[^{]*\{([\s\S]*?)\n\}/, 'Game interface in packages/core/src/types.ts');
+const optionalGameHooks = gameInterfaceBlock
+  ? [...gameInterfaceBlock[1].matchAll(/^\s+([A-Za-z_][A-Za-z0-9_]*)\?\s*[:(]/gm)].map((m) => m[1])
+  : [];
+if (!optionalGameHooks.length) problems.push('could not parse optional Game hooks in packages/core/src/types.ts');
+for (const hook of optionalGameHooks) {
+  if (!new RegExp(`\\b${hook}\\b`).test(engineSkillMd)) {
+    problems.push(`packages/cli/skills/bgc-engine/SKILL.md is missing optional Game hook "${hook}"`);
+  }
+}
+
+// 6. case '...' route handlers in packages/runtime/src/api.ts vs docs/mvp-interfaces.md ## HTTP API
+const apiTs = read('packages/runtime/src/api.ts');
+const routeSwitchBlock = mustMatch(apiTs, /switch\s*\(route\)\s*\{([\s\S]*?)\n\s*default:/, 'route switch in packages/runtime/src/api.ts');
+const apiRoutes = routeSwitchBlock
+  ? [...routeSwitchBlock[1].matchAll(/case\s+'(GET|POST|PUT|PATCH|DELETE)\s+([^']+)':/g)].map((m) => ({ method: m[1], path: m[2] }))
+  : [];
+if (!apiRoutes.length) problems.push('could not parse HTTP route cases in packages/runtime/src/api.ts');
+const mvpHttpSection = mvpMd.match(/## HTTP API[^\n]*\n([\s\S]*?)(?:\n## |$)/)?.[1] ?? '';
+const escapeRe = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+for (const { method, path } of apiRoutes) {
+  const pathPattern = path
+    .split('/')
+    .map((seg) => (seg.startsWith(':') ? ':[\\w-]+' : escapeRe(seg)))
+    .join('/');
+  const routeRe = new RegExp(`\\b${method}\\s+/api/v1/${pathPattern}(?=[\\s\`?]|$)`);
+  if (!routeRe.test(mvpHttpSection)) {
+    problems.push(`docs/mvp-interfaces.md ## HTTP API is missing route "${method} /api/v1/${path}"`);
+  }
+}
+
 if (problems.length) {
   console.error(`Doc drift detected (${problems.length} problem${problems.length === 1 ? '' : 's'}):\n${problems.map((p) => `- ${p}`).join('\n')}`);
   process.exit(1);
 }
-console.log(`docs ok: ${cliCommands.length} CLI commands, ${publishedKeys.length} published packages, and 6 CSS tokens match docs`);
+console.log(
+  `docs ok: ${cliCommands.length} CLI commands, ${publishedKeys.length} published packages, ${sourceExportSubpaths} source export subpaths, ${checkScripts.length} check scripts, ${optionalGameHooks.length} optional Game hooks, ${apiRoutes.length} HTTP routes, and 6 CSS tokens match docs`,
+);

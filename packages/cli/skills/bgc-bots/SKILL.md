@@ -12,7 +12,12 @@ greedy move (the template plays its highest-scoring card). It must be pure and d
 `rng` (never use `Math.random`).
 
 For games with hidden information, write a fair bot: read only what `projectView(state, seat)` exposes — never peek at
-other seats' hands, hidden roles, or deck order in `state`.
+other seats' hands, hidden roles, or deck order in `state`. Do not use determinised MCTS (sampling hidden states and
+running MCTS across them); write a fast, pure policy over `projectView(state, seat)` instead.
+
+Verify fairness with a hidden-state-swap test in `test/game.test.ts`: build two states whose `projectView(state, seat)`
+is identical while hidden information differs (swap or shuffle other seats' hands, hidden roles, or the unseen deck),
+call `computeBotMove(state, seat, createRng(seed))` on both with the same seed, and assert the returned moves are equal.
 
 ## Run matches
 
@@ -22,8 +27,8 @@ bgc bots <game folder> --matches 200 --seats 4 --json
 bgc bots <game folder> --matches 20 --bot mcts --json
 ```
 
-Note: `--bot mcts` runs `mcts` directly on the full `state` (so it sees hidden information); use it for deadlock and
-stress testing rather than judging fair-bot strength in hidden-information games.
+Note: `--bot mcts` runs `mcts` directly on the full `state` (so it sees hidden information); use it only for deadlock
+and stress testing rather than as a fair bot or to judge fair-bot strength in hidden-information games.
 
 Output: `{"matches","completed","deadlocks","ms"}`. Exit 1 when any match deadlocks; the first problems print on
 stderr. A deadlock means a seat was active with no legal move, or the game never ended: check `activeSeats`,
