@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Frame } from '@boardgamecommons/core';
 import { mergeFrameMessage, mergeSpectatorFrame, shouldAckMove } from '../src/frame-sync.ts';
+import { inlineToolAriaLabel } from '../src/tool-label.ts';
 
 function makeFrame(seq: number, log: Frame['log'], seat: string | null = 's0'): Frame {
   return {
@@ -103,4 +104,22 @@ test('mergeSpectatorFrame handles deltas, unchanged polls, undo snapshots, and s
   const rMismatch = mergeSpectatorFrame(rDelta.frame, makeFrame(3, [{ seq: 3, seat: 's0', events: [] }], null), 1);
   assert.equal(rMismatch.resync, true);
   assert.equal(rMismatch.frame, rDelta.frame);
+});
+
+test('inlineToolAriaLabel always starts with visible label text with and without badge (WCAG 2.2 SC 2.5.3)', () => {
+  // No shortLabel: uses label directly.
+  assert.equal(inlineToolAriaLabel({ label: 'Dossier' }), 'Dossier');
+  assert.equal(inlineToolAriaLabel({ label: 'Dossier', badge: '2' }), 'Dossier 2');
+
+  // shortLabel matches start of label: keeps full label without duplicating visible text.
+  assert.equal(inlineToolAriaLabel({ label: 'Dossier details', shortLabel: 'Dossier' }), 'Dossier details');
+  assert.equal(inlineToolAriaLabel({ label: 'Dossier details', shortLabel: 'Dossier', badge: '2' }), 'Dossier details 2');
+
+  // shortLabel differs from start of label: prefixes visible text so voice control matches.
+  assert.equal(inlineToolAriaLabel({ label: 'Game history', shortLabel: 'Log' }), 'Log: Game history');
+  assert.equal(inlineToolAriaLabel({ label: 'Game history', shortLabel: 'Log', badge: '3' }), 'Log: Game history 3');
+  assert.equal(inlineToolAriaLabel({ label: 'Score ledger', shortLabel: 'Ledger' }), 'Ledger: Score ledger');
+
+  // Case-insensitive exact match avoids redundancy.
+  assert.equal(inlineToolAriaLabel({ label: 'ledger', shortLabel: 'Ledger' }), 'Ledger');
 });

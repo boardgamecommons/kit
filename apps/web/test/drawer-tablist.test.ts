@@ -82,7 +82,7 @@ test('drawer Tablist supports roving tabIndex, arrow/Home/End keys, direct Tab i
             selected: el.getAttribute('aria-selected'),
             controls: el.getAttribute('aria-controls'),
           }));
-          const panels = Array.from(document.querySelectorAll<HTMLElement>('[role="tabpanel"]')).map((el) => ({
+          const panels = Array.from(document.querySelectorAll<HTMLElement>('[role="tabpanel"]:not([hidden])')).map((el) => ({
             id: el.id,
             labelledBy: el.getAttribute('aria-labelledby'),
           }));
