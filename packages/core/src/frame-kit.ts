@@ -4,7 +4,7 @@
 
 // High Contrast (ADR 0005 (a)3): black and white surfaces, solid lines, darker or lighter inks. It follows the OS
 // (prefers-contrast: more) unless a game's Display menu sets data-contrast on the root to "more" or "standard".
-const HC_LIGHT = `--bgc-bg: #ffffff; --bgc-surface: #ffffff; --bgc-ink: #000000; --bgc-ink-soft: #1d1b18; --bgc-line: #000000;
+const HC_LIGHT = `--bgc-bg: #ffffff; --bgc-surface: #ffffff; --bgc-ink: #000000; --bgc-ink-soft: #1d1b18; --bgc-line: #000000; --bgc-control-border: #000000;
   --bgc-accent: #0b3d91; --bgc-on-accent: #ffffff; --bgc-focus: #9a3a00; --bgc-focus-ring: #ffd400; --bgc-focus-halo: #000000;
   --bgc-legal: #0b4d24; --bgc-legal-bg: #ffffff; --bgc-danger: #7d0f0a; --bgc-danger-bg: #ffffff;
   --bgc-seat-0: #0b3d91; --bgc-seat-1: #7d0f0a; --bgc-seat-2: #0b4d24; --bgc-seat-3: #4a1f80;
@@ -16,7 +16,7 @@ const HC_LIGHT = `--bgc-bg: #ffffff; --bgc-surface: #ffffff; --bgc-ink: #000000;
   --bgc-btn-quiet-bg: transparent; --bgc-btn-quiet-hover: #e6e6e6; --bgc-btn-quiet-fg: #000000; --bgc-btn-quiet-border: #000000;
   --bgc-btn-disabled-bg: #f0f0f0; --bgc-btn-disabled-fg: #1d1b18; --bgc-btn-disabled-border: #55504a;
   --bgc-btn-selected-ring: #9a3a00;`;
-const HC_DARK = `--bgc-bg: #000000; --bgc-surface: #000000; --bgc-ink: #ffffff; --bgc-ink-soft: #e6e6e6; --bgc-line: #ffffff;
+const HC_DARK = `--bgc-bg: #000000; --bgc-surface: #000000; --bgc-ink: #ffffff; --bgc-ink-soft: #e6e6e6; --bgc-line: #ffffff; --bgc-control-border: #ffffff;
   --bgc-accent: #9cc8ff; --bgc-on-accent: #000000; --bgc-focus: #ffb35c; --bgc-focus-ring: #ffd400; --bgc-focus-halo: #000000;
   --bgc-legal: #9ff0b8; --bgc-legal-bg: #000000; --bgc-danger: #ffaaa3; --bgc-danger-bg: #000000;
   --bgc-seat-0: #9cc8ff; --bgc-seat-1: #ffaaa3; --bgc-seat-2: #9ff0b8; --bgc-seat-3: #dcc2ff;
@@ -52,7 +52,7 @@ export const TOKENS_CSS = `:root {
   --bgc-chrome-border: var(--shell-line, var(--bgc-line));
   --bgc-sheet-bg: var(--shell-surface, var(--bgc-surface));
   --bgc-sheet-blur: none;
-  --bgc-bg: #f6f4ef; --bgc-surface: #ffffff; --bgc-ink: #1d1b18; --bgc-ink-soft: #55504a; --bgc-line: #c9c2b6;
+  --bgc-bg: #f6f4ef; --bgc-surface: #ffffff; --bgc-ink: #1d1b18; --bgc-ink-soft: #55504a; --bgc-line: #c9c2b6; --bgc-control-border: #767067;
   --bgc-accent: #1f5fa8; --bgc-on-accent: #ffffff; --bgc-focus: #b4500f; --bgc-focus-ring: #ffd400; --bgc-focus-halo: #111111;
   --bgc-legal: #1d6b3a; --bgc-legal-bg: #e3f3e8; --bgc-danger: #a3221b; --bgc-danger-bg: #fbe7e5;
   --bgc-seat-0: #1f5fa8; --bgc-seat-1: #a3221b; --bgc-seat-2: #1d6b3a; --bgc-seat-3: #6b3fa0;
@@ -92,7 +92,7 @@ export const TOKENS_CSS = `:root {
   }
 }
 @media (prefers-color-scheme: dark) { :root {
-  --bgc-bg: #16181b; --bgc-surface: #22252a; --bgc-ink: #f1eee8; --bgc-ink-soft: #b9b3aa; --bgc-line: #4a4f57;
+  --bgc-bg: #16181b; --bgc-surface: #22252a; --bgc-ink: #f1eee8; --bgc-ink-soft: #b9b3aa; --bgc-line: #4a4f57; --bgc-control-border: #747b86;
   --bgc-accent: #7fb0ec; --bgc-on-accent: #0d1a2b; --bgc-focus: #f0a35e; --bgc-focus-ring: #ffd400; --bgc-focus-halo: #000000;
   --bgc-legal: #7fd29b; --bgc-legal-bg: #1c3325; --bgc-danger: #f2918a; --bgc-danger-bg: #3a1f1d;
   --bgc-seat-0: #7fb0ec; --bgc-seat-1: #f2918a; --bgc-seat-2: #7fd29b; --bgc-seat-3: #c5a3ee;

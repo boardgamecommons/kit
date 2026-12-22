@@ -70,9 +70,13 @@ test('finished Hearts match supports sandboxed visual replay, ReplayBar keyboard
       await page.goto(`${joinUrl}?watch=1`);
       await page.locator('[data-testid=seat-view]').waitFor();
       await page.locator('iframe[data-testid=game-frame]').waitFor();
+      await page.locator('[data-testid=post-game-summary]').waitFor({ state: 'visible' });
+      await page.locator('[data-testid=summary-inspect]').click();
+      await page.locator('[data-testid=post-game-summary]').waitFor({ state: 'hidden' });
       await page.locator('[data-testid=watch-replay]').waitFor({ state: 'visible' });
 
       // Full move log in Table drawer: pagination beyond 50 moves, search, seat filter, sort toggle.
+      await page.locator('button.drawer-toggle').click();
       await page.locator('[data-testid=move-log-list]').waitFor({ state: 'visible' });
       const initialRows = await page.locator('[data-testid=move-log-list] > li').count();
       assert.equal(initialRows, 50, 'first page should show 50 moves');
@@ -207,6 +211,9 @@ test('finished table with publicReplay: false shows clear private-replay state w
       const page = await ctx.newPage();
       await page.goto(`${joinUrl}?watch=1`);
       await page.locator('[data-testid=seat-view]').waitFor();
+      await page.locator('[data-testid=post-game-summary]').waitFor({ state: 'visible' });
+      await page.locator('[data-testid=summary-inspect]').click();
+      await page.locator('[data-testid=post-game-summary]').waitFor({ state: 'hidden' });
       await page.locator('[data-testid=watch-replay]').waitFor({ state: 'visible' });
 
       await page.locator('[data-testid=watch-replay]').click();
@@ -216,6 +223,7 @@ test('finished table with publicReplay: false shows clear private-replay state w
       assert.equal(await page.locator('[data-testid=watch-replay]').isDisabled(), true);
 
       // Public move log remains browsable.
+      await page.locator('button.drawer-toggle').click();
       await page.locator('[data-testid=move-log-list]').waitFor({ state: 'visible' });
       assert.equal(await page.locator('[data-testid=move-log-list] > li').count(), 2);
 
@@ -233,7 +241,7 @@ test('log drawer immediately removes undone moves after an undo', async () => {
   await withStack(async (stack) => {
     const { linkToken } = await push(stack, `${root}/packages/games/hex`);
     // Two human seats so s0 can make a move and immediately undo it before s1 acts.
-    const { joinUrl } = await createTable(stack, linkToken, 2, []);
+    const { tableId, joinUrl } = await createTable(stack, linkToken, 2, []);
 
     const b = await browser();
     try {
@@ -243,8 +251,16 @@ test('log drawer immediately removes undone moves after an undo', async () => {
       await page.locator('input[name=nickname]').fill('Alice');
       await page.locator('[data-testid=join]').click();
       await page.locator('[data-testid=seated]').waitFor();
+      const bobJoin = await fetch(`${stack.apiUrl}/api/v1/tables/${tableId}/join`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ nickname: 'Bob' }),
+      });
+      assert.equal(bobJoin.status, 200);
+      await page.locator('iframe[data-testid=game-frame]').waitFor();
 
-      // Open Table drawer (it starts open when seats are empty) and confirm empty log.
+      // Open Table drawer and confirm empty log.
+      await page.locator('button.drawer-toggle').click();
       await page.locator('[data-testid=moves-section]').waitFor({ state: 'visible' });
       assert.equal(await page.locator('[data-testid=move-log-list] > li').count(), 0);
 

@@ -34,6 +34,8 @@ export interface Item {
   moveIndex?: number;
   /** The shell's pending move: chosen, waiting for Confirm. */
   selected?: boolean;
+  /** Committed toggle or picked state exposed via aria-pressed without triggering pending-selection lift or highlight styles. */
+  pressed?: boolean;
   /** A short word shown on the target, such as Pass or Play, when the stage alone can't say it. */
   tag?: string;
   /** Extra data-* attributes on the mirror button (test hooks such as data-cell). */
@@ -136,6 +138,27 @@ export const indexOf = (legal: Json[], move: Json): number | undefined => {
   const i = legal.findIndex((m) => canonicalJson(m) === key);
   return i < 0 ? undefined : i;
 };
+
+/** Extracts speakable text from a visible label or tag by stripping decorative symbols such as `✓` and collapsing whitespace. */
+export function normalizeVisibleText(text: string): string {
+  return text
+    .replace(/[\p{So}\p{Sk}\u2022\u00b7]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Ensures any speakable text in `tag` appears inside the accessible name (`aria-label`)
+ * per WCAG 2.2 SC 2.5.3 (technique G208), leaving clean labels unchanged.
+ */
+export function targetAriaLabel(label: string, tag?: string): string {
+  const cleanLabel = label.trim();
+  const cleanTag = tag ? normalizeVisibleText(tag) : '';
+  if (!cleanTag) return cleanLabel;
+  if (!cleanLabel) return cleanTag;
+  if (normalizeVisibleText(cleanLabel).toLowerCase().includes(cleanTag.toLowerCase())) return cleanLabel;
+  return `${cleanLabel}, ${cleanTag}`;
+}
 
 /** High Contrast marks, the same in every game and both renderers: a white ring on a black halo round a legal
  * target, and a yellow one round the chosen target. Draw the halo wider and first, as its own shape. */

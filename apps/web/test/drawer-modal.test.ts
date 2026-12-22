@@ -70,22 +70,28 @@ test('overlay table drawer is modal with inert game frame below 1024px and side-
         const ctx = await b.newContext({ viewport: { width: vp.width, height: vp.height }, isMobile: vp.mobile, hasTouch: vp.mobile, bypassCSP: true });
         const page = await ctx.newPage();
 
-        // 1. Auto-open when openSeats > 0 (2-seat table with no bots).
-        const openTable = await createTable(stack, linkToken, 2, []);
+        // 1. Overlay modal drawer on a live table (2-seat table with 1 bot).
+        const openTable = await createTable(stack, linkToken, 2, [1]);
         await joinTable(page, openTable.joinUrl, 'alex');
+        await page.locator('.drawer-toggle').click();
         await page.locator('#table-drawer[data-open="true"]').waitFor();
-        await assertDrawerBeforeFrame(page, `${where} auto-open`);
+        await assertDrawerBeforeFrame(page, `${where} overlay-open`);
 
         const autoState = await page.evaluate(() => {
           const drawer = document.getElementById('table-drawer')!;
+          const header = document.querySelector('header.top')!;
           const iframe = document.querySelector('iframe[data-testid=game-frame]')!;
+          const live = document.querySelector('.live')!;
           const scrim = document.querySelector('[data-testid=drawer-scrim]');
           const closeBtn = drawer.querySelector('.side-close');
           return {
             role: drawer.getAttribute('role'),
             ariaModal: drawer.getAttribute('aria-modal'),
             overlay: drawer.getAttribute('data-overlay'),
+            headerInert: header.hasAttribute('inert'),
+            headerAriaHidden: header.getAttribute('aria-hidden'),
             iframeInert: iframe.hasAttribute('inert'),
+            liveInert: live.hasAttribute('inert'),
             scrimVisible: Boolean(scrim && scrim.getBoundingClientRect().width > 0),
             focusInDrawer: Boolean(document.activeElement && drawer.contains(document.activeElement)),
             focusIsClose: document.activeElement === closeBtn,
@@ -94,7 +100,10 @@ test('overlay table drawer is modal with inert game frame below 1024px and side-
         assert.equal(autoState.role, 'dialog', `${where} auto-open: role="dialog"`);
         assert.equal(autoState.ariaModal, 'true', `${where} auto-open: aria-modal="true"`);
         assert.equal(autoState.overlay, 'true', `${where} auto-open: data-overlay="true"`);
+        assert.equal(autoState.headerInert, true, `${where} auto-open: header.top has inert`);
+        assert.equal(autoState.headerAriaHidden, 'true', `${where} auto-open: header.top has aria-hidden="true"`);
         assert.equal(autoState.iframeInert, true, `${where} auto-open: game iframe has inert`);
+        assert.equal(autoState.liveInert, true, `${where} auto-open: live region sibling has inert`);
         assert.equal(autoState.scrimVisible, true, `${where} auto-open: scrim backdrop is visible`);
         assert.equal(autoState.focusInDrawer, true, `${where} auto-open: focus moved into #table-drawer`);
         assert.equal(autoState.focusIsClose, true, `${where} auto-open: focus moved to Close button`);
@@ -115,11 +124,17 @@ test('overlay table drawer is modal with inert game frame below 1024px and side-
         await page.keyboard.press('Escape');
         await page.locator('#table-drawer[data-open="false"]').waitFor({ state: 'hidden' });
         const afterEsc = await page.evaluate(() => ({
+          headerInert: document.querySelector('header.top')!.hasAttribute('inert'),
+          headerAriaHidden: document.querySelector('header.top')!.getAttribute('aria-hidden'),
           iframeInert: document.querySelector('iframe[data-testid=game-frame]')!.hasAttribute('inert'),
+          liveInert: document.querySelector('.live')!.hasAttribute('inert'),
           scrimCount: document.querySelectorAll('[data-testid=drawer-scrim]').length,
           toggleFocused: document.activeElement === document.querySelector('.drawer-toggle'),
         }));
+        assert.equal(afterEsc.headerInert, false, `${where} after Escape: header.top no longer inert`);
+        assert.equal(afterEsc.headerAriaHidden, null, `${where} after Escape: header.top no longer aria-hidden`);
         assert.equal(afterEsc.iframeInert, false, `${where} after Escape: game iframe no longer inert`);
+        assert.equal(afterEsc.liveInert, false, `${where} after Escape: live region no longer inert`);
         assert.equal(afterEsc.scrimCount, 0, `${where} after Escape: scrim removed`);
         assert.equal(afterEsc.toggleFocused, true, `${where} after Escape: focus returned to drawerToggleRef`);
 
@@ -139,11 +154,16 @@ test('overlay table drawer is modal with inert game frame below 1024px and side-
         await page.locator('#table-drawer[data-open="true"]').waitFor();
         const manualOpen = await page.evaluate(() => {
           const drawer = document.getElementById('table-drawer')!;
+          const header = document.querySelector('header.top')!;
           return {
+            headerInert: header.hasAttribute('inert'),
+            headerAriaHidden: header.getAttribute('aria-hidden'),
             iframeInert: document.querySelector('iframe[data-testid=game-frame]')!.hasAttribute('inert'),
             focusInDrawer: Boolean(document.activeElement && drawer.contains(document.activeElement)),
           };
         });
+        assert.equal(manualOpen.headerInert, true, `${where} manual open: header.top is inert`);
+        assert.equal(manualOpen.headerAriaHidden, 'true', `${where} manual open: header.top is aria-hidden`);
         assert.equal(manualOpen.iframeInert, true, `${where} manual open: iframe is inert`);
         assert.equal(manualOpen.focusInDrawer, true, `${where} manual open: focus inside drawer`);
 
@@ -175,13 +195,15 @@ test('overlay table drawer is modal with inert game frame below 1024px and side-
       // 3. Wide desktop viewport (1440x900 >= 1024px): non-modal side-by-side without inert.
       const wideCtx = await b.newContext({ viewport: { width: 1440, height: 900 }, bypassCSP: true });
       const widePage = await wideCtx.newPage();
-      const wideTable = await createTable(stack, linkToken, 2, []);
+      const wideTable = await createTable(stack, linkToken, 2, [1]);
       await joinTable(widePage, wideTable.joinUrl, 'pat');
+      await widePage.locator('.drawer-toggle').click();
       await widePage.locator('#table-drawer[data-open="true"]').waitFor();
       await assertDrawerBeforeFrame(widePage, '1440x900');
 
       const wideState = await widePage.evaluate(() => {
         const drawer = document.getElementById('table-drawer')!;
+        const header = document.querySelector('header.top')!;
         const iframe = document.querySelector('iframe[data-testid=game-frame]')!;
         const drawerRect = drawer.getBoundingClientRect();
         const frameRect = iframe.getBoundingClientRect();
@@ -189,6 +211,8 @@ test('overlay table drawer is modal with inert game frame below 1024px and side-
           role: drawer.getAttribute('role'),
           ariaModal: drawer.getAttribute('aria-modal'),
           overlay: drawer.getAttribute('data-overlay'),
+          headerInert: header.hasAttribute('inert'),
+          headerAriaHidden: header.getAttribute('aria-hidden'),
           iframeInert: iframe.hasAttribute('inert'),
           scrimCount: document.querySelectorAll('[data-testid=drawer-scrim]').length,
           sideBySide: frameRect.right <= drawerRect.left + 1,
@@ -197,6 +221,8 @@ test('overlay table drawer is modal with inert game frame below 1024px and side-
       assert.equal(wideState.role, null, '1440x900: drawer has no dialog role');
       assert.equal(wideState.ariaModal, null, '1440x900: drawer has no aria-modal');
       assert.equal(wideState.overlay, null, '1440x900: drawer is not in overlay mode');
+      assert.equal(wideState.headerInert, false, '1440x900: header.top is not inert');
+      assert.equal(wideState.headerAriaHidden, null, '1440x900: header.top is not aria-hidden');
       assert.equal(wideState.iframeInert, false, '1440x900: game iframe is not inert');
       assert.equal(wideState.scrimCount, 0, '1440x900: no scrim backdrop');
       assert.equal(wideState.sideBySide, true, '1440x900: game frame sits beside drawer without overlap');
