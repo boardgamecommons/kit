@@ -3,7 +3,7 @@
 // @boardgamecommons/shell (ticket 62): a host mounts <Shell />; the Reference host's own page is main.tsx.
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { BOT_DIFFICULTIES, SEAT_SHAPES, applySettings, type BotDifficulty, type Frame, type Platform, type ServerMessage, type Settings } from '@boardgamecommons/core';
-import { SEAT_LOST, api, apiUrl, clearHotSeats, lastNickname, loadHotSeats, pushWarnLowTime, removeSeat, saveHotSeats, saveSeat, saveSettings, seats, setApiBase, setPushWarnLowTime, settings, startTable, testerId, updateSeatMeta, wsUrl, type ApiError, type LocalSeat } from './store.ts';
+import { SEAT_LOST, api, apiUrl, clearHotSeats, lastNickname, loadHotSeats, pushWarnLowTime, removeSeat, saveHotSeats, saveSeat, saveSettings, seats, setApiBase, setPushWarnLowTime, settings, startTable, testerId, updateSeatMeta, wsUrl, type ApiError, type LocalSeat, type OpenTableListing, type TableVisibility } from './store.ts';
 import { TURN_TIMER_PRESETS, computeSkewMs, formatCountdown, isLowTime, remainingTurnMs } from './turn-clock.ts';
 import { disablePushSubscriptions, ensurePushSubscription, getExistingPushSubscription, getPushSupport, pushSupportMessage, removeSeatPushSubscription, sendTestPushAlert, syncAllSeatPushSubscriptions, syncSeatPushSubscription } from './push.ts';
 import { Dashboard } from './dashboard.tsx';
@@ -163,14 +163,77 @@ function HelpDialog({ open, onClose }: { open: boolean; onClose(): void }) {
   );
 }
 
+function formatTurnTimer(turnSeconds: number | null): string {
+  if (turnSeconds === null || turnSeconds <= 0) return 'No turn timer';
+  if (turnSeconds >= 86_400) {
+    const days = Math.round(turnSeconds / 86_400);
+    return `${days}d turn timer`;
+  }
+  if (turnSeconds >= 3_600) {
+    const hours = Math.round(turnSeconds / 3_600);
+    return `${hours}h turn timer`;
+  }
+  if (turnSeconds >= 60 && turnSeconds % 60 === 0) {
+    return `${turnSeconds / 60}m turn timer`;
+  }
+  return `${turnSeconds}s turn timer`;
+}
+
 function Home() {
   useDocumentTitle(formatShellTitle('Play'));
+  const [tables, setTables] = useState<OpenTableListing[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    void api('GET', '/tables?visibility=public').then((r: any) => {
+      if (cancelled) return;
+      setTables(Array.isArray(r?.tables) ? r.tables : []);
+      setLoading(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
   return (
-    <section className="card">
-      <h1>Board Game Commons</h1>
-      <p>Open a game link or a table invite to play. Tables you have joined on this device wait in your queue.</p>
-      <a className="btn primary" href="/queue">Open your queue</a>
-    </section>
+    <div className="home-stack">
+      <section className="card">
+        <h1>Board Game Commons</h1>
+        <p>Open a game link or a table invite to play. Tables you have joined on this device wait in your queue.</p>
+        <a className="btn secondary" href="/queue">Open your queue</a>
+      </section>
+      <section className="card" aria-labelledby="home-public-tables-heading" data-testid="home-public-tables">
+        <h2 id="home-public-tables-heading">Open public tables</h2>
+        {loading ? (
+          <p className="landing-helper">Loading…</p>
+        ) : tables.length === 0 ? (
+          <p className="landing-helper" data-testid="public-tables-empty">
+            No open tables
+          </p>
+        ) : (
+          <ul className="open-tables-list" data-testid="public-tables-list">
+            {tables.map((t) => {
+              const taken = t.humanSeatsTaken + t.botCount;
+              return (
+                <li key={t.tableId} className="open-table-row" data-testid={`public-table-${t.tableId}`}>
+                  <div className="open-table-info">
+                    <div className="open-table-head">
+                      <strong>{t.gameName}</strong>
+                      <span className="seat-pill">{taken}/{t.seats} seats</span>
+                    </div>
+                    <p className="open-table-meta">
+                      {t.hostNickname ? `Hosted by ${t.hostNickname}` : 'Open seat'} · {formatTurnTimer(t.turnSeconds)} · {t.openHumanSeats} open {t.openHumanSeats === 1 ? 'seat' : 'seats'}
+                    </p>
+                  </div>
+                  <a className="btn primary" href={`/t/${encodeURIComponent(t.tableId)}`}>Join table</a>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </section>
+    </div>
   );
 }
 
@@ -253,6 +316,7 @@ function Join({ tableId, onSeated, onWatch, shared = false, initialError = '' }:
   const [code, setCode] = useState('');
   const [recoverBusy, setRecoverBusy] = useState(false);
   const [full, setFull] = useState(false);
+  const [openTableId, setOpenTableId] = useState<string | null>(null);
   const [linkToken, setLinkToken] = useState('');
   useEffect(() => {
     let stopped = false;
@@ -264,6 +328,7 @@ function Join({ tableId, onSeated, onWatch, shared = false, initialError = '' }:
         setLinkToken(typeof r.linkToken === 'string' ? r.linkToken : '');
         const open = (r.seats ?? []).filter((x: { bot: boolean; nickname: string | null }) => !x.bot && x.nickname === null).length;
         setFull(open === 0);
+        setOpenTableId(typeof r.openTableId === 'string' ? r.openTableId : null);
       }
     });
     return () => { stopped = true; };
@@ -278,6 +343,10 @@ function Join({ tableId, onSeated, onWatch, shared = false, initialError = '' }:
     if (r.error) {
       setError(r.error);
       setJoinError(r);
+      if (r.status === 409) {
+        setFull(true);
+        if (typeof r.openTableId === 'string') setOpenTableId(r.openTableId);
+      }
     } else {
       onSeated(shared ? { token: r.token, nickname: nickname.trim(), id: r.seat } : saveSeat(tableId, r.token, nickname.trim(), r.gameName));
     }
@@ -302,14 +371,19 @@ function Join({ tableId, onSeated, onWatch, shared = false, initialError = '' }:
         <h1>{showFullView ? 'This table is full' : 'Join this table'}</h1>
         {showFullView ? (
           <>
-            <p data-testid="table-full">Every seat at this table is taken. You can still watch the match live or jump into another open table.</p>
+            <p data-testid="table-full">Every seat at this table is taken. You can watch the match live{openTableId ? ' or join another open table' : ' or jump into another open table'}.</p>
             {isFullError && joinError ? (
               <RecoveryPanel error={joinError} linkToken={linkToken || undefined} onWatch={onWatch} audience="player" />
             ) : (
-              (onWatch || linkToken) && (
+              (onWatch || openTableId || linkToken) && (
                 <div className="join-actions">
                   {onWatch && (
                     <button type="button" className="primary" data-testid="watch-live" onClick={onWatch}>Watch live</button>
+                  )}
+                  {openTableId && (
+                    <a className="btn secondary" data-testid="join-open-table" href={`/t/${encodeURIComponent(openTableId)}`}>
+                      Join another open table
+                    </a>
                   )}
                   {linkToken && (
                     <a className="btn secondary" data-testid="start-new-table" href={`/g/${linkToken}`}>
@@ -506,11 +580,12 @@ const EXTENDED_SHAPES = [...SEAT_SHAPES, '★', '✚', '⬟', '⬢'];
 
 function Landing({ linkToken }: { linkToken: string }) {
   const [nickname, setNickname] = useState(lastNickname);
-  const [game, setGame] = useState<{ name: string; minSeats: number; maxSeats: number; botDifficulty?: boolean } | null>(null);
+  const [game, setGame] = useState<{ name: string; minSeats: number; maxSeats: number; botDifficulty?: boolean; publicListed?: boolean; openTables?: OpenTableListing[] } | null>(null);
   const [players, setPlayers] = useState(0);
   const [botSeats, setBotSeats] = useState<number[]>([]);
   const [botDifficulty, setBotDifficulty] = useState<BotDifficulty>('normal');
   const [turnTimer, setTurnTimer] = useState('');
+  const [visibility, setVisibility] = useState<TableVisibility>('private');
   const [error, setError] = useState<ApiError | null>(null);
   const [busy, setBusy] = useState(false);
   const friendsBtnRef = useRef<HTMLButtonElement>(null);
@@ -528,6 +603,7 @@ function Landing({ linkToken }: { linkToken: string }) {
         setGame(r);
         setPlayers(r.minSeats);
         setBotSeats([]);
+        setVisibility('private');
         setBotDifficulty('normal');
       } else {
         setError(r?.error ? r : { error: 'That private link does not exist.', status: 404 });
@@ -542,6 +618,7 @@ function Landing({ linkToken }: { linkToken: string }) {
   const mode: 'friends' | 'bots' = effectiveBotCount > 0 ? 'bots' : 'friends';
   const activeDifficulty = effectiveBotCount > 0 && game?.botDifficulty ? botDifficulty : undefined;
   const preview = game && players > 0 ? seatPreviewEntries(players, effectiveBotSeats, nickname, activeDifficulty) : [];
+  const openTables = Array.isArray(game?.openTables) ? game.openTables : [];
 
   const selectPlayers = (nextPlayers: number) => {
     setPlayers(nextPlayers);
@@ -606,158 +683,210 @@ function Landing({ linkToken }: { linkToken: string }) {
     setBusy(true);
     setError(null);
     const turnSeconds = turnTimer ? Number(turnTimer) : undefined;
-    const r = await startTable(linkToken, players, effectiveBotSeats, nickname.trim(), turnSeconds, activeDifficulty);
+    const effectiveVisibility: TableVisibility = game?.publicListed ? visibility : 'private';
+    const r = await startTable(linkToken, players, effectiveBotSeats, nickname.trim(), turnSeconds, activeDifficulty, effectiveVisibility);
     if ('tableId' in r) return location.assign(`/t/${r.tableId}`);
     setBusy(false);
     setError(r);
   };
 
   return (
-    <section className="card landing-card">
-      <h1>{game ? `Start a table of ${game.name}` : 'Start a table'}</h1>
-      <p className="landing-helper" data-testid="landing-helper">
-        {game ? landingSeatSummary(players, effectiveBotCount) : error ? 'Choose a valid game link to start a table.' : 'Loading game details…'}
-      </p>
-      <form onSubmit={submit} className="form">
-        <NicknameField value={nickname} onChange={setNickname} />
-        <label htmlFor="players">Players</label>
-        <select id="players" value={players} onChange={(e) => selectPlayers(Number(e.target.value))}>
-          {game && Array.from({ length: game.maxSeats - game.minSeats + 1 }, (_, i) => game.minSeats + i).map((n) => <option key={n} value={n}>{n}</option>)}
-        </select>
-        <label htmlFor="turn-timer">Turn timer</label>
-        <select id="turn-timer" data-testid="turn-timer" value={turnTimer} onChange={(e) => setTurnTimer(e.target.value)}>
-          {TURN_TIMER_PRESETS.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
-        </select>
-        {showSeatSetup && (
-          <div className="seat-setup">
-            <span className="field-label" id="seat-mode-label">Who are you playing with?</span>
-            <div className="seat-mode" role="radiogroup" aria-labelledby="seat-mode-label">
-              <button
-                ref={friendsBtnRef}
-                type="button"
-                role="radio"
-                aria-checked={mode === 'friends'}
-                data-testid="mode-friends"
-                onClick={chooseFriends}
-                onKeyDown={onModeKeyDown}
-              >
-                Play with friends
-              </button>
-              <button
-                ref={botsBtnRef}
-                type="button"
-                role="radio"
-                aria-checked={mode === 'bots'}
-                data-testid="mode-bots"
-                onClick={chooseBots}
-                onKeyDown={onModeKeyDown}
-              >
-                Play with bots
-              </button>
-            </div>
-            {mode === 'bots' && maxBots > 1 && (
-              <div className="bot-count-field">
-                <label htmlFor="bots">Bots</label>
-                <select
-                  id="bots"
-                  data-testid="bot-count"
-                  value={effectiveBotCount}
-                  onChange={(e) => setBotSeats(trailingBotIndices(players, clampBotCount(players, Number(e.target.value))))}
+    <div className="landing-stack">
+      {openTables.length > 0 && (
+        <section className="card landing-card landing-open-tables" aria-labelledby="landing-open-tables-heading" data-testid="landing-open-tables">
+          <h2 id="landing-open-tables-heading">Open tables</h2>
+          <ul className="open-tables-list">
+            {openTables.map((t) => {
+              const taken = t.humanSeatsTaken + t.botCount;
+              return (
+                <li key={t.tableId} className="open-table-row" data-testid={`open-table-${t.tableId}`}>
+                  <div className="open-table-info">
+                    <div className="open-table-head">
+                      <strong>{t.hostNickname ? `Hosted by ${t.hostNickname}` : 'Open table'}</strong>
+                      <span className="seat-pill">{taken}/{t.seats} seats</span>
+                    </div>
+                    <p className="open-table-meta">
+                      {formatTurnTimer(t.turnSeconds)} · {t.openHumanSeats} open {t.openHumanSeats === 1 ? 'seat' : 'seats'}
+                    </p>
+                  </div>
+                  <a className="btn primary" href={`/t/${encodeURIComponent(t.tableId)}`}>Join table</a>
+                </li>
+              );
+            })}
+          </ul>
+        </section>
+      )}
+      <section className="card landing-card">
+        <h1>{game ? `Start a table of ${game.name}` : 'Start a table'}</h1>
+        <p className="landing-helper" data-testid="landing-helper">
+          {game ? landingSeatSummary(players, effectiveBotCount) : error ? 'Choose a valid game link to start a table.' : 'Loading game details…'}
+        </p>
+        <form onSubmit={submit} className="form">
+          <NicknameField value={nickname} onChange={setNickname} />
+          <label htmlFor="players">Players</label>
+          <select id="players" value={players} onChange={(e) => selectPlayers(Number(e.target.value))}>
+            {game && Array.from({ length: game.maxSeats - game.minSeats + 1 }, (_, i) => game.minSeats + i).map((n) => <option key={n} value={n}>{n}</option>)}
+          </select>
+          <label htmlFor="turn-timer">Turn timer</label>
+          <select id="turn-timer" data-testid="turn-timer" value={turnTimer} onChange={(e) => setTurnTimer(e.target.value)}>
+            {TURN_TIMER_PRESETS.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
+          </select>
+          {game?.publicListed && (
+            <div className="seat-setup" data-testid="visibility-toggle">
+              <span className="field-label" id="visibility-label">Table visibility</span>
+              <div className="seat-mode" role="radiogroup" aria-labelledby="visibility-label">
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={visibility === 'private'}
+                  data-testid="visibility-private"
+                  onClick={() => setVisibility('private')}
                 >
-                  {Array.from({ length: maxBots }, (_, i) => i + 1).map((n) => (
-                    <option key={n} value={n}>
-                      {n} {n === 1 ? 'bot' : 'bots'}
-                    </option>
-                  ))}
-                </select>
+                  Invite only
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={visibility === 'public'}
+                  data-testid="visibility-public"
+                  onClick={() => setVisibility('public')}
+                >
+                  Public
+                </button>
               </div>
-            )}
-            {activeDifficulty && (
-              <div className="bot-difficulty-field">
-                <span className="field-label" id="bot-difficulty-label">Bot difficulty</span>
-                <div className="bot-difficulty" role="radiogroup" aria-labelledby="bot-difficulty-label">
-                  {BOT_DIFFICULTIES.map((tier) => (
-                    <button
-                      key={tier}
-                      ref={(el) => { difficultyBtnRefs.current[tier] = el; }}
-                      type="button"
-                      role="radio"
-                      aria-checked={botDifficulty === tier}
-                      tabIndex={botDifficulty === tier ? 0 : -1}
-                      data-testid={`difficulty-${tier}`}
-                      onClick={() => setBotDifficulty(tier)}
-                      onKeyDown={onDifficultyKeyDown}
-                    >
-                      {formatBotDifficulty(tier)}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-        )}
-        {preview.length > 0 && (
-          showSeatSetup ? (
-            <ul className="seat-list" aria-label="Seat setup" data-testid="seat-preview">
-              {preview.map((seat) => {
-                const shape = EXTENDED_SHAPES[seat.seatIndex % EXTENDED_SHAPES.length];
-                const style = { '--seat': `var(--bgc-seat-${seat.seatIndex % SEAT_SHAPES.length})` } as CSSProperties;
-                return (
-                  <li
-                    key={seat.seatNumber}
-                    className={`seat-row${seat.kind === 'host' ? ' host' : ''}`}
-                    data-testid={`seat-row-${seat.seatIndex}`}
-                    data-seat-kind={seat.kind}
-                    style={style}
-                  >
-                    <span className="seat-row-id">
-                      <span className="seat-shape" aria-hidden="true">{shape}</span>
-                      <span>Seat {seat.seatNumber}</span>
-                    </span>
-                    {seat.kind === 'host' ? (
-                      <span className="seat-host-name">{nickname.trim() || 'Player'} (Host)</span>
-                    ) : (
-                      <div className="seat-role-toggle" role="group" aria-label={`Seat ${seat.seatNumber} role`}>
-                        <button
-                          type="button"
-                          data-role="open"
-                          data-testid={`seat-${seat.seatIndex}-open`}
-                          aria-pressed={seat.kind === 'friend'}
-                          onClick={() => setSeatRole(seat.seatIndex, false)}
-                        >
-                          Open
-                        </button>
-                        <button
-                          type="button"
-                          data-role="bot"
-                          data-testid={`seat-${seat.seatIndex}-bot`}
-                          aria-pressed={seat.kind === 'bot'}
-                          onClick={() => setSeatRole(seat.seatIndex, true)}
-                        >
-                          Bot
-                        </button>
-                      </div>
-                    )}
-                  </li>
-                );
-              })}
-            </ul>
-          ) : (
-            <div className="seat-preview" aria-label="Seat preview" data-testid="seat-preview">
-              {preview.map((seat) => (
-                <span key={seat.seatNumber} className={`seat-pill${seat.kind === 'host' ? ' host' : ''}`} data-seat-kind={seat.kind}>
-                  {seat.label}
-                </span>
-              ))}
             </div>
-          )
-        )}
-        <button className="primary" aria-busy={busy || undefined} disabled={busy || !game}>
-          {busy ? 'Starting table…' : 'Start table'}
-        </button>
-      </form>
-      {error && <RecoveryPanel error={error} linkToken={linkToken} audience="host" />}
-    </section>
+          )}
+          {showSeatSetup && (
+            <div className="seat-setup">
+              <span className="field-label" id="seat-mode-label">Who are you playing with?</span>
+              <div className="seat-mode" role="radiogroup" aria-labelledby="seat-mode-label">
+                <button
+                  ref={friendsBtnRef}
+                  type="button"
+                  role="radio"
+                  aria-checked={mode === 'friends'}
+                  data-testid="mode-friends"
+                  onClick={chooseFriends}
+                  onKeyDown={onModeKeyDown}
+                >
+                  Play with friends
+                </button>
+                <button
+                  ref={botsBtnRef}
+                  type="button"
+                  role="radio"
+                  aria-checked={mode === 'bots'}
+                  data-testid="mode-bots"
+                  onClick={chooseBots}
+                  onKeyDown={onModeKeyDown}
+                >
+                  Play with bots
+                </button>
+              </div>
+              {mode === 'bots' && maxBots > 1 && (
+                <div className="bot-count-field">
+                  <label htmlFor="bots">Bots</label>
+                  <select
+                    id="bots"
+                    data-testid="bot-count"
+                    value={effectiveBotCount}
+                    onChange={(e) => setBotSeats(trailingBotIndices(players, clampBotCount(players, Number(e.target.value))))}
+                  >
+                    {Array.from({ length: maxBots }, (_, i) => i + 1).map((n) => (
+                      <option key={n} value={n}>
+                        {n} {n === 1 ? 'bot' : 'bots'}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              {activeDifficulty && (
+                <div className="bot-difficulty-field">
+                  <span className="field-label" id="bot-difficulty-label">Bot difficulty</span>
+                  <div className="bot-difficulty" role="radiogroup" aria-labelledby="bot-difficulty-label">
+                    {BOT_DIFFICULTIES.map((tier) => (
+                      <button
+                        key={tier}
+                        ref={(el) => { difficultyBtnRefs.current[tier] = el; }}
+                        type="button"
+                        role="radio"
+                        aria-checked={botDifficulty === tier}
+                        tabIndex={botDifficulty === tier ? 0 : -1}
+                        data-testid={`difficulty-${tier}`}
+                        onClick={() => setBotDifficulty(tier)}
+                        onKeyDown={onDifficultyKeyDown}
+                      >
+                        {formatBotDifficulty(tier)}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+          {preview.length > 0 && (
+            showSeatSetup ? (
+              <ul className="seat-list" aria-label="Seat setup" data-testid="seat-preview">
+                {preview.map((seat) => {
+                  const shape = EXTENDED_SHAPES[seat.seatIndex % EXTENDED_SHAPES.length];
+                  const style = { '--seat': `var(--bgc-seat-${seat.seatIndex % SEAT_SHAPES.length})` } as CSSProperties;
+                  return (
+                    <li
+                      key={seat.seatNumber}
+                      className={`seat-row${seat.kind === 'host' ? ' host' : ''}`}
+                      data-testid={`seat-row-${seat.seatIndex}`}
+                      data-seat-kind={seat.kind}
+                      style={style}
+                    >
+                      <span className="seat-row-id">
+                        <span className="seat-shape" aria-hidden="true">{shape}</span>
+                        <span>Seat {seat.seatNumber}</span>
+                      </span>
+                      {seat.kind === 'host' ? (
+                        <span className="seat-host-name">{nickname.trim() || 'Player'} (Host)</span>
+                      ) : (
+                        <div className="seat-role-toggle" role="group" aria-label={`Seat ${seat.seatNumber} role`}>
+                          <button
+                            type="button"
+                            data-role="open"
+                            data-testid={`seat-${seat.seatIndex}-open`}
+                            aria-pressed={seat.kind === 'friend'}
+                            onClick={() => setSeatRole(seat.seatIndex, false)}
+                          >
+                            Open
+                          </button>
+                          <button
+                            type="button"
+                            data-role="bot"
+                            data-testid={`seat-${seat.seatIndex}-bot`}
+                            aria-pressed={seat.kind === 'bot'}
+                            onClick={() => setSeatRole(seat.seatIndex, true)}
+                          >
+                            Bot
+                          </button>
+                        </div>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            ) : (
+              <div className="seat-preview" aria-label="Seat preview" data-testid="seat-preview">
+                {preview.map((seat) => (
+                  <span key={seat.seatNumber} className={`seat-pill${seat.kind === 'host' ? ' host' : ''}`} data-seat-kind={seat.kind}>
+                    {seat.label}
+                  </span>
+                ))}
+              </div>
+            )
+          )}
+          <button className="primary" aria-busy={busy || undefined} disabled={busy || !game}>
+            {busy ? 'Starting table…' : 'Start table'}
+          </button>
+        </form>
+        {error && <RecoveryPanel error={error} linkToken={linkToken} audience="host" />}
+      </section>
+    </div>
   );
 }
 

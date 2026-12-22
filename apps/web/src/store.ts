@@ -284,10 +284,27 @@ export async function joinTable(tableId: string, nickname: string) {
   return { token: j.token as string };
 }
 
+export type TableVisibility = 'private' | 'public';
+
+export type OpenTableListing = {
+  tableId: string;
+  gameId: string;
+  gameName: string;
+  seats: number;
+  humanSeatsTaken: number;
+  botCount: number;
+  openHumanSeats: number;
+  hostNickname: string | null;
+  turnSeconds: number | null;
+  created: number;
+  joinUrl: string;
+  visibility?: TableVisibility;
+};
+
 /** Starts a table on a private link with bots in `bots`, seats this browser, and returns the table id. */
-export async function startTable(linkToken: string, seatCount: number, bots: number[], nickname: string, turnSeconds?: number, botDifficulty?: BotDifficulty) {
+export async function startTable(linkToken: string, seatCount: number, bots: number[], nickname: string, turnSeconds?: number, botDifficulty?: BotDifficulty, visibility: TableVisibility = 'private') {
   const id = testerId();
-  const t = await api('POST', '/tables', { linkToken, seats: seatCount, bots, ...(botDifficulty ? { botDifficulty } : {}), turnSeconds, testerId: id });
+  const t = await api('POST', '/tables', { linkToken, seats: seatCount, bots, ...(botDifficulty ? { botDifficulty } : {}), turnSeconds, testerId: id, visibility });
   if (t.error) return t as ApiError;
   const j = await joinTable(t.tableId, nickname);
   if ('error' in j) return j;
