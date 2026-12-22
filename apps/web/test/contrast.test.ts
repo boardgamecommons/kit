@@ -81,3 +81,70 @@ test('all 8 seat tokens meet 4.5:1 WCAG contrast across light, dark, HC light, H
     await b.close();
   }
 });
+
+function rgbToHex(rgb: string): string {
+  const m = rgb.match(/^rgba?\(\s*(\d+),\s*(\d+),\s*(\d+)/i);
+  assert.ok(m, `expected rgb() colour, got ${JSON.stringify(rgb)}`);
+  return `#${[m[1], m[2], m[3]].map((n) => Number(n).toString(16).padStart(2, '0')).join('')}`;
+}
+
+test('control border tokens and chat input / reaction pill borders meet 3.0:1 WCAG 1.4.11 non-text contrast', async () => {
+  const b = await browser();
+  try {
+    const cases: { name: string; colorScheme: 'light' | 'dark'; htmlAttrs: string }[] = [
+      { name: 'standard light', colorScheme: 'light', htmlAttrs: '' },
+      { name: 'standard dark', colorScheme: 'dark', htmlAttrs: '' },
+      { name: 'high-contrast light', colorScheme: 'light', htmlAttrs: 'data-contrast="more"' },
+      { name: 'high-contrast dark', colorScheme: 'dark', htmlAttrs: 'data-contrast="more"' },
+      { name: 'immersive dark', colorScheme: 'dark', htmlAttrs: 'class="immersive"' },
+      { name: 'immersive high-contrast dark', colorScheme: 'dark', htmlAttrs: 'class="immersive" data-contrast="more"' },
+    ];
+
+    for (const c of cases) {
+      const page = await b.newPage({ colorScheme: c.colorScheme });
+      await page.setContent(
+        `<html ${c.htmlAttrs}><head><style>${TOKENS_CSS}\n${APP_CSS}</style></head><body>` +
+          `<aside class="side"><div class="drawer-panel-chat"><div class="chat-footer">` +
+          `<div class="reaction-strip"><button type="button" class="reaction-pill" id="pill">ok</button></div>` +
+          `<form class="chat-form"><input id="chat" type="text" /></form>` +
+          `</div></div></aside></body></html>`,
+      );
+      const measured = await page.evaluate(() => {
+        const rootStyle = getComputedStyle(document.documentElement);
+        const pillStyle = getComputedStyle(document.getElementById('pill')!);
+        const chatStyle = getComputedStyle(document.getElementById('chat')!);
+        return {
+          bg: rootStyle.getPropertyValue('--bgc-bg').trim(),
+          surface: rootStyle.getPropertyValue('--bgc-surface').trim(),
+          controlBorder: rootStyle.getPropertyValue('--bgc-control-border').trim(),
+          pillBorder: pillStyle.borderTopColor,
+          pillBg: pillStyle.backgroundColor,
+          chatBorder: chatStyle.borderTopColor,
+          chatBg: chatStyle.backgroundColor,
+        };
+      });
+      await page.close();
+
+      const pillBorderHex = rgbToHex(measured.pillBorder);
+      const pillBgHex = rgbToHex(measured.pillBg);
+      const chatBorderHex = rgbToHex(measured.chatBorder);
+      const chatBgHex = rgbToHex(measured.chatBg);
+
+      const tokenVsBg = contrastRatio(measured.controlBorder, measured.bg);
+      const tokenVsSurface = contrastRatio(measured.controlBorder, measured.surface);
+      const pillVsBg = contrastRatio(pillBorderHex, measured.bg);
+      const pillVsSelf = contrastRatio(pillBorderHex, pillBgHex);
+      const chatVsBg = contrastRatio(chatBorderHex, chatBgHex);
+      const chatVsSurface = contrastRatio(chatBorderHex, measured.surface);
+
+      assert.ok(tokenVsBg >= 3.0, `${c.name}: --bgc-control-border (${measured.controlBorder}) vs bg (${measured.bg}) is ${tokenVsBg.toFixed(2)}:1 (< 3.0:1)`);
+      assert.ok(tokenVsSurface >= 3.0, `${c.name}: --bgc-control-border (${measured.controlBorder}) vs surface (${measured.surface}) is ${tokenVsSurface.toFixed(2)}:1 (< 3.0:1)`);
+      assert.ok(pillVsBg >= 3.0, `${c.name}: .reaction-pill border (${pillBorderHex}) vs bg (${measured.bg}) is ${pillVsBg.toFixed(2)}:1 (< 3.0:1)`);
+      assert.ok(pillVsSelf >= 3.0, `${c.name}: .reaction-pill border (${pillBorderHex}) vs surface (${pillBgHex}) is ${pillVsSelf.toFixed(2)}:1 (< 3.0:1)`);
+      assert.ok(chatVsBg >= 3.0, `${c.name}: .chat-form input border (${chatBorderHex}) vs input bg (${chatBgHex}) is ${chatVsBg.toFixed(2)}:1 (< 3.0:1)`);
+      assert.ok(chatVsSurface >= 3.0, `${c.name}: .chat-form input border (${chatBorderHex}) vs surface (${measured.surface}) is ${chatVsSurface.toFixed(2)}:1 (< 3.0:1)`);
+    }
+  } finally {
+    await b.close();
+  }
+});
