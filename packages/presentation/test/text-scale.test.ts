@@ -170,7 +170,7 @@ test('useTextScale drives live PixiStage redraws and Compat SVG fontSize scaling
             <div ref={hostRef} style={{ width: 320, height: 200 }}>
               <SvgCompat textScale={textScale} />
               <div style={{ width: 320, height: 200 }}>
-                <PixiStage scene={scene} draw={draw} tier="standard" drag={null} contrast={false} pointer={pointer} textScale={textScale} onSlower={() => {}} />
+                <PixiStage scene={scene} draw={draw} tier="standard" drag={null} contrast={false} pointer={pointer} textScale={textScale} onSlower={() => {}} onDrawn={() => {}} />
               </div>
             </div>
           );

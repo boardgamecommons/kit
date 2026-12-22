@@ -80,14 +80,15 @@ function ambient(app: Application, tier: DrawContext['tier'], width: () => numbe
   return dot;
 }
 
-export interface StageProps<S extends Scene> { scene: S; draw: Draw<S>; tier: DrawContext['tier']; drag: Drag; contrast: boolean; pointer: Pointer; textScale: number; onSlower: (t: Tier) => void }
+export interface StageProps<S extends Scene> { scene: S; draw: Draw<S>; tier: DrawContext['tier']; drag: Drag; contrast: boolean; pointer: Pointer; textScale: number; onSlower: (t: Tier) => void; onDrawn: (drawn: boolean) => void }
 
-/** Draws `scene` with `draw` into a canvas the size of its parent. `onSlower` hears when frames call for a lower tier. */
-export function PixiStage<S extends Scene>({ scene, draw, tier, drag, contrast, pointer, textScale, onSlower }: StageProps<S>) {
+/** Draws `scene` with `draw` into a canvas the size of its parent. `onSlower` hears when frames call for a lower tier.
+ * `onDrawn` hears true once the canvas shows the scene, and false when it has gone: PixiJS takes a while to start. */
+export function PixiStage<S extends Scene>({ scene, draw, tier, drag, contrast, pointer, textScale, onSlower, onDrawn }: StageProps<S>) {
   const host = useRef<HTMLDivElement>(null);
   const live = useRef<{ app: Application; layer: Container; scheduleTextureSync: () => void } | null>(null);
-  const latest = useRef({ scene, draw, drag, contrast, textScale, onSlower });
-  latest.current = { scene, draw, drag, contrast, textScale, onSlower };
+  const latest = useRef({ scene, draw, drag, contrast, textScale, onSlower, onDrawn });
+  latest.current = { scene, draw, drag, contrast, textScale, onSlower, onDrawn };
   const epoch = useRef(0);
   const slower = (t: Tier) => latest.current.onSlower(t);
 
@@ -155,12 +156,15 @@ export function PixiStage<S extends Scene>({ scene, draw, tier, drag, contrast, 
         app.ticker.add((t) => watch(t.deltaMS));
         app.renderer.on('resize', redraw);
         redraw();
+        // UTILITY runs after the ticker has rendered, so by then the canvas holds the scene.
+        app.ticker.addOnce(() => !gone && latest.current.onDrawn(true), null, UPDATE_PRIORITY.UTILITY);
       })
       .catch(() => slower('compatibility'));
     const resize = new ResizeObserver(() => live.current?.app.queueResize());
     resize.observe(host.current!);
     return () => {
       gone = true;
+      latest.current.onDrawn(false);
       resize.disconnect();
       live.current = null;
       ready.then(() => {
