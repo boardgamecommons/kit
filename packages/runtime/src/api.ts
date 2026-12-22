@@ -49,6 +49,8 @@ const sha256 = (s: string) => createHash('sha256').update(s).digest();
 /** Phase 1 private-link distinct tester limit (R-4). */
 const TESTER_LIMIT = 50;
 const RECLAIM_TTL_MS = 15 * 60 * 1000;
+const RECLAIM_RATE_LIMIT = 10;
+const RECLAIM_WINDOW_MS = 15 * 60 * 1000;
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const normalizeCode = (raw: string) => raw.toUpperCase().replace(/[^A-Z0-9]/g, '');
 const makeRecoveryCode = () => {
@@ -414,10 +416,16 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         const rawToken = typeof body.token === 'string' ? body.token.trim() : '';
         const rawCode = typeof body.code === 'string' ? normalizeCode(body.code) : '';
         if (!rawToken && !rawCode) throw new HttpError(400, 'Send a seat recovery token or 6-character code.');
+        const now = Date.now();
+        if (catalog.reclaimAttemptCount(t.table_id, now - RECLAIM_WINDOW_MS) >= RECLAIM_RATE_LIMIT)
+          throw new HttpError(429, 'Too many failed seat recovery attempts for this table. Please wait before trying again.');
         const hash = sha256(rawToken || rawCode).toString('hex');
         const kind = rawToken ? 'token' : 'code';
-        const redeemed = catalog.redeemReclaimToken(t.table_id, hash, kind, Date.now(), token());
-        if (!redeemed) throw new HttpError(403, 'That seat recovery link or code is invalid, already used, or expired.');
+        const redeemed = catalog.redeemReclaimToken(t.table_id, hash, kind, now, token());
+        if (!redeemed) {
+          catalog.recordReclaimAttempt(t.table_id, now, RECLAIM_WINDOW_MS);
+          throw new HttpError(403, 'That seat recovery link or code is invalid, already used, or expired.');
+        }
         await ctx.room(t.table_id, 'disconnect', { seat: redeemed.seat });
         return send(200, { seat: redeemed.seat, token: redeemed.token, nickname: redeemed.nickname });
       }

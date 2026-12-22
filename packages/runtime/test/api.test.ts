@@ -224,7 +224,7 @@ test('seat reclaim tokens, 6-character codes, single-use rotation, and host reis
     assert.equal((await call('POST', `tables/${tableId}/reclaim`, { token: minted.reclaimToken })).status, 403);
     assert.equal((await call('POST', `tables/${tableId}/reclaim`, { code: minted.code })).status, 403);
 
-    // Redeem by 6-char code (case/punctuation insensitive).
+    // Redeem by 6-char code (case/punctuation insensitive), even after a couple of failed attempts.
     const mint2 = await (await call('POST', `tables/${tableId}/reclaim-token`, { token: reclaimed.token })).json();
     const byCode = await call('POST', `tables/${tableId}/reclaim`, { code: mint2.code.toLowerCase().replace('-', ' ') });
     assert.equal(byCode.status, 200);
@@ -232,22 +232,43 @@ test('seat reclaim tokens, 6-character codes, single-use rotation, and host reis
     assert.equal(reclaimed2.seat, 's1');
     assert.notEqual(reclaimed2.token, reclaimed.token);
 
-    // Non-host (s1) cannot reissue a seat link.
-    assert.equal((await call('POST', `tables/${tableId}/seats/s0/reissue`, { token: reclaimed2.token })).status, 403);
-    // Host cannot reissue a bot seat.
-    assert.equal((await call('POST', `tables/${tableId}/seats/s2/reissue`, { token: host.token })).status, 400);
-    // Host cannot reissue an unoccupied seat.
-    assert.equal((await call('POST', `tables/${tableId}/seats/s9/reissue`, { token: host.token })).status, 404);
+    // Minting a second token for s1 revokes the first unredeemed token/code for s1 without affecting s0's active token.
+    const hostMint = await (await call('POST', `tables/${tableId}/reclaim-token`, { token: host.token })).json();
+    const staleMint = await (await call('POST', `tables/${tableId}/reclaim-token`, { token: reclaimed2.token })).json();
+    const newerMint = await (await call('POST', `tables/${tableId}/reclaim-token`, { token: reclaimed2.token })).json();
+    assert.equal((await call('POST', `tables/${tableId}/reclaim`, { token: staleMint.reclaimToken })).status, 403);
+    assert.equal((await call('POST', `tables/${tableId}/reclaim`, { code: staleMint.code })).status, 403);
+    const newerRedeem = await call('POST', `tables/${tableId}/reclaim`, { token: newerMint.reclaimToken });
+    assert.equal(newerRedeem.status, 200);
+    const reclaimed3 = await newerRedeem.json();
+    assert.equal(reclaimed3.seat, 's1');
+    // s0's active reclaim token is still valid (redeem and keep updated host token).
+    const hostRedeem = await call('POST', `tables/${tableId}/reclaim`, { token: hostMint.reclaimToken });
+    assert.equal(hostRedeem.status, 200);
+    const hostAfter = await hostRedeem.json();
+    assert.equal(hostAfter.seat, 's0');
 
-    // Host (s0) reissues a recovery link for s1: immediately rotates s1's token and disconnects stale sockets.
+    // Non-host (s1) cannot reissue a seat link.
+    assert.equal((await call('POST', `tables/${tableId}/seats/s0/reissue`, { token: reclaimed3.token })).status, 403);
+    // Host cannot reissue a bot seat.
+    assert.equal((await call('POST', `tables/${tableId}/seats/s2/reissue`, { token: hostAfter.token })).status, 400);
+    // Host cannot reissue an unoccupied seat.
+    assert.equal((await call('POST', `tables/${tableId}/seats/s9/reissue`, { token: hostAfter.token })).status, 404);
+
+    // Host (s0) reissues a recovery link for s1: revokes any prior unredeemed token, rotates s1's token, and disconnects stale sockets.
+    const preReissueMint = await (await call('POST', `tables/${tableId}/reclaim-token`, { token: reclaimed3.token })).json();
     roomOps.length = 0;
-    const reissueRes = await call('POST', `tables/${tableId}/seats/s1/reissue`, { token: host.token });
+    const reissueRes = await call('POST', `tables/${tableId}/seats/s1/reissue`, { token: hostAfter.token });
     assert.equal(reissueRes.status, 200);
     const reissued = await reissueRes.json();
     assert.equal(reissued.seat, 's1');
     assert.equal(reissued.nickname, 'Leo');
-    assert.equal(catalog.seatFor(tableId, reclaimed2.token), undefined);
+    assert.equal(catalog.seatFor(tableId, reclaimed3.token), undefined);
     assert.ok(roomOps.some((o) => o.tableId === tableId && o.op === 'disconnect' && o.body?.seat === 's1'));
+
+    // Pre-reissue token and code are revoked (403) and cannot invalidate the host-reissued token.
+    assert.equal((await call('POST', `tables/${tableId}/reclaim`, { token: preReissueMint.reclaimToken })).status, 403);
+    assert.equal((await call('POST', `tables/${tableId}/reclaim`, { code: preReissueMint.code })).status, 403);
 
     // Locked-out player redeems the host-reissued link and gets a working seat token.
     const finalRes = await call('POST', `tables/${tableId}/reclaim`, { token: reissued.reclaimToken });
@@ -255,6 +276,39 @@ test('seat reclaim tokens, 6-character codes, single-use rotation, and host reis
     const finalSeat = await finalRes.json();
     assert.equal(finalSeat.seat, 's1');
     assert.equal(catalog.seatFor(tableId, finalSeat.token), 's1');
+
+    // Per-table failed-attempt rate limit: 10 failed guesses on a fresh table return 403, then subsequent guesses return 429 without affecting other tables.
+    const created2 = await (await call('POST', 'tables', { linkToken: 'link1', seats: 2, bots: [] })).json();
+    const tableId2 = created2.tableId as string;
+    const t2Host = await (await call('POST', `tables/${tableId2}/join`, { nickname: 'Sam' })).json();
+    const t2Mint = await (await call('POST', `tables/${tableId2}/reclaim-token`, { token: t2Host.token })).json();
+    let status403 = 0;
+    let status429 = 0;
+    for (let i = 0; i < 15; i++) {
+      const r = await call('POST', `tables/${tableId2}/reclaim`, { code: `AAA-${String(i + 10).padStart(3, '2')}` });
+      if (r.status === 403) status403++;
+      else if (r.status === 429) status429++;
+      else assert.fail(`Unexpected status ${r.status} on invalid reclaim guess #${i}`);
+    }
+    assert.equal(status403, 10);
+    assert.equal(status429, 5);
+    // Even the valid token is throttled on the locked-out table until the window passes.
+    assert.equal((await call('POST', `tables/${tableId2}/reclaim`, { token: t2Mint.reclaimToken })).status, 429);
+    // Another table is unaffected by tableId2's rate limit.
+    const t1FreshMint = await (await call('POST', `tables/${tableId}/reclaim-token`, { token: finalSeat.token })).json();
+    assert.equal((await call('POST', `tables/${tableId}/reclaim`, { token: t1FreshMint.reclaimToken })).status, 200);
+    // Expired attempt rows are pruned during cleanup.
+    const oldTs = Date.now() - 20 * 60 * 1000;
+    catalog.recordReclaimAttempt('expired-table', oldTs);
+    assert.equal(catalog.reclaimAttemptCount('expired-table', Date.now() - 15 * 60 * 1000), 0);
+    catalog.addReclaimToken({
+      token_hash: 'prune-check-tok',
+      code_hash: 'prune-check-code',
+      table_id: 'expired-table',
+      seat: 's0',
+      expires: Date.now() + 60_000,
+    });
+    assert.equal(catalog.reclaimAttemptCount('expired-table', 0), 0);
 
     // Expired recovery token cannot be redeemed.
     catalog.addReclaimToken({
@@ -656,6 +710,11 @@ test('catalog read queries use secondary indexes without full table scans', () =
         name: 'feedbackOn',
         sql: 'SELECT f.seat, f.rating, f.comment, f.submitted FROM feedback f JOIN tables t ON t.table_id = f.table_id WHERE t.version_id = ? ORDER BY f.submitted DESC, f.rowid DESC',
         args: ['g@1.0.0+d'],
+      },
+      {
+        name: 'reclaimAttemptCount',
+        sql: 'SELECT COUNT(*) AS n FROM reclaim_attempts WHERE table_id = ? AND attempted >= ?',
+        args: ['t1', now - 1000],
       },
       {
         name: 'issueReportCountForSeat',

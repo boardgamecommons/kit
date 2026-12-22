@@ -22,6 +22,8 @@ export type Table = { table_id: string; version_id: string; link_token: string; 
   rematch_table_id: string | null };
 export type IssueReport = { id: number; table_id: string; seat: string; category: string; note: string; seq: number; submitted: number };
 
+const RECLAIM_ATTEMPT_WINDOW_MS = 15 * 60 * 1000;
+
 /** The catalogue's queries on any `Db`, creating and migrating its tables first. */
 export function catalogOn(db: Db) {
   db.exec(`
@@ -40,12 +42,14 @@ export function catalogOn(db: Db) {
     CREATE TABLE IF NOT EXISTS waitlist (id INTEGER PRIMARY KEY AUTOINCREMENT, contact TEXT NOT NULL, tier TEXT NOT NULL, created INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS reclaim_tokens (token_hash TEXT PRIMARY KEY, code_hash TEXT NOT NULL, table_id TEXT NOT NULL, seat TEXT NOT NULL,
       expires INTEGER NOT NULL, redeemed INTEGER);
+    CREATE TABLE IF NOT EXISTS reclaim_attempts (table_id TEXT NOT NULL, attempted INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS issue_reports (id INTEGER PRIMARY KEY AUTOINCREMENT, table_id TEXT NOT NULL, seat TEXT NOT NULL,
       category TEXT NOT NULL, note TEXT NOT NULL, seq INTEGER NOT NULL, submitted INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS idx_versions_game_created ON versions(game_id, created);
     CREATE INDEX IF NOT EXISTS idx_tables_version_created ON tables(version_id, created);
     CREATE INDEX IF NOT EXISTS idx_tables_created ON tables(created);
     CREATE INDEX IF NOT EXISTS idx_seats_link_token ON seats(link_token);
+    CREATE INDEX IF NOT EXISTS idx_reclaim_attempts_table_attempted ON reclaim_attempts(table_id, attempted);
     CREATE INDEX IF NOT EXISTS idx_issue_reports_table_seat_submitted ON issue_reports(table_id, seat, submitted);
   `);
   if (!db.all<{ name: string }>('PRAGMA table_info(versions)').some((c) => c.name === 'ai'))
@@ -179,8 +183,18 @@ export function catalogOn(db: Db) {
       const now = r.now ?? Date.now();
       db.transaction(() => {
         run('DELETE FROM reclaim_tokens WHERE expires <= ?', now);
+        run('DELETE FROM reclaim_attempts WHERE attempted < ?', now - RECLAIM_ATTEMPT_WINDOW_MS);
+        run('DELETE FROM reclaim_tokens WHERE table_id = ? AND seat = ? AND redeemed IS NULL', r.table_id, r.seat);
         run('INSERT INTO reclaim_tokens (token_hash, code_hash, table_id, seat, expires, redeemed) VALUES (?, ?, ?, ?, ?, NULL)',
           r.token_hash, r.code_hash, r.table_id, r.seat, r.expires);
+      });
+    },
+    reclaimAttemptCount: (tableId: string, since: number) =>
+      one<{ n: number }>('SELECT COUNT(*) AS n FROM reclaim_attempts WHERE table_id = ? AND attempted >= ?', tableId, since)!.n,
+    recordReclaimAttempt(tableId: string, now = Date.now(), windowMs = RECLAIM_ATTEMPT_WINDOW_MS) {
+      db.transaction(() => {
+        run('DELETE FROM reclaim_attempts WHERE attempted < ?', now - windowMs);
+        run('INSERT INTO reclaim_attempts (table_id, attempted) VALUES (?, ?)', tableId, now);
       });
     },
     redeemReclaimToken(tableId: string, hash: string, kind: 'token' | 'code', now: number, newSeatToken: string) {
