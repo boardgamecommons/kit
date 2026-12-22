@@ -12,6 +12,8 @@ import { onFrame, onKeep, posted, type Picked } from './pick.ts';
 import { mergeFrameMessage, mergeSpectatorFrame, shouldAckMove } from './frame-sync.ts';
 import { describe } from './log.ts';
 import { rulebookFor, type RuleSectionId } from './rules.ts';
+import { useModalIsolation } from './shell.tsx';
+import { Tablist, TabPanel, type TabItem } from './tablist.tsx';
 
 const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 const REACTION_TOAST_MS = 3000;
@@ -789,6 +791,13 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
     return () => window.removeEventListener('keydown', onKey);
   }, [message, drawerOpen, toolsOpen, settingsOpen, setMessage]);
 
+  useModalIsolation({
+    id: 'table-drawer',
+    active: overlayDrawer,
+    restoreFocus: !drawerOpen,
+    returnFocusTo: drawerToggleRef,
+  });
+
   useEffect(() => {
     if (drawerOpen) {
       const container = drawerRef.current;
@@ -1164,70 +1173,69 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
               <h2>{drawerTab === 'rules' ? `${rulebook.title} Rules` : drawerTab === 'report' ? 'Report Bug' : 'Table'}</h2>
               {frame?.seats.length ? <p className="side-subtitle">{frame.seats.length} {frame.seats.length === 1 ? 'Player' : 'Players'}</p> : null}
             </div>
-            <div className="drawer-tabs" role="tablist" aria-label="Table drawer sections">
-              <button
-                type="button"
-                role="tab"
-                id="tab-table"
-                data-testid="tab-table"
-                className={`quiet drawer-tab${drawerTab === 'table' ? ' active' : ''}`}
-                aria-selected={drawerTab === 'table'}
-                aria-controls="panel-table"
-                onClick={() => setDrawerTab('table')}
-              >
-                <svg className="btn-icon" viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <circle cx="7.5" cy="7" r="2.5" />
-                  <path d="M3 15.5C3.5 13 5.2 11.8 7.5 11.8C9.8 11.8 11.5 13 12 15.5" />
-                  <circle cx="13.5" cy="7.5" r="2" />
-                  <path d="M13.5 11.8C15.2 11.9 16.5 13 17 15" />
-                </svg>
-                <span>Table</span>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                id="tab-chat"
-                data-testid="tab-chat"
-                className={`quiet drawer-tab${drawerTab === 'chat' ? ' active' : ''}`}
-                aria-selected={drawerTab === 'chat'}
-                aria-controls="panel-chat"
-                onClick={() => setDrawerTab('chat')}
-              >
-                <svg className="btn-icon" viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <path d="M3.5 5.5A2 2 0 0 1 5.5 3.5H14.5A2 2 0 0 1 16.5 5.5V12A2 2 0 0 1 14.5 14H8L4.2 16.8C3.8 17.1 3.5 16.9 3.5 16.4V5.5Z" />
-                </svg>
-                <span>Chat</span>
-                {drawerTab !== 'chat' && visibleUnread > 0 && (
-                  <span className="tab-unread-badge" data-testid="tab-unread-badge" aria-hidden="true">{visibleUnread > 99 ? '99+' : visibleUnread}</span>
-                )}
-              </button>
-              <button
-                type="button"
-                role="tab"
-                id="tab-rules"
-                aria-selected={drawerTab === 'rules'}
-                data-testid="drawer-tab-rules"
-                className={`quiet drawer-tab${drawerTab === 'rules' ? ' active' : ''}`}
-                onClick={() => setDrawerTab('rules')}
-              >
-                <span>Rules</span>
-              </button>
-              <button
-                type="button"
-                role="tab"
-                id="tab-report"
-                aria-selected={drawerTab === 'report'}
-                data-testid="drawer-tab-report"
-                className={`quiet drawer-tab${drawerTab === 'report' ? ' active' : ''}`}
-                onClick={() => setDrawerTab('report')}
-              >
-                <span>Report Bug</span>
-              </button>
-            </div>
             <button ref={drawerCloseRef} type="button" className="secondary side-close" onClick={() => setDrawer(false)}>Close</button>
+            <Tablist
+              className="drawer-tabs"
+              tabClassName="quiet drawer-tab"
+              ariaLabel="Table drawer sections"
+              activeId={drawerTab}
+              onSelect={setDrawerTab}
+              items={[
+                {
+                  id: 'table',
+                  tabId: 'tab-table',
+                  panelId: 'panel-table',
+                  testId: 'tab-table',
+                  label: (
+                    <>
+                      <svg className="btn-icon" viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <circle cx="7.5" cy="7" r="2.5" />
+                        <path d="M3 15.5C3.5 13 5.2 11.8 7.5 11.8C9.8 11.8 11.5 13 12 15.5" />
+                        <circle cx="13.5" cy="7.5" r="2" />
+                        <path d="M13.5 11.8C15.2 11.9 16.5 13 17 15" />
+                      </svg>
+                      <span>Table</span>
+                    </>
+                  ),
+                },
+                {
+                  id: 'chat',
+                  tabId: 'tab-chat',
+                  panelId: 'panel-chat',
+                  testId: 'tab-chat',
+                  ariaLabel: drawerTab !== 'chat' && visibleUnread > 0
+                    ? `Chat, ${visibleUnread} unread ${visibleUnread === 1 ? 'message' : 'messages'}`
+                    : undefined,
+                  label: (
+                    <>
+                      <svg className="btn-icon" viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <path d="M3.5 5.5A2 2 0 0 1 5.5 3.5H14.5A2 2 0 0 1 16.5 5.5V12A2 2 0 0 1 14.5 14H8L4.2 16.8C3.8 17.1 3.5 16.9 3.5 16.4V5.5Z" />
+                      </svg>
+                      <span>Chat</span>
+                      {drawerTab !== 'chat' && visibleUnread > 0 && (
+                        <span className="tab-unread-badge" data-testid="tab-unread-badge" aria-hidden="true">{visibleUnread > 99 ? '99+' : visibleUnread}</span>
+                      )}
+                    </>
+                  ),
+                },
+                {
+                  id: 'rules',
+                  tabId: 'tab-rules',
+                  panelId: 'panel-rules',
+                  testId: 'drawer-tab-rules',
+                  label: <span>Rules</span>,
+                },
+                {
+                  id: 'report',
+                  tabId: 'tab-report',
+                  panelId: 'panel-report',
+                  testId: 'drawer-tab-report',
+                  label: <span>Report Bug</span>,
+                },
+              ] satisfies readonly TabItem<'table' | 'chat' | 'rules' | 'report'>[]}
+            />
           </div>
-          {drawerTab === 'table' ? (
-            <div id="panel-table" role="tabpanel" aria-labelledby="tab-table" className="drawer-panel drawer-panel-table">
+          <TabPanel id="panel-table" labelledBy="tab-table" active={drawerTab === 'table'} className="drawer-panel drawer-panel-table">
               {frame?.outcome && !revokedReason && token !== null && <Feedback tableId={tableId} token={token} />}
               <section className="seats" aria-label="Seats">
                 <h2>Seats</h2>
@@ -1422,9 +1430,8 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
                 Report a rules or match bug
               </button>
               <a className="btn quiet side-queue" href="/queue" title="Leave this table and open your queue">Your turn queue</a>
-            </div>
-          ) : drawerTab === 'chat' ? (
-            <div id="panel-chat" role="tabpanel" aria-labelledby="tab-chat" className="drawer-panel drawer-panel-chat">
+          </TabPanel>
+          <TabPanel id="panel-chat" labelledBy="tab-chat" active={drawerTab === 'chat'} className="drawer-panel drawer-panel-chat">
               <div className="chat-bar">
                 <span className="chat-bar-title">Table Chat</span>
                 <button
@@ -1516,9 +1523,8 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
                   </button>
                 </form>
               </div>
-            </div>
-          ) : drawerTab === 'rules' ? (
-            <div className="rules-panel" data-testid="rules-panel">
+          </TabPanel>
+          <TabPanel id="panel-rules" labelledBy="tab-rules" active={drawerTab === 'rules'} className="rules-panel" testId="rules-panel">
               <nav className="rule-pills" aria-label="Rulebook sections">
                 {rulebook.sections.map((sec) => (
                   <a
@@ -1562,10 +1568,16 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
               <button type="button" className="quiet drawer-report-link" onClick={() => setDrawerTab('report')}>
                 Report a rules or match bug
               </button>
-            </div>
-          ) : (
+          </TabPanel>
+          <TabPanel
+            id="panel-report"
+            labelledBy="tab-report"
+            active={drawerTab === 'report'}
+            className="drawer-panel drawer-panel-report"
+            tabIndex={token === null || Boolean(revoked) ? 0 : undefined}
+          >
             <BugReport tableId={tableId} token={token} seq={frame?.seq ?? 0} revoked={Boolean(revoked)} />
-          )}
+          </TabPanel>
         </aside>
         {info ? (
           <iframe ref={frameEl} className="game" data-testid="game-frame" title="Game board" sandbox="allow-scripts" src={info.frameUrl} onLoad={onFrameLoad}
@@ -1591,7 +1603,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
             </section>
           </div>
         ) : null}
-        <div className="live" aria-live="assertive">
+        <div className="live" aria-live="assertive" inert={overlayDrawer}>
           {rematchError ? (
             <RecoveryPanel error={rematchError} linkToken={info?.linkToken} onDismiss={() => setRematchError(null)} />
           ) : message && (
@@ -1613,7 +1625,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
           )}
         </div>
         {reactionToast && !chatMuted && (
-          <div className="reaction-toast-wrap" id="reaction-toast" data-testid="reaction-toast" role="status" aria-live="polite">
+          <div className="reaction-toast-wrap" id="reaction-toast" data-testid="reaction-toast" role="status" aria-live="polite" inert={overlayDrawer}>
             <div className="reaction-toast">
               <span className={`reaction-toast-icon${REACTION_BY_ID[reactionToast.reaction]?.tone === 'warn' ? ' warn' : ''}`} aria-hidden="true">
                 <ReactionIcon reaction={reactionToast.reaction} />

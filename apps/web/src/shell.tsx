@@ -1,7 +1,7 @@
 // The Board Game Commons platform shell (PRD §9): join, game landing, Your-turn queue, settings. Pages are full loads;
 // the only client state worth keeping across them is the seat tokens in store.ts. Published as
 // @boardgamecommons/shell (ticket 62): a host mounts <Shell />; the Reference host's own page is main.tsx.
-import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { applySettings, type Frame, type Platform, type ServerMessage, type Settings } from '@boardgamecommons/core';
 import { api, apiUrl, clearHotSeats, lastNickname, loadHotSeats, removeSeat, saveHotSeats, saveSeat, saveSettings, seats, setApiBase, settings, startTable, testerId, updateSeatMeta, wsUrl, type ApiError, type LocalSeat } from './store.ts';
 import { TURN_TIMER_PRESETS, computeSkewMs, formatCountdown, isLowTime, remainingTurnMs } from './turn-clock.ts';
@@ -41,6 +41,78 @@ export function useDocumentTitle(title: string) {
   }, [title]);
 }
 
+interface ModalShellController {
+  setModalActive: (id: string, active: boolean) => void;
+}
+
+const ModalShellContext = createContext<ModalShellController | null>(null);
+
+/**
+ * Coordinates shell-level modal isolation (WCAG 2.2 SC 2.4.3 / G59): sets `inert` and `aria-hidden="true"` on
+ * `<header className="top">` while an overlay modal is open, clears them synchronously on close, and restores focus
+ * to the trigger when `restoreFocus` is true.
+ */
+export function useModalIsolation({
+  id,
+  active,
+  restoreFocus = false,
+  returnFocusTo,
+}: {
+  id: string;
+  active: boolean;
+  restoreFocus?: boolean;
+  returnFocusTo?: RefObject<HTMLElement | null>;
+}) {
+  const controller = useContext(ModalShellContext);
+  const wasActiveRef = useRef(false);
+
+  useLayoutEffect(() => {
+    if (active) {
+      wasActiveRef.current = true;
+      controller?.setModalActive(id, true);
+      return () => {
+        controller?.setModalActive(id, false);
+      };
+    }
+    controller?.setModalActive(id, false);
+    if (wasActiveRef.current) {
+      wasActiveRef.current = false;
+      if (restoreFocus) returnFocusTo?.current?.focus();
+    }
+  }, [controller, id, active, restoreFocus, returnFocusTo]);
+}
+
+function ModalShell({ header, children }: { header: ReactNode; children: ReactNode }) {
+  const headerRef = useRef<HTMLElement>(null);
+  const activeIdsRef = useRef<Set<string>>(new Set());
+  const [modalActive, setModalActiveState] = useState(false);
+
+  const setModalActive = useCallback((id: string, active: boolean) => {
+    const ids = activeIdsRef.current;
+    if (active) ids.add(id);
+    else ids.delete(id);
+    const next = ids.size > 0;
+    const headerEl = headerRef.current;
+    if (headerEl) {
+      headerEl.inert = next;
+      if (next) headerEl.setAttribute('aria-hidden', 'true');
+      else headerEl.removeAttribute('aria-hidden');
+    }
+    setModalActiveState(next);
+  }, []);
+
+  const controller = useMemo<ModalShellController>(() => ({ setModalActive }), [setModalActive]);
+
+  return (
+    <ModalShellContext.Provider value={controller}>
+      <header ref={headerRef} className="top" inert={modalActive} aria-hidden={modalActive || undefined}>
+        {header}
+      </header>
+      {children}
+    </ModalShellContext.Provider>
+  );
+}
+
 function App() {
   const path = location.pathname;
   const [helpOpen, setHelpOpen] = useState(false);
@@ -56,18 +128,21 @@ function App() {
     if (!detail.handled) setHelpOpen(true);
   };
   return (
-    <>
-      <header className="top">
-        <a className="brand" href="/queue">Board Game Commons</a>
-        {/* A seated table puts its turn banner and actions here, so a table has one bar above the game. */}
-        <div id="top-slot" className="slot" />
-        <a className="nav" href="/queue">Your turn</a>
-        <button type="button" className="nav help-nav" data-testid="shell-help" onClick={openHelp}>Help</button>
-        <Settings />
-      </header>
+    <ModalShell
+      header={(
+        <>
+          <a className="brand" href="/queue">Board Game Commons</a>
+          {/* A seated table puts its turn banner and actions here, so a table has one bar above the game. */}
+          <div id="top-slot" className="slot" />
+          <a className="nav" href="/queue">Your turn</a>
+          <button type="button" className="nav help-nav" data-testid="shell-help" onClick={openHelp}>Help</button>
+          <Settings />
+        </>
+      )}
+    >
       <main>{page}</main>
       <HelpDialog open={helpOpen} onClose={() => setHelpOpen(false)} />
-    </>
+    </ModalShell>
   );
 }
 

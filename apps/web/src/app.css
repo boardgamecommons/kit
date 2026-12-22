@@ -399,6 +399,7 @@ html.immersive, html.shared-cover {
   --shell-ink: #f3eee5;
   --shell-ink-soft: #c4bbb0;
   --shell-line: #4d453b;
+  --shell-control-border: #766b5c;
   --shell-accent: #e8c468;
   --shell-accent-hover: #f2d27d;
   --shell-on-accent: #141311;
@@ -410,6 +411,7 @@ html.immersive, html.shared-cover {
   --bgc-ink: var(--shell-ink);
   --bgc-ink-soft: var(--shell-ink-soft);
   --bgc-line: var(--shell-line);
+  --bgc-control-border: var(--shell-control-border);
   --bgc-accent: var(--shell-accent);
   --bgc-on-accent: var(--shell-on-accent);
   --bgc-legal: var(--shell-legal);
@@ -447,6 +449,7 @@ html.immersive[data-contrast="more"], html.shared-cover[data-contrast="more"] {
   --shell-ink: #ffffff;
   --shell-ink-soft: #e6e6e6;
   --shell-line: #ffffff;
+  --shell-control-border: #ffffff;
   --shell-accent: #ffd400;
   --shell-accent-hover: #ffe44d;
   --shell-on-accent: #000000;
@@ -458,6 +461,7 @@ html.immersive[data-contrast="more"], html.shared-cover[data-contrast="more"] {
   --bgc-ink: #ffffff;
   --bgc-ink-soft: #e6e6e6;
   --bgc-line: #ffffff;
+  --bgc-control-border: #ffffff;
   --bgc-accent: #ffd400;
   --bgc-on-accent: #000000;
   --bgc-legal: #9ff0b8;
@@ -507,6 +511,7 @@ html.immersive[data-contrast="more"] .rematch-banner { border-left-width: 4px; }
     --shell-ink: var(--bgc-ink);
     --shell-ink-soft: var(--bgc-ink-soft);
     --shell-line: var(--bgc-line);
+    --shell-control-border: var(--bgc-control-border);
     --shell-accent: var(--bgc-accent);
     --shell-on-accent: var(--bgc-on-accent);
     --shell-legal: var(--bgc-legal);
@@ -665,16 +670,22 @@ html.immersive[data-contrast="more"] .side-scrim { background: rgb(0 0 0 / 0.72)
 .side-queue, .side-close { padding: 0 var(--bgc-space-3); font-size: var(--bgc-text-sm); }
 .side[data-tab="chat"] { overflow: hidden; gap: var(--bgc-space-3); }
 .drawer-tabs {
-  display: inline-flex; align-items: center; gap: 4px; padding: 3px;
+  flex: 1 0 100%; width: 100%;
+  display: flex; flex-wrap: wrap; align-items: stretch; gap: 2px; padding: 2px;
   border-radius: var(--bgc-btn-radius);
   background: var(--shell-surface, var(--bgc-surface));
   border: 1px solid var(--shell-line, var(--bgc-line));
 }
 .drawer-tab {
-  min-height: var(--bgc-target); min-width: var(--bgc-target); padding: 0 10px; gap: 6px;
-  font-size: var(--bgc-text-sm); font-weight: 600;
+  flex: 1 1 auto;
+  min-height: var(--bgc-target); min-width: var(--bgc-target); padding: 2px 4px; gap: 3px;
+  font-size: 0.8125rem; font-weight: 600; white-space: nowrap;
   color: var(--shell-ink-soft, var(--bgc-ink-soft));
   border-color: transparent; border-radius: calc(var(--bgc-btn-radius) - 2px);
+}
+.drawer-tab:hover:not(:disabled) {
+  background: var(--shell-surface-hover, var(--bgc-btn-quiet-hover));
+  color: var(--shell-ink, var(--bgc-ink));
 }
 .drawer-tab.active {
   background: var(--shell-surface-hover, var(--bgc-btn-secondary-hover));
@@ -738,7 +749,7 @@ html.immersive[data-contrast="more"] .side-scrim { background: rgb(0 0 0 / 0.72)
 .reaction-pill {
   min-width: var(--bgc-target); min-height: var(--bgc-target); padding: 0; border-radius: 999px;
   background: var(--shell-surface, var(--bgc-surface));
-  border: 1px solid var(--shell-line, var(--bgc-line));
+  border: 1px solid var(--shell-control-border, var(--bgc-control-border));
   color: var(--shell-ink-soft, var(--bgc-ink-soft));
 }
 .reaction-pill:hover:not(:disabled) {
@@ -753,9 +764,9 @@ html.immersive[data-contrast="more"] .side-scrim { background: rgb(0 0 0 / 0.72)
 .chat-form input {
   flex: 1; min-width: 0; min-height: var(--bgc-target); padding: 0 var(--bgc-space-3);
   background: var(--shell-bg, var(--bgc-bg)); color: var(--shell-ink, var(--bgc-ink));
-  border: 1px solid var(--shell-line, var(--bgc-line)); border-radius: var(--bgc-btn-radius);
+  border: 1px solid var(--shell-control-border, var(--bgc-control-border)); border-radius: var(--bgc-btn-radius);
 }
-.chat-form input:focus { outline: none; border-color: var(--shell-accent, var(--bgc-accent)); }
+.chat-form input:focus { border-color: var(--shell-accent, var(--bgc-accent)); }
 .chat-send { flex: none; min-height: var(--bgc-target); min-width: var(--bgc-target); padding: 0 14px; }
 
 .reaction-toast-wrap {
@@ -860,26 +871,7 @@ html.immersive .side .invite .url, html.immersive .side .invite .invite-status {
 .log li { padding: var(--bgc-space-1) 0; border-bottom: 1px solid var(--bgc-line); overflow-wrap: anywhere; }
 .log li:last-child { border-bottom: 0; }
 
-/* Table drawer tabs, rulebook cards, and mid-game bug report form */
-.drawer-tabs {
-  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px;
-  padding: 4px; border-radius: var(--bgc-radius);
-  background: var(--shell-surface, var(--bgc-surface));
-  border: 1px solid var(--shell-line, var(--bgc-line));
-}
-.drawer-tab {
-  min-width: 0; padding: 0 var(--bgc-space-2); font-size: var(--bgc-text-sm); font-weight: 600;
-  border-color: transparent; background: transparent; color: var(--shell-ink-soft, var(--bgc-ink-soft));
-}
-.drawer-tab:hover:not(:disabled) {
-  background: var(--shell-surface-hover, var(--bgc-btn-quiet-hover));
-  color: var(--shell-ink, var(--bgc-ink));
-}
-.drawer-tab.active {
-  background: var(--shell-ready-bg, var(--bgc-legal-bg));
-  border-color: var(--shell-accent, var(--bgc-accent));
-  color: var(--shell-ink, var(--bgc-ink));
-}
+/* Table drawer rulebook cards and mid-game bug report form */
 .drawer-report-link {
   justify-content: flex-start; padding: 0 var(--bgc-space-2); font-size: var(--bgc-text-sm);
   color: var(--shell-ink-soft, var(--bgc-ink-soft)); border-top: 1px solid var(--shell-line, var(--bgc-line));
