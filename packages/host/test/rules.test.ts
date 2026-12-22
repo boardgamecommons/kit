@@ -120,6 +120,15 @@ test('admission starts every call from the same state', async () => {
   assert.ok(results.every((r, i) => (i === 600 ? !r.outcome.ok && r.outcome.code === 'cpu' : r.outcome.ok && r.outcome.value === '1')));
 });
 
+test('admission pays for every load, however often its realm has to go', async () => {
+  // Loading burns a few ms; each call then keeps more than half its memory, so the next one starts on a new engine.
+  const greedy = bundle(`globalThis.kept = new Uint8Array(17 << 20); return 'kept';`) + ` for (let i = 0; i < 2e5; i++);`;
+  const { results, engines }: { results: Result[]; engines: number } = await post('/fresh', { bundle: greedy, calls: Array(3).fill({ op: 'x', argsJson: '{}', cpuMs: 1000 }) });
+  assert.equal(engines, 3);
+  const [{ ms: load }] = await calls([call('load', `globalThis.__bgc = () => ''; for (let i = 0; i < 2e5; i++);`)]);
+  for (const r of results) assert.ok(r.outcome.ok && r.ms > load * 0.9, `${r.ms.toFixed(2)} ms, and a load alone is ${load.toFixed(2)}`);
+});
+
 test('what rules hand back is bounded', async () => {
   const [big, bytes, most, wide, long, notText] = await calls([
     call('big', bundle(`return 'x'.repeat(2 << 20);`), 'x', 1000),
@@ -140,6 +149,8 @@ test('a storage failure is retried, told apart from a fault in the rules, and ne
   const played = { status: 200, value: 'played' };
   assert.deepEqual(await post('/storage', { version: 'blip@1.0.0', failures: 1, rules }), [played, played]);
   assert.deepEqual(await post('/storage', { version: 'down@1.0.0', failures: 3, rules }), [{ status: 503, error: 'The host could not load this game. Try again.' }, played]);
+  const stopped = { status: 503, error: 'The host could not load this game. Try again.' };
+  assert.deepEqual(await post('/storage', { version: 'engine@1.0.0', failures: 0, rules, noMemory: 1 }), [stopped, played], 'nor is an engine that would not start');
   const missing = { status: 422, error: 'The rules for gone@1.0.0 are missing.' };
   assert.deepEqual(await post('/storage', { version: 'gone@1.0.0', failures: 0, rules: null }), [missing, missing]);
 });

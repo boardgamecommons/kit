@@ -29,16 +29,19 @@ const client = (url: URL) => async (method: string, path: string, body?: unknown
 const url = await mf.ready;
 const call = client(url);
 
-/** Publishes a Reference game as a new Designer. */
-async function publish(to: typeof call, name: string) {
+/** Publishes a Reference game, as a new Designer unless given a token. */
+async function push(to: typeof call, name: string, token?: string) {
   const dir = join(root, 'packages/games', name);
   const { manifest, files } = await bundleGame(dir);
   const { minSeats, maxSeats } = (await import(join(dir, 'src/index.ts'))).default;
-  const designer = (await to('POST', '/api/v1/designers', { name }, 'admin-secret')).body;
-  const pub = await to('POST', '/api/v1/publish', {
+  token ??= (await to('POST', '/api/v1/designers', { name }, 'admin-secret')).body.token as string;
+  return to('POST', '/api/v1/publish', {
     manifest: { licence: 'MIT', assetLicences: ['CC0-1.0'], ...manifest, minSeats, maxSeats },
     files: Object.fromEntries(Object.entries(files).map(([p, b]) => [p, Buffer.from(b).toString('base64')])),
-  }, designer.token);
+  }, token);
+}
+async function publish(to: typeof call, name: string) {
+  const pub = await push(to, name);
   assert.equal(pub.status, 200, JSON.stringify(pub.body));
   return pub.body.linkToken as string;
 }
@@ -76,19 +79,25 @@ for (const [name, seats] of [['hearts', 4], ['hex', 2], ['terraces', 2]] as cons
 // workerd carries at most 32 MiB in one call between entrypoints, and stores a string like this in two bytes a character.
 test('rules near the size limit reach admission, and are refused for what they are', async () => {
   const designer = (await call('POST', '/api/v1/designers', { name: 'big' }, 'admin-secret')).body;
-  const { status, body } = await call('POST', '/api/v1/publish', {
-    manifest: { id: 'big', name: 'Big', version: '1.0.0', minSeats: 2, maxSeats: 2, licence: 'MIT', assetLicences: ['CC0-1.0'], hostProtocol: 1, ai: { art: 'none', audio: 'none', text: 'none', code: 'none' } },
+  // Both at once: the second waits its turn, unread, instead of adding to what the first holds.
+  const answers = await Promise.all(['big', 'bigger'].map((id) => call('POST', '/api/v1/publish', {
+    manifest: { id, name: 'Big', version: '1.0.0', minSeats: 2, maxSeats: 2, licence: 'MIT', assetLicences: ['CC0-1.0'], hostProtocol: 1, ai: { art: 'none', audio: 'none', text: 'none', code: 'none' } },
     files: { 'rules.js': Buffer.from(`/* \u20ac ${'x'.repeat(17 << 20)} */ 1;`).toString('base64') },
-  }, designer.token);
-  assert.equal(status, 422, JSON.stringify(body).slice(0, 300));
-  assert.match(body.error, /memory limit|not a function/);
+  }, designer.token)));
+  for (const { status, body } of answers) {
+    assert.equal(status, 422, JSON.stringify(body).slice(0, 300));
+    assert.match(body.error, /memory limit|not a function/);
+  }
 });
 
-test("a storage failure while a table starts is the host's fault, and the next try works", async () => {
+test("a host that fails says so, and the next try works", async () => {
   const flaky = await host('test/fixtures/flaky.ts');
   try {
     const call = client(await flaky.ready);
-    const linkToken = await publish(call, 'terraces');
+    const { token } = (await call('POST', '/api/v1/designers', { name: 'a' }, 'admin-secret')).body;
+    const refused = await push(call, 'terraces', token);
+    assert.deepEqual([refused.status, refused.body.error], [503, 'The host could not check this version. Try again.']);
+    const { linkToken } = (await push(call, 'terraces', token)).body;
     const start = () => call('POST', '/api/v1/tables', { linkToken, seats: 2, bots: [1] });
     const { status, body } = await start();
     assert.deepEqual([status, body.error], [503, 'The host could not load this game. Try again.']);

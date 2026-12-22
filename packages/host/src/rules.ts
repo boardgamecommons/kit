@@ -6,6 +6,7 @@
 import { newQuickJSWASMModuleFromVariant, newVariant } from 'quickjs-emscripten-core';
 import quickjs from '@jitl/quickjs-wasmfile-release-sync';
 import { createRealms, limitMessage, type Outcome, type RealmCall, type Realms } from '@boardgamecommons/sandbox/realm';
+import { queue } from './queue.ts';
 import metered from './quickjs-metered.wasm';
 
 const MiB = 1024 * 1024;
@@ -72,14 +73,18 @@ async function pause() {
   await new Promise((done) => setTimeout(done, 0));
 }
 
-/** One call on an engine, with what it cost. A player sees which limit stopped the rules, not QuickJS's own words. */
+/** A player sees which limit stopped the rules, not QuickJS's own words. */
+const worded = (outcome: Outcome, ms: number): Outcome =>
+  outcome.ok || outcome.code === 'error' ? outcome : { ...outcome, message: limitMessage(outcome.code, ms, LIMITS) };
+
+/** One call on an engine, with what it cost. */
 function runOn(engine: Engine, call: RealmCall): { outcome: Outcome; ms: number } {
   const before = engine.burned();
   const { outcome, healthy } = engine.realms.run(call);
   const ms = (engine.burned() - before) / FUEL_PER_MS;
   sincePause += ms;
   engine.dead = !healthy || engine.memory.buffer.byteLength > ENGINE_KEEP_BYTES;
-  return { outcome: outcome.ok || outcome.code === 'error' ? outcome : { ...outcome, message: limitMessage(outcome.code, call.cpuMs, LIMITS) }, ms };
+  return { outcome: worded(outcome, call.cpuMs), ms };
 }
 
 /** Runs one call on this isolate's engine, and replaces an engine the call may have damaged or bloated. The other
@@ -99,16 +104,6 @@ export async function runRules(call: RealmCall): Promise<{ outcome: Outcome; ms:
   return result;
 }
 
-/** Runs its jobs one after another. */
-export function queue() {
-  let last: Promise<unknown> = Promise.resolve();
-  return <T>(job: () => Promise<T>): Promise<T> => {
-    const done = last.then(job);
-    last = done.catch(() => {});
-    return done;
-  };
-}
-
 /** Runs one bundle with every call starting from the memory it had just after loading, so nothing a call leaves
  * behind reaches the next. It is a new realm per call without loading the bundle each time. Calls made together take
  * turns, so there is never more than one engine. */
@@ -119,15 +114,18 @@ export function freshRules(bundle: string): (op: string, argsJson: string, cpuMs
   const inTurn = queue();
   return (op, argsJson, cpuMs) => inTurn(async () => {
     await pause();
+    let loadMs = 0;
     if (engine) {
       // Above what was loaded lies only free memory, which the engine never reads before it writes.
       new Uint8Array(engine.memory.buffer).set(loaded);
     } else {
       engine = await newEngine({ maxBytes: ENGINE_KEEP_BYTES, maxCalls: Infinity });
       const { fault } = engine.realms.load(digest, bundle);
+      loadMs = engine.burned() / FUEL_PER_MS;
+      sincePause += loadMs;
       if (fault) {
         engine = undefined;
-        return { outcome: fault, ms: 0 };
+        return { outcome: worded(fault, LOAD_MS), ms: loadMs };
       }
       const words = new BigUint64Array(engine.memory.buffer);
       let used = words.length;
@@ -137,7 +135,7 @@ export function freshRules(bundle: string): (op: string, argsJson: string, cpuMs
     const result = runOn(engine, { digest, op, argsJson, cpuMs });
     // A call that broke a limit took its realm with it.
     if (engine.dead || !engine.realms.digests().includes(digest)) engine = undefined;
-    return result;
+    return { ...result, ms: result.ms + loadMs };
   });
 }
 
@@ -179,17 +177,19 @@ export function rulesSandbox(bundles: Bundles): RulesSandbox {
     },
     async fetch(_url, init) {
       const { version, op, args, cpuMs = MOVE_MS } = JSON.parse(init.body) as { version: string; op: string; args: string; cpuMs?: number };
-      let bundle: string | null;
+      if (allowed <= 0) return Response.json({ error: "The game's rules took too long over one turn and were stopped." }, { status: 422 });
+      let outcome: Outcome;
       try {
-        bundle = await rulesText(bundles, version);
+        const bundle = await rulesText(bundles, version);
+        if (bundle === null) return Response.json({ error: `The rules for ${version} are missing.` }, { status: 422 });
+        const result = await runRules({ digest: version, bundle, op, argsJson: args, cpuMs });
+        allowed -= result.ms;
+        outcome = result.outcome;
       } catch (e) {
-        console.error(`rules for ${version} did not load: ${(e as Error).message}`);
+        // Storage or the engine itself: whatever the rules do wrong is an outcome, never thrown.
+        console.error(`rules for ${version} did not run: ${(e as Error).message}`);
         return Response.json({ error: 'The host could not load this game. Try again.' }, { status: 503 });
       }
-      if (bundle === null) return Response.json({ error: `The rules for ${version} are missing.` }, { status: 422 });
-      if (allowed <= 0) return Response.json({ error: "The game's rules took too long over one turn and were stopped." }, { status: 422 });
-      const { outcome, ms } = await runRules({ digest: version, bundle, op, argsJson: args, cpuMs });
-      allowed -= ms;
       return outcome.ok ? Response.json({ value: outcome.value }) : Response.json({ error: outcome.message }, { status: 422 });
     },
   };

@@ -148,7 +148,13 @@ export function createRealms(QuickJS: QuickJSWASMModule, limits: Limits, meter: 
       const opened = open(bundle);
       if ('ok' in opened) return { fault: opened, healthy };
       // Measuring makes QuickJS's own bookkeeping, which must exist before a caller copies the engine's memory.
-      memoryUsed(opened);
+      try {
+        memoryUsed(opened);
+      } catch (e) {
+        const fault = crashed(e);
+        free([opened.bgc, opened.ctx, opened.rt]);
+        return { fault, healthy };
+      }
       cache.set(digest, opened);
       return { healthy };
     },
