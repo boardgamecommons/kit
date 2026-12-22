@@ -1110,6 +1110,89 @@ html.immersive .side .invite .url, html.immersive .side .invite .invite-status {
   .ballot-seat { padding: var(--bgc-space-1) var(--bgc-space-2) var(--bgc-space-2); }
 }
 
+/* Waiting Lobby (pre-game room before match start) */
+.lobby-timer-pill {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 4px 12px; border-radius: 999px;
+  background: var(--bgc-bg); border: 1px solid var(--bgc-line);
+  color: var(--bgc-ink-soft); font-size: var(--bgc-text-sm); font-weight: 600;
+  font-variant-numeric: tabular-nums; white-space: nowrap; flex: none;
+}
+.lobby {
+  flex: 1 1 auto; width: 100%; max-width: 880px; margin: 0 auto;
+  padding: clamp(var(--bgc-space-4), 4vw, var(--bgc-space-6)) var(--bgc-space-4) var(--bgc-space-6);
+}
+.lobby-header { margin-bottom: var(--bgc-space-6); }
+.lobby-title { font-size: clamp(1.4rem, 3vw, 1.75rem); margin: 0 0 var(--bgc-space-2); letter-spacing: -0.015em; }
+.lobby-subtitle { margin: 0; color: var(--bgc-ink-soft); font-size: var(--bgc-text); max-width: 64ch; }
+.lobby-grid {
+  display: grid; grid-template-columns: 1fr; gap: var(--bgc-space-4); align-items: start;
+}
+@media (min-width: 720px) {
+  .lobby-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--bgc-space-6); }
+}
+.lobby-card {
+  display: flex; flex-direction: column; padding: var(--bgc-space-6);
+}
+.lobby-card-title { font-size: var(--bgc-text-lg); margin: 0 0 var(--bgc-space-4); }
+.lobby-seats {
+  list-style: none; padding: 0; margin: 0 0 var(--bgc-space-6);
+  display: grid; gap: var(--bgc-space-3);
+}
+.lobby-seat {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--bgc-space-3);
+  padding: 12px 16px; border-radius: var(--bgc-btn-radius);
+  min-height: 48px;
+}
+.lobby-seat.filled {
+  background: var(--bgc-bg); border: 1px solid var(--bgc-line);
+}
+.lobby-seat.open {
+  background: var(--bgc-surface); border: 1.5px dashed var(--bgc-line);
+}
+.lobby-seat-who { display: inline-flex; align-items: center; gap: 12px; min-width: 0; }
+.lobby-shape {
+  font-size: 1.15rem; line-height: 1; color: var(--seat, var(--bgc-accent)); flex: none;
+}
+.lobby-shape.muted { color: var(--bgc-ink-soft); opacity: 0.75; }
+.lobby-seat-name {
+  font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.lobby-seat.open .lobby-seat-name { font-weight: 400; color: var(--bgc-ink-soft); }
+.lobby-badge {
+  display: inline-flex; align-items: center; padding: 2px 10px; border-radius: 999px;
+  background: var(--bgc-surface); border: 1px solid var(--bgc-line);
+  color: var(--bgc-ink-soft); font-size: var(--bgc-text-sm); font-weight: 600; flex: none;
+}
+.lobby-badge.host {
+  background: var(--bgc-legal-bg); border-color: color-mix(in srgb, var(--bgc-legal) 35%, transparent);
+  color: var(--bgc-legal);
+}
+.lobby-waiting-tag {
+  color: var(--bgc-ink-soft); font-size: var(--bgc-text-sm); font-weight: 600; flex: none;
+}
+.lobby-actions {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--bgc-space-3);
+  flex-wrap: wrap; margin-top: auto; padding-top: var(--bgc-space-1);
+}
+.lobby-leave { margin-left: auto; }
+.lobby-invite { display: flex; flex-direction: column; gap: var(--bgc-space-3); }
+.lobby-invite .lobby-card-title { margin-bottom: var(--bgc-space-2); }
+.lobby-qr-wrap { display: flex; justify-content: center; margin: var(--bgc-space-2) 0 var(--bgc-space-3); }
+.lobby-qr-box {
+  padding: var(--bgc-space-3); background: #fff; border: 1px solid var(--bgc-line);
+  border-radius: var(--bgc-btn-radius); line-height: 0;
+}
+.lobby-qr-box img { display: block; width: 160px; height: 160px; }
+.lobby-url-input {
+  background: var(--bgc-bg); border-color: var(--bgc-line);
+  font-size: var(--bgc-text-sm); text-overflow: ellipsis;
+}
+.lobby-copy-btn { width: 100%; }
+.lobby-invite-hint {
+  margin: 0; text-align: center; color: var(--bgc-ink-soft); font-size: var(--bgc-text-sm);
+}
+
 @media (prefers-reduced-motion: reduce) {
   button, .btn, .ballot-option, .settings summary, .toggle-track, .toggle-thumb { transition: none !important; }
   button:active:not(:disabled), .btn:active { transform: none !important; }

@@ -243,6 +243,7 @@ function Join({ tableId, onSeated, onWatch, shared = false, initialError = '' }:
   const [code, setCode] = useState('');
   const [recoverBusy, setRecoverBusy] = useState(false);
   const [full, setFull] = useState(false);
+  const [waitingInfo, setWaitingInfo] = useState<{ gameName: string | null; open: number } | null>(null);
   useEffect(() => {
     let stopped = false;
     void api('GET', `/tables/${tableId}`).then((r) => {
@@ -252,6 +253,11 @@ function Join({ tableId, onSeated, onWatch, shared = false, initialError = '' }:
       else {
         const open = (r.seats ?? []).filter((x: { bot: boolean; nickname: string | null }) => !x.bot && x.nickname === null).length;
         setFull(open === 0);
+        if (r.phase === 'waiting' && open > 0) {
+          setWaitingInfo({ gameName: r.gameName ?? null, open });
+        } else {
+          setWaitingInfo(null);
+        }
       }
     });
     return () => { stopped = true; };
@@ -285,7 +291,7 @@ function Join({ tableId, onSeated, onWatch, shared = false, initialError = '' }:
   return (
     <div className="join">
       <section className="card">
-        <h1>{full ? 'This table is full' : 'Join this table'}</h1>
+        <h1>{full ? 'This table is full' : waitingInfo?.gameName ? `Join ${waitingInfo.gameName} lobby` : 'Join this table'}</h1>
         {full ? (
           <>
             <p data-testid="table-full">Every seat at this table is taken. You can still watch the match live.</p>
@@ -297,7 +303,11 @@ function Join({ tableId, onSeated, onWatch, shared = false, initialError = '' }:
           </>
         ) : (
           <>
-            <p>Pick a nickname. No account needed.</p>
+            <p>
+              {waitingInfo
+                ? `Waiting for ${waitingInfo.open} more ${waitingInfo.open === 1 ? 'player' : 'players'} before the match starts. Pick a nickname. No account needed.`
+                : 'Pick a nickname. No account needed.'}
+            </p>
             <form onSubmit={submit} className="form">
               <NicknameField value={nickname} onChange={setNickname} />
               <div className="join-actions">
@@ -716,6 +726,20 @@ function peek(tableId: string, token: string): { promise: Promise<PeekResult>; c
       if (m.t === 'revoked') {
         updateSeatMeta(tableId, { status: m.reason || 'Withdrawn by its creator' });
         return finish({ yourTurn: false, game: savedGame ?? '', status: 'Withdrawn by its creator', rank: 4, state: 'revoked' });
+      }
+      if (m.t === 'lobby') {
+        const l = m.lobby;
+        const game = savedGame || l.version.split('@')[0];
+        const open = l.seats.filter((s) => !l.bots.includes(s) && !l.seatNames[s]).length;
+        const status = open > 0 ? `Waiting for ${open} more ${open === 1 ? 'player' : 'players'}` : 'Waiting to start';
+        updateSeatMeta(tableId, { game, status });
+        return finish({
+          yourTurn: false,
+          game,
+          status,
+          rank: 1,
+          state: 'live',
+        });
       }
       if (m.t !== 'frame') return;
       const f: Frame = m.frame;

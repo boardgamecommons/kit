@@ -117,6 +117,14 @@ async function startRoomHarness() {
       body: JSON.stringify({ version: 'stub@1.0.0', seats, bots: [], seed: 'seed-1' }),
     });
     assert.equal(res.status, 200);
+    for (const seat of seats) {
+      const sRes = await mf.dispatchFetch(`http://room/room/${tableId}/seatname`, {
+        method: 'POST',
+        headers: { 'x-bgc-key': KEY, 'content-type': 'application/json' },
+        body: JSON.stringify({ seat, nickname: seat }),
+      });
+      assert.equal(sRes.status, 200);
+    }
     return res.json();
   }
 

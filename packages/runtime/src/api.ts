@@ -287,7 +287,8 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         const bots = new Set<number>(JSON.parse(t.bots));
         const taken = new Map(catalog.seatsAt(t.table_id).map((s) => [s.seat, s.nickname]));
         const seats = Array.from({ length: t.seats }, (_, i) => ({ seat: `s${i}`, bot: bots.has(i), nickname: taken.get(`s${i}`) ?? null }));
-        return send(200, { tableId: t.table_id, versionId: t.version_id, gameName: v?.name ?? null, ended: t.ended !== null, ranked: false, seats, linkToken: t.link_token, turnSeconds: t.turn_seconds, rematchTableId: t.rematch_table_id ?? null, frameUrl: frameUrl(t.version_id), revoked: v?.revoked ?? null });
+        const phase = t.ended !== null ? 'ended' : t.started !== null ? 'live' : 'waiting';
+        return send(200, { tableId: t.table_id, versionId: t.version_id, gameName: v?.name ?? null, phase, ended: t.ended !== null, ranked: false, seats, linkToken: t.link_token, turnSeconds: t.turn_seconds, rematchTableId: t.rematch_table_id ?? null, frameUrl: frameUrl(t.version_id), revoked: v?.revoked ?? null });
       }
       case 'POST tables/:id/rematch': {
         const t = table(parts[1]);
@@ -361,8 +362,28 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         }
         const seatToken = token();
         catalog.addSeat({ token: seatToken, table_id: t.table_id, seat: `s${free}`, nickname: name, link_token: t.link_token, tester_id: testerId });
-        await ctx.room(t.table_id, 'seatname', { seat: `s${free}`, nickname: name });
+        const roomRes = await ctx.room(t.table_id, 'seatname', { seat: `s${free}`, nickname: name });
+        if (roomRes.body?.started || taken.size + 1 + bots.size >= t.seats) {
+          catalog.markStarted(t.table_id);
+        }
         return send(200, { seat: `s${free}`, token: seatToken, gameName: v.name });
+      }
+      case 'POST tables/:id/start': {
+        const t = table(parts[1]);
+        liveVersion(t.version_id);
+        const body = await readJson(req, 10_000);
+        const seatToken = typeof body.token === 'string' ? body.token : bearer;
+        const callerSeat = typeof seatToken === 'string' ? catalog.seatFor(t.table_id, seatToken) : undefined;
+        if (callerSeat !== 's0') throw new HttpError(403, 'Only the table host can start the match early.');
+        const r = await ctx.room(t.table_id, 'start', { by: callerSeat });
+        if (r.status === 200) {
+          const addedBots = Array.isArray(r.body?.addedBots) ? r.body.addedBots : Array.isArray(r.body?.bots) ? r.body.bots : [];
+          for (const s of addedBots) {
+            if (typeof s === 'string' && /^s\d+$/.test(s)) catalog.addBot(t.table_id, Number(s.slice(1)));
+          }
+          catalog.markStarted(t.table_id);
+        }
+        return send(r.status, r.body);
       }
       case 'POST tables/:id/leave': {
         const t = table(parts[1]);
