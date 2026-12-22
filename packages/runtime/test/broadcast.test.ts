@@ -375,6 +375,8 @@ test('abandonSeat closes sockets, broadcast skips bot seats, and commit telemetr
 
     const lastTelemetry = control.telemetryPayloads.at(-1);
     assert.deepEqual(lastTelemetry?.bots, ['s0']);
+    const bots = await mf.dispatchFetch('http://room/room/t3/bots', { headers: { 'x-bgc-key': KEY } });
+    assert.deepEqual(await bots.json(), { bots: ['s0'] });
 
     s1.ws.close();
   } finally {
