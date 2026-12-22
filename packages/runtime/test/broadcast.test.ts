@@ -124,7 +124,9 @@ async function startRoomHarness() {
         return new MfResponse(JSON.stringify({ error: `unsupported op ${op}` }), { status: 422 });
       },
       async TELEMETRY(req: any) {
-        control.telemetryPayloads.push(await req.json());
+        const body = await req.json();
+        if (new URL(req.url).pathname === '/push') return new MfResponse('{}'); // alerts are push.test.ts's subject
+        control.telemetryPayloads.push(body);
         return new MfResponse('{}', { status: control.failTelemetry ? 500 : 200 });
       },
     },
@@ -139,6 +141,7 @@ async function startRoomHarness() {
       body: JSON.stringify({ version: 'stub@1.0.0', seats, bots: [], seed: 'seed-1' }),
     });
     assert.equal(res.status, 200);
+    const started = await res.json();
     for (const seat of seats) {
       const sRes = await mf.dispatchFetch(`http://room/room/${tableId}/seatname`, {
         method: 'POST',
@@ -147,7 +150,7 @@ async function startRoomHarness() {
       });
       assert.equal(sRes.status, 200);
     }
-    return res.json();
+    return started;
   }
 
   async function connectSeat(tableId: string, seat: string) {

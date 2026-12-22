@@ -115,8 +115,8 @@ async function startStubRoom(
           ? new MfResponse(JSON.stringify({ error: res.error }), { status: res.status ?? 422 })
           : new MfResponse(JSON.stringify({ value: JSON.stringify(res.value) }));
       },
-      async TELEMETRY() {
-        onTelemetry?.();
+      async TELEMETRY(req: any) {
+        if (new URL(req.url).pathname === '/commit') onTelemetry?.();
         return new MfResponse('{}');
       },
     },

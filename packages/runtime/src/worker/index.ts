@@ -6,18 +6,33 @@ import { DurableObject } from 'cloudflare:workers';
 import { CHAT_HISTORY_LIMIT, CHAT_MAX_LENGTH, REACTION_IDS, act, botMove, frameFor, frameFromView, playBotsWithStatus, startMatch, stateHash } from '@boardgamecommons/core';
 import type { Action, BotDifficulty, ChatMessage, ClientMessage, Frame, GameEvent, GameHost, Json, LobbyState, MatchRecord, ReactionId, SeatId, ServerMessage, Status } from '@boardgamecommons/core';
 import { createRoomReplay, type RoomReplay } from './replay.ts';
+import { PRE_TIMEOUT_MIN_SECONDS, computeAlarmSchedule } from '../push.ts';
 
 interface Env {
   ROOMS: any;
   SANDBOX: { fetch(url: string, init: object): Promise<Response> };
   TELEMETRY: { fetch(url: string, init: object): Promise<Response> };
   INTERNAL_KEY: string;
+  PUSH_WARNING_MIN_SECONDS?: string;
 }
-type Meta = { tableId?: string; turnSeconds?: number; turnDeadlineMs?: number; timerPhase?: string; timerSeconds?: number | null; revoked?: string; timeouts?: Record<SeatId, number>; rematchTableId?: string; rematchInitiatedBy?: string; seatNames?: Record<SeatId, string>;
+type Meta = {
+  tableId?: string;
+  turnSeconds?: number;
+  turnDeadlineMs?: number;
+  alarmStage?: 'warning' | 'timeout';
+  warningSentDeadlineMs?: number;
+  timerPhase?: string;
+  timerSeconds?: number | null;
+  revoked?: string;
+  timeouts?: Record<SeatId, number>;
+  rematchTableId?: string;
+  rematchInitiatedBy?: string;
+  seatNames?: Record<SeatId, string>;
   /** Log positions an undo has replaced: a reader who stopped between `from` and `to` may hold entries that are gone. */
   rewritten?: { from: number; to: number };
   /** A commit report the catalogue has not accepted yet. */
-  unreported?: string };
+  unreported?: string;
+};
 /** A table still waiting for players: what its match will start from. */
 type PendingLobby = { version: string; seats: SeatId[]; bots: SeatId[]; botDifficulty?: BotDifficulty; seed: string; turnSeconds?: number };
 
@@ -269,38 +284,79 @@ export class MatchRoom extends DurableObject<Env> {
     this.invalidatePublicFrame();
     const effectiveTurnSeconds = status.turnSeconds !== undefined ? status.turnSeconds : (this.meta!.turnSeconds ?? null);
     const nextPhase = status.phaseKey;
+    const nowMs = Date.now();
+    let priorStatusResolved = prevStatus;
+    const getPriorStatus = async () => {
+      if (!priorStatusResolved && prev) priorStatusResolved = await host.status(prev.state);
+      return priorStatusResolved;
+    };
     if (over || !effectiveTurnSeconds) {
       await this.ctx.storage.deleteAlarm();
-      if (this.meta!.timerPhase !== undefined || this.meta!.timerSeconds !== null || this.meta!.turnDeadlineMs !== undefined) {
-        this.meta = { ...this.meta, timerPhase: undefined, timerSeconds: null, turnDeadlineMs: undefined };
+      if (this.meta!.timerPhase !== undefined || this.meta!.timerSeconds !== null || this.meta!.turnDeadlineMs !== undefined || this.meta!.alarmStage !== undefined) {
+        this.meta = { ...this.meta, timerPhase: undefined, timerSeconds: null, turnDeadlineMs: undefined, alarmStage: undefined, warningSentDeadlineMs: undefined };
         this.put('meta', this.meta);
       }
     } else {
       const currentAlarm = await this.ctx.storage.getAlarm();
-      const hasRunningAlarm = currentAlarm !== null && currentAlarm > Date.now();
+      const hasRunningAlarm = currentAlarm !== null && currentAlarm > nowMs;
       let preserve = false;
       if (prev && hasRunningAlarm && this.meta!.timerSeconds === effectiveTurnSeconds) {
         if (nextPhase !== undefined) {
           preserve = this.meta!.timerPhase === nextPhase;
         } else if (next.log.length > prev.log.length) {
-          const prior = prevStatus ?? await host.status(prev.state);
+          const prior = (await getPriorStatus())!;
           preserve =
             status.activeSeats.length > 0 &&
             status.activeSeats.length < prior.activeSeats.length &&
             status.activeSeats.every((s) => prior.activeSeats.includes(s));
         }
       }
-      const deadline = preserve && currentAlarm !== null ? currentAlarm : Date.now() + effectiveTurnSeconds * 1000;
+      const warningMinSeconds = Number(this.env.PUSH_WARNING_MIN_SECONDS) || PRE_TIMEOUT_MIN_SECONDS;
+      const preservedDeadline = this.meta!.turnDeadlineMs ?? currentAlarm;
+      const schedule = preserve && preservedDeadline !== null
+        ? { deadlineMs: preservedDeadline, alarmAtMs: currentAlarm!, alarmStage: this.meta!.alarmStage ?? ('timeout' as const) }
+        : computeAlarmSchedule(effectiveTurnSeconds, nowMs, warningMinSeconds);
       if (!preserve) {
-        await this.ctx.storage.setAlarm(deadline);
+        await this.ctx.storage.setAlarm(schedule.alarmAtMs);
       }
-      if (this.meta!.timerPhase !== nextPhase || this.meta!.timerSeconds !== effectiveTurnSeconds || this.meta!.turnDeadlineMs !== deadline) {
-        this.meta = { ...this.meta, timerPhase: nextPhase, timerSeconds: effectiveTurnSeconds, turnDeadlineMs: deadline };
+      if (
+        this.meta!.timerPhase !== nextPhase ||
+        this.meta!.timerSeconds !== effectiveTurnSeconds ||
+        this.meta!.turnDeadlineMs !== schedule.deadlineMs ||
+        this.meta!.alarmStage !== schedule.alarmStage
+      ) {
+        this.meta = {
+          ...this.meta,
+          timerPhase: nextPhase,
+          timerSeconds: effectiveTurnSeconds,
+          turnDeadlineMs: schedule.deadlineMs,
+          alarmStage: schedule.alarmStage,
+          ...(preserve ? {} : { warningSentDeadlineMs: undefined }),
+        };
         this.put('meta', this.meta);
       }
     }
     this.invalidatePublicFrame();
     await this.report(report);
+    if (!over) {
+      const activeHumans = status.activeSeats.filter((s) => !next.bots.includes(s));
+      if (activeHumans.length) {
+        const connected = this.connectedSeats();
+        const disconnected = activeHumans.filter((s) => !connected.has(s));
+        if (disconnected.length) {
+          try {
+            const prior = await getPriorStatus();
+            const priorActive = prior?.activeSeats ?? [];
+            const newlyActive = disconnected.filter((s) => !priorActive.includes(s));
+            if (newlyActive.length) {
+              this.notifyPush('turn', newlyActive);
+            }
+          } catch (e) {
+            console.error(`turn push dispatch failed: ${(e as Error).message}`);
+          }
+        }
+      }
+    }
   }
 
   /** Tells the catalogue about a commit, or a seat left before the match. More than a statistic: a seat a bot took over loses its player's token there.
@@ -323,6 +379,28 @@ export class MatchRoom extends DurableObject<Env> {
   private async reportAgain() {
     this.load();
     if (this.meta!.unreported) await this.report(this.meta!.unreported);
+  }
+
+  connectedSeats(): Set<SeatId> {
+    const connected = new Set<SeatId>();
+    for (const ws of this.ctx.getWebSockets() as WebSocket[]) {
+      const att = (ws as any).deserializeAttachment() as { seat?: SeatId | null } | null;
+      if (att?.seat) connected.add(att.seat);
+    }
+    return connected;
+  }
+
+  notifyPush(kind: 'turn' | 'low-time', seats: SeatId[], remainingMs?: number): void {
+    if (!seats.length || !this.meta?.tableId) return;
+    const body = JSON.stringify({ tableId: this.meta.tableId, kind, seats, ...(remainingMs !== undefined ? { remainingMs } : {}) });
+    const work = this.env.TELEMETRY.fetch('http://telemetry/push', { method: 'POST', body })
+      .then((res) => {
+        if (!res.ok) console.error(`push dispatch refused: ${res.status}`);
+      })
+      .catch((e) => {
+        console.error(`push dispatch failed: ${(e as Error).message}`);
+      });
+    this.ctx.waitUntil?.(work);
   }
 
   send(ws: WebSocket, msg: ServerMessage) {
@@ -361,8 +439,8 @@ export class MatchRoom extends DurableObject<Env> {
     const delaySeconds = Math.max(1, seconds);
     const deadline = Date.now() + delaySeconds * 1000;
     await this.ctx.storage.setAlarm(deadline);
-    if (this.meta!.turnDeadlineMs !== deadline) {
-      this.meta = { ...this.meta, turnDeadlineMs: deadline };
+    if (this.meta!.turnDeadlineMs !== deadline || this.meta!.alarmStage !== 'timeout') {
+      this.meta = { ...this.meta, turnDeadlineMs: deadline, alarmStage: 'timeout' };
       this.put('meta', this.meta);
       this.invalidatePublicFrame();
     }
@@ -1041,6 +1119,23 @@ export class MatchRoom extends DurableObject<Env> {
         const initialStatus = await host.status(rec.state);
         effectiveTurnSeconds = initialStatus.turnSeconds !== undefined ? initialStatus.turnSeconds : (this.meta!.turnSeconds ?? null);
         if (initialStatus.outcome || !effectiveTurnSeconds) return;
+        const nowMs = Date.now();
+        const deadline = this.meta!.turnDeadlineMs;
+        if (this.meta!.alarmStage === 'warning' && typeof deadline === 'number' && deadline > nowMs) {
+          const activeHumans = initialStatus.activeSeats.filter((s) => !rec.bots.includes(s));
+          const alreadySent = this.meta!.warningSentDeadlineMs === deadline;
+          this.meta = { ...this.meta, alarmStage: 'timeout', warningSentDeadlineMs: deadline };
+          this.put('meta', this.meta);
+          await this.ctx.storage.setAlarm(deadline);
+          if (!alreadySent && activeHumans.length) {
+            const connected = this.connectedSeats();
+            const disconnected = activeHumans.filter((s) => !connected.has(s));
+            if (disconnected.length) {
+              this.notifyPush('low-time', disconnected, Math.max(0, deadline - nowMs));
+            }
+          }
+          return;
+        }
         let status: Status | undefined = initialStatus;
         const recordedTimeouts: SeatId[] = [];
         for (const seat of initialStatus.activeSeats.filter((s) => !rec.bots.includes(s))) {

@@ -22,6 +22,7 @@ export type Table = { table_id: string; version_id: string; link_token: string; 
   /** Server-linked successor table once a seated player starts a rematch. */
   rematch_table_id: string | null };
 export type IssueReport = { id: number; table_id: string; seat: string; category: string; note: string; seq: number; submitted: number };
+export type PushSubscriptionRow = { table_id: string; seat: string; endpoint: string; p256dh: string; auth: string; warn_low_time: number; updated: number };
 
 const RECLAIM_ATTEMPT_WINDOW_MS = 15 * 60 * 1000;
 
@@ -49,12 +50,17 @@ export function catalogOn(db: Db) {
     CREATE TABLE IF NOT EXISTS reclaim_attempts (table_id TEXT NOT NULL, attempted INTEGER NOT NULL);
     CREATE TABLE IF NOT EXISTS issue_reports (id INTEGER PRIMARY KEY AUTOINCREMENT, table_id TEXT NOT NULL, seat TEXT NOT NULL,
       category TEXT NOT NULL, note TEXT NOT NULL, seq INTEGER NOT NULL, submitted INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS push_subscriptions (table_id TEXT NOT NULL, seat TEXT NOT NULL, endpoint TEXT NOT NULL,
+      p256dh TEXT NOT NULL, auth TEXT NOT NULL, warn_low_time INTEGER NOT NULL DEFAULT 1, updated INTEGER NOT NULL,
+      PRIMARY KEY (table_id, seat, endpoint));
     CREATE INDEX IF NOT EXISTS idx_versions_game_created ON versions(game_id, created);
     CREATE INDEX IF NOT EXISTS idx_tables_version_created ON tables(version_id, created);
     CREATE INDEX IF NOT EXISTS idx_tables_created ON tables(created);
     CREATE INDEX IF NOT EXISTS idx_seats_link_token ON seats(link_token);
     CREATE INDEX IF NOT EXISTS idx_reclaim_attempts_table_attempted ON reclaim_attempts(table_id, attempted);
     CREATE INDEX IF NOT EXISTS idx_issue_reports_table_seat_submitted ON issue_reports(table_id, seat, submitted);
+    CREATE INDEX IF NOT EXISTS idx_push_subscriptions_table_seat ON push_subscriptions(table_id, seat);
+    CREATE INDEX IF NOT EXISTS idx_push_subscriptions_endpoint ON push_subscriptions(endpoint);
     CREATE INDEX IF NOT EXISTS idx_waitlist_created ON waitlist(created);
   `);
   if (!db.all<{ name: string }>('PRAGMA table_info(versions)').some((c) => c.name === 'ai'))
@@ -118,6 +124,17 @@ export function catalogOn(db: Db) {
     liveProtocols: () => all<{ p: number }>('SELECT DISTINCT host_protocol AS p FROM versions WHERE revoked IS NULL ORDER BY p').map((r) => r.p),
     setting: (k: string) => one<{ v: string }>('SELECT v FROM settings WHERE k = ?', k)?.v,
     setSetting: (k: string, v: string) => run('INSERT INTO settings (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v', k, v),
+    /** Atomically persists a generated VAPID keypair if none is stored yet, returning the winning pair. */
+    initVapidKeys(publicKey: string, privateKeyJwk: string): { publicKey: string; privateKeyJwk: string } {
+      return db.transaction(() => {
+        const existingPub = one<{ v: string }>('SELECT v FROM settings WHERE k = ?', 'vapid_public_key')?.v;
+        const existingPriv = one<{ v: string }>('SELECT v FROM settings WHERE k = ?', 'vapid_private_jwk')?.v;
+        if (existingPub && existingPriv) return { publicKey: existingPub, privateKeyJwk: existingPriv };
+        run('INSERT INTO settings (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v', 'vapid_public_key', publicKey);
+        run('INSERT INTO settings (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v', 'vapid_private_jwk', privateKeyJwk);
+        return { publicKey, privateKeyJwk };
+      });
+    },
     addTable: (t: Omit<Table, 'created' | 'moves' | 'last_move' | 'started' | 'ended' | 'winners' | 'scores' | 'rematch_table_id' | 'bot_difficulty'> & { bot_difficulty?: string | null }) => {
       const now = Date.now();
       return run('INSERT INTO tables (table_id, version_id, link_token, seats, bots, bot_difficulty, turn_seconds, created, started) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)', t.table_id, t.version_id, t.link_token, t.seats, t.bots, t.bot_difficulty ?? null, t.turn_seconds, now, startedAtOnce(t, now));
@@ -157,6 +174,7 @@ export function catalogOn(db: Db) {
         for (const seat of taken) {
           run('UPDATE seats SET token = ? WHERE table_id = ? AND seat = ?', `revoked:${crypto.randomUUID()}`, id, seat);
           run('DELETE FROM reclaim_tokens WHERE table_id = ? AND seat = ? AND redeemed IS NULL', id, seat);
+          run('DELETE FROM push_subscriptions WHERE table_id = ? AND seat = ?', id, seat);
         }
       });
     },
@@ -209,6 +227,7 @@ export function catalogOn(db: Db) {
       db.transaction(() => {
         run('DELETE FROM seats WHERE table_id = ? AND seat = ?', tableId, seat);
         run('DELETE FROM reclaim_tokens WHERE table_id = ? AND seat = ? AND redeemed IS NULL', tableId, seat); // else it would open the next player's seat
+        run('DELETE FROM push_subscriptions WHERE table_id = ? AND seat = ?', tableId, seat);
       });
     },
     /** Recent unfinished tables on a private link, newest first, for open-seat recovery lookup. */
@@ -270,6 +289,48 @@ export function catalogOn(db: Db) {
         if (!seatRow) return null;
         return { seat: row.seat, nickname: seatRow.nickname, token: newSeatToken };
       });
+    },
+    /** Saves or updates a push subscription for a seat, refusing new endpoints once the seat holds `maxPerSeat`. */
+    upsertPushSubscription(
+      s: { table_id: string; seat: string; endpoint: string; p256dh: string; auth: string; warn_low_time?: boolean; now?: number },
+      maxPerSeat = 5,
+    ): boolean {
+      return db.transaction(() => {
+        const existing = one<{ n: number }>(
+          'SELECT 1 AS n FROM push_subscriptions WHERE table_id = ? AND seat = ? AND endpoint = ?',
+          s.table_id, s.seat, s.endpoint,
+        );
+        if (!existing) {
+          const count = one<{ n: number }>(
+            'SELECT COUNT(*) AS n FROM push_subscriptions WHERE table_id = ? AND seat = ?',
+            s.table_id, s.seat,
+          )!.n;
+          if (count >= maxPerSeat) return false;
+        }
+        run(
+          'INSERT INTO push_subscriptions (table_id, seat, endpoint, p256dh, auth, warn_low_time, updated) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (table_id, seat, endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth, warn_low_time = excluded.warn_low_time, updated = excluded.updated',
+          s.table_id, s.seat, s.endpoint, s.p256dh, s.auth, s.warn_low_time === false ? 0 : 1, s.now ?? Date.now(),
+        );
+        return true;
+      });
+    },
+    deletePushSubscription: (tableId: string, seat: string, endpoint?: string) =>
+      endpoint
+        ? run('DELETE FROM push_subscriptions WHERE table_id = ? AND seat = ? AND endpoint = ?', tableId, seat, endpoint).changes
+        : run('DELETE FROM push_subscriptions WHERE table_id = ? AND seat = ?', tableId, seat).changes,
+    deletePushSubscriptionsForSeat: (tableId: string, seat: string) =>
+      run('DELETE FROM push_subscriptions WHERE table_id = ? AND seat = ?', tableId, seat).changes,
+    deletePushSubscriptionsByEndpoint: (endpoint: string) =>
+      run('DELETE FROM push_subscriptions WHERE endpoint = ?', endpoint).changes,
+    pushSubscriptionsForSeat: (tableId: string, seat: string) =>
+      all<PushSubscriptionRow>('SELECT table_id, seat, endpoint, p256dh, auth, warn_low_time, updated FROM push_subscriptions WHERE table_id = ? AND seat = ?', tableId, seat),
+    pushSubscriptionsForSeats: (tableId: string, seats: string[]) => {
+      if (!seats.length) return [] as PushSubscriptionRow[];
+      const placeholders = seats.map(() => '?').join(', ');
+      return all<PushSubscriptionRow>(
+        `SELECT table_id, seat, endpoint, p256dh, auth, warn_low_time, updated FROM push_subscriptions WHERE table_id = ? AND seat IN (${placeholders})`,
+        tableId, ...seats,
+      );
     },
   };
 }

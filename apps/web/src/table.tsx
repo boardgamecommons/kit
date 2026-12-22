@@ -734,6 +734,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
     if (prevYourTurnRef.current === false && yourTurn) {
       const s = settings();
       playTurnChime(s, 'turn');
+      // The room sends a push only to a seat with no open connection, so this tab must still speak for itself.
       notifyTurn(tableId, shown.version.split('@')[0] ?? '', s);
     }
     prevYourTurnRef.current = yourTurn;
