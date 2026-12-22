@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { browser, createTable, join as apiJoin, push, root, withStack } from '../../../checks/lib.ts';
+import { browser, createTable, join as apiJoin, openDrawer, push, root, withStack } from '../../../checks/lib.ts';
 
 const axeSource = readFileSync(join(root, 'node_modules/axe-core/axe.min.js'), 'utf8');
 
@@ -45,8 +45,7 @@ globalThis.__bgc = (op, argsJson) => {
 async function toMoves(page: any) {
   await page.locator('[data-testid=summary-inspect]').click();
   await page.locator('[data-testid=post-game-summary]').waitFor({ state: 'detached' });
-  await page.locator('button.drawer-toggle').click();
-  await page.locator('#table-drawer[data-open="true"]').waitFor();
+  await openDrawer(page);
 }
 
 test('finished Hearts match supports sandboxed visual replay, ReplayBar keyboard controls, and searchable paginated full move log', async () => {
@@ -273,7 +272,7 @@ test('log drawer immediately removes undone moves after an undo', async () => {
       await page.locator('[data-testid=join]').click();
       await page.locator('[data-testid=seated]').waitFor();
 
-      await page.locator('button.drawer-toggle').click();
+      await openDrawer(page);
       await apiJoin(stack, tableId, 'Bob');
 
       // The Table drawer shows an empty log.

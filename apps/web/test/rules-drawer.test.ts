@@ -1,7 +1,7 @@
 // End-to-end test for the play shell Rules & Report Bug drawer, Help header link, and creator dashboard issue reports.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { browser, createTable, push, root, withStack } from '../../../checks/lib.ts';
+import { browser, createTable, drawn, push, root, withStack } from '../../../checks/lib.ts';
 
 test('play shell exposes Help link, Rules and Report Bug drawer tabs without reloading the game frame, and surfaces reports on the creator dashboard', async () => {
   await withStack(async (stack) => {
@@ -55,6 +55,7 @@ test('play shell exposes Help link, Rules and Report Bug drawer tabs without rel
       await page.waitForFunction(() => document.activeElement?.getAttribute('data-testid') === 'shell-help');
       await page.locator('[data-testid=shell-help]').click();
       await page.locator('[data-testid=rules-panel]').waitFor();
+      await drawn(page);
       assert.match(await page.locator('[data-testid=turn-phases-badge]').innerText(), /^In play/);
 
       const assertTabBar = async (where: string) => {
@@ -129,7 +130,8 @@ test('play shell exposes Help link, Rules and Report Bug drawer tabs without rel
 
       // Verify single-row four-tab layout and visible Help button at 390px mobile width.
       await page.setViewportSize({ width: 390, height: 844 });
-      await page.locator('[data-testid=drawer-scrim]').waitFor(); // the phone layout is in: a click while the tabs still move is lost
+      await page.locator('[data-testid=drawer-scrim]').waitFor();
+      await drawn(page);
       await page.locator('[data-testid=drawer-tab-rules]').click();
       await page.locator('[data-testid=rules-panel]').waitFor();
       await assertTabBar('mobile 390px rules');

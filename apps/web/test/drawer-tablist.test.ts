@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { browser, createTable, join as apiJoin, push, root, Seat, withStack } from '../../../checks/lib.ts';
+import { browser, createTable, join as apiJoin, openDrawer, push, root, Seat, withStack } from '../../../checks/lib.ts';
 
 const axeSource = readFileSync(join(root, 'node_modules/axe-core/axe.min.js'), 'utf8');
 
@@ -40,8 +40,7 @@ test('drawer Tablist supports roving tabIndex, arrow/Home/End keys, direct Tab i
       const page = await ctx.newPage();
       await joinInPage(page, joinUrl, 'Alice');
       // Opened by hand, the drawer stays open when the second player starts the match.
-      await page.locator('button.drawer-toggle').click();
-      await page.locator('#table-drawer[data-open="true"]').waitFor();
+      await openDrawer(page);
       const bob = await apiJoin(stack, tableId, 'Bob');
       await page.locator('iframe[data-testid=game-frame]').waitFor();
 
@@ -229,8 +228,7 @@ test('drawer Tablist supports roving tabIndex, arrow/Home/End keys, direct Tab i
       const mobilePage = await mobileCtx.newPage();
       await mobilePage.goto(`${joinUrl}?watch=1`);
       await mobilePage.locator('[data-testid=seat-view]').waitFor();
-      await mobilePage.locator('button.drawer-toggle').click();
-      await mobilePage.locator('#table-drawer[data-open="true"]').waitFor();
+      await openDrawer(mobilePage);
 
       const mobileTabs = await mobilePage.evaluate(() =>
         Array.from(document.querySelectorAll<HTMLButtonElement>('[role="tab"]')).map((el) => {

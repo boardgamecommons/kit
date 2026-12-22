@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { join } from 'node:path';
-import { browser, createTable, join as takeSeat, push, root, withStack } from './lib.ts';
+import { browser, createTable, join as takeSeat, openDrawer, push, root, withStack } from './lib.ts';
 
 const VIEWPORTS = [
   { width: 375, height: 812, mobile: true },
@@ -299,8 +299,7 @@ test('fine-pointer targets stay at least 24x24 CSS px without overlap on zoomed 
         await page.locator('[data-testid=join]').click();
         await page.locator('[data-testid=seat-view][data-your-turn=true]').waitFor();
         if (c.openDrawer) {
-          await page.locator('.drawer-toggle').click();
-          await page.locator('#table-drawer[data-open=true]').waitFor();
+          await openDrawer(page);
         }
         const game = page.frames().find((f) => f !== page.mainFrame())!;
         await game.locator('.mirror-target').first().waitFor();

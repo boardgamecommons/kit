@@ -6,7 +6,7 @@
 // - Waiting lobby survives stack.restart() and rematches open in 'waiting'
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { browser, createTable, join, push, root, withStack } from '../../../checks/lib.ts';
+import { browser, createTable, join, openDrawer, push, root, withStack } from '../../../checks/lib.ts';
 
 async function api(stack: { apiUrl: string }, method: string, path: string, body?: unknown) {
   const res = await fetch(`${stack.apiUrl}${path}`, {
@@ -54,8 +54,7 @@ test('waiting lobby holds timed multiplayer tables, streams live joins/chat/spec
       assert.match(await specPage.getByTestId('waiting-lobby').textContent() ?? '', /Morgan/);
 
       // Pre-game chat works while waiting.
-      await hostPage.locator('.drawer-toggle').click();
-      await hostPage.locator('#table-drawer[data-open="true"]').waitFor();
+      await openDrawer(hostPage);
       await hostPage.getByRole('tab', { name: /Chat/ }).click();
       await hostPage.locator('[data-testid=chat-input]').fill('Ready when you are!');
       await hostPage.locator('[data-testid=chat-send]').click();

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { browser, createTable, push, root, withStack } from '../../../checks/lib.ts';
+import { browser, createTable, openDrawer, push, root, withStack } from '../../../checks/lib.ts';
 
 const axeSource = readFileSync(join(root, 'node_modules/axe-core/axe.min.js'), 'utf8');
 
@@ -73,8 +73,7 @@ test('overlay table drawer is modal with inert game frame below 1024px and side-
         // 1. Overlay modal drawer on a live table (2-seat table with 1 bot).
         const openTable = await createTable(stack, linkToken, 2, [1]);
         await joinTable(page, openTable.joinUrl, 'alex');
-        await page.locator('.drawer-toggle').click();
-        await page.locator('#table-drawer[data-open="true"]').waitFor();
+        await openDrawer(page);
         await assertDrawerBeforeFrame(page, `${where} overlay-open`);
 
         const autoState = await page.evaluate(() => {
@@ -150,8 +149,7 @@ test('overlay table drawer is modal with inert game frame below 1024px and side-
         assert.equal(closedState.open, 'false', `${where} manual: drawer starts closed`);
         assert.equal(closedState.iframeInert, false, `${where} manual: iframe starts non-inert`);
 
-        await page.locator('.drawer-toggle').click();
-        await page.locator('#table-drawer[data-open="true"]').waitFor();
+        await openDrawer(page);
         const manualOpen = await page.evaluate(() => {
           const drawer = document.getElementById('table-drawer')!;
           const header = document.querySelector('header.top')!;
@@ -179,8 +177,7 @@ test('overlay table drawer is modal with inert game frame below 1024px and side-
         );
 
         // Re-open and dismiss with Escape.
-        await page.locator('.drawer-toggle').click();
-        await page.locator('#table-drawer[data-open="true"]').waitFor();
+        await openDrawer(page);
         await page.keyboard.press('Escape');
         await page.locator('#table-drawer[data-open="false"]').waitFor({ state: 'hidden' });
         assert.equal(
@@ -197,8 +194,7 @@ test('overlay table drawer is modal with inert game frame below 1024px and side-
       const widePage = await wideCtx.newPage();
       const wideTable = await createTable(stack, linkToken, 2, [1]);
       await joinTable(widePage, wideTable.joinUrl, 'pat');
-      await widePage.locator('.drawer-toggle').click();
-      await widePage.locator('#table-drawer[data-open="true"]').waitFor();
+      await openDrawer(widePage);
       await assertDrawerBeforeFrame(widePage, '1440x900');
 
       const wideState = await widePage.evaluate(() => {
