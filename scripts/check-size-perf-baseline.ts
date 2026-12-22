@@ -1,6 +1,6 @@
 // Gates packed Kit tarball sizes and apps/web/dist raw/gzipped bytes against scripts/size-perf.baseline.json,
 // and provides a deterministic --bench microbenchmark mode for sandbox, kernel, MCTS and 1,000-match Hearts.
-// Usage: node scripts/check-size-perf-baseline.ts [--bench] [--all] [--json] [--update]
+// Usage: node scripts/check-size-perf-baseline.ts [--bench] [--all] [--json] [--update] [--table-gzip-bytes <bytes>]
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -10,11 +10,26 @@ import { gzipSync } from 'node:zlib';
 
 const root = resolve(import.meta.dirname, '..');
 const baselinePath = join(root, 'scripts/size-perf.baseline.json');
-const args = new Set(process.argv.slice(2));
+const argv = process.argv.slice(2);
+const args = new Set(argv);
 const runBench = args.has('--bench') || args.has('--all');
 const runSize = !args.has('--bench') || args.has('--all');
 const asJson = args.has('--json');
 const update = args.has('--update');
+
+function parsePositiveIntFlag(flag: string): number | undefined {
+  for (let i = 0; i < argv.length; i++) {
+    const token = argv[i];
+    if (token !== flag && !token.startsWith(`${flag}=`)) continue;
+    const raw = token.startsWith(`${flag}=`) ? token.slice(flag.length + 1) : argv[i + 1];
+    if (!raw || !/^\d+$/.test(raw) || Number(raw) <= 0 || !Number.isSafeInteger(Number(raw))) {
+      throw new Error(`${flag} requires a positive integer byte count (got ${JSON.stringify(raw ?? '')}).`);
+    }
+    return Number(raw);
+  }
+  return undefined;
+}
+const tableGzipBytesArg = parsePositiveIntFlag('--table-gzip-bytes');
 
 interface SizeBudget { bytes: number; budgetBytes: number }
 interface DistBudget { rawBytes: number; gzipBytes: number; rawBudgetBytes: number; gzipBudgetBytes: number }
@@ -48,14 +63,19 @@ const formatJson = (obj: unknown) => `${JSON.stringify(obj, null, 2).replace(/\{
 
 function measureSizes() {
   const out = mkdtempSync(join(tmpdir(), 'bgc-size-'));
+  const env = { ...process.env, BGC_TEST_HOOKS: '0' }; // the published build, whatever the caller tests with
   try {
-    const stdout = execFileSync(process.execPath, [join(root, 'scripts/pack-kit.ts'), out], { cwd: root, encoding: 'utf8' });
+    const stdout = execFileSync(process.execPath, [join(root, 'scripts/pack-kit.ts'), out], { cwd: root, env, encoding: 'utf8' });
     const { version, tarballs: files } = JSON.parse(stdout.trim().split(/\r?\n/).filter(Boolean).at(-1)!) as { version: string; tarballs: string[] };
     const tarballs: Record<string, number> = {};
     for (const file of files) tarballs[basename(file).replace(`-${version}.tgz`, '').replace(/^boardgamecommons-/, '')] = statSync(file).size;
-    // Build the shell from source first: a fresh checkout (CI) has no apps/web/dist, and a stale one mismeasures.
-    execFileSync(process.execPath, [join(root, 'apps/web/build.ts')], { cwd: root, stdio: 'ignore' });
-    const distDir = join(root, 'apps/web/dist');
+    // Build the production shell into an isolated temp folder so clean checkouts pass and working-tree apps/web/dist is never touched or read.
+    const distDir = join(out, 'web-dist');
+    execFileSync(process.execPath, [join(root, 'apps/web/build.ts'), '--out', distDir], {
+      cwd: root,
+      env,
+      stdio: 'ignore',
+    });
     const webDist: Record<string, { rawBytes: number; gzipBytes: number }> = {};
     for (const file of walk(distDir)) {
       const buf = readFileSync(file);
@@ -150,6 +170,7 @@ if (!existing && !update) throw new Error(`Missing ${baselinePath}. Run with --u
 const sizeHeadroom = existing?.sizeHeadroomPct ?? 5;
 const perfMult = existing?.perfHeadroomMultiplier ?? 4;
 const failures: string[] = [];
+const warnings: string[] = [];
 const report: Record<string, unknown> = {};
 
 if (runSize) {
@@ -206,6 +227,15 @@ if (update) {
   const s = report.size as ReturnType<typeof measureSizes> | undefined;
   const p = report.perf as Awaited<ReturnType<typeof runMicrobenchmarks>> | undefined;
   const shellGz = s ? s.webDist['app.js'].gzipBytes + s.webDist['app.css'].gzipBytes : existing!.a1.shellJsCssGzipBytes;
+  const tableGz = tableGzipBytesArg ?? existing?.a1.tableJsCssGzipBytes ?? 257842;
+  const tableBudget = tableGzipBytesArg !== undefined
+    ? pctBudget(tableGzipBytesArg, sizeHeadroom)
+    : existing?.a1.tableJsCssGzipBudgetBytes ?? pctBudget(tableGz, sizeHeadroom);
+  if (runSize && tableGzipBytesArg === undefined) {
+    warnings.push(
+      `a1.tableJsCssGzipBytes was carried over unchanged (${tableGz} B; budget ${tableBudget} B). Pass --table-gzip-bytes <bytes> (measured by checks/A-1.test.ts) to refresh it.`,
+    );
+  }
   const next: Baseline = {
     commit, sizeHeadroomPct: sizeHeadroom, perfHeadroomMultiplier: perfMult,
     tarballs: s ? Object.fromEntries(Object.entries(s.tarballs).map(([k, bytes]) => [k, { bytes, budgetBytes: pctBudget(bytes, sizeHeadroom) }])) : existing!.tarballs,
@@ -214,8 +244,8 @@ if (update) {
     webDistTotal: s ? { ...s.webDistTotal, rawBudgetBytes: pctBudget(s.webDistTotal.rawBytes, sizeHeadroom), gzipBudgetBytes: pctBudget(s.webDistTotal.gzipBytes, sizeHeadroom) } : existing!.webDistTotal,
     a1: {
       shellJsCssGzipBytes: shellGz, shellJsCssGzipBudgetBytes: pctBudget(shellGz, sizeHeadroom),
-      tableJsCssGzipBytes: existing?.a1.tableJsCssGzipBytes ?? 257842,
-      tableJsCssGzipBudgetBytes: existing?.a1.tableJsCssGzipBudgetBytes ?? pctBudget(257842, sizeHeadroom),
+      tableJsCssGzipBytes: tableGz,
+      tableJsCssGzipBudgetBytes: tableBudget,
     },
     perf: p ? {
       sandboxNormalCallMs: { ...p.sandboxNormalCallMs, p95Budget: round(Math.max(p.sandboxNormalCallMs.p95 * perfMult, 10), 1) },
@@ -228,10 +258,13 @@ if (update) {
     } : existing!.perf,
   };
   writeFileSync(baselinePath, formatJson(next));
-  if (!asJson) console.log(`\nUpdated ${relative(root, baselinePath)}`);
+  if (!asJson) {
+    for (const w of warnings) console.warn(`\nWarning: ${w}`);
+    console.log(`\nUpdated ${relative(root, baselinePath)}`);
+  }
 }
 
-if (asJson) console.log(JSON.stringify({ ok: failures.length === 0, failures, ...report }, null, 2));
+if (asJson) console.log(JSON.stringify({ ok: failures.length === 0, failures, ...(warnings.length ? { warnings } : {}), ...report }, null, 2));
 else if (failures.length) console.error(`\nSize/perf baseline failed:\n- ${failures.join('\n- ')}`);
 else console.log('\nsize/perf baseline ok');
 if (failures.length) process.exit(1);

@@ -1,6 +1,18 @@
 // Pure seat-setup and invite-availability helpers shared by Landing (shell.tsx) and Invite (table.tsx).
+import type { BotDifficulty } from '@boardgamecommons/core';
 
 export type TableSeatInfo = { seat: string; bot: boolean; nickname: string | null };
+
+const BOT_DIFFICULTY_LABELS: Record<BotDifficulty, string> = {
+  easy: 'Easy',
+  normal: 'Normal',
+  hard: 'Hard',
+};
+
+/** Formats a BotDifficulty value for player-facing UI labels. */
+export function formatBotDifficulty(difficulty: BotDifficulty): string {
+  return BOT_DIFFICULTY_LABELS[difficulty];
+}
 
 export type SeatPreviewEntry = {
   seatIndex: number;
@@ -70,14 +82,20 @@ export function landingSeatSummary(players: number, botCount: number): string {
 }
 
 /** Builds the seat preview entries matching either a trailing bot count or explicit bot seat indices. */
-export function seatPreviewEntries(players: number, bots: number | readonly number[], nickname: string): SeatPreviewEntry[] {
+export function seatPreviewEntries(
+  players: number,
+  bots: number | readonly number[],
+  nickname: string,
+  botDifficulty?: BotDifficulty,
+): SeatPreviewEntry[] {
   if (players <= 0) return [];
   const hostName = nickname.trim() || 'Player';
   const botSet = new Set(typeof bots === 'number' ? trailingBotIndices(players, bots) : normalizeBotSeats(players, bots));
+  const botLabel = botDifficulty ? `Bot (${formatBotDifficulty(botDifficulty)})` : 'Bot';
   return Array.from({ length: players }, (_, i) => {
     const seatNumber = i + 1;
     if (i === 0) return { seatIndex: i, seatNumber, kind: 'host', label: `Seat 1: ${hostName} (Host)` };
-    if (botSet.has(i)) return { seatIndex: i, seatNumber, kind: 'bot', label: `Seat ${seatNumber}: Bot` };
+    if (botSet.has(i)) return { seatIndex: i, seatNumber, kind: 'bot', label: `Seat ${seatNumber}: ${botLabel}` };
     return { seatIndex: i, seatNumber, kind: 'friend', label: `Seat ${seatNumber}: Open for friend` };
   });
 }

@@ -156,7 +156,7 @@ export async function startStack(opts: StackOptions) {
             return new MfResponse(JSON.stringify({ error: message }), { status: 422 });
           }
         },
-        // The room reports commits, push triggers, and seat clears here.
+        // The room reports commits (R-6), push triggers, and seat clears here.
         async TELEMETRY(req: any) {
           const pathname = new URL(req.url).pathname;
           if (pathname === '/push') {
@@ -173,8 +173,9 @@ export async function startStack(opts: StackOptions) {
             }
             return new MfResponse('{}');
           }
-          const { tableId, moves, winners } = await req.json();
+          const { tableId, moves, winners, bots } = await req.json();
           catalog.recordMoves(tableId, moves, winners, Date.now());
+          if (Array.isArray(bots)) catalog.seatsToBots(tableId, bots);
           return new MfResponse('{}');
         },
       },
@@ -192,7 +193,7 @@ export async function startStack(opts: StackOptions) {
         apply: (state, seat, move, rngSeed) => call('apply', { state, seat, move, rngSeed }),
         view: (state, seat) => call('view', { state, seat }),
         status: (state) => call('status', { state }),
-        bot: (state, seat, rngSeed) => call('bot', { state, seat, rngSeed }),
+        bot: (state, seat, rngSeed, difficulty) => call('bot', { state, seat, rngSeed, ...(difficulty ? { difficulty } : {}) }),
         abandon: (state, seat) => call('abandon', { state, seat }),
         secretAudiences: (state) => call('secretAudiences', { state }),
         secrets: (state, seat) => call('secrets', { state, seat }),

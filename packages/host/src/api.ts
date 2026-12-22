@@ -103,17 +103,19 @@ export class Catalog extends DurableObject<Env> {
       if (!body || typeof body !== 'object' || Array.isArray(body)) {
         return Response.json({ error: 'Invalid telemetry payload.' }, { status: 400 });
       }
-      const { tableId, moves, winners } = body as Record<string, unknown>;
+      const { tableId, moves, winners, bots } = body as Record<string, unknown>;
       if (
         typeof tableId !== 'string' ||
         typeof moves !== 'number' ||
         !Number.isInteger(moves) ||
         moves < 0 ||
-        !(winners === null || (Array.isArray(winners) && winners.every((w) => typeof w === 'string')))
+        !(winners === null || (Array.isArray(winners) && winners.every((w) => typeof w === 'string'))) ||
+        !(bots === undefined || (Array.isArray(bots) && bots.every((b) => typeof b === 'string' && /^s\d+$/.test(b))))
       ) {
         return Response.json({ error: 'Invalid telemetry payload.' }, { status: 400 });
       }
       catalog.recordMoves(tableId, moves, winners, Date.now());
+      if (Array.isArray(bots)) catalog.seatsToBots(tableId, bots);
       return Response.json({});
     }
     const pushRuntime: PushRuntime = {
@@ -204,7 +206,10 @@ export function sqlDb(ctx: Catalog['ctx']): Db {
     exec: (q) => void sql.exec(q),
     one: <T>(q: string, ...args: unknown[]) => sql.exec(q, ...args).toArray()[0] as T | undefined,
     all: <T>(q: string, ...args: unknown[]) => sql.exec(q, ...args).toArray() as T[],
-    run: (q, ...args) => ({ changes: sql.exec(q, ...args).rowsWritten }),
+    run(q, ...args) {
+      sql.exec(q, ...args);
+      return { changes: Number(sql.exec('SELECT changes() AS n').toArray()[0].n) }; // rowsWritten also counts index entries
+    },
     transaction: (fn) => ctx.storage.transactionSync(fn),
   };
 }
@@ -231,7 +236,7 @@ export class Admission extends WorkerEntrypoint<Env> {
       apply: (state, seat, move, rngSeed) => call('apply', { state, seat, move, rngSeed }),
       view: (state, seat) => call('view', { state, seat }),
       status: (state) => call('status', { state }),
-      bot: (state, seat, rngSeed) => call('bot', { state, seat, rngSeed }),
+      bot: (state, seat, rngSeed, difficulty) => call('bot', { state, seat, rngSeed, ...(difficulty ? { difficulty } : {}) }),
       abandon: (state, seat) => call('abandon', { state, seat }),
       secretAudiences: (state) => call('secretAudiences', { state }),
       secrets: (state, seat) => call('secrets', { state, seat }),

@@ -198,8 +198,10 @@ test('VAPID public key, seat-authenticated subscription CRUD, off-tab turn push,
       aliceWs.close();
       const left = await api(stack, 'POST', `/api/v1/tables/${tableId}/leave`, { token: s0.token });
       assert.equal(left.status, 200);
+      const sentBeforeLeaveTest = sent.length;
       const afterLeave = await api(stack, 'POST', `/api/v1/tables/${tableId}/push-test`, { token: s0.token });
-      assert.equal(afterLeave.body.sent, 0, 'leave clears push subscriptions for that seat');
+      assert.equal(afterLeave.status, 403, 'leave revokes the departed seat token for push endpoints');
+      assert.equal(sent.length, sentBeforeLeaveTest, 'leave clears push subscriptions and sends no push');
     },
   );
 });
