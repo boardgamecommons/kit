@@ -688,3 +688,63 @@ test('catalog read queries use secondary indexes without full table scans', () =
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('POST /tables validates and persists botDifficulty, exposes it on GET /tables/:id, and copies it on rematch', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bgc-diff-'));
+  const db = nodeDb(join(dir, 'catalog.sqlite'));
+  const roomCalls: { tableId: string; op: string; body: any }[] = [];
+  try {
+    const catalog = catalogOn(db);
+    catalog.addVersion({ version_id: 'g@1.0.0+d', game_id: 'g', semver: '1.0.0', name: 'G', digest: 'd', ui: null, min_seats: 2, max_seats: 4, ai: null }, 'link-diff');
+    const ctx: ApiCtx = {
+      catalog,
+      bucket: { put: async () => {} },
+      room: async (tableId, op, body) => {
+        roomCalls.push({ tableId, op, body });
+        return { status: 200, body: { ok: true } };
+      },
+      admit: async () => ({ problems: [], moves: 0, matches: 0 }),
+      shellUrl: 'http://localhost',
+      sandboxUrl: 'http://sandbox',
+      budget: { maxRooms: 10, maxBundleBytes: 1_000_000 },
+      analyticsStaleMs: 60_000,
+    };
+    const call = (method: string, path: string, body?: unknown) =>
+      handleApi(new Request(`http://localhost/api/v1/${path}`, { method, body: body === undefined ? undefined : JSON.stringify(body) }), ctx);
+
+    for (const bad of ['impossible', '', 42, null]) {
+      const res = await call('POST', 'tables', { linkToken: 'link-diff', seats: 2, bots: [1], botDifficulty: bad });
+      assert.equal(res.status, 400, `expected 400 for botDifficulty=${JSON.stringify(bad)}`);
+    }
+
+    const defRes = await call('POST', 'tables', { linkToken: 'link-diff', seats: 2, bots: [1] });
+    assert.equal(defRes.status, 200);
+    const defBody = await defRes.json() as { tableId: string; botDifficulty: string };
+    assert.equal(defBody.botDifficulty, 'normal');
+    const defInfo = await (await call('GET', `tables/${defBody.tableId}`)).json() as { botDifficulty: string };
+    assert.equal(defInfo.botDifficulty, 'normal');
+
+    const hardRes = await call('POST', 'tables', { linkToken: 'link-diff', seats: 2, bots: [1], botDifficulty: 'hard' });
+    assert.equal(hardRes.status, 200);
+    const hardBody = await hardRes.json() as { tableId: string; botDifficulty: string };
+    assert.equal(hardBody.botDifficulty, 'hard');
+    const initCall = roomCalls.find((c) => c.tableId === hardBody.tableId && c.op === 'init');
+    assert.equal(initCall?.body.botDifficulty, 'hard');
+
+    const hardInfo = await (await call('GET', `tables/${hardBody.tableId}`)).json() as { botDifficulty: string };
+    assert.equal(hardInfo.botDifficulty, 'hard');
+
+    const joined = await (await call('POST', `tables/${hardBody.tableId}/join`, { nickname: 'Maya' })).json() as { token: string };
+    catalog.recordMoves(hardBody.tableId, 6, ['s0'], Date.now());
+    const rematchRes = await call('POST', `tables/${hardBody.tableId}/rematch`, { token: joined.token });
+    assert.equal(rematchRes.status, 200);
+    const rematchBody = await rematchRes.json() as { tableId: string };
+    const rematchInfo = await (await call('GET', `tables/${rematchBody.tableId}`)).json() as { botDifficulty: string };
+    assert.equal(rematchInfo.botDifficulty, 'hard');
+    const rematchInit = roomCalls.find((c) => c.tableId === rematchBody.tableId && c.op === 'init');
+    assert.equal(rematchInit?.body.botDifficulty, 'hard');
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

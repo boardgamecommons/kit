@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createRng, mcts, type Game } from '../src/index.ts';
+import { createRng, mcts, mctsOptionsForDifficulty, type BotDifficulty, type Game } from '../src/index.ts';
 
 // Take-away: a pile of 7; take 1–3; whoever takes the last stone wins. From 7 the winning move is to take 3 (leaving 4).
 type S = { pile: number; turn: string; winner: string | null };
@@ -87,4 +87,32 @@ test('mcts handles non-terminal states where no active seat has legal moves with
   };
   const move = mcts(stuck, { moved: false }, 's1', createRng('stuck-seed'), { iterations: 50 });
   assert.ok(move === 'a' || move === 'b');
+});
+
+test('mctsOptionsForDifficulty maps tiers to bounded iteration budgets and deterministic exploration noise', () => {
+  const easy = mctsOptionsForDifficulty('easy', { baseIterations: 100, maxIterations: 220 });
+  const normal = mctsOptionsForDifficulty('normal', { baseIterations: 100, maxIterations: 220 });
+  const hard = mctsOptionsForDifficulty('hard', { baseIterations: 100, maxIterations: 220 });
+
+  assert.ok(easy.iterations < normal.iterations, 'easy uses fewer iterations than normal');
+  assert.equal(normal.iterations, 100);
+  assert.equal(hard.iterations, 200);
+  assert.ok(hard.iterations <= 220, 'hard stays within maxIterations');
+  assert.ok((easy.randomMoveChance ?? 0) > 0, 'easy introduces controlled exploration noise');
+  assert.equal(normal.randomMoveChance ?? 0, 0);
+  assert.equal(hard.randomMoveChance ?? 0, 0);
+
+  // Respects tighter maxIterations cap
+  const capped = mctsOptionsForDifficulty('hard', { baseIterations: 100, maxIterations: 150 });
+  assert.equal(capped.iterations, 150);
+
+  const s = nim.setup({ seats: ['s0', 's1'], rng: createRng('x') });
+  const legal = nim.getLegalMoves(s, 's0');
+  for (const tier of ['easy', 'normal', 'hard'] as BotDifficulty[]) {
+    const opts = mctsOptionsForDifficulty(tier, { baseIterations: 120 });
+    const m1 = mcts(nim, s, 's0', createRng(`tier:${tier}`), opts);
+    const m2 = mcts(nim, s, 's0', createRng(`tier:${tier}`), opts);
+    assert.ok(legal.includes(m1), `${tier} move is legal`);
+    assert.equal(m1, m2, `${tier} move is deterministic for rng seed`);
+  }
 });

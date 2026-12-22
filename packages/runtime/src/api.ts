@@ -2,7 +2,7 @@
 // bundle bytes through `bucket`; everything else is the catalog. The handlers take a fetch `Request` and return a
 // `Response`, so the Reference host (Node) and the hosted host (Workers) share them (ticket 58).
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { HOST_PROTOCOL_VERSIONS, licenceProblem, manifestProblem } from '@boardgamecommons/core';
+import { BOT_DIFFICULTIES, HOST_PROTOCOL_VERSIONS, licenceProblem, manifestProblem, type BotDifficulty } from '@boardgamecommons/core';
 import QRCode from 'qrcode';
 import { gameAnalytics } from './analytics.ts';
 import type { Catalog } from './catalog.ts';
@@ -67,6 +67,7 @@ const parseTesterId = (raw: unknown): string | null => {
   return trimmed ? trimmed : null;
 };
 const WAITLIST_TIERS = new Set(['creator_pro', 'host_pass']);
+const BOT_DIFFICULTY_SET = new Set<string>(BOT_DIFFICULTIES);
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const ID = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const SEMVER = /^\d+\.\d+\.\d+$/;
@@ -227,7 +228,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         return send(200, { versionId: v.version_id, revoked: true, tables: tables.length });
       }
       case 'POST tables': {
-        const { linkToken, seats, bots = [], turnSeconds, testerId: rawTesterId } = await readJson(req, 10_000);
+        const { linkToken, seats, bots = [], botDifficulty, turnSeconds, testerId: rawTesterId } = await readJson(req, 10_000);
         const game = typeof linkToken === 'string' ? catalog.gameByLink(linkToken) : undefined;
         if (!game) throw new HttpError(404, 'That private link does not exist.');
         const v = liveVersion(game.latest);
@@ -235,6 +236,9 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
           throw new HttpError(400, v.min_seats === v.max_seats ? `${v.name} is for exactly ${v.min_seats} players.` : `${v.name} is for ${v.min_seats} to ${v.max_seats} players.`);
         if (!Array.isArray(bots) || bots.some((b) => !Number.isInteger(b) || b < 0 || b >= seats) || new Set(bots).size !== bots.length)
           throw new HttpError(400, 'bots must list distinct seat indices below seats.');
+        if (botDifficulty !== undefined && (typeof botDifficulty !== 'string' || !BOT_DIFFICULTY_SET.has(botDifficulty)))
+          throw new HttpError(400, 'botDifficulty must be easy, normal, or hard.');
+        const difficulty = botDifficulty as BotDifficulty | undefined;
         if (turnSeconds !== undefined && (typeof turnSeconds !== 'number' || !(turnSeconds > 0) || turnSeconds > 30 * 86_400))
           throw new HttpError(400, 'turnSeconds must be a positive number of seconds, at most 30 days.');
         const testerId = parseTesterId(rawTesterId);
@@ -266,13 +270,13 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         }
         const tableId = token();
         const seatIds = Array.from({ length: seats }, (_, i) => `s${i}`);
-        catalog.addTable({ table_id: tableId, version_id: v.version_id, link_token: linkToken, seats, bots: JSON.stringify(bots), turn_seconds: turnSeconds ?? null });
-        const r = await ctx.room(tableId, 'init', { version: v.version_id, seats: seatIds, bots: bots.map((b: number) => seatIds[b]), seed: randomBytes(32).toString('hex'), turnSeconds });
+        catalog.addTable({ table_id: tableId, version_id: v.version_id, link_token: linkToken, seats, bots: JSON.stringify(bots), bot_difficulty: difficulty ?? null, turn_seconds: turnSeconds ?? null });
+        const r = await ctx.room(tableId, 'init', { version: v.version_id, seats: seatIds, bots: bots.map((b: number) => seatIds[b]), ...(difficulty ? { botDifficulty: difficulty } : {}), seed: randomBytes(32).toString('hex'), turnSeconds });
         if (r.status !== 200) {
           catalog.dropTable(tableId);
           throw new HttpError(r.status === 409 ? 409 : 422, r.body?.error ?? 'The table could not start.');
         }
-        return send(200, { tableId, joinUrl: `${ctx.shellUrl}/t/${tableId}` });
+        return send(200, { tableId, joinUrl: `${ctx.shellUrl}/t/${tableId}`, botDifficulty: difficulty ?? 'normal' });
       }
       case 'GET links/:id': {
         // What the game landing page needs to offer a table: the private link's current game, seat range, and non-sensitive quota headroom.
@@ -287,7 +291,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         const bots = new Set<number>(JSON.parse(t.bots));
         const taken = new Map(catalog.seatsAt(t.table_id).map((s) => [s.seat, s.nickname]));
         const seats = Array.from({ length: t.seats }, (_, i) => ({ seat: `s${i}`, bot: bots.has(i), nickname: taken.get(`s${i}`) ?? null }));
-        return send(200, { tableId: t.table_id, versionId: t.version_id, gameName: v?.name ?? null, ended: t.ended !== null, ranked: false, seats, linkToken: t.link_token, turnSeconds: t.turn_seconds, rematchTableId: t.rematch_table_id ?? null, frameUrl: frameUrl(t.version_id), revoked: v?.revoked ?? null });
+        return send(200, { tableId: t.table_id, versionId: t.version_id, gameName: v?.name ?? null, ended: t.ended !== null, ranked: false, seats, botDifficulty: (t.bot_difficulty as BotDifficulty | null) ?? 'normal', linkToken: t.link_token, turnSeconds: t.turn_seconds, rematchTableId: t.rematch_table_id ?? null, frameUrl: frameUrl(t.version_id), revoked: v?.revoked ?? null });
       }
       case 'POST tables/:id/rematch': {
         const t = table(parts[1]);
@@ -315,6 +319,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
               version: v.version_id,
               seats: seatIds,
               bots: bots.map((b) => seatIds[b]),
+              ...(t.bot_difficulty ? { botDifficulty: t.bot_difficulty as BotDifficulty } : {}),
               seed: randomBytes(32).toString('hex'),
               turnSeconds: t.turn_seconds ?? undefined,
             });

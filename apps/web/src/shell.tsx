@@ -2,13 +2,13 @@
 // the only client state worth keeping across them is the seat tokens in store.ts. Published as
 // @boardgamecommons/shell (ticket 62): a host mounts <Shell />; the Reference host's own page is main.tsx.
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { applySettings, type Frame, type Platform, type ServerMessage, type Settings } from '@boardgamecommons/core';
+import { applySettings, BOT_DIFFICULTIES, type BotDifficulty, type Frame, type Platform, type ServerMessage, type Settings } from '@boardgamecommons/core';
 import { api, apiUrl, clearHotSeats, lastNickname, loadHotSeats, removeSeat, saveHotSeats, saveSeat, saveSettings, seats, setApiBase, settings, startTable, testerId, updateSeatMeta, wsUrl, type ApiError, type LocalSeat } from './store.ts';
 import { TURN_TIMER_PRESETS, computeSkewMs, formatCountdown, isLowTime, remainingTurnMs } from './turn-clock.ts';
 import { Dashboard } from './dashboard.tsx';
 import { RecoveryPanel } from './recovery.tsx';
 import { SHELL_RULEBOOKS, rulebookFor, type RuleSectionId } from './rules.ts';
-import { clampBotCount, landingSeatSummary, seatPreviewEntries, trailingBotIndices } from './seats.ts';
+import { clampBotCount, formatBotDifficulty, landingSeatSummary, seatPreviewEntries, trailingBotIndices } from './seats.ts';
 import { SharedBallot } from './shared-ballot.tsx';
 import { Invite, Table } from './table.tsx';
 
@@ -475,17 +475,29 @@ function SharedTablePage({ tableId }: { tableId: string }) {
   />;
 }
 
+const BOT_DIFFICULTY_DESCRIPTIONS: Record<BotDifficulty, string> = {
+  easy: 'Easy bots play forgiving moves so you can learn the flow.',
+  normal: 'Normal bots play balanced, steady turns for a casual match.',
+  hard: 'Hard bots search deeper and play tighter tactics.',
+};
+
 function Landing({ linkToken }: { linkToken: string }) {
   const [nickname, setNickname] = useState(lastNickname);
   const [game, setGame] = useState<{ name: string; minSeats: number; maxSeats: number } | null>(null);
   const [players, setPlayers] = useState(0);
   const [mode, setMode] = useState<'friends' | 'bots'>('friends');
   const [botCount, setBotCount] = useState(0);
+  const [botDifficulty, setBotDifficulty] = useState<BotDifficulty>('normal');
   const [turnTimer, setTurnTimer] = useState('');
   const [error, setError] = useState<ApiError | null>(null);
   const [busy, setBusy] = useState(false);
   const friendsBtnRef = useRef<HTMLButtonElement>(null);
   const botsBtnRef = useRef<HTMLButtonElement>(null);
+  const difficultyBtnRefs = useRef<Record<BotDifficulty, HTMLButtonElement | null>>({
+    easy: null,
+    normal: null,
+    hard: null,
+  });
 
   useDocumentTitle(formatShellTitle(game ? `Start a Table of ${game.name}` : 'Start a Table'));
   useEffect(() => {
@@ -495,6 +507,7 @@ function Landing({ linkToken }: { linkToken: string }) {
         setPlayers(r.minSeats);
         setMode('friends');
         setBotCount(0);
+        setBotDifficulty('normal');
       } else {
         setError(r?.error ? r : { error: 'That private link does not exist.', status: 404 });
       }
@@ -504,7 +517,8 @@ function Landing({ linkToken }: { linkToken: string }) {
   const maxBots = Math.max(0, players - 1);
   const showSeatSetup = Boolean(game && players > 1);
   const effectiveBotCount = showSeatSetup && mode === 'bots' ? Math.max(1, clampBotCount(players, botCount)) : 0;
-  const preview = game && players > 0 ? seatPreviewEntries(players, effectiveBotCount, nickname) : [];
+  const activeDifficulty = effectiveBotCount > 0 ? botDifficulty : undefined;
+  const preview = game && players > 0 ? seatPreviewEntries(players, effectiveBotCount, nickname, activeDifficulty) : [];
 
   const selectPlayers = (nextPlayers: number) => {
     setPlayers(nextPlayers);
@@ -551,13 +565,28 @@ function Landing({ linkToken }: { linkToken: string }) {
     }
   };
 
+  const onDifficultyKeyDown = (e: ReactKeyboardEvent<HTMLButtonElement>) => {
+    const idx = BOT_DIFFICULTIES.indexOf(botDifficulty);
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      const next = BOT_DIFFICULTIES[(idx + 1) % BOT_DIFFICULTIES.length];
+      setBotDifficulty(next);
+      difficultyBtnRefs.current[next]?.focus();
+    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const prev = BOT_DIFFICULTIES[(idx - 1 + BOT_DIFFICULTIES.length) % BOT_DIFFICULTIES.length];
+      setBotDifficulty(prev);
+      difficultyBtnRefs.current[prev]?.focus();
+    }
+  };
+
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
     setError(null);
     const bots = trailingBotIndices(players, effectiveBotCount);
     const turnSeconds = turnTimer ? Number(turnTimer) : undefined;
-    const r = await startTable(linkToken, players, bots, nickname.trim(), turnSeconds);
+    const r = await startTable(linkToken, players, bots, nickname.trim(), turnSeconds, activeDifficulty);
     if ('tableId' in r) return location.assign(`/t/${r.tableId}`);
     setBusy(false);
     setError(r);
@@ -621,6 +650,30 @@ function Landing({ linkToken }: { linkToken: string }) {
                     </option>
                   ))}
                 </select>
+              </div>
+            )}
+            {mode === 'bots' && (
+              <div className="bot-difficulty-field">
+                <span className="field-label" id="bot-difficulty-label">Bot difficulty</span>
+                <div className="bot-difficulty" role="radiogroup" aria-labelledby="bot-difficulty-label">
+                  {BOT_DIFFICULTIES.map((tier) => (
+                    <button
+                      key={tier}
+                      ref={(el) => { difficultyBtnRefs.current[tier] = el; }}
+                      type="button"
+                      role="radio"
+                      aria-checked={botDifficulty === tier}
+                      data-testid={`difficulty-${tier}`}
+                      onClick={() => setBotDifficulty(tier)}
+                      onKeyDown={onDifficultyKeyDown}
+                    >
+                      {formatBotDifficulty(tier)}
+                    </button>
+                  ))}
+                </div>
+                <p className="bot-difficulty-helper" data-testid="bot-difficulty-helper">
+                  {BOT_DIFFICULTY_DESCRIPTIONS[botDifficulty]}
+                </p>
               </div>
             )}
           </div>

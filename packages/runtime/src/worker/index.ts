@@ -4,7 +4,7 @@
 // rules through env.SANDBOX (a Node function in the control plane). No timers: the turn clock is an alarm.
 import { DurableObject } from 'cloudflare:workers';
 import { CHAT_HISTORY_LIMIT, CHAT_MAX_LENGTH, REACTION_IDS, act, botMove, frameFor, frameFromView, playBotsWithStatus, startMatch, stateHash } from '@boardgamecommons/core';
-import type { Action, ChatMessage, ClientMessage, GameEvent, GameHost, Json, MatchRecord, ReactionId, SeatId, ServerMessage, Status } from '@boardgamecommons/core';
+import type { Action, BotDifficulty, ChatMessage, ClientMessage, GameEvent, GameHost, Json, MatchRecord, ReactionId, SeatId, ServerMessage, Status } from '@boardgamecommons/core';
 
 interface Env {
   ROOMS: any;
@@ -105,7 +105,7 @@ export class MatchRoom extends DurableObject<Env> {
       apply: (state, seat, move, rngSeed) => call('apply', { state, seat, move, rngSeed }),
       view: (state, seat) => call('view', { state, seat }),
       status: (state) => call('status', { state }),
-      bot: (state, seat, rngSeed) => call('bot', { state, seat, rngSeed }, BOT_CPU_MS),
+      bot: (state, seat, rngSeed, difficulty) => call('bot', { state, seat, rngSeed, ...(difficulty ? { difficulty } : {}) }, BOT_CPU_MS),
       abandon: (state, seat) => call('abandon', { state, seat }),
     };
   }
@@ -324,7 +324,7 @@ export class MatchRoom extends DurableObject<Env> {
       const rec = this.load();
       if (op === 'init') {
         if (rec) return Response.json({ error: 'This table has already started.' }, { status: 409 });
-        const init = (await req.json()) as { version: string; seats: SeatId[]; bots: SeatId[]; seed: string; turnSeconds?: number };
+        const init = (await req.json()) as { version: string; seats: SeatId[]; bots: SeatId[]; botDifficulty?: BotDifficulty; seed: string; turnSeconds?: number };
         this.meta = { tableId: path[2], ...(init.turnSeconds ? { turnSeconds: init.turnSeconds } : {}) };
         const host = this.host(init.version);
         let settled: { rec: MatchRecord; status?: Status };
