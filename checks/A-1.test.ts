@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { gzipSync } from 'node:zlib';
 import { join } from 'node:path';
-import { browser, createTable, push, root, withStack } from './lib.ts';
+import { browser, createTable, join as takeSeat, push, root, withStack } from './lib.ts';
 
 const VIEWPORTS = [
   { width: 375, height: 812, mobile: true },
@@ -340,7 +340,7 @@ test('Hearts pass cards satisfy label-in-name and expose aria-pressed in both ba
   await withStack(async (stack) => {
     const hearts = (await push(stack, `${root}/packages/games/hearts`)).linkToken;
     // Two human seats and two bots: after seat 0 confirms 3 pass cards, the table stays in pass phase with v.myPicks populated.
-    const { joinUrl } = await createTable(stack, hearts, 4, [2, 3]);
+    const { tableId, joinUrl } = await createTable(stack, hearts, 4, [2, 3]);
     const b = await browser();
     try {
       const ctx = await b.newContext({ viewport: { width: 1440, height: 900 }, bypassCSP: true });
@@ -348,6 +348,8 @@ test('Hearts pass cards satisfy label-in-name and expose aria-pressed in both ba
       await page.goto(joinUrl);
       await page.locator('input[name=nickname]').fill('hearts-a11y');
       await page.locator('[data-testid=join]').click();
+      await page.locator('[data-testid=waiting-lobby]').waitFor();
+      await takeSeat(stack, tableId, 'second');
       await page.locator('[data-testid=seat-view][data-your-turn=true]').waitFor();
 
       const game = page.frames().find((f) => f !== page.mainFrame())!;
