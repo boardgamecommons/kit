@@ -17,7 +17,7 @@ import { minWidthFine, type Item, type Scene } from './scene.ts';
 import { buildSeatNames, formatSeat } from './seat.ts';
 import { onMutePersist, setMuted } from './sound.ts';
 // The frame's shared styles; esbuild emits them as ui/main.css, which the game's index.html links first.
-import { carried, hold, type Held } from './held.ts';
+import { answered, keeping, type Decision } from './kept.ts';
 import './table.css';
 
 export { buildSeatNames, formatSeat } from './seat.ts';
@@ -140,6 +140,7 @@ function Table<S extends Scene>({
   msg: sent,
   propose,
   cancel,
+  keep,
   hud,
   saveGraphics,
   toolClosed,
@@ -151,6 +152,7 @@ function Table<S extends Scene>({
   msg: ToGame;
   propose: (m: Json) => void;
   cancel: () => void;
+  keep: (seq: number) => void;
   hud: (h: HudInfo) => void;
   saveGraphics: (g: GraphicsTier) => void;
   toolClosed: (id: string) => void;
@@ -158,15 +160,12 @@ function Table<S extends Scene>({
   onCloseDisplay: () => void;
 }) {
   const decision = ui.decision?.(sent.frame);
-  const held = useRef<Held | null>(null);
-  // Settled once for each message, so the table shows the kept move while the shell hears of it again.
-  const [msg, again] = useMemo(() => {
-    const move = carried(held.current, sent, decision);
-    return [move === null ? sent : { ...sent, pending: move }, move] as const;
-  }, [sent]);
+  const was = useRef<Decision>(undefined);
+  // Settled once for each message. A kept move shows at once, and the shell's answer has the last word.
+  const msg = useMemo(() => keeping(was.current, sent, decision), [sent]);
   useEffect(() => {
-    held.current = hold(msg, decision);
-    if (again !== null) propose(again);
+    was.current = answered(msg, decision);
+    if (msg !== sent) keep(sent.frame.seq);
   }, [msg]);
   const [detected, setDetected] = useState<Tier>(detectTier);
   const [choice, setChoice] = useState<Tier | 'auto'>(() => {
@@ -289,6 +288,7 @@ export function mount<S extends Scene>(ui: GameUi<S>): void {
   let displayOpen = false;
   const propose = (m: Json) => shell?.propose(m);
   const cancel = () => shell?.cancel();
+  const keep = (seq: number) => shell?.keep(seq);
   const hud = (h: HudInfo) => shell?.hud(h);
   const saveGraphics = (g: GraphicsTier) => shell?.saveGraphics(g);
   const toolClosed = (id: string) => shell?.toolClosed(id);
@@ -302,6 +302,7 @@ export function mount<S extends Scene>(ui: GameUi<S>): void {
           msg={lastMsg!}
           propose={propose}
           cancel={cancel}
+          keep={keep}
           hud={hud}
           saveGraphics={saveGraphics}
           toolClosed={toolClosed}

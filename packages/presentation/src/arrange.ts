@@ -2,12 +2,15 @@
 // lie over each other and keeps them all on the table. Pure, so node can test it.
 import type { Label, Scene } from './scene.ts';
 
+/** Small text grows by all of `scale`. Bigger text needs less help, so it grows less and still fits the box it is in, as Android scales type. */
+const grown = (size: number, scale: number) => size + Math.min(size, 18) * (scale - 1);
+
 export type Placed = Label & { size: number };
 
 /** `scale` is the player's text setting, 1 for ordinary. `measure` is how wide a label's words are in ems. */
 export function arrange(scene: Pick<Scene, 'width' | 'height'>, labels: Label[], scale: number, measure: (l: Label) => number): Placed[] {
   const boxes = labels.map((full) => {
-    const size = (full.size ?? 16) * scale;
+    const size = grown(full.size ?? 16, scale);
     const l = full.short && measure(full) * size > (full.fit ?? Infinity) ? { ...full, text: full.short } : full;
     const w = Math.min(measure(l) * size, l.fit ?? Infinity);
     const lead = { start: 0, middle: w / 2, end: w }[l.align ?? 'middle'];

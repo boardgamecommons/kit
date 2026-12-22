@@ -29,8 +29,9 @@ export type HudInfo = {
   /** Optional game-formatted plain-text log summaries per log entry `seq` (one entry per visible event). */
   logSummaries?: Record<number, (string | null)[]>;
 };
-/** Shell to game frame. `pending` is a chosen legal move awaiting the player's confirm. */
-export type ToGame = { t: 'frame'; frame: Frame; pending: Json | null };
+/** Shell to game frame. `pending` is a chosen legal move awaiting the player's confirm. `lapsed` was chosen on an earlier frame and is still
+ * legal: a game that knows the question has not changed answers `keep`, and it waits again. */
+export type ToGame = { t: 'frame'; frame: Frame; pending: Json | null; lapsed?: Json };
 export type GraphicsTier = 'auto' | 'ultra' | 'standard' | 'low' | 'compatibility';
 /** The player's display & audio settings (PRD T-8): root text size in percent, animation speed, and optional audio/graphics preferences. */
 export type Settings = {
@@ -58,6 +59,7 @@ export type ToFrame =
 export type ToShell =
   | { t: 'propose'; move: Json }
   | { t: 'cancel' }
+  | { t: 'keep'; seq: number }
   | { t: 'confirm' }
   | { t: 'undo' }
   | { t: 'hud'; hud: HudInfo }
@@ -85,6 +87,8 @@ export function agreeProtocol(ours: readonly number[], theirs: readonly number[]
 export type ShellBridge = {
   propose(move: Json): void;
   cancel(): void;
+  /** Keeps the lapsed move offered with frame `seq`. The shell ignores it once the player has done anything else. */
+  keep(seq: number): void;
   confirm(): void;
   undo(): void;
   hud(hud: HudInfo): void;
@@ -129,6 +133,7 @@ export function connectToShell(onFrame: (msg: ToGame) => void): Promise<ShellBri
       resolve({
         propose: (move) => send({ t: 'propose', move }),
         cancel: () => send({ t: 'cancel' }),
+        keep: (seq) => send({ t: 'keep', seq }),
         confirm: () => send({ t: 'confirm' }),
         undo: () => send({ t: 'undo' }),
         hud: (hud) => send({ t: 'hud', hud }),

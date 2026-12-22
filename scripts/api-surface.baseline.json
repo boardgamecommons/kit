@@ -74,15 +74,15 @@
         "Settings": "type Settings = { text: number; motion: '1x' | '2x' | 'off'; contrast?: 'auto' | 'more' | 'standard'; muted?: boolean; ambient?: boolean; volume?: number; turnSound?: boolean; notifications?: boolean; graphics?: GraphicsTier; };",
         "SetupCtx": "interface SetupCtx { seats: readonly SeatId[]; rng: Rng; options?: Json; }",
         "sha256Hex": "(text: string) => string",
-        "ShellBridge": "type ShellBridge = { propose(move: Json): void; cancel(): void; confirm(): void; undo(): void; hud(hud: HudInfo): void; toolClosed(id: string): void; onTool(handler: (id: string) => void): () => void; setContrast(contrast: 'more' | 'standard'): void; saveAudio(audio: AudioSettings): void; saveGraphics(graphics: GraphicsTier): void; };",
+        "ShellBridge": "type ShellBridge = { propose(move: Json): void; cancel(): void; keep(seq: number): void; confirm(): void; undo(): void; hud(hud: HudInfo): void; toolClosed(id: string): void; onTool(handler: (id: string) => void): () => void; setContrast(contrast: 'more' | 'standard'): void; saveAudio(audio: AudioSettings): void; saveGraphics(graphics: GraphicsTier): void; };",
         "startMatch": "(host: GameHost, init: MatchInit) => Promise<MatchRecord>",
         "stateHash": "(state: Json) => string",
         "Status": "interface Status { activeSeats: SeatId[]; outcome: Outcome | null; publicReplay?: false; turnSeconds?: number | null; phaseKey?: string; }",
         "TableBallot": "type TableBallot<M extends Json = Json> = { title: string; choices: { label: string; move: M; }[]; };",
         "ToFrame": "type ToFrame = ToGame | { t: 'settings'; settings: Settings; } | { t: 'platform'; platform: Platform; } | { t: 'panel-open'; open: boolean; } | { t: 'tool'; id: string; };",
-        "ToGame": "type ToGame = { t: 'frame'; frame: Frame; pending: Json | null; };",
+        "ToGame": "type ToGame = { t: 'frame'; frame: Frame; pending: Json | null; lapsed?: Json; };",
         "TOKENS_CSS": "string",
-        "ToShell": "type ToShell = { t: 'propose'; move: Json; } | { t: 'cancel'; } | { t: 'confirm'; } | { t: 'undo'; } | { t: 'hud'; hud: HudInfo; } | { t: 'tool-closed'; id: string; } | { t: 'contrast'; contrast: 'more' | 'standard'; } | { t: 'audio'; audio: AudioSettings; } | { t: 'graphics'; graphics: GraphicsTier; } | { t: 'ready'; v?: number; } | { t: 'shown'; seq: number; } | { t: 'size'; height: number; viewport?: number; };",
+        "ToShell": "type ToShell = { t: 'propose'; move: Json; } | { t: 'cancel'; } | { t: 'keep'; seq: number; } | { t: 'confirm'; } | { t: 'undo'; } | { t: 'hud'; hud: HudInfo; } | { t: 'tool-closed'; id: string; } | { t: 'contrast'; contrast: 'more' | 'standard'; } | { t: 'audio'; audio: AudioSettings; } | { t: 'graphics'; graphics: GraphicsTier; } | { t: 'ready'; v?: number; } | { t: 'shown'; seq: number; } | { t: 'size'; height: number; viewport?: number; };",
         "useTokens": "(doc?: Document | undefined) => void"
       }
     }
