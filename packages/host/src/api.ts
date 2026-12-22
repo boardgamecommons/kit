@@ -1,25 +1,22 @@
 // The hosted host's API Worker (ticket 58): the same fetch handlers, MatchRoom and catalogue SQL as the Reference
 // host, on Cloudflare. A singleton Catalog Durable Object holds the catalogue and answers /api/v1; each table is a
 // MatchRoom, reached directly for its WebSocket; bundles live in R2. The shell is this Worker's static assets.
-import { DurableObject, WorkerEntrypoint } from 'cloudflare:workers';
-import { admit, type GameHost } from '@boardgamecommons/core';
-import { handleApi } from '@boardgamecommons/runtime/api';
+import { DurableObject, WorkerEntrypoint, type DurableObjectState } from 'cloudflare:workers';
+import { admit, type GameHost, type Problem, type SeatId } from '@boardgamecommons/core';
+import { HttpError, handleApi } from '@boardgamecommons/runtime/api';
 import { catalogOn, type Db } from '@boardgamecommons/runtime/catalog';
 import { dispatchPushForTable, type PushRuntime } from '@boardgamecommons/runtime/push';
-import { MatchRoom } from '@boardgamecommons/runtime/room';
+import { MatchRoom as Room } from '@boardgamecommons/runtime/room';
 import { shellSecurityHeaders } from '@boardgamecommons/runtime/security';
-
-export { MatchRoom };
+import { queue } from './queue.ts';
+import { freshRules, rulesSandbox, type Bundles, type RulesSandbox } from './rules.ts';
 
 type Fetcher = { fetch(input: string | Request, init?: RequestInit): Promise<Response> };
 type Namespace = { idFromName(name: string): unknown; get(id: unknown): Fetcher };
 export interface Env {
   CATALOG: Namespace;
   ROOMS: Namespace;
-  BUNDLES: { put(key: string, value: Uint8Array): Promise<unknown> };
-  /** Runs one kernel operation on a version's rules: POST /run {version | rules, op, args, cpuMs}. The hosted rules
-   * sandbox is spike S-1 on the Phase 0 map; this binding is where it plugs in. */
-  SANDBOX: Fetcher;
+  BUNDLES: Bundles & { put(key: string, value: Uint8Array): Promise<unknown> };
   ASSETS: Fetcher;
   SHELL_URL: string;
   FRAMES_URL: string;
@@ -34,10 +31,51 @@ export interface Env {
 }
 
 const DAY = 86_400_000;
+/** What one invocation may spend on rules. Cloudflare ends it at 5 minutes of CPU (wrangler.api.jsonc), and the
+ * slowest rules take about three times their fuel. */
+const INVOCATION_MS = 90_000;
+// A room's job shares that out: the action (an undo plays the whole match again), then the bots, then saving and
+// sending the result, which must still be possible when the first two have used all of theirs.
+const ACTION_MS = 30_000;
+const BOTS_MS = 45_000;
+const REPORT_MS = 15_000;
+/** How long one publish may keep the next waiting. */
+const PUBLISH_TURN_MS = 10 * 60_000;
+
+/** A table. Its rules run inside this Worker, not across a service binding: one request may start only 32 Worker
+ * invocations, and a turn with bots needs more rules calls than that. */
+export class MatchRoom extends Room {
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, { ...env, SANDBOX: rulesSandbox(env.BUNDLES) } as unknown as ConstructorParameters<typeof Room>[1]);
+  }
+
+  get rules() {
+    return this.env.SANDBOX as unknown as RulesSandbox;
+  }
+
+  run<T>(job: () => Promise<T>): Promise<T> {
+    return super.run(() => {
+      this.rules.allow(ACTION_MS);
+      return job();
+    });
+  }
+
+  async bots(...args: Parameters<Room['bots']>): ReturnType<Room['bots']> {
+    this.rules.allow(BOTS_MS);
+    try {
+      return await super.bots(...args);
+    } finally {
+      this.rules.allow(REPORT_MS);
+    }
+  }
+}
+
 const catalogOf = (env: Env) => env.CATALOG.get(env.CATALOG.idFromName('catalog'));
 
 export class Catalog extends DurableObject<Env> {
   catalog = catalogOn(sqlDb(this.ctx));
+  /** One publish at a time: each holds its files and an engine in memory. A waiting one's body is still unread. */
+  publishing = queue(PUBLISH_TURN_MS);
 
   async fetch(req: Request): Promise<Response> {
     const url = new URL(req.url);
@@ -127,7 +165,7 @@ export class Catalog extends DurableObject<Env> {
       }
       return Response.json({});
     }
-    const res = await handleApi(req, {
+    const handle = () => handleApi(req, {
       catalog,
       bucket: env.BUNDLES,
       room: async (tableId, op, body) => {
@@ -137,7 +175,12 @@ export class Catalog extends DurableObject<Env> {
         });
         return { status: res.status, body: await res.json() };
       },
-      admit: (rules, seats) => admit(sandboxHost(env.SANDBOX, { rules }), seats),
+      // Sent as bytes: a string with one character outside Latin-1 doubles in size, past what a call may carry.
+      admit: (rules, seats) =>
+        (this.ctx as unknown as { exports: { Admission: Admission } }).exports.Admission.admit(new TextEncoder().encode(rules), seats).catch((e: Error) => {
+          console.error(`admission did not run: ${e.message}`);
+          throw new HttpError(503, 'The host could not check this version. Try again.');
+        }),
       shellUrl: env.SHELL_URL,
       sandboxUrl: env.FRAMES_URL,
       budget: { maxRooms: Number(env.MAX_ROOMS ?? 10_000), maxBundleBytes: 20 * 1024 * 1024 },
@@ -146,6 +189,7 @@ export class Catalog extends DurableObject<Env> {
       hosted: { adminSecret: env.ADMIN_SECRET ?? '' },
       push: pushRuntime,
     });
+    const res = await (url.pathname === '/api/v1/publish' ? this.publishing(handle) : handle());
     // A refusal can answer before the body is read. workerd then closes the connection, and the client's next request
     // on it fails, so read what is left first. Cancelling the body closes the connection too.
     if (req.body && !req.bodyUsed) await req.body.pipeTo(new WritableStream());
@@ -165,24 +209,37 @@ export function sqlDb(ctx: Catalog['ctx']): Db {
   };
 }
 
-/** Admission's GameHost: every call goes to the sandbox with the rules text, at the 1 s setup budget. */
-function sandboxHost(sandbox: Fetcher, from: { rules: string }): GameHost {
-  const call = async (op: string, args: object): Promise<any> => {
-    const res = await sandbox.fetch('http://sandbox/run', { method: 'POST', body: JSON.stringify({ ...from, op, args: JSON.stringify(args), cpuMs: 1000 }) });
-    const body = (await res.json()) as { value?: string; error?: string };
-    if (!res.ok) throw new Error(body.error ?? `The rules sandbox answered ${res.status}.`);
-    return JSON.parse(body.value!);
-  };
-  return {
-    setup: (seats, rngSeed, options) => call('setup', { seats, rngSeed, options }),
-    apply: (state, seat, move, rngSeed) => call('apply', { state, seat, move, rngSeed }),
-    view: (state, seat) => call('view', { state, seat }),
-    status: (state) => call('status', { state }),
-    bot: (state, seat, rngSeed) => call('bot', { state, seat, rngSeed }),
-    abandon: (state, seat) => call('abandon', { state, seat }),
-    secretAudiences: (state) => call('secretAudiences', { state }),
-    secrets: (state, seat) => call('secrets', { state, seat }),
-  };
+/** Admission (R-7) as an invocation of its own: thousands of rules calls, on a CPU limit apart from the Catalog's.
+ * Every call starts clean and gets the 1 s setup budget, as on the Reference host. A version's own faults come back
+ * as problems; a call that throws means the host failed. */
+export class Admission extends WorkerEntrypoint<Env> {
+  async admit(rules: Uint8Array, seats: SeatId[]): Promise<{ problems: Problem[]; moves: number; matches: number }> {
+    const run = freshRules(new TextDecoder().decode(rules));
+    let left = INVOCATION_MS;
+    let hostFault: Error | undefined;
+    const call = async (op: string, args: object): Promise<any> => {
+      if (left <= 0) throw new Error(`The game's rules took more than ${INVOCATION_MS / 1000} s to check in all.`);
+      const { outcome, ms } = await run(op, JSON.stringify(args), 1000).catch((e) => {
+        throw (hostFault = e);
+      });
+      left -= ms;
+      if (!outcome.ok) throw new Error(outcome.message);
+      return JSON.parse(outcome.value);
+    };
+    const host: GameHost = {
+      setup: (seats, rngSeed, options) => call('setup', { seats, rngSeed, options }),
+      apply: (state, seat, move, rngSeed) => call('apply', { state, seat, move, rngSeed }),
+      view: (state, seat) => call('view', { state, seat }),
+      status: (state) => call('status', { state }),
+      bot: (state, seat, rngSeed) => call('bot', { state, seat, rngSeed }),
+      abandon: (state, seat) => call('abandon', { state, seat }),
+      secretAudiences: (state) => call('secretAudiences', { state }),
+      secrets: (state, seat) => call('secrets', { state, seat }),
+    };
+    const result = await admit(host, seats).catch((e: Error) => ({ problems: [{ kind: 'stuck', message: e.message }] as Problem[], moves: 0, matches: 0 }));
+    if (hostFault) throw hostFault;
+    return result;
+  }
 }
 
 /** Dedicated service-binding entrypoint for MatchRoom commit telemetry; unreachable via the public fetch handler. */
