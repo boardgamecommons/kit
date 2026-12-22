@@ -18,8 +18,6 @@ test('voluntary leave converts seat to bot, revokes leaving socket, advances gam
     await ws1.connect();
     assert.deepEqual(f0.bots, []);
 
-    const leftRevoked = ws0.next((m) => m.t === 'revoked');
-
     // Mint a reclaim token for s0 before leaving to verify it is invalidated on bot takeover.
     const preReclaim = await api(stack, 'POST', `/api/v1/tables/${tableId}/reclaim-token`, { token: s0.token });
     assert.equal(preReclaim.status, 200);
@@ -27,12 +25,18 @@ test('voluntary leave converts seat to bot, revokes leaving socket, advances gam
     let s1Disconnected = false;
     ws1.ws.addEventListener('close', () => { s1Disconnected = true; });
 
+    const leftRevoked = ws0.next((m) => m.t === 'revoked');
     const left = await api(stack, 'POST', `/api/v1/tables/${tableId}/leave`, { token: s0.token });
     assert.equal(left.status, 200);
     assert.ok(left.body.bots.includes('s0'));
     const leftMsg = await leftRevoked;
     assert.equal(leftMsg.t, 'revoked');
     assert.equal(leftMsg.kind, 'bot_takeover');
+
+    // The departed token opens nothing now, and the table says so to whoever holds it.
+    const asked = async (token: string) => (await (await fetch(`${stack.apiUrl}/api/v1/tables/${tableId}`, { headers: { authorization: `Bearer ${token}` } })).json() as any).seat;
+    assert.equal(await asked(s0.token), null);
+    assert.equal(await asked(s1.token), 's1');
 
     // Departed host s0 is blocked from reissuing s1, minting/redeeming reclaim links, or calling seat REST endpoints.
     assert.equal((await api(stack, 'POST', `/api/v1/tables/${tableId}/seats/s1/reissue`, { token: s0.token })).status, 403);

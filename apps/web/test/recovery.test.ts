@@ -353,6 +353,7 @@ test('floating .live .msg alerts dismiss on click or Escape, Rematch guards doub
         assert.equal(await msg.count(), 0, 'alert closed on Escape');
 
         // 3. Invite clipboard fallback when clipboard.writeText rejects.
+        await page.locator('[data-testid=summary-inspect]').click();
         if (!(await drawer.isVisible())) {
           await page.locator('.drawer-toggle').click();
         }
@@ -456,11 +457,11 @@ test('rematch 403/409/429 without quota code render dismissible .msg alerts, whi
           localStorage.setItem('bgc:seats', JSON.stringify({ rem1: { token: 't1', nickname: 'Alice' } }));
         });
         await page.goto(`${baseUrl}/t/rem1`);
-        await page.locator('[data-testid=rematch]').waitFor();
+        await page.locator('[data-testid=summary-rematch]').waitFor();
 
         // 1. Rematch 403 without quota code -> standard dismissible .msg alert, no RecoveryPanel.
         rematchMode = '403';
-        await page.locator('[data-testid=rematch]').click();
+        await page.locator('[data-testid=summary-rematch]').click();
         const msg = page.locator('[data-testid=message]');
         await msg.waitFor();
         assert.match((await msg.textContent()) ?? '', /Only a player seated/);
@@ -469,7 +470,7 @@ test('rematch 403/409/429 without quota code render dismissible .msg alerts, whi
 
         // 2. Rematch 409 without quota code -> standard dismissible .msg alert, no RecoveryPanel.
         rematchMode = '409';
-        await page.locator('[data-testid=rematch]').click();
+        await page.locator('[data-testid=summary-rematch]').click();
         await msg.waitFor();
         assert.match((await msg.textContent()) ?? '', /has not finished/);
         assert.equal(await page.locator('[data-testid=recovery-panel]').count(), 0);
@@ -477,7 +478,7 @@ test('rematch 403/409/429 without quota code render dismissible .msg alerts, whi
 
         // 3. Rematch bare 429 without quota code -> standard dismissible .msg alert, no RecoveryPanel.
         rematchMode = '429-bare';
-        await page.locator('[data-testid=rematch]').click();
+        await page.locator('[data-testid=summary-rematch]').click();
         await msg.waitFor();
         assert.match((await msg.textContent()) ?? '', /Too many requests/);
         assert.equal(await page.locator('[data-testid=recovery-panel]').count(), 0);
@@ -485,7 +486,7 @@ test('rematch 403/409/429 without quota code render dismissible .msg alerts, whi
 
         // 4. Rematch 429 with MONTHLY_TABLE_CAP_REACHED -> player RecoveryPanel with open-table link, NO waitlist form.
         rematchMode = '429';
-        await page.locator('[data-testid=rematch]').click();
+        await page.locator('[data-testid=summary-rematch]').click();
         const panel = page.locator('[data-testid=recovery-panel]');
         await panel.waitFor();
         assert.match((await panel.textContent()) ?? '', /Monthly table limit reached/);
@@ -663,6 +664,111 @@ test('Join TABLE_FULL and TESTER_CAP_REACHED are player-scoped without waitlist,
   );
 });
 
+test('RecoveryPanel dismiss button and inline HudTool buttons satisfy WCAG 2.2 SC 2.5.3 label-in-name', async () => {
+  await withMockShellServer(
+    {
+      api: (req, url) => {
+        if (req.method === 'GET' && url.pathname === '/api/v1/tables/cap1') {
+          return {
+            status: 200,
+            body: {
+              tableId: 'cap1',
+              versionId: 'hex@1.0.0+a',
+              linkToken: 'lnk1',
+              frameUrl: `${url.origin}/mock-tools-frame.html`,
+              turnSeconds: null,
+              seats: [{ seat: 's0', bot: false, nickname: 'Alice' }, { seat: 's1', bot: true, nickname: null }],
+            },
+          };
+        }
+        if (req.method === 'POST' && url.pathname === '/api/v1/tables/cap1/rematch') {
+          return {
+            status: 429,
+            body: { error: 'Monthly table limit reached.', code: 'MONTHLY_TABLE_CAP_REACHED', resetsAt: '2027-01-01T00:00:00Z' },
+          };
+        }
+        return { status: 404, body: { error: 'Not found' } };
+      },
+      ws: (_url, ws) => {
+        ws.send({ t: 'frame', frame: makeFrame({ activeSeats: [], outcome: { winners: ['s0'] } }) });
+      },
+    },
+    async (baseUrl) => {
+      const b = await browser();
+      try {
+        const ctx = await b.newContext({ viewport: { width: 1440, height: 900 } });
+        const page = await ctx.newPage();
+        await page.route('**/mock-tools-frame.html', (route) => {
+          route.fulfill({
+            status: 200,
+            contentType: 'text/html; charset=utf-8',
+            body: `<!doctype html><html><body><p>Mock game</p><script>
+              addEventListener('message', (e) => {
+                if (e.data && e.data.t === 'bgc-init' && e.ports[0]) {
+                  const port = e.ports[0];
+                  port.postMessage({ t: 'ready', v: 1 });
+                  port.postMessage({
+                    t: 'hud',
+                    hud: {
+                      tools: [
+                        { id: 'log', label: 'Game history', shortLabel: 'Log' },
+                        { id: 'ledger', label: 'Score ledger', shortLabel: 'Ledger', badge: '4' },
+                        { id: 'dossier', label: 'Dossier details', shortLabel: 'Dossier' },
+                      ],
+                    },
+                  });
+                }
+              });
+            </script></body></html>`,
+          });
+        });
+        await page.addInitScript(() => {
+          localStorage.setItem('bgc:seats', JSON.stringify({ cap1: { token: 't1', nickname: 'Alice' } }));
+        });
+        await page.goto(`${baseUrl}/t/cap1`);
+        await page.locator('[data-testid=game-frame]').waitFor();
+
+        // 1. Inline HudTool buttons include their visible label at the start of aria-label.
+        await page.locator('.tool-btn[data-tool-id="log"]').waitFor();
+        const tools = await page.locator('.tool-btn').evaluateAll((els) =>
+          els.map((el) => ({
+            id: el.getAttribute('data-tool-id'),
+            visible: el.querySelector('.tool-label')?.textContent?.trim() ?? '',
+            ariaLabel: el.getAttribute('aria-label') ?? '',
+          })),
+        );
+        assert.equal(tools.length, 3);
+        for (const t of tools) {
+          assert.ok(
+            t.ariaLabel.toLowerCase().startsWith(t.visible.toLowerCase()),
+            `inline tool ${t.id}: aria-label "${t.ariaLabel}" must start with visible "${t.visible}"`,
+          );
+        }
+        assert.equal(tools.find((t) => t.id === 'log')?.ariaLabel, 'Log: Game history');
+        assert.equal(tools.find((t) => t.id === 'ledger')?.ariaLabel, 'Ledger: Score ledger 4');
+        assert.equal(tools.find((t) => t.id === 'dossier')?.ariaLabel, 'Dossier details');
+
+        // 2. RecoveryPanel dismiss button starts its accessible name with visible text "Close".
+        await page.locator('[data-testid=summary-rematch]').click();
+        const panel = page.locator('[data-testid=recovery-panel]');
+        await panel.waitFor();
+        const dismissBtn = panel.locator('.recovery-dismiss');
+        const visibleText = ((await dismissBtn.textContent()) ?? '').trim();
+        const ariaLabel = (await dismissBtn.getAttribute('aria-label')) ?? '';
+        assert.equal(visibleText, 'Close');
+        assert.equal(ariaLabel, 'Close limit notice');
+        assert.ok(ariaLabel.toLowerCase().startsWith(visibleText.toLowerCase()));
+        await dismissBtn.click();
+        assert.equal(await panel.count(), 0, 'RecoveryPanel dismissed on Close click');
+
+        await ctx.close();
+      } finally {
+        await b.close();
+      }
+    },
+  );
+});
+
 test('/queue protects live rows with inline confirmation and distinguishes bot takeover from creator withdrawal', async () => {
   const leaveCalls: string[] = [];
   await withMockShellServer(
@@ -831,7 +937,8 @@ test('spectator rematch banner avoids 400 join errors, hides unread chat badges,
         }
         assert.equal(await page.locator('[data-testid=tab-unread-badge]').count(), 0, 'no unread badge on Chat tab for spectator');
         await page.locator('[data-testid=tab-chat]').click();
-        await page.locator('[data-testid=chat-take-seat]').waitFor();
+        await page.getByText('Join a seat to use table chat').waitFor();
+        assert.equal(await page.locator('[data-testid=chat-take-seat]').count(), 0, 'a finished match offers no seat');
         if (process.env.BGC_SPECTATOR_REMATCH_SCREENSHOT) {
           await page.screenshot({ path: process.env.BGC_SPECTATOR_REMATCH_SCREENSHOT });
         }

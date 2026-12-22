@@ -230,17 +230,18 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean, local: str
     let moveIndex: number | undefined;
     let select: string | undefined;
     let verb = '';
+    const isStaged = batchPass && staged.includes(c);
+    const isPicked = !batchPass && v.phase === 'pass' && v.myPicks.includes(c);
     if (batchPass) {
-      const isStaged = staged.includes(c);
       const next = isStaged ? staged.filter((x) => x !== c) : staged.length < 3 ? [...staged, c].sort(byHandOrder) : null;
       if (next) select = `${v.handNo}:${next.join(',')}`;
       if (next?.length === 3) move = { kind: 'pass', cards: next };
       if (!isStaged && next) moveIndex = move ? indexOf(f.legalMoves, move) : f.legalMoves.length > 0 ? 0 : undefined;
-      verb = isStaged ? ', selected to pass' : next ? ', pass' : '';
+      verb = isStaged ? ', picked to pass' : next ? ', pass' : '';
     } else {
       move = { kind: v.phase === 'pass' ? 'pass' : 'play', card: c };
       moveIndex = indexOf(f.legalMoves, move);
-      verb = moveIndex !== undefined ? `, ${v.phase === 'pass' ? 'pass' : 'play'}` : '';
+      verb = isPicked ? ', passed' : moveIndex !== undefined ? `, ${v.phase === 'pass' ? 'pass' : 'play'}` : '';
     }
     const playing = v.phase === 'play' && mine && !holding;
     const legal = moveIndex !== undefined;
@@ -260,7 +261,8 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean, local: str
       select,
       move,
       moveIndex,
-      selected: slot >= 0 || (v.phase === 'play' && chosenCard === c),
+      selected: isStaged || (v.phase === 'play' && chosenCard === c),
+      pressed: isPicked || undefined,
       raise: slot >= 0 ? 5 : narrow ? 18 : 26,
       label: `${cardName(c)}${cardPoints(c) ? `, ${pts(cardPoints(c))}` : ''}${verb}`,
       data: { card: c },
