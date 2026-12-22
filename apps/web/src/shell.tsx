@@ -62,7 +62,21 @@ function App() {
         {/* A seated table puts its turn banner and actions here, so a table has one bar above the game. */}
         <div id="top-slot" className="slot" />
         <a className="nav" href="/queue">Your turn</a>
-        <button type="button" className="nav help-nav" data-testid="shell-help" onClick={openHelp}>Help</button>
+        <button
+          type="button"
+          className="nav help-nav icon-btn quiet"
+          data-testid="shell-help"
+          aria-label="Help"
+          data-tooltip="Help"
+          onClick={openHelp}
+        >
+          <svg className="icon" viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <circle cx="10" cy="10" r="7.5" />
+            <path d="M7.8 7.6a2.3 2.3 0 0 1 4.4.8c0 1.4-2.2 1.8-2.2 3.1" />
+            <circle cx="10" cy="14.3" r="0.65" fill="currentColor" stroke="none" />
+          </svg>
+          <span className="help-nav-label">Help</span>
+        </button>
         <Settings />
       </header>
       <main>{page}</main>
@@ -93,12 +107,12 @@ function HelpDialog({ open, onClose }: { open: boolean; onClose(): void }) {
   return (
     <dialog ref={ref} className="ballot-dialog help-dialog" aria-labelledby="help-dialog-title" onClose={onClose}>
       <div className="ballot-head">
-        <h2 id="help-dialog-title">Rules &amp; Bug Reports</h2>
+        <h2 id="help-dialog-title">Game Rules</h2>
         <button type="button" className="secondary ballot-close" onClick={onClose}>Close</button>
       </div>
       <div className="help-body">
         <p className="ballot-intro">
-          Read game rules here, or open the <strong>Table</strong> drawer during any live match to read rules and send a mid-game bug report with your move sequence attached.
+          Browse game rules below. To report a mid-game rules or display bug with your move sequence attached, open the <strong>Bug</strong> tab in a live table drawer.
         </p>
         <label htmlFor="help-game-select">Game rulebook</label>
         <select

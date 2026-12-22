@@ -133,10 +133,8 @@ label { font-weight: 600; }
 }
 .top > .nav { flex: none; font-size: var(--bgc-text-sm); font-weight: 600; text-decoration: none; }
 .top > .nav:hover { background: var(--bgc-btn-quiet-hover); }
-.top > .help-nav {
-  background: transparent; border: 0; color: var(--bgc-accent); padding: 0 var(--bgc-space-2);
-}
-.top > .help-nav:hover { background: var(--bgc-btn-quiet-hover); }
+.top > .help-nav { gap: 6px; padding: 0 var(--bgc-space-2); }
+.top > .help-nav .icon { display: block; flex: none; }
 .settings { flex: none; }
 .settings summary {
   display: inline-flex; align-items: center; justify-content: center; gap: var(--bgc-space-2);
@@ -519,7 +517,7 @@ html.immersive, html.immersive body { height: 100%; overflow: hidden; overscroll
 html.immersive body { display: flex; flex-direction: column; height: 100dvh; }
 html.immersive #root { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 html.immersive main { flex: 1; min-height: 0; max-width: none; width: 100%; margin: 0; padding: 0; }
-html.immersive .brand, html.immersive .top > .nav { display: none; }
+html.immersive .brand, html.immersive .top > .nav:not(.help-nav) { display: none; }
 html.immersive .top {
   position: relative; z-index: 20;
   flex-wrap: nowrap; min-height: 48px; gap: 6px;
@@ -569,15 +567,19 @@ html.immersive .top .drawer-toggle { padding: 0 10px; }
   html.immersive .top .spectator-badge { flex: 0 1 auto; min-width: 0; padding: 0; letter-spacing: 0; font-size: 12px; border: 0; background: none; overflow: hidden; text-overflow: ellipsis; }
   html.immersive .top .spectator-badge .live { display: none; }
 }
-html.immersive .top .settings summary {
+html.immersive .top .settings summary,
+html.immersive .top .help-nav {
   width: var(--bgc-target); padding: 0;
 }
-html.immersive .top .settings-label { display: none; }
+html.immersive .top .settings-label,
+html.immersive .top .help-nav-label { display: none; }
 @media (min-width: 720px) {
   html.immersive .drawer-toggle .icon-btn-label { display: inline; }
   html.immersive .drawer-toggle .toggle-pill { display: none; }
-  html.immersive .top .settings summary { width: auto; padding: 0 12px; }
-  html.immersive .top .settings-label { display: inline; }
+  html.immersive .top .settings summary,
+  html.immersive .top .help-nav { width: auto; padding: 0 12px; }
+  html.immersive .top .settings-label,
+  html.immersive .top .help-nav-label { display: inline; }
   html.immersive .icon-btn[data-tooltip]:hover::after,
   html.immersive .icon-btn[data-tooltip]:focus-visible::after { display: none; }
 }
@@ -665,26 +667,34 @@ html.immersive[data-contrast="more"] .side-scrim { background: rgb(0 0 0 / 0.72)
 .side-queue, .side-close { padding: 0 var(--bgc-space-3); font-size: var(--bgc-text-sm); }
 .side[data-tab="chat"] { overflow: hidden; gap: var(--bgc-space-3); }
 .drawer-tabs {
-  display: inline-flex; align-items: center; gap: 4px; padding: 3px;
-  border-radius: var(--bgc-btn-radius);
+  width: 100%;
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 3px;
+  padding: 3px; border-radius: var(--bgc-radius);
   background: var(--shell-surface, var(--bgc-surface));
   border: 1px solid var(--shell-line, var(--bgc-line));
 }
 .drawer-tab {
-  min-height: var(--bgc-target); min-width: var(--bgc-target); padding: 0 10px; gap: 6px;
-  font-size: var(--bgc-text-sm); font-weight: 600;
+  min-height: var(--bgc-target); min-width: 0; padding: 0 3px; gap: 4px;
+  font-size: 0.8125rem; font-weight: 600; white-space: nowrap;
   color: var(--shell-ink-soft, var(--bgc-ink-soft));
-  border-color: transparent; border-radius: calc(var(--bgc-btn-radius) - 2px);
+  background: transparent; border-color: transparent;
+  border-radius: calc(var(--bgc-radius) - 3px);
 }
-.drawer-tab.active {
-  background: var(--shell-surface-hover, var(--bgc-btn-secondary-hover));
-  color: var(--shell-accent, var(--bgc-accent));
+button.drawer-tab:hover:not(:disabled) {
+  background: var(--shell-surface-hover, var(--bgc-btn-quiet-hover));
+  color: var(--shell-ink, var(--bgc-ink));
   border-color: transparent;
-  box-shadow: inset 0 -2px 0 var(--shell-accent, var(--bgc-accent));
+}
+button.drawer-tab.active,
+button.drawer-tab.active:hover:not(:disabled) {
+  background: var(--shell-ready-bg, var(--bgc-legal-bg));
+  color: var(--shell-accent, var(--bgc-accent));
+  border-color: var(--shell-accent, var(--bgc-accent));
+  box-shadow: none;
 }
 .tab-unread-badge {
-  min-width: 18px; height: 18px; padding: 0 5px; border-radius: 999px;
-  font-size: 0.72rem; font-weight: 700; font-variant-numeric: tabular-nums;
+  min-width: 16px; height: 16px; padding: 0 4px; border-radius: 999px;
+  font-size: 0.68rem; font-weight: 700; font-variant-numeric: tabular-nums;
   display: inline-flex; align-items: center; justify-content: center;
   background: var(--shell-accent, var(--bgc-accent)); color: var(--shell-on-accent, var(--bgc-on-accent));
 }
@@ -860,31 +870,7 @@ html.immersive .side .invite .url, html.immersive .side .invite .invite-status {
 .log li { padding: var(--bgc-space-1) 0; border-bottom: 1px solid var(--bgc-line); overflow-wrap: anywhere; }
 .log li:last-child { border-bottom: 0; }
 
-/* Table drawer tabs, rulebook cards, and mid-game bug report form */
-.drawer-tabs {
-  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px;
-  padding: 4px; border-radius: var(--bgc-radius);
-  background: var(--shell-surface, var(--bgc-surface));
-  border: 1px solid var(--shell-line, var(--bgc-line));
-}
-.drawer-tab {
-  min-width: 0; padding: 0 var(--bgc-space-2); font-size: var(--bgc-text-sm); font-weight: 600;
-  border-color: transparent; background: transparent; color: var(--shell-ink-soft, var(--bgc-ink-soft));
-}
-.drawer-tab:hover:not(:disabled) {
-  background: var(--shell-surface-hover, var(--bgc-btn-quiet-hover));
-  color: var(--shell-ink, var(--bgc-ink));
-}
-.drawer-tab.active {
-  background: var(--shell-ready-bg, var(--bgc-legal-bg));
-  border-color: var(--shell-accent, var(--bgc-accent));
-  color: var(--shell-ink, var(--bgc-ink));
-}
-.drawer-report-link {
-  justify-content: flex-start; padding: 0 var(--bgc-space-2); font-size: var(--bgc-text-sm);
-  color: var(--shell-ink-soft, var(--bgc-ink-soft)); border-top: 1px solid var(--shell-line, var(--bgc-line));
-  border-radius: 0; padding-top: var(--bgc-space-2); margin-top: auto;
-}
+/* Rulebook cards and mid-game bug report form */
 .rules-panel { display: flex; flex-direction: column; gap: var(--bgc-space-3); }
 .rule-pills { display: flex; flex-wrap: wrap; gap: 6px; }
 .rule-pill {

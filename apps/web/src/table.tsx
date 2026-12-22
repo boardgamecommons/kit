@@ -1164,7 +1164,27 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
               <h2>{drawerTab === 'rules' ? `${rulebook.title} Rules` : drawerTab === 'report' ? 'Report Bug' : 'Table'}</h2>
               {frame?.seats.length ? <p className="side-subtitle">{frame.seats.length} {frame.seats.length === 1 ? 'Player' : 'Players'}</p> : null}
             </div>
-            <div className="drawer-tabs" role="tablist" aria-label="Table drawer sections">
+            <button ref={drawerCloseRef} type="button" className="secondary side-close" onClick={() => setDrawer(false)}>Close</button>
+            <div
+              className="drawer-tabs"
+              role="tablist"
+              aria-label="Table drawer sections"
+              onKeyDown={(e) => {
+                const order = ['table', 'chat', 'rules', 'report'] as const;
+                const idx = order.indexOf(drawerTab);
+                let nextIdx = -1;
+                if (e.key === 'ArrowRight') nextIdx = (idx + 1) % order.length;
+                else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + order.length) % order.length;
+                else if (e.key === 'Home') nextIdx = 0;
+                else if (e.key === 'End') nextIdx = order.length - 1;
+                if (nextIdx >= 0) {
+                  e.preventDefault();
+                  const next = order[nextIdx];
+                  setDrawerTab(next);
+                  document.getElementById(`tab-${next}`)?.focus();
+                }
+              }}
+            >
               <button
                 type="button"
                 role="tab"
@@ -1206,10 +1226,15 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
                 role="tab"
                 id="tab-rules"
                 aria-selected={drawerTab === 'rules'}
+                aria-controls="panel-rules"
                 data-testid="drawer-tab-rules"
                 className={`quiet drawer-tab${drawerTab === 'rules' ? ' active' : ''}`}
                 onClick={() => setDrawerTab('rules')}
               >
+                <svg className="btn-icon" viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M2.5 5.5C2.5 4.7 3.2 4 4 4H7.5C8.9 4 10 5.1 10 6.5V16C10 15 9.1 14.2 8 14.2H4C3.2 14.2 2.5 13.5 2.5 12.7V5.5Z" />
+                  <path d="M17.5 5.5C17.5 4.7 16.8 4 16 4H12.5C11.1 4 10 5.1 10 6.5V16C10 15 10.9 14.2 12 14.2H16C16.8 14.2 17.5 13.5 17.5 12.7V5.5Z" />
+                </svg>
                 <span>Rules</span>
               </button>
               <button
@@ -1217,14 +1242,20 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
                 role="tab"
                 id="tab-report"
                 aria-selected={drawerTab === 'report'}
+                aria-controls="panel-report"
+                aria-label="Report Bug"
                 data-testid="drawer-tab-report"
                 className={`quiet drawer-tab${drawerTab === 'report' ? ' active' : ''}`}
                 onClick={() => setDrawerTab('report')}
               >
-                <span>Report Bug</span>
+                <svg className="btn-icon" viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M7.5 6.5V5.5A2.5 2.5 0 0 1 12.5 5.5V6.5" />
+                  <rect x="6" y="6.5" width="8" height="9.5" rx="4" />
+                  <path d="M6 10H3.5M14 10H16.5M6.3 13.2L4 14.8M13.7 13.2L16 14.8M6.5 7.5L4.5 6M13.5 7.5L15.5 6" />
+                </svg>
+                <span>Bug</span>
               </button>
             </div>
-            <button ref={drawerCloseRef} type="button" className="secondary side-close" onClick={() => setDrawer(false)}>Close</button>
           </div>
           {drawerTab === 'table' ? (
             <div id="panel-table" role="tabpanel" aria-labelledby="tab-table" className="drawer-panel drawer-panel-table">
@@ -1418,9 +1449,6 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
                 )}
               </section>
               <Invite tableId={tableId} info={info} />
-              <button type="button" className="quiet drawer-report-link" onClick={() => setDrawerTab('report')}>
-                Report a rules or match bug
-              </button>
               <a className="btn quiet side-queue" href="/queue" title="Leave this table and open your queue">Your turn queue</a>
             </div>
           ) : drawerTab === 'chat' ? (
@@ -1518,7 +1546,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
               </div>
             </div>
           ) : drawerTab === 'rules' ? (
-            <div className="rules-panel" data-testid="rules-panel">
+            <div id="panel-rules" role="tabpanel" aria-labelledby="tab-rules" className="drawer-panel rules-panel" data-testid="rules-panel">
               <nav className="rule-pills" aria-label="Rulebook sections">
                 {rulebook.sections.map((sec) => (
                   <a
@@ -1559,12 +1587,11 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
                   </article>
                 ))}
               </div>
-              <button type="button" className="quiet drawer-report-link" onClick={() => setDrawerTab('report')}>
-                Report a rules or match bug
-              </button>
             </div>
           ) : (
-            <BugReport tableId={tableId} token={token} seq={frame?.seq ?? 0} revoked={Boolean(revoked)} />
+            <div id="panel-report" role="tabpanel" aria-labelledby="tab-report" className="drawer-panel">
+              <BugReport tableId={tableId} token={token} seq={frame?.seq ?? 0} revoked={Boolean(revoked)} />
+            </div>
           )}
         </aside>
         {info ? (
