@@ -80,7 +80,7 @@ test('a tester works through a Your-turn queue on 3 async Hex tables across 3 re
       }
       opp.close();
       assert.ok(f.outcome, 'table 1 finished');
-      await page.locator('[data-testid=rematch]').click();
+      await page.locator('[data-testid=summary-rematch]').click();
       await page.waitForURL((u) => !u.toString().includes(tables[0]));
       await page.locator('[data-testid=seated]').waitFor();
       await ctx.close();

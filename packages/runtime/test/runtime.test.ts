@@ -212,6 +212,8 @@ test('a finished match can keep its seed and raw actions private', async () => {
     assert.equal(publish.status, 200);
     const table = await call('POST', '/tables', { linkToken: publish.body.linkToken, seats: 2 });
     assert.equal(table.status, 200);
+    assert.equal((await call('POST', `/tables/${table.body.tableId}/join`, { nickname: 'a' })).status, 200);
+    assert.equal((await call('POST', `/tables/${table.body.tableId}/join`, { nickname: 'b' })).status, 200);
     const replay = await call('GET', `/tables/${table.body.tableId}/replay`);
     assert.equal(replay.status, 403);
     assert.deepEqual(replay.body, { error: 'This game keeps its raw replay private.' });
