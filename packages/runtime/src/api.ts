@@ -1,3 +1,4 @@
+/// <reference path="./qrcode.d.ts" />
 // The control plane's HTTP API (docs/mvp-interfaces.md, "HTTP API"). Rooms are reached through `room()`,
 // bundle bytes through `bucket`; everything else is the catalog. The handlers take a fetch `Request` and return a
 // `Response`, so the Reference host (Node) and the hosted host (Workers) share them (ticket 58).
