@@ -64,10 +64,13 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean): TableScen
     const x = W / 2 + ((i % cols) - n / 2) * (plate.w + gap) + gap / 2;
     const y = (narrow ? 6 : 10) + row * (plate.h + 8);
     items.push({ id: `seat:${seat}`, kind: 'seat', x, y, ...plate, cards: v.handSizes[seat] ?? 0, active: f.activeSeats.includes(seat), label: `${formatSeat(f, seat)}: ${v.handSizes[seat]} cards, ${v.scores[seat]} points` });
-    const tx = x + plate.w * (narrow ? 0.5 : 0.52);
+    // The name stands beside the fan of cards, and in the middle once the cards are gone.
+    const fan = v.handSizes[seat] > 0;
+    const tx = x + plate.w * (fan && !narrow ? 0.52 : 0.5);
+    const align = fan ? 'start' : 'middle';
     labels.push(
-      { id: `name:${seat}`, x: tx, y: y + plate.h * 0.3, text: say(seat), size: narrow ? 13 : 19, align: 'start' },
-      { id: `score:${seat}`, x: tx, y: y + plate.h * 0.68, text: String(v.scores[seat] ?? 0), size: narrow ? 22 : 34, align: 'start', look: 'strong' },
+      { id: `name:${seat}`, x: tx, y: y + plate.h * 0.3, text: say(seat), size: narrow ? 13 : 19, align },
+      { id: `score:${seat}`, x: tx, y: y + plate.h * 0.68, text: String(v.scores[seat] ?? 0), size: narrow ? 22 : 34, align, look: 'strong' },
     );
   }
 

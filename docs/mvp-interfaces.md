@@ -37,7 +37,7 @@ and `.webm` files inlined as `data:` URIs; the version id is `id@semver+<sha256 
 
 Game UIs use ADR 0005's stack (React 19, Base UI, Motion, `@dnd-kit/core`, Howler.js, PixiJS v8), as
 `packages/cli/templates/cards/ui/` does: a semantic presentation model that a PixiJS stage, a Compatibility
-(SVG) renderer and an accessibility mirror of real buttons all read. The mirror's buttons carry the hooks the
+(2D canvas) renderer and an accessibility mirror of real buttons all read. The mirror's buttons carry the hooks the
 checks use (`data-move-index`, and per game `data-cell` and the like); `.stage[data-renderer=pixi|compat]` says
 which renderer drew. The template and every Reference game import the shared table UI from `@boardgamecommons/presentation`.
 
@@ -65,7 +65,7 @@ All commands take `--json` and then print one JSON line last.
 | `replay <dir> <table link> [--registry <apiUrl>]` | `{version, moves, hash, matches, divergedAt, error}`: a finished table's log replayed on the local rules; `divergedAt` is the first move that no longer applies, or `final` when every move applies but the final state differs; exits 1 unless `matches` |
 | `push <dir> --registry <apiUrl>` | `{versionId, link, linkToken}`; refuses to overwrite an existing version; when `<dir>/rules.json` exists, runs `rules check` first and exits 1 on any problem (C-6) |
 | `dev <dir> [--seats n]` | `{tableUrl}`; starts a local Reference host, pushes `<dir>`, seats bots in every seat except the first, and serves the table until Ctrl-C |
-| `init <name> [--template cards] [--csv <file>]` | creates a pushable game from a template and a CSV (images from `images/` beside it), with the template's table in `ui/` and the presentation stack in its `package.json`; copies the agent skills to `.agents/skills/` and `.claude/skills/`, writes `AGENTS.md` naming the upstream PixiJS skill, and writes a `rules.json` locked for `<name>` (C-6) |
+| `init <name> [--template cards\|grid\|bluff] [--csv <file>]` | creates a pushable game from a template; `cards` takes a CSV (images from `images/` beside it), with the template's table in `ui/` and the presentation stack in its `package.json`; copies the agent skills to `.agents/skills/` and `.claude/skills/`, writes `AGENTS.md` naming the upstream PixiJS skill, and writes a `rules.json` locked for `<name>` (C-6) |
 | `rules lock <dir>` | validates `rules.json` against `packages/cli/schemas/rules.schema.json`, refuses unresolved `[NEEDS DECISION]` cards, writes `status: "locked"` and `lockedSha256`; prints `{ok, locked, unresolvedDecisions, lockedSha256, problems}` |
 | `rules check <dir>` | the same output; exits 0 only when valid, locked, unchanged since the lock, with no unresolved card and a `gameId` that matches `bgc.json` |
 

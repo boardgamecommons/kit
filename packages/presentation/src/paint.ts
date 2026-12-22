@@ -167,7 +167,7 @@ export class Paintings<S extends Scene> {
     const canvas = this.canvas(w, h, (g) => {
       if (contrast) g.drawImage(ring(7, HC_MARK.halo), 0, 0, w, h), g.drawImage(ring(4.5, HC_MARK.chosen), 0, 0, w, h);
       else if (lit.length) {
-        g.fillStyle = 'rgba(255, 226, 150, 0.2)';
+        g.fillStyle = 'rgba(255, 226, 150, 0.08)';
         each(g, () => g.fill());
         g.save();
         [g.shadowColor, g.shadowBlur] = ['#ffb52e', 10 * this.pixels];

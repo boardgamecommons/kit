@@ -1,5 +1,5 @@
 // The semantic presentation model (ADR 0005 (b) 4): one description of what the table shows. The PixiJS stage,
-// the Compatibility (SVG) renderer and the accessibility mirror all read it, so the Compatibility renderer is
+// the Compatibility (2D canvas) renderer and the accessibility mirror all read it, so the Compatibility renderer is
 // never a second game. Positions are in the scene's own units; renderers scale them to the screen.
 // Part of @boardgamecommons/presentation, which every Kit game's frame imports.
 import type { Json } from '@boardgamecommons/core';

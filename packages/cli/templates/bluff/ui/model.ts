@@ -115,7 +115,9 @@ export function model(msg: ToGame, narrow: boolean, local: string | null): SeaSc
   hand.forEach((id, i) => show(id, { ...lay[i], ...card }, mine ? { ...c.tap('card', id), raise: 20, draggable: true } : {}));
   if (sent) {
     const at = spots[sent.wreck];
-    show(sent.card, { x: at.x + (wreck.w - small.w) / 2, y: at.y + wreck.h - small.h * 0.62, ...small }, { selected: true, raise: 4, label: `Card ${strength(sent.card)}, sent to wreck ${sent.wreck + 1}` });
+    // Last round's cards may still lie there: then yours hangs below them.
+    const low = v.last.some((p) => p.wreck === sent.wreck) ? small.h * 0.62 : small.h + 6;
+    show(sent.card, { x: at.x + (wreck.w - small.w) / 2, y: at.y + wreck.h - low, ...small }, { selected: true, raise: 4, label: `Card ${strength(sent.card)}, sent to wreck ${sent.wreck + 1}` });
   }
 
   return {

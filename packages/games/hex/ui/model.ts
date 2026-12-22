@@ -21,8 +21,43 @@ export type Thing =
   | (Item & { kind: 'cell'; q: number; r: number; owner: Side | null; legal: boolean; offer: Side | null })
   /** `won` stones are the chain that joined the edges. */
   | (Item & { kind: 'stone'; owner: Side; last: boolean; won: boolean })
+  /** A goal edge. The board paints it; as an item, a preview can light it. `shape` is its outline within its box. */
+  | (Item & { kind: 'rail'; shape: [number, number][] })
   | (Item & { kind: 'seat'; owner: Side; active: boolean });
 export type HexScene = Scene<Thing> & { n: number; layout: HexLayout; radius: number; chain: string[] };
+
+export type Edge = 'top' | 'bottom' | 'left' | 'right';
+
+/** The two outer sides of an edge cell, as three of its corners. Pointy boards and flat ones meet their edges at different corners. */
+export function edgeSides(layout: HexLayout, edge: Edge, q: number, r: number): [number, number][] {
+  const c = layout.corners(q, r);
+  const pointy = Math.abs(c[0][0] - c[3][0]) < 0.01;
+  const at = pointy ? { top: [5, 0, 1], bottom: [2, 3, 4], left: [3, 4, 5], right: [0, 1, 2] } : { top: [4, 5, 0], bottom: [1, 2, 3], left: [2, 3, 4], right: [5, 0, 1] };
+  return at[edge].map((i) => c[i]);
+}
+
+/** The line a goal rail follows, clockwise round the board. */
+export function railEnds(layout: HexLayout, n: number, edge: Edge): [number, number][] {
+  return Array.from({ length: n }, (_, i) => {
+    const [q, r] = edge === 'top' ? [i, 0] : edge === 'bottom' ? [n - 1 - i, n - 1] : edge === 'left' ? [0, n - 1 - i] : [n - 1, i];
+    const pts = edgeSides(layout, edge, q, r);
+    // The corner cells are shared: each rail stops at the middle of the last side.
+    if (i === n - 1) pts[2] = [(pts[1][0] + pts[2][0]) / 2, (pts[1][1] + pts[2][1]) / 2];
+    return pts;
+  }).flat();
+}
+
+/** A goal rail as an item: its line, and the same line pushed outwards. */
+function rail(layout: HexLayout, n: number, edge: Edge, width: number): Thing {
+  const line = railEnds(layout, n, edge);
+  const [a, b] = [line[0], line.at(-1)!];
+  const long = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  const [ox, oy] = [((b[1] - a[1]) / long) * width, (-(b[0] - a[0]) / long) * width];
+  const shape = [...line, ...line.map(([x, y]): [number, number] => [x + ox, y + oy]).reverse()];
+  const [x, y] = [Math.min(...shape.map((p) => p[0])), Math.min(...shape.map((p) => p[1]))];
+  const [w, h] = [Math.max(...shape.map((p) => p[0])) - x, Math.max(...shape.map((p) => p[1])) - y];
+  return { id: `rail:${edge}`, kind: 'rail', x, y, w, h, label: '', shape: shape.map(([px, py]) => [px - x, py - y]) };
+}
 
 const NEXT = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, -1], [-1, 1]] as const;
 
@@ -57,8 +92,8 @@ export function winningChain(v: HexView): [number, number][] {
   return [];
 }
 
-/** The cells of your stones that a stone at (q, r) would join up with, itself included. */
-function group(v: HexView, q: number, r: number, seat: string): string[] {
+/** What a stone at (q, r) would join up: your stones it touches, itself, and the goal edges they reach. */
+export function group(v: HexView, q: number, r: number, seat: string): string[] {
   const n = v.board.n;
   const seen = new Set([`cell:${q},${r}`]);
   const todo = [[q, r]];
@@ -72,11 +107,14 @@ function group(v: HexView, q: number, r: number, seat: string): string[] {
       todo.push([bq, br]);
     }
   }
-  return [...seen];
+  // The goal edges it reaches light with it, so you see how far across you have come.
+  const reached = (edge: Edge, at: number, of: number) => ([...seen].some((id) => Number(id.slice(5).split(',')[at]) === of) ? [`rail:${edge}`] : []);
+  const goals = seat === v.seats[0] ? [...reached('top', 1, 0), ...reached('bottom', 1, n - 1)] : [...reached('left', 0, 0), ...reached('right', 0, n - 1)];
+  return [...seen, ...goals];
 }
 
 function status(f: Frame, v: HexView): string {
-  if (v.winner) return `Game over: ${formatSeat(f, v.winner)} connected their edges.`;
+  if (v.winner) return `Game over: ${formatSeat(f, v.winner)} connected ${v.winner === f.seat ? 'your' : 'their'} edges.`;
   if (f.seat !== null && f.activeSeats.includes(f.seat)) return `Your turn: join ${f.seat === v.seats[0] ? 'top to bottom' : 'left to right'} (move ${v.ply + 1}).`;
   return `Waiting for ${formatSeat(f, v.toMove)}…`;
 }
@@ -104,7 +142,7 @@ export function model({ frame: f, pending }: ToGame, narrow = false): HexScene {
   const swapping = p?.kind === 'swap';
   const chain = winningChain(v).map(([q, r]) => `stone:${q},${r}`);
 
-  const items: Thing[] = [];
+  const items: Thing[] = (['top', 'right', 'bottom', 'left'] as const).map((edge) => rail(layout, n, edge, radius * 0.42));
   const stones: Thing[] = [];
   const labels: Label[] = [];
   for (let r = 0; r < n; r++)

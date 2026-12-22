@@ -1,22 +1,25 @@
 // Browser tests for progressive /queue streaming, seat pruning, and /t/:id recovery controls.
-import { test } from 'node:test';
+import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { createServer, type IncomingMessage } from 'node:http';
+import { tmpdir } from 'node:os';
 import type { AddressInfo } from 'node:net';
 import type { Duplex } from 'node:stream';
 import { join } from 'node:path';
 import { browser } from '../../../checks/lib.ts';
 
-const distDir = join(import.meta.dirname, '..', 'dist');
+// A build of its own: apps/web/dist belongs to the tests that need the shell's test hooks.
+const distDir = mkdtempSync(join(tmpdir(), 'bgc-shell-'));
+after(() => rmSync(distDir, { recursive: true, force: true }));
 
 let distAssets: Record<string, { body: Buffer; type: string }> | null = null;
 
 function loadDist() {
   if (!distAssets) {
-    const res = spawnSync(process.execPath, [join(import.meta.dirname, '..', 'build.ts')], { encoding: 'utf8' });
+    const res = spawnSync(process.execPath, [join(import.meta.dirname, '..', 'build.ts'), '--out', distDir], { encoding: 'utf8' });
     if (res.status !== 0) throw new Error(`build failed: ${res.stderr || res.stdout}`);
     distAssets = {
       '/app.js': { body: readFileSync(join(distDir, 'app.js')), type: 'application/javascript; charset=utf-8' },

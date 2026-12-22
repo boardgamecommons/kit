@@ -15,7 +15,8 @@ rules-enforced Board Game Commons game. Do this before `bgc-rules-schema`.
 1. Make the game folder from the designer's CSV (it needs `id` and `image` columns, with the images in an
    `images/` folder beside it):
    `bgc init <game-id> --template cards --csv <path/to/cards.csv>`
-   This writes `src/cards.ts`, `assets/`, a worked `rules.json` (the template game, Suit Streak), its table in `ui/`
+   With no CSV, start from the nearest template: `cards`, `grid` (pieces on a board) or `bluff` (secret choices made at once).
+   The cards template writes `src/cards.ts`, `assets/`, a worked `rules.json` (the template game, Suit Streak), its table in `ui/`
    (React, Base UI and PixiJS; see `bgc-presentation`) and these skills. Run `npm install` in the folder.
 2. Write `BRIEF.md` in the game folder, one page:
    - Players (min and max), how long a game takes, how it is won.

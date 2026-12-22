@@ -74,6 +74,6 @@ interactions) that every renderer and the accessibility mirror read.
 _Avoid_: scene graph, view model
 
 **Compatibility renderer**:
-The DOM/SVG way of drawing a **Game** for devices without usable GPU graphics, read from the same
+The 2D canvas way of drawing a **Game** for devices without usable GPU graphics, read from the same
 **Semantic presentation model**.
 _Avoid_: fallback game, lite mode

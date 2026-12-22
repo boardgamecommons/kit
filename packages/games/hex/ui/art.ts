@@ -1,7 +1,7 @@
 // Hex's look: enamel stones in hexes milled into a slab of slate, with each player's enamel running along the two edges they must join.
 // Painted once here; the Kit draws it on the GPU stage and on Compatibility, moves the stones and casts their shadows.
 import { darker, HC_MARK, lighter, outline, socket, stone, type G, type Paint, type TableArt } from '@boardgamecommons/presentation';
-import { COLOURS, railMarkers, type HexScene, type Thing } from './model.ts';
+import { COLOURS, edgeSides, railEnds, railMarkers, type HexScene, type Thing } from './model.ts';
 
 const palette = (p: Paint) => (p.contrast ? (p.dark ? COLOURS.dark : COLOURS.light) : COLOURS.table);
 const SHAPE = ['round', 'square'] as const;
@@ -11,14 +11,6 @@ const poly = (g: G, pts: [number, number][]) => {
   for (const [x, y] of pts) g.lineTo(x, y);
   g.closePath();
 };
-
-/** The two outer sides of an edge cell, as three of its corners. Pointy boards and flat ones meet their edges at different corners. */
-function edgeSides(s: HexScene, edge: 'top' | 'bottom' | 'left' | 'right', q: number, r: number): [number, number][] {
-  const c = s.layout.corners(q, r);
-  const pointy = Math.abs(c[0][0] - c[3][0]) < 0.01;
-  const at = pointy ? { top: [5, 0, 1], bottom: [2, 3, 4], left: [3, 4, 5], right: [0, 1, 2] } : { top: [4, 5, 0], bottom: [1, 2, 3], left: [2, 3, 4], right: [5, 0, 1] };
-  return at[edge].map((i) => c[i]);
-}
 
 export const art: TableArt<HexScene> = {
   surface: { material: 'slate', tint: '#1b2128' },
@@ -61,13 +53,7 @@ export const art: TableArt<HexScene> = {
     const rail = (owner: 0 | 1, width: number, colour: string, dy = 0) => {
       for (const edge of owner ? (['left', 'right'] as const) : (['top', 'bottom'] as const)) {
         g.beginPath();
-        for (let i = 0; i < n; i++) {
-          const [q, r] = edge === 'top' ? [i, 0] : edge === 'bottom' ? [n - 1 - i, n - 1] : edge === 'left' ? [0, n - 1 - i] : [n - 1, i];
-          const pts = edgeSides(s, edge, q, r);
-          // The corner cells are shared: each rail stops at the middle of the last side.
-          if (i === n - 1) pts[2] = [(pts[1][0] + pts[2][0]) / 2, (pts[1][1] + pts[2][1]) / 2];
-          for (const [x, y] of pts) g.lineTo(x, y + dy);
-        }
+        for (const [x, y] of railEnds(layout, n, edge)) g.lineTo(x, y + dy);
         [g.lineWidth, g.strokeStyle, g.lineJoin, g.lineCap] = [width, colour, 'round', 'butt'];
         g.stroke();
       }
@@ -106,7 +92,7 @@ export const art: TableArt<HexScene> = {
 
     // Shape marks on the rails.
     for (const m of railMarkers(n)) {
-      const [, [x, y]] = edgeSides(s, m.edge, m.q, m.r);
+      const [, [x, y]] = edgeSides(s.layout, m.edge, m.q, m.r);
       const k = R * 0.2;
       g.beginPath();
       if (m.owner === 0) g.arc(x, y, k, 0, Math.PI * 2);
@@ -163,10 +149,15 @@ export const art: TableArt<HexScene> = {
     stone(g, t.w / 2, t.h / 2, Math.max(t.w, t.h) * 0.364, { colour: c.stone[t.offer], shape: SHAPE[t.offer], ink: c.ink }, p);
   },
 
-  look: (t: Thing) => (t.kind === 'cell' ? `cell:${t.w}:${t.offer}` : t.kind === 'stone' ? `stone:${t.w}:${t.owner}:${t.last}:${t.won}:${Boolean(t.selected)}` : `seat:${t.w}:${t.owner}:${t.active}`),
+  look: (t: Thing) => (t.kind === 'rail' ? 'rail' : t.kind === 'cell' ? `cell:${t.w}:${t.offer}` : t.kind === 'stone' ? `stone:${t.w}:${t.owner}:${t.last}:${t.won}:${Boolean(t.selected)}` : `seat:${t.w}:${t.owner}:${t.active}`),
   height: (t) => (t.kind === 'stone' ? 1.8 : 0),
   cut: (t) => t.kind === 'stone',
   edge(g, t) {
+    if (t.kind === 'rail') {
+      for (const [x, y] of t.shape) g.lineTo(x, y);
+      g.closePath();
+      return;
+    }
     // A cell's box is as wide as its hex one way and three quarters of it the other.
     const pointy = t.w > t.h;
     const R = Math.max(t.w, t.h) / Math.sqrt(3);
