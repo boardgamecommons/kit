@@ -11,6 +11,7 @@ import { inviteAvailability, type TableSeatInfo } from './seats.ts';
 import { onFrame, onKeep, posted, type Picked } from './pick.ts';
 import { mergeFrameMessage, mergeSpectatorFrame, shouldAckMove } from './frame-sync.ts';
 import { describe } from './log.ts';
+import { buildStandings, computeMatchResult, formatDuration, outcomeLabel } from './match-summary.ts';
 import { liveTurnPhaseBadge, rulebookFor, type RuleSectionId } from './rules.ts';
 import { useModalIsolation } from './modal-shell.tsx';
 import { Tablist, TabPanel, type TabItem } from './tablist.tsx';
@@ -170,7 +171,22 @@ function useSeat(
   return { frame, skewMs, message, setMessage, chatMessages, chatError, setChatError, revoked, revokedKind, rematch, online, busy, send };
 }
 
-type Info = { versionId: string; gameName?: string | null; linkToken: string; frameUrl: string; turnSeconds: number | null; rematchTableId?: string | null; revoked?: string | null; seats: TableSeatInfo[] };
+type Info = {
+  versionId: string;
+  gameName?: string | null;
+  linkToken: string;
+  frameUrl: string;
+  turnSeconds: number | null;
+  rematchTableId?: string | null;
+  revoked?: string | null;
+  seats: TableSeatInfo[];
+  ended?: boolean;
+  winners?: string[];
+  scores?: Record<string, number> | null;
+  moves?: number;
+  endedAt?: number;
+  durationMs?: number;
+};
 
 function ToolIcon({ icon }: { icon?: HudTool['icon'] }) {
   switch (icon) {
@@ -314,7 +330,9 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
   const [picked, setPicked] = useState<Picked>(null);
   const [shownSeq, setShownSeq] = useState<number | null>(null); // the seq the game frame last drew
   const [outdated, setOutdated] = useState(false); // the game speaks no Host protocol version this shell does
-  const [drawer, setDrawer] = useState<boolean | null>(null); // null: open while seats are empty or the game is over
+  const [drawer, setDrawer] = useState<boolean | null>(null); // null: open while seats are empty
+  const [summaryDismissed, setSummaryDismissed] = useState(false);
+  const [rated, setRated] = useState(false);
   const [activeRuleSection, setActiveRuleSection] = useState<RuleSectionId>('overview');
   const [content, setContent] = useState(0); // the game document's height, as the frame reports it
   const [hudInfo, setHudInfo] = useState<HudInfo | null>(null);
@@ -459,9 +477,11 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
   }, [frame]);
   const { pending, lapsed } = frame ? posted(onFrame(picked, frame), frame) : { pending: null };
   const openSeats = info?.seats.filter((x) => !x.bot && x.nickname === null).length ?? 0;
-  // At the end the game shows its own result: open the drawer only where it leaves the table in view.
-  const drawerOpen = drawer ?? (!shared && (openSeats > 0 || (!!frame?.outcome && roomy)));
+  // Open the drawer by default only while seats are still waiting to be filled; match end opens the summary modal instead.
+  const drawerOpen = drawer ?? (!shared && openSeats > 0);
   const overlayDrawer = drawerOpen && !wideDrawer;
+  const revokedReason = revoked || info?.revoked || '';
+  const summaryOpen = Boolean(frame?.outcome && !revokedReason && !summaryDismissed && !drawerOpen);
   chatViewStateRef.current = { drawerOpen, drawerTab, chatMuted, mySeat: frame?.seat ?? null, canReadChat: token !== null };
   useEffect(() => {
     if (token === null || (drawerOpen && drawerTab === 'chat')) setUnreadCount(0);
@@ -507,7 +527,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
     }
     setReactionToast(null);
   };
-  const shellPanelOpen = drawerOpen || settingsOpen || toolsOpen;
+  const shellPanelOpen = drawerOpen || settingsOpen || toolsOpen || summaryOpen;
   const latest = useRef({ frame, pending, lapsed, busy, shellPanelOpen });
   latest.current = { frame, pending, lapsed, busy, shellPanelOpen };
   const post = () => latest.current.frame && port.current?.postMessage({ t: 'frame', frame: latest.current.frame, pending: latest.current.pending, lapsed: latest.current.lapsed } satisfies ToGame);
@@ -609,6 +629,11 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
   const drawerCloseRef = useRef<HTMLButtonElement>(null);
   const drawerRef = useRef<HTMLElement>(null);
   const drawerWasOpen = useRef(false);
+  const summaryRef = useRef<HTMLElement>(null);
+  const summaryCloseRef = useRef<HTMLButtonElement>(null);
+  const viewSummaryRef = useRef<HTMLButtonElement>(null);
+  const summaryWasOpen = useRef(false);
+  const hadOutcomeRef = useRef(false);
   const effectiveBots = leftBots ?? frame?.bots ?? [];
   const timedOutSeats = frame?.timedOutSeats ?? [];
   const canLeave = token !== null && !shared && !leftTable && !revoked && !!frame && !frame.outcome && frame.seat !== null && !effectiveBots.includes(frame.seat);
@@ -704,7 +729,6 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
     if (names.every((n) => n === 'Open seat')) return names.length === 1 ? 'an open seat' : `${names.length} open seats`;
     return names.join(', ');
   };
-  const revokedReason = revoked || info?.revoked || '';
   const spectating = token === null && !shared;
   const canTakeSeat = spectating && openSeats > 0 && !!onTakeSeat && !revokedReason && !frame?.outcome;
   const banner = leftTable ? 'You left this table · Bot took over'
@@ -801,6 +825,86 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
     const timer = setTimeout(() => setMessage(''), 6000);
     return () => clearTimeout(timer);
   }, [message, frame, online, revoked, setMessage]);
+
+  useEffect(() => {
+    setSummaryDismissed(false);
+    setRated(false);
+    hadOutcomeRef.current = false;
+  }, [tableId]);
+
+  useEffect(() => {
+    const hasOutcome = Boolean(frame?.outcome);
+    if (hasOutcome && !hadOutcomeRef.current) {
+      setSummaryDismissed(false);
+    }
+    hadOutcomeRef.current = hasOutcome;
+  }, [frame?.outcome]);
+
+  useEffect(() => {
+    if (shared || token === null || !frame?.outcome) return;
+    const result = computeMatchResult(frame.outcome.winners, frame.seat);
+    const rawScore = frame.seat !== null ? frame.outcome.scores?.[frame.seat] : undefined;
+    const score = typeof rawScore === 'number' && Number.isFinite(rawScore) ? rawScore : null;
+    const endedAt = typeof info?.endedAt === 'number' ? info.endedAt : undefined;
+    updateSeatMeta(tableId, {
+      ...(info?.gameName ? { game: info.gameName } : {}),
+      ...(result ? { status: outcomeLabel(result), result } : { status: 'Finished' }),
+      score,
+      ...(endedAt !== undefined ? { endedAt } : {}),
+    });
+  }, [shared, token, tableId, frame?.outcome, frame?.seat, info?.gameName, info?.endedAt]);
+
+  useModalIsolation({ id: 'summary', active: summaryOpen });
+  useEffect(() => {
+    if (summaryOpen) {
+      const container = summaryRef.current;
+      if (container && !container.contains(document.activeElement)) {
+        if (summaryCloseRef.current && summaryCloseRef.current.offsetParent !== null) summaryCloseRef.current.focus();
+        else container.focus();
+      }
+      const onKey = (e: KeyboardEvent) => {
+        if (e.key === 'Escape') {
+          if (document.querySelector('details.settings[open], dialog[open]')) return;
+          if (message) return;
+          e.preventDefault();
+          setSummaryDismissed(true);
+          return;
+        }
+        if (e.key === 'Tab' && summaryRef.current) {
+          const focusables = getFocusable(summaryRef.current);
+          if (!focusables.length) {
+            e.preventDefault();
+            summaryRef.current.focus();
+            return;
+          }
+          const first = focusables[0];
+          const last = focusables[focusables.length - 1];
+          const active = document.activeElement as HTMLElement | null;
+          if (!active || !summaryRef.current.contains(active)) {
+            e.preventDefault();
+            (e.shiftKey ? last : first).focus();
+          } else if (e.shiftKey) {
+            if (active === first || active === summaryRef.current) {
+              e.preventDefault();
+              last.focus();
+            }
+          } else if (active === last) {
+            e.preventDefault();
+            first.focus();
+          }
+        }
+      };
+      window.addEventListener('keydown', onKey);
+      summaryWasOpen.current = true;
+      return () => window.removeEventListener('keydown', onKey);
+    }
+    if (summaryWasOpen.current) {
+      summaryWasOpen.current = false;
+      if (summaryDismissed && !drawerOpen) {
+        viewSummaryRef.current?.focus();
+      }
+    }
+  }, [summaryOpen, summaryDismissed, drawerOpen, message]);
 
   useEffect(() => {
     if (!message) return;
@@ -1115,6 +1219,22 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
         </div>
       ))}
       {actionsUp && turnButtons && <div className="actionbar" data-compact-actions={headerActions || undefined} role="toolbar" aria-label="Turn actions">{turnButtons}</div>}
+      {frame?.outcome && !revokedReason && (
+        <button
+          ref={viewSummaryRef}
+          type="button"
+          className="secondary view-summary-btn"
+          data-testid="view-summary"
+          aria-label="View summary"
+          onClick={() => {
+            setDrawer(false);
+            setSummaryDismissed(false);
+          }}
+        >
+          <span className="view-summary-full">View summary</span>
+          <span className="view-summary-short" aria-hidden="true">Summary</span>
+        </button>
+      )}
       {canTakeSeat && (
         <button type="button" className="primary take-seat-btn" data-testid="take-seat" onClick={onTakeSeat}>
           Take a seat
@@ -1155,7 +1275,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
       {slot && createPortal(bar, slot)}
       <div className="stagebox">
         {frame?.outcome && rematchTableId && !rematchDismissed && !revoked && (
-          <div className="rematch-banner" data-testid="rematch-banner" role="region" aria-label="Rematch invitation" inert={overlayDrawer}>
+          <div className="rematch-banner" data-testid="rematch-banner" role="region" aria-label="Rematch invitation" inert={overlayDrawer || summaryOpen}>
             <div className="rematch-banner-copy">
               <svg className="rematch-banner-icon" viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
                 <path d="M10 3a4.5 4.5 0 0 0-4.5 4.5v2.7L4 12.5h12l-1.5-2.3V7.5A4.5 4.5 0 0 0 10 3z" />
@@ -1292,7 +1412,9 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
             />
           </div>
           <TabPanel id="panel-table" labelledBy="tab-table" active={drawerTab === 'table'} className="drawer-panel drawer-panel-table">
-              {frame?.outcome && !revokedReason && token !== null && <Feedback tableId={tableId} token={token} />}
+              {frame?.outcome && !revokedReason && token !== null && !summaryOpen && (
+                <Feedback tableId={tableId} token={token} rated={rated} onRated={() => setRated(true)} />
+              )}
               <section className="seats" aria-label="Seats">
                 <h2>Seats</h2>
                 <ul>
@@ -1643,12 +1765,137 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
             <BugReport tableId={tableId} token={token} seq={frame?.seq ?? 0} revoked={Boolean(revoked)} />
           </TabPanel>
         </aside>
+        {summaryOpen && frame?.outcome && (() => {
+          const { rows, hasScores } = buildStandings(frame.seats, frame.outcome);
+          const winnerLabels = frame.outcome.winners.map((seat) => {
+            if (seat === frame.seat && !effectiveBots.includes(seat)) return nickname || 'You';
+            return name(seat);
+          });
+          const headline = winnerLabels.length === 0
+            ? 'Match complete'
+            : winnerLabels.length === 1
+              ? (winnerLabels[0] === 'You' ? 'You win!' : `${winnerLabels[0]} wins!`)
+              : `${winnerLabels.join(' & ')} win!`;
+          const moveCount = typeof info?.moves === 'number' ? info.moves : frame.log.length;
+          const durationText = formatDuration(info?.durationMs);
+          const metaParts = [
+            `${moveCount} ${moveCount === 1 ? 'move' : 'moves'}`,
+            ...(durationText ? [durationText] : []),
+            ...(info?.gameName || gameTitle ? [info?.gameName || gameTitle!] : []),
+          ];
+          return (
+            <div
+              className="summary-backdrop"
+              data-testid="summary-backdrop"
+              onClick={(e) => {
+                if (e.target === e.currentTarget) setSummaryDismissed(true);
+              }}
+            >
+              <section
+                ref={summaryRef}
+                tabIndex={-1}
+                role="dialog"
+                aria-modal="true"
+                aria-labelledby="summary-title"
+                className="summary-dialog"
+                data-testid="post-game-summary"
+              >
+                <div className="summary-head">
+                  <div className="summary-head-copy">
+                    <h2 id="summary-title">{headline}</h2>
+                    <p className="summary-meta" data-testid="summary-meta">{metaParts.join(' · ')}</p>
+                  </div>
+                  <button
+                    ref={summaryCloseRef}
+                    type="button"
+                    className="secondary summary-close"
+                    data-testid="summary-close"
+                    onClick={() => setSummaryDismissed(true)}
+                  >
+                    Close
+                  </button>
+                </div>
+                <div className="summary-standings">
+                  <table data-testid="summary-standings">
+                    <thead>
+                      <tr>
+                        <th scope="col" className="col-rank">Rank</th>
+                        <th scope="col">Player</th>
+                        {hasScores && <th scope="col" className="col-score">Score</th>}
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {rows.map((row) => {
+                        const isBot = effectiveBots.includes(row.seat);
+                        const isYou = !isBot && row.seat === frame.seat;
+                        const label = isYou
+                          ? (nickname ? `${nickname} (you)` : 'You')
+                          : name(row.seat);
+                        return (
+                          <tr
+                            key={row.seat}
+                            className={row.isWinner ? 'summary-winner-row' : undefined}
+                            data-testid={`standing-${row.seat}`}
+                            data-rank={row.rank}
+                            data-winner={String(row.isWinner)}
+                            style={{ '--seat': `var(--bgc-seat-${row.seatIndex % SEAT_SHAPES.length})` } as CSSProperties}
+                          >
+                            <td className="col-rank">{row.rank}</td>
+                            <td>
+                              <span className="summary-player">
+                                <span className="shape" aria-hidden="true">{SEAT_SHAPES[row.seatIndex % SEAT_SHAPES.length]}</span>
+                                <span className="summary-player-name">{label}</span>
+                                {row.isWinner && <span className="summary-winner-pill">Winner</span>}
+                              </span>
+                            </td>
+                            {hasScores && (
+                              <td className="col-score" data-testid={`standing-score-${row.seat}`}>
+                                {row.score !== null ? `${row.score} pts` : '—'}
+                              </td>
+                            )}
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+                {canRate && token !== null && (
+                  <div className="summary-feedback">
+                    <Feedback tableId={tableId} token={token} compact rated={rated} onRated={() => setRated(true)} />
+                  </div>
+                )}
+                <div className="summary-actions">
+                  <button
+                    type="button"
+                    className="secondary"
+                    data-testid="summary-inspect"
+                    onClick={() => setSummaryDismissed(true)}
+                  >
+                    Inspect board
+                  </button>
+                  {canRematch && (
+                    <button
+                      type="button"
+                      className="primary"
+                      data-testid="summary-rematch"
+                      aria-busy={rematchBusy || undefined}
+                      disabled={rematchBusy}
+                      onClick={rematch}
+                    >
+                      {rematchBusy ? 'Starting rematch…' : rematchTableId ? 'Join rematch' : 'Rematch'}
+                    </button>
+                  )}
+                </div>
+              </section>
+            </div>
+          );
+        })()}
         {info ? (
           <iframe ref={frameEl} className="game" data-testid="game-frame" title="Game board" sandbox="allow-scripts" src={info.frameUrl} onLoad={onFrameLoad}
-            inert={overlayDrawer}
+            inert={overlayDrawer || summaryOpen}
             style={fits ? undefined : { height: content }} />
         ) : loadError ? (
-          <div className="load-error-wrap" inert={overlayDrawer}>
+          <div className="load-error-wrap" inert={overlayDrawer || summaryOpen}>
             <section className="card load-error" data-testid="table-load-error" role="alert">
               <h2>Could not load this table</h2>
               <p>{loadError}</p>
@@ -1707,7 +1954,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
         )}
       </div>
       {showBottomBar && (
-        <div className="actionbar" role="toolbar" aria-label="Turn actions" inert={overlayDrawer}>
+        <div className="actionbar" role="toolbar" aria-label="Turn actions" inert={overlayDrawer || summaryOpen}>
           {sharedBar}
           {!actionsUp && turnButtons}
         </div>
@@ -1722,6 +1969,8 @@ function getFocusable(container: HTMLElement): HTMLElement[] {
       'a[href], summary, button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
     ),
   ).filter((el) => {
+    // An inactive tab is a button the Tab key skips (roving tabindex), so it can't be the trap's edge.
+    if (el.tabIndex < 0) return false;
     if (el.hasAttribute('hidden') || el.closest('[hidden], [inert], details:not([open]) > :not(summary)')) return false;
     const style = getComputedStyle(el);
     return style.display !== 'none' && style.visibility !== 'hidden' && el.getClientRects().length > 0;
@@ -1811,28 +2060,36 @@ function BugReport({ tableId, token, seq, revoked }: { tableId: string; token: s
 }
 
 /** End-of-match feedback (R-6): one rating per seat, shown once the game is over. */
-function Feedback({ tableId, token }: { tableId: string; token: string }) {
+function Feedback({ tableId, token, compact, rated, onRated }: { tableId: string; token: string; compact?: boolean; rated?: boolean; onRated?: () => void }) {
   const [rating, setRating] = useState('5');
   const [comment, setComment] = useState('');
-  const [state, setState] = useState<'open' | 'busy' | 'sent'>('open');
+  const [state, setState] = useState<'open' | 'busy' | 'sent'>(rated ? 'sent' : 'open');
   const [error, setError] = useState('');
+  useEffect(() => {
+    if (rated) setState('sent');
+  }, [rated]);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setState('busy');
     const r = await api('POST', `/tables/${tableId}/feedback`, { token, rating: Number(rating), comment });
     setError(r.error ?? '');
-    setState(r.error ? 'open' : 'sent');
+    if (r.error) {
+      setState('open');
+    } else {
+      setState('sent');
+      onRated?.();
+    }
   };
-  if (state === 'sent') return <p className="card feedback" data-testid="feedback-sent" role="status">Thanks: the creator will see your rating.</p>;
+  if (state === 'sent') return <p className={`card feedback${compact ? ' feedback-compact' : ''}`} data-testid="feedback-sent" role="status">Thanks: the creator will see your rating.</p>;
   return (
-    <form className="card form feedback" data-testid="feedback-form" onSubmit={submit}>
-      <h2>Rate this game</h2>
+    <form className={`card form feedback${compact ? ' feedback-compact' : ''}`} data-testid="feedback-form" onSubmit={submit}>
+      <h3>Rate this game</h3>
       <label htmlFor="feedback-rating">Rating</label>
       <select id="feedback-rating" data-testid="feedback-rating" value={rating} onChange={(e) => setRating(e.target.value)}>
         {['5 – loved it', '4', '3', '2', '1 – did not enjoy it'].map((t) => <option key={t} value={t[0]}>{t}</option>)}
       </select>
       <label htmlFor="feedback-comment">Comment for the creator (optional)</label>
-      <textarea id="feedback-comment" data-testid="feedback-comment" maxLength={1000} rows={3} value={comment} onChange={(e) => setComment(e.target.value)} />
+      <textarea id="feedback-comment" data-testid="feedback-comment" maxLength={1000} rows={compact ? 2 : 3} value={comment} onChange={(e) => setComment(e.target.value)} />
       <button className="primary" data-testid="feedback-submit" disabled={state === 'busy'}>Send rating</button>
       {error && <p className="msg" role="alert">{error}</p>}
     </form>

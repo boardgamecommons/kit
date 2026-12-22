@@ -206,7 +206,7 @@ export class MatchRoom extends DurableObject<Env> {
       }
     }
     this.invalidatePublicFrame();
-    await this.report(JSON.stringify({ tableId: this.meta!.tableId, moves: next.log.length, winners: outcome?.winners ?? null, bots: next.bots }));
+    await this.report(JSON.stringify({ tableId: this.meta!.tableId, moves: next.log.length, winners: outcome?.winners ?? null, scores: outcome?.scores ?? null, bots: next.bots }));
   }
 
   /** Tells the catalogue about a commit. More than a statistic: a seat a bot took over loses its player's token there.

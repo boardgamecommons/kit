@@ -155,3 +155,30 @@ test('settings defaults muted to false, persists bgc:settings, and dispatches bg
     (globalThis as any).localStorage = prevStorage;
   }
 });
+
+test('updateSeatMeta persists outcome result, zero score, and endedAt in localStorage', async () => {
+  const backing = new Map<string, string>();
+  const prevStorage = (globalThis as any).localStorage;
+  (globalThis as any).localStorage = {
+    getItem: (k: string) => backing.get(k) ?? null,
+    setItem: (k: string, v: string) => backing.set(k, v),
+    removeItem: (k: string) => backing.delete(k),
+  };
+  try {
+    const { saveSeat, seats, updateSeatMeta } = await import(`../src/store.ts?outcome=${Date.now()}`);
+    saveSeat('tbl-hearts', 'tok-h', 'Alex', 'Hearts');
+    updateSeatMeta('tbl-hearts', { status: 'Win', result: 'win', score: 0, endedAt: 1700000000000 });
+    assert.deepEqual(seats()['tbl-hearts'], {
+      token: 'tok-h',
+      nickname: 'Alex',
+      game: 'Hearts',
+      status: 'Win',
+      result: 'win',
+      score: 0,
+      endedAt: 1700000000000,
+    });
+  } finally {
+    (globalThis as any).localStorage = prevStorage;
+  }
+});
+
