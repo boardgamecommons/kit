@@ -1,7 +1,6 @@
 export const AI_KINDS = ['art', 'audio', 'text', 'code'] as const;
 export const AI_LEVELS = ['none', 'assisted', 'generated'] as const;
 
-/** The first plain-English problem with the manifest's AI disclosure, or null when it is valid. */
 // The licences a hosted game and its assets may carry (ADR 0006 (c), ticket 64): the Kit's code licences, a new game's
 // MIT default, and the inbound asset list (CC0, every CC BY and CC BY-SA variant including NC and ND, OFL, public domain).
 // shortcut: single SPDX ids only, no expressions such as "MIT OR Apache-2.0"; widen when a game needs one.
@@ -18,6 +17,7 @@ export function licenceProblem(m: any): string | null {
   return null;
 }
 
+/** The first plain-English problem with the manifest's AI disclosure or bot tiers, or null when they are valid. */
 export function manifestProblem(m: any): string | null {
   const where = 'bgc.json:';
   const ai = m?.ai;
@@ -26,5 +26,6 @@ export function manifestProblem(m: any): string | null {
     if (ai[k] === undefined) return `${where} "ai.${k}" is required: ${AI_LEVELS.join(', ')}.`;
     if (!(AI_LEVELS as readonly unknown[]).includes(ai[k])) return `${where} "ai.${k}" is ${JSON.stringify(ai[k])}, but it must be one of ${AI_LEVELS.join(', ')}.`;
   }
+  if (m.botDifficulty !== undefined && typeof m.botDifficulty !== 'boolean') return `${where} "botDifficulty" must be true or false: say true when the game's bots play easy, normal and hard differently.`;
   return null;
 }

@@ -2,13 +2,13 @@
 // CLI binaries, peerDependencies, and TypeScript symbol signatures) matches the committed baseline.
 // Usage: node scripts/check-api-surface.ts [--update]
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import { API, NodeBuilderFlags, SignatureKind, SymbolFlags, type Checker, type Emitter, type InterfaceType, type Symbol as TsSymbol } from 'typescript/unstable/sync';
+import { API, DiagnosticCategory, NodeBuilderFlags, SignatureKind, SymbolFlags, type Checker, type Emitter, type InterfaceType, type Symbol as TsSymbol } from 'typescript/unstable/sync';
 
 type ExportTarget = string | { types?: string; default?: string };
-type Manifest = { name: string; exports?: Record<string, ExportTarget>; bin?: Record<string, string>; peerDependencies?: Record<string, string> };
+type Manifest = { name: string; exports?: Record<string, ExportTarget>; bin?: Record<string, string>; dependencies?: Record<string, string>; peerDependencies?: Record<string, string> };
 type PackageApi = { exports?: Record<string, ExportTarget>; bin?: Record<string, string>; peerDependencies?: Record<string, string>; symbols?: Record<string, Record<string, string>> };
 type Snapshot = Record<string, PackageApi>;
 
@@ -92,9 +92,17 @@ try {
       );
       for (const [sub, target] of Object.entries(entry.exports)) {
         subpaths++;
+        if (typeof target === 'string') {
+          if (!existsSync(resolve(dir, target))) throw new Error(`Missing packed export target ${sub} (${target}) in ${manifest.name}`);
+        } else {
+          const targets = [target.types, target.default].filter((t): t is string => Boolean(t));
+          if (!targets.length) throw new Error(`Missing packed export target ${sub} in ${manifest.name}`);
+          for (const t of targets) {
+            if (!existsSync(resolve(dir, t))) throw new Error(`Missing packed export target ${sub} (${t}) in ${manifest.name}`);
+          }
+        }
         const rel = typeof target === 'string' ? target : target.types ?? target.default;
-        if (!rel || !existsSync(resolve(dir, rel))) throw new Error(`Missing packed export target ${sub} (${rel}) in ${manifest.name}`);
-        if (/\.(?:d\.ts|ts|tsx)$/.test(rel)) {
+        if (rel && /\.(?:d\.ts|ts|tsx)$/.test(rel)) {
           const abs = resolve(dir, rel);
           entries.push({ pkg: manifest.name, subpath: sub, file: abs });
           paths[sub === '.' ? manifest.name : `${manifest.name}${sub.slice(1)}`] = [abs];
@@ -105,10 +113,39 @@ try {
     snapshot[manifest.name] = entry;
   }
 
+  // Expose only declared package dependencies/peers plus Node and peer @types/* inside stage/node_modules,
+  // never unrelated root devDependencies like @types/qrcode.
+  const stagedNodeModules = join(stage, 'node_modules');
+  const stagedTypes = join(stagedNodeModules, '@types');
+  mkdirSync(stagedTypes, { recursive: true });
+  const linkRootPkg = (name: string) => {
+    const src = resolve(root, 'node_modules', name);
+    const dst = join(stagedNodeModules, name);
+    if (!existsSync(src) || existsSync(dst)) return;
+    mkdirSync(resolve(dst, '..'), { recursive: true });
+    symlinkSync(src, dst);
+  };
+  const linkRootType = (name: string) => {
+    const src = resolve(root, 'node_modules/@types', name);
+    const dst = join(stagedTypes, name);
+    if (existsSync(src) && !existsSync(dst)) symlinkSync(src, dst);
+  };
+  linkRootType('node');
+  for (const { manifest } of manifests) {
+    for (const dep of [...Object.keys(manifest.dependencies ?? {}), ...Object.keys(manifest.peerDependencies ?? {})]) {
+      if (dep.startsWith('@boardgamecommons/')) continue;
+      if (dep.startsWith('@types/')) linkRootType(dep.slice('@types/'.length));
+      else linkRootPkg(dep);
+    }
+    for (const dep of Object.keys(manifest.peerDependencies ?? {})) {
+      if (!dep.startsWith('@')) linkRootType(dep);
+    }
+  }
+
   const tsconfig = join(stage, 'tsconfig.api.json');
   writeFileSync(tsconfig, JSON.stringify({
     extends: resolve(root, 'tsconfig.json'),
-    compilerOptions: { baseUrl: root, paths, typeRoots: [resolve(root, 'node_modules/@types')], types: ['node'] },
+    compilerOptions: { baseUrl: root, paths, typeRoots: [stagedTypes], types: ['node'] },
     files: entries.map((e) => e.file), include: [], exclude: [],
   }));
 
@@ -117,6 +154,11 @@ try {
     const snap = tsApi.updateSnapshot({ openProject: tsconfig });
     const proj = snap.getProject(tsconfig);
     if (!proj) throw new Error('Failed to open TypeScript project for API surface extraction.');
+    const diagErrors = proj.program.getSemanticDiagnostics().filter((d) => d.category === DiagnosticCategory.Error);
+    if (diagErrors.length) {
+      const formatted = diagErrors.map((d) => `${d.fileName ? `${d.fileName}: ` : ''}TS${d.code}: ${d.text}`).join('\n');
+      throw new Error(`TypeScript errors while extracting packed API surface:\n${formatted}`);
+    }
     for (const { pkg, subpath, file } of entries) {
       const sf = proj.program.getSourceFile(file);
       const modSym = sf ? proj.checker.getSymbolAtLocation(sf) : undefined;

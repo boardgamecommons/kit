@@ -11,7 +11,7 @@ import { inviteAvailability, type TableSeatInfo } from './seats.ts';
 import { onFrame, onKeep, posted, type Picked } from './pick.ts';
 import { mergeFrameMessage, mergeSpectatorFrame, shouldAckMove } from './frame-sync.ts';
 import { describe } from './log.ts';
-import { rulebookFor, type RuleSectionId } from './rules.ts';
+import { liveTurnPhaseBadge, rulebookFor, type RuleSectionId } from './rules.ts';
 
 const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 const REACTION_TOAST_MS = 3000;
@@ -875,6 +875,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
           : 'Table menu';
   const gameId = (frame?.version ?? info?.versionId ?? '').split('@')[0];
   const rulebook = rulebookFor(gameId);
+  const livePhaseBadge = liveTurnPhaseBadge(frame);
   const jumpToRuleSection = (sectionId: RuleSectionId) => {
     setActiveRuleSection(sectionId);
     const target = drawerRef.current?.querySelector<HTMLElement>(`#rule-${sectionId}`);
@@ -1573,28 +1574,35 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
                 ))}
               </nav>
               <div className="rule-cards">
-                {rulebook.sections.map((sec) => (
-                  <article key={sec.id} id={`rule-${sec.id}`} className="card rule-card">
-                    <div className="rule-card-head">
-                      <h3>{sec.label}</h3>
-                      {sec.badge && <span className="rule-badge">{sec.badge}</span>}
-                    </div>
-                    <p>{sec.summary}</p>
-                    {sec.steps && (
-                      <ol className="rule-steps">
-                        {sec.steps.map((step) => <li key={step}>{step}</li>)}
-                      </ol>
-                    )}
-                    {sec.bullets && (
-                      <ul className="rule-bullets">
-                        {sec.bullets.map((b, i) => (
-                          <li key={i}>{b.term && <strong>{b.term}: </strong>}{b.text}</li>
-                        ))}
-                      </ul>
-                    )}
-                    {sec.footnote && <p className="rule-footnote">{sec.footnote}</p>}
-                  </article>
-                ))}
+                {rulebook.sections.map((sec) => {
+                  const badge = sec.id === 'turn-phases' ? livePhaseBadge : sec.badge;
+                  return (
+                    <article key={sec.id} id={`rule-${sec.id}`} className="card rule-card">
+                      <div className="rule-card-head">
+                        <h3>{sec.label}</h3>
+                        {badge && (
+                          <span className="rule-badge" data-testid={sec.id === 'turn-phases' ? 'turn-phases-badge' : undefined}>
+                            {badge}
+                          </span>
+                        )}
+                      </div>
+                      <p>{sec.summary}</p>
+                      {sec.steps && (
+                        <ol className="rule-steps">
+                          {sec.steps.map((step) => <li key={step}>{step}</li>)}
+                        </ol>
+                      )}
+                      {sec.bullets && (
+                        <ul className="rule-bullets">
+                          {sec.bullets.map((b, i) => (
+                            <li key={i}>{b.term && <strong>{b.term}: </strong>}{b.text}</li>
+                          ))}
+                        </ul>
+                      )}
+                      {sec.footnote && <p className="rule-footnote">{sec.footnote}</p>}
+                    </article>
+                  );
+                })}
               </div>
               <button type="button" className="quiet drawer-report-link" onClick={() => setDrawerTab('report')}>
                 Report a rules or match bug
@@ -1632,7 +1640,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
         ) : null}
         <div className="live" aria-live="assertive">
           {rematchError ? (
-            <RecoveryPanel error={rematchError} linkToken={info?.linkToken} onDismiss={() => setRematchError(null)} />
+            <RecoveryPanel error={rematchError} linkToken={info?.linkToken} audience="player" onDismiss={() => setRematchError(null)} />
           ) : message && (
             <div className="msg" data-testid="message" role="alert">
               <span className="msg-text">{message}</span>

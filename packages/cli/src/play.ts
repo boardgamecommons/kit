@@ -20,9 +20,18 @@ async function playMatch(game: Game, host: GameHost, seats: SeatId[], seed: stri
   for (let i = 0; i < MOVE_CAP; i++) {
     const status = await host.status(rec.state);
     if (status.outcome) return { rec, outcome: status.outcome };
-    const seat = status.activeSeats.find((s) => game.getLegalMoves(rec.state as any, s).length > 0);
+    let seat: SeatId | undefined;
+    let legalMoves: Json[] = [];
+    for (const s of status.activeSeats) {
+      const moves = game.getLegalMoves(rec.state as any, s);
+      if (moves.length > 0) {
+        seat = s;
+        legalMoves = moves;
+        break;
+      }
+    }
     if (!seat) return { rec, outcome: null, problem: `no seat has a legal move at move ${rec.seq}` };
-    const res = await act(host, rec, seat, { kind: 'move', move: await pick(rec, seat, game.getLegalMoves(rec.state as any, seat)) }, [], status);
+    const res = await act(host, rec, seat, { kind: 'move', move: await pick(rec, seat, legalMoves) }, [], status);
     if (!res.ok) return { rec, outcome: null, problem: `${seat} was refused at move ${rec.seq + 1}: ${res.error}` };
     rec = res.rec;
   }
