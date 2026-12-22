@@ -3,6 +3,7 @@
 import type { G, Paint } from './paint.ts';
 import type { Material } from './materials.ts';
 import { HC_MARK } from './scene.ts';
+import { scaleFontSize } from './text-scale.ts';
 
 const mix = (hex: string, to: string, k: number): string => {
   const [a, b] = [hex, to].map((h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16)));
@@ -531,7 +532,7 @@ export function cardFan(g: G, w: number, h: number, n: number, p: Paint, back: (
 /** Printed words, centred on `cx` from `top` down: they wrap to `width` and shrink until they fit in `height`. Returns the height they took. */
 export function words(g: G, text: string, o: { cx: number; top: number; width: number; height: number; size: number; colour: string; font?: string; weight?: number }, p: Paint): number {
   const lines: string[] = [];
-  let size = o.size * Math.min(p.textScale, 1.4);
+  let size = scaleFontSize(o.size, p.textScale);
   for (;;) {
     g.font = `${o.weight ?? 400} ${size}px ${o.font ?? 'system-ui, sans-serif'}`;
     lines.length = 0;

@@ -141,7 +141,7 @@
         "frameWatch": "(current: Tier, onSlower: (t: Tier) => void) => (deltaMs: number) => void",
         "Fx": "interface Fx { burst(at: Spot, o?: { colour?: string; count?: number; reach?: number; }): void; ring(at: Spot, o?: { colour?: string; radius?: number; }): void; rise(at: Spot, words: string, o?: { colour?: string; size?: number; }): void; }",
         "G": "type G = CanvasRenderingContext2D;",
-        "GameUi": "interface GameUi<S extends Scene> { model(msg: ToGame, narrow: boolean, local: string | null, extra?: unknown): S; useExtra?(msg: ToGame): unknown; stage(): Promise<{ draw: Draw<S>; }>; Compat(props: { scene: S; drag: Drag; contrast: boolean; pointer?: Pointer; }): ReactNode; Lens?(props: { scene: S; aim: Aim; contrast: boolean; }): ReactNode; surface?: Surface; decision?(frame: Frame): string | number | undefined; board: string; Hud?(props: { scene: S; msg: ToGame; }): ReactNode; Tray?(props: { scene: S; msg: ToGame; propose: (m: Json) => void; }): ReactNode; onFrame?(next: ToGame, prev: ToGame | null): void; describeEvent?(event: GameEvent, seatNames: Record<SeatId, string>): string | null; }",
+        "GameUi": "interface GameUi<S extends Scene> { model(msg: ToGame, narrow: boolean, local: string | null, extra?: unknown): S; useExtra?(msg: ToGame): unknown; stage(): Promise<{ draw: Draw<S>; }>; Compat(props: { scene: S; drag: Drag; contrast: boolean; pointer?: Pointer; textScale: number; }): ReactNode; Lens?(props: { scene: S; aim: Aim; contrast: boolean; textScale?: number; }): ReactNode; surface?: Surface; decision?(frame: Frame): string | number | undefined; board: string; Hud?(props: { scene: S; msg: ToGame; }): ReactNode; Tray?(props: { scene: S; msg: ToGame; propose: (m: Json) => void; }): ReactNode; onFrame?(next: ToGame, prev: ToGame | null): void; describeEvent?(event: GameEvent, seatNames: Record<SeatId, string>): string | null; }",
         "handLayout": "(count: number, o: HandOptions) => Place[]",
         "HandOptions": "interface HandOptions { x: number; bottom: number; width: number; card: { w: number; h: number; }; perRow?: number; peek?: number; step?: number; arc?: number; spread?: number; }",
         "HC_MARK": "{ readonly legal: \"#ffffff\"; readonly chosen: \"#ffd400\"; readonly halo: \"#000000\"; }",
@@ -172,6 +172,7 @@
         "playingCard": "(g: CanvasRenderingContext2D, w: number, h: number, card: { rank: string; suit: Suit; }, p: Paint) => void",
         "Pointer": "interface Pointer { readonly id: string | null; set(id: string | null): void; listen(f: () => void): () => void; }",
         "Preview": "interface Preview { light?: string[]; value?: string; }",
+        "scaleFontSize": "(baseSize: number, textScale: number) => number",
         "Scene": "interface Scene<I extends Item = Item> { width: number; height: number; minWidth?: number; minWidthFine?: number; status: string; confirmLabel?: string; badge?: string; items: I[]; labels?: Label[]; gone?: Record<string, string>; path?: { through: Spot[]; colour?: string; width?: number; }; aim?: boolean; }",
         "socket": "(g: CanvasRenderingContext2D, path: (g: CanvasRenderingContext2D) => void, o: { colour: string; depth?: number | undefined; }, p: Paint) => void",
         "Spot": "type Spot = string | { x: number; y: number; };",
@@ -187,6 +188,7 @@
         "tile": "(g: CanvasRenderingContext2D, w: number, h: number, o: { colour: string; radius?: number | undefined; corners?: [number, number, number, number] | undefined; side?: number | undefined; joined?: boolean | undefined; }, p: Paint) => void",
         "token": "(name: string) => string",
         "useLiveAnnouncer": "() => LiveAnnouncerContextValue",
+        "useTextScale": "(containerRef?: RefObject<HTMLElement | null> | undefined) => number",
         "words": "(g: CanvasRenderingContext2D, text: string, o: { cx: number; top: number; width: number; height: number; size: number; colour: string; font?: string | undefined; weight?: number | undefined; }, p: Paint) => number"
       }
     }
