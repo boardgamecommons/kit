@@ -474,6 +474,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         const seat = typeof seatToken === 'string' ? catalog.seatFor(t.table_id, seatToken) : undefined;
         if (!seat) throw new HttpError(403, 'Only a player seated at this table can abandon it.');
         const r = await ctx.room(t.table_id, 'abandon', { seat });
+        if (r.status === 200) catalog.addBot(t.table_id, Number(seat.slice(1)));
         return send(r.status, r.body);
       }
       case 'GET tables/:id/public-frame': {

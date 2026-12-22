@@ -167,7 +167,7 @@ export class MatchRoom extends DurableObject<Env> {
       }
     }
     try {
-      const body = JSON.stringify({ tableId: this.meta!.tableId, moves: next.log.length, winners: outcome?.winners ?? null });
+      const body = JSON.stringify({ tableId: this.meta!.tableId, moves: next.log.length, winners: outcome?.winners ?? null, bots: next.bots });
       await this.env.TELEMETRY.fetch('http://telemetry/commit', { method: 'POST', body });
     } catch (e) {
       console.error(`analytics report failed: ${(e as Error).message}`); // the move is committed; only its statistic is lost
@@ -201,14 +201,20 @@ export class MatchRoom extends DurableObject<Env> {
   }
 
   async abandonSeat(host: GameHost, rec: MatchRecord, seat: SeatId, events: GameEvent[], closeReason: string) {
-    const res = await act(host, rec, seat, { kind: 'abandon' }, events);
+    let res;
+    try {
+      res = await act(host, rec, seat, { kind: 'abandon' }, events);
+    } catch (e) {
+      if (e instanceof RulesError) return { ok: false as const, status: 422, error: e.message };
+      throw e;
+    }
     if (!res.ok) return { ok: false as const, status: 409, error: res.error };
     this.clearTimeout(seat);
     const settled = await this.bots(host, res.rec);
     await this.commit(host, rec, settled.rec, settled.status);
     for (const ws of this.ctx.getWebSockets() as WebSocket[]) {
-      const att = (ws as any).deserializeAttachment() as { seat: SeatId };
-      if (att.seat === seat) {
+      const att = (ws as any).deserializeAttachment() as { seat: SeatId | null } | null;
+      if (att?.seat === seat) {
         this.send(ws, { t: 'revoked', reason: closeReason });
         try {
           ws.close(4410, 'abandoned');
@@ -250,6 +256,7 @@ export class MatchRoom extends DurableObject<Env> {
     const bySeat = new Map<SeatId | null, WebSocket[]>();
     for (const ws of this.ctx.getWebSockets() as WebSocket[]) {
       const { seat } = (ws as any).deserializeAttachment() as { seat: SeatId | null };
+      if (seat !== null && next.bots.includes(seat)) continue;
       const sockets = bySeat.get(seat);
       if (sockets) sockets.push(ws);
       else bySeat.set(seat, [ws]);
@@ -416,18 +423,8 @@ export class MatchRoom extends DurableObject<Env> {
         if (this.meta!.revoked) return Response.json({ error: `This game version was withdrawn: ${this.meta!.revoked}` }, { status: 410 });
         const { seat } = (await req.json()) as { seat: SeatId };
         if (typeof seat !== 'string' || !rec.seats.includes(seat)) return Response.json({ error: 'No such seat at this table.' }, { status: 400 });
-        let res;
-        try {
-          res = await act(host, rec, seat, { kind: 'abandon' });
-        } catch (e) {
-          return Response.json({ error: (e as Error).message }, { status: 422 });
-        }
-        if (!res.ok) return Response.json({ error: res.error }, { status: 409 });
-        this.clearTimeout(seat);
-        const settled = await this.bots(host, res.rec);
-        await this.commit(host, rec, settled.rec, settled.status);
-        await this.broadcast(host, rec, settled.rec);
-        return Response.json({ seq: settled.rec.seq, seat });
+        const res = await this.abandonSeat(host, rec, seat, [], 'You left this table.');
+        return res.ok ? Response.json({ seq: res.seq, seat }) : Response.json({ error: res.error }, { status: res.status });
       }
       if (op === 'spectate') {
         const raw = new URL(req.url).searchParams.get('afterSeq');
@@ -514,6 +511,13 @@ export class MatchRoom extends DurableObject<Env> {
       const rec = this.load();
       if (!rec) return;
       if (this.meta!.revoked) return this.send(ws, this.revokedMessage());
+      if (seat !== null && rec.bots.includes(seat)) {
+        this.send(ws, { t: 'revoked', reason: 'A bot has taken over this seat.' });
+        try {
+          ws.close(4410, 'abandoned');
+        } catch {}
+        return;
+      }
       const host = this.host(rec.version);
       if (msg?.t === 'sync') {
         this.send(ws, { t: 'frame', frame: await this.makeFrame(host, rec, seat) });
@@ -569,10 +573,13 @@ export class MatchRoom extends DurableObject<Env> {
         });
         return;
       }
-      if (rec.bots.includes(seat)) return this.send(ws, { t: 'error', error: 'You have left this table.', clientMoveId });
+      if (msg?.t === 'abandon') {
+        const res = await this.abandonSeat(host, rec, seat, [], 'You left this table.');
+        if (!res.ok) return this.send(ws, { t: 'error', error: res.error });
+        return;
+      }
       let action: Action;
       if (msg?.t === 'undo') action = { kind: 'undo' };
-      else if (msg?.t === 'abandon') action = { kind: 'abandon' };
       else if (msg?.t === 'move' && 'move' in msg) action = { kind: 'move', move: msg.move as Json, clientMoveId };
       else return this.send(ws, { t: 'error', error: 'Send a move, an undo, an abandon, a sync, a chat or a reaction message.' });
       let res;
@@ -583,7 +590,7 @@ export class MatchRoom extends DurableObject<Env> {
       }
       if (!res.ok) return this.send(ws, { t: 'error', error: res.error, clientMoveId });
       if (res.duplicate) return this.send(ws, { t: 'frame', frame: await this.makeFrame(host, rec, seat) });
-      if (action.kind === 'move' || action.kind === 'abandon') this.clearTimeout(seat);
+      if (action.kind === 'move') this.clearTimeout(seat);
       const settled = await this.bots(host, res.rec);
       await this.commit(host, rec, settled.rec, settled.status);
       await this.broadcast(host, rec, settled.rec);

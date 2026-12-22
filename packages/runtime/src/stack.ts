@@ -148,10 +148,16 @@ export async function startStack(opts: StackOptions) {
             return new MfResponse(JSON.stringify({ error: message }), { status: 422 });
           }
         },
-        // The room reports each commit here (R-6): log length, and the winners once the match has an outcome.
+        // The room reports each commit here (R-6): log length, bot seats, and the winners once the match has an outcome.
         async TELEMETRY(req: any) {
-          const { tableId, moves, winners } = await req.json();
+          const { tableId, moves, winners, bots } = await req.json();
           catalog.recordMoves(tableId, moves, winners, Date.now());
+          if (Array.isArray(bots)) {
+            for (const seat of bots) {
+              const m = typeof seat === 'string' ? /^s(\d+)$/.exec(seat) : null;
+              if (m) catalog.addBot(tableId, Number(m[1]));
+            }
+          }
           return new MfResponse('{}');
         },
       },
