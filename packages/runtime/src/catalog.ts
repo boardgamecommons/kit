@@ -47,6 +47,7 @@ export function catalogOn(db: Db) {
     CREATE INDEX IF NOT EXISTS idx_tables_created ON tables(created);
     CREATE INDEX IF NOT EXISTS idx_seats_link_token ON seats(link_token);
     CREATE INDEX IF NOT EXISTS idx_issue_reports_table_seat_submitted ON issue_reports(table_id, seat, submitted);
+    CREATE INDEX IF NOT EXISTS idx_waitlist_created ON waitlist(created);
   `);
   if (!db.all<{ name: string }>('PRAGMA table_info(versions)').some((c) => c.name === 'ai'))
     db.exec('ALTER TABLE versions ADD COLUMN ai TEXT;');
@@ -64,6 +65,16 @@ export function catalogOn(db: Db) {
     db.exec('ALTER TABLE seats ADD COLUMN tester_id TEXT;');
   if (!db.all<{ name: string }>('PRAGMA table_info(tables)').some((c) => c.name === 'rematch_table_id'))
     db.exec('ALTER TABLE tables ADD COLUMN rematch_table_id TEXT;');
+  // Waitlist deduplication: normalise existing contacts to lowercase, drop duplicates, and enforce UNIQUE(contact, tier).
+  if (!db.all<{ name: string }>('PRAGMA index_list(waitlist)').some((i) => i.name === 'idx_waitlist_contact_tier')) {
+    db.transaction(() => {
+      db.exec(`
+        DELETE FROM waitlist WHERE id NOT IN (SELECT MIN(id) FROM waitlist GROUP BY LOWER(TRIM(contact)), tier);
+        UPDATE waitlist SET contact = LOWER(TRIM(contact)) WHERE contact != LOWER(TRIM(contact));
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_waitlist_contact_tier ON waitlist(contact, tier);
+      `);
+    });
+  }
   const { one, all, run } = db;
 
   return {
@@ -168,9 +179,28 @@ export function catalogOn(db: Db) {
     /** Recent unfinished tables on a private link, newest first, for open-seat recovery lookup. */
     openTablesForLink: (linkToken: string) =>
       all<Table>('SELECT * FROM tables WHERE link_token = ? AND ended IS NULL ORDER BY created DESC, rowid DESC LIMIT 20', linkToken),
-    /** Waitlist interest capture (E-4 / E-5): stores only contact and selected tier interest. */
-    addWaitlist: (w: { contact: string; tier: 'creator_pro' | 'host_pass' }) =>
-      run('INSERT INTO waitlist (contact, tier, created) VALUES (?, ?, ?)', w.contact, w.tier, Date.now()),
+    /** Waitlist interest capture (E-4 / E-5): stores only normalised contact and selected tier interest, with atomic deduplication, row cap, and write rate limit. */
+    addWaitlist(
+      w: { contact: string; tier: 'creator_pro' | 'host_pass'; now?: number },
+      limits?: { maxRows?: number; rateLimit?: number; windowMs?: number },
+    ): 'inserted' | 'duplicate' | 'cap_reached' | 'rate_limited' {
+      const contact = w.contact.trim().toLowerCase();
+      const now = w.now ?? Date.now();
+      return db.transaction(() => {
+        if (one<{ n: number }>('SELECT 1 AS n FROM waitlist WHERE contact = ? AND tier = ? LIMIT 1', contact, w.tier))
+          return 'duplicate';
+        if (limits?.maxRows !== undefined && one<{ n: number }>('SELECT COUNT(*) AS n FROM waitlist')!.n >= limits.maxRows)
+          return 'cap_reached';
+        if (
+          limits?.rateLimit !== undefined &&
+          limits?.windowMs !== undefined &&
+          one<{ n: number }>('SELECT COUNT(*) AS n FROM waitlist WHERE created >= ?', now - limits.windowMs)!.n >= limits.rateLimit
+        )
+          return 'rate_limited';
+        const { changes } = run('INSERT OR IGNORE INTO waitlist (contact, tier, created) VALUES (?, ?, ?)', contact, w.tier, now);
+        return changes === 1 ? 'inserted' : 'duplicate';
+      });
+    },
     waitlistCount: () => one<{ n: number }>('SELECT COUNT(*) AS n FROM waitlist')!.n,
     waitlistEntries: () => all<{ contact: string; tier: string; created: number }>('SELECT contact, tier, created FROM waitlist ORDER BY created DESC, id DESC'),
     rotateSeatToken: (tableId: string, seat: string, newToken: string) =>

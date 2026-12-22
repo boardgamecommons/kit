@@ -67,6 +67,9 @@ const parseTesterId = (raw: unknown): string | null => {
   return trimmed ? trimmed : null;
 };
 const WAITLIST_TIERS = new Set(['creator_pro', 'host_pass']);
+const WAITLIST_MAX_ROWS = 10_000;
+const WAITLIST_RATE_LIMIT = 10;
+const WAITLIST_WINDOW_MS = 10 * 60_000;
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
 const ID = /^[a-z0-9][a-z0-9-]{0,62}$/;
 const SEMVER = /^\d+\.\d+\.\d+$/;
@@ -568,13 +571,20 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
       }
       case 'POST waitlist': {
         const { contact: rawContact, tier } = await readJson(req, 10_000);
-        const contact = typeof rawContact === 'string' ? rawContact.trim() : '';
+        const contact = typeof rawContact === 'string' ? rawContact.trim().toLowerCase() : '';
         if (!contact || contact.length > 254 || !EMAIL.test(contact))
           throw new HttpError(400, 'Enter a valid email address to join the waitlist.');
         if (typeof tier !== 'string' || !WAITLIST_TIERS.has(tier))
           throw new HttpError(400, 'Choose Creator Pro or Host Pass.');
-        catalog.addWaitlist({ contact, tier: tier as 'creator_pro' | 'host_pass' });
-        return send(201, { ok: true, tier });
+        const outcome = catalog.addWaitlist(
+          { contact, tier: tier as 'creator_pro' | 'host_pass' },
+          { maxRows: WAITLIST_MAX_ROWS, rateLimit: WAITLIST_RATE_LIMIT, windowMs: WAITLIST_WINDOW_MS },
+        );
+        if (outcome === 'rate_limited')
+          throw new HttpError(429, 'Too many waitlist signups recently. Please try again later.');
+        if (outcome === 'cap_reached')
+          throw new HttpError(503, 'The waitlist is currently full. Please try again later.');
+        return send(outcome === 'inserted' ? 201 : 200, { ok: true, tier });
       }
       case 'GET qr': {
         const data = url.searchParams.get('data') ?? '';
