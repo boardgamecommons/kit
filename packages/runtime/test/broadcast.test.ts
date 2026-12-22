@@ -386,6 +386,7 @@ test('abandonSeat closes sockets, broadcast skips bot seats, and commit telemetr
 
     const revoked = await s0.next();
     assert.equal(revoked.t, 'revoked');
+    assert.equal(revoked.kind, 'bot_takeover');
     assert.equal(await s0Closed, 4410);
 
     const s1Frame = await s1.next();

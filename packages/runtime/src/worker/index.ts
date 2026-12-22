@@ -1013,7 +1013,7 @@ export class MatchRoom extends DurableObject<Env> {
       const bots = rec ? rec.bots : lobby!.bots;
       const activeSeats = rec ? rec.seats : lobby!.seats;
       if (seat !== null && bots.includes(seat)) {
-        this.send(ws, { t: 'revoked', reason: 'A bot has taken over this seat.' });
+        this.send(ws, { t: 'revoked', reason: 'A bot has taken over this seat.', kind: 'bot_takeover' });
         try {
           ws.close(4410, 'abandoned');
         } catch {}
