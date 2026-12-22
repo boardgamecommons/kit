@@ -3,6 +3,7 @@
 // frame Worker. The sandbox binding is a Node function here; the hosted sandbox is spike S-1.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { connect } from 'node:net';
 import { join, resolve } from 'node:path';
 import { build } from 'esbuild';
 import { Miniflare, Response as MfResponse } from 'miniflare';
@@ -410,5 +411,45 @@ test('frames Worker rejects traversal, backslashes, dot segments, and malformed 
   for (const pathname of assetRequests) {
     assert.ok(pathname.startsWith('/generic-game/'), `expected asset pathname to stay under /generic-game/, got ${pathname}`);
     assert.notEqual(pathname, '/index.html');
+  }
+});
+
+test('a request refused before its body arrives leaves the connection open for the next one', async () => {
+  const mf = new Miniflare({
+    host: '127.0.0.1',
+    port: 0,
+    modules: true,
+    script: await worker('api.ts'),
+    compatibilityDate: '2026-07-01',
+    compatibilityFlags: ['nodejs_compat'],
+    durableObjects: { CATALOG: { className: 'Catalog', useSQLite: true }, ROOMS: { className: 'MatchRoom', useSQLite: true } },
+    r2Buckets: ['BUNDLES'],
+    bindings: { SHELL_URL: 'https://play.test', FRAMES_URL: 'https://frames.test', ADMIN_SECRET: 'admin-secret' },
+    serviceBindings: { ASSETS: async () => new MfResponse('shell'), SANDBOX: async () => new MfResponse('{}') },
+  });
+  try {
+    const url = await mf.ready;
+    const body = JSON.stringify({ name: 'Ada' });
+    const head = `POST /api/v1/designers HTTP/1.1\r\nhost: ${url.host}\r\ncontent-type: application/json\r\ncontent-length: ${body.length}\r\n\r\n`;
+    const socket = connect(Number(url.port), url.hostname);
+    let received = '';
+    let closed = false;
+    socket.on('data', (d) => { received += d; });
+    socket.on('close', () => { closed = true; });
+    socket.on('error', () => { closed = true; });
+    const answers = () => received.split('HTTP/1.1 403').length - 1;
+    const until = async (done: () => boolean) => { for (let i = 0; i < 100 && !done() && !closed; i++) await new Promise((r) => setTimeout(r, 50)); };
+    // The headers go first, so the 403 is decided while the body is still on its way.
+    socket.write(head);
+    await new Promise((r) => setTimeout(r, 500));
+    socket.write(body);
+    await until(() => answers() === 1);
+    assert.equal(answers(), 1, received);
+    socket.write(head + body);
+    await until(() => answers() === 2);
+    assert.equal(answers(), 2, `the second request on the connection was not answered (closed: ${closed})`);
+    socket.destroy();
+  } finally {
+    await mf.dispose();
   }
 });
