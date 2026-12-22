@@ -15,21 +15,22 @@ test('ordinary text stays exactly where the model put it', () => {
 
 test('enlarged words part instead of lying over each other', () => {
   const [a, b] = arrange(scene, [name, score], 2, measure);
-  assert.deepEqual([a.size, b.size], [38, 48], 'the bigger one grows by less');
-  assert.ok(b.y - a.y >= (a.size + b.size) * 0.47, `${b.y - a.y} apart`);
-  assert.equal(Math.round(a.y + b.y), name.y + score.y, 'about the middle they shared');
+  assert.deepEqual([a.size, b.size], [40, 60]);
+  assert.ok(b.y - a.y >= a.size * 0.47 + b.size * 0.37, `${b.y - a.y} apart`);
+  const [top, foot] = [a.y - a.size * 0.48, b.y + b.size * 0.38];
+  assert.equal(Math.round(top + foot), name.y + score.y, 'about the middle they shared');
 });
 
 test('labels side by side keep their line, and none leaves the table', () => {
   const [left, right] = arrange(scene, [{ ...name, x: 60 }, { ...name, id: 'far', x: 390, align: 'start' }], 2, measure);
   assert.equal(left.y, right.y);
-  assert.ok(right.x + measure(name) * 38 <= scene.width);
+  assert.ok(right.x + measure(name) * 40 <= scene.width);
 });
 
 test('at the edge of the table the words further in make the room', () => {
   const [a, b] = arrange(scene, [{ ...name, y: 262 }, { ...score, y: 285 }], 2, measure);
-  assert.ok(b.y + 48 * 0.48 <= scene.height);
-  assert.ok(b.y - a.y >= (a.size + b.size) * 0.479, `${b.y - a.y} apart`);
+  assert.ok(b.y + 60 * 0.38 <= scene.height);
+  assert.ok(b.y - a.y >= a.size * 0.479 + b.size * 0.379, `${b.y - a.y} apart`);
 });
 
 test('words that no longer fit give way to their short form', () => {

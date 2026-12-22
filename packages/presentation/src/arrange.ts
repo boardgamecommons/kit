@@ -2,19 +2,19 @@
 // lie over each other and keeps them all on the table. Pure, so node can test it.
 import type { Label, Scene } from './scene.ts';
 
-/** Small text grows by all of `scale`. Bigger text needs less help, so it grows less and still fits the box it is in, as Android scales type. */
-const grown = (size: number, scale: number) => size + Math.min(size, 18) * (scale - 1);
+/** How much of a line's height its ink fills, in ems. A number has no tails, so two lines can sit closer. */
+const ink = (text: string) => (/^[\d+−]+$/.test(text) ? 0.76 : 0.96);
 
 export type Placed = Label & { size: number };
 
 /** `scale` is the player's text setting, 1 for ordinary. `measure` is how wide a label's words are in ems. */
 export function arrange(scene: Pick<Scene, 'width' | 'height'>, labels: Label[], scale: number, measure: (l: Label) => number): Placed[] {
   const boxes = labels.map((full) => {
-    const size = grown(full.size ?? 16, scale);
+    const size = (full.size ?? 16) * scale;
     const l = full.short && measure(full) * size > (full.fit ?? Infinity) ? { ...full, text: full.short } : full;
     const w = Math.min(measure(l) * size, l.fit ?? Infinity);
     const lead = { start: 0, middle: w / 2, end: w }[l.align ?? 'middle'];
-    return { l, size, w, h: size * 0.96 /* the ink, not the line */, left: l.x - lead, lead, y: l.y };
+    return { l, size, w, h: size * ink(l.text), left: l.x - lead, lead, y: l.y };
   });
   // Ordinary text is where the model put it, to the unit.
   if (scale > 1) {
@@ -25,8 +25,10 @@ export function arrange(scene: Pick<Scene, 'width' | 'height'>, labels: Label[],
         for (const b of order.slice(i + 1)) {
           const over = (a.h + b.h) / 2 - (b.y - a.y);
           if (over <= 0.01 || a.left + a.w <= b.left || b.left + b.w <= a.left) continue;
-          a.y -= over / 2;
-          b.y += over / 2;
+          // The two together stay centred where they were, so they stay centred in their box.
+          const down = Math.max(0, Math.min(over, (a.h - (b.y - a.y)) / 2));
+          a.y -= over - down;
+          b.y += down;
         }
       // Held at the edge each time round, so its neighbours do the moving.
       for (const b of boxes) b.y = Math.max(b.h / 2, Math.min(scene.height - b.h / 2, b.y));
