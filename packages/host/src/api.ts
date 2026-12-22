@@ -73,7 +73,7 @@ export class Catalog extends DurableObject<Env> {
       catalog.recordMoves(tableId, moves, winners, Date.now());
       return Response.json({});
     }
-    return handleApi(req, {
+    const res = await handleApi(req, {
       catalog,
       bucket: env.BUNDLES,
       room: async (tableId, op, body) => {
@@ -91,6 +91,10 @@ export class Catalog extends DurableObject<Env> {
       // With no ADMIN_SECRET set, nobody is admin: the checks still hold.
       hosted: { adminSecret: env.ADMIN_SECRET ?? '' },
     });
+    // A refusal can answer before the body is read. workerd then closes the connection, and the client's next request
+    // on it fails, so read what is left first. Cancelling the body closes the connection too.
+    if (req.body && !req.bodyUsed) await req.body.pipeTo(new WritableStream());
+    return res;
   }
 }
 
