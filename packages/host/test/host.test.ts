@@ -1,6 +1,6 @@
 // The hosted host's two Workers under Miniflare, as wrangler would run them: publish through the Catalog Durable
 // Object, a table on a MatchRoom reached straight from the API Worker's WebSocket route, and frames with CORS from the
-// frame Worker. The sandbox binding is a Node function here; the hosted sandbox is spike S-1.
+// frame Worker. The sandbox binding is a Node function here; sandbox.test.ts covers the hosted sandbox.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { connect } from 'node:net';

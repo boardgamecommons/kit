@@ -16,8 +16,8 @@ export interface Env {
   CATALOG: Namespace;
   ROOMS: Namespace;
   BUNDLES: { put(key: string, value: Uint8Array): Promise<unknown> };
-  /** Runs one kernel operation on a version's rules: POST /run {version | rules, op, args, cpuMs}. The hosted rules
-   * sandbox is spike S-1 on the Phase 0 map; this binding is where it plugs in. */
+  /** Runs one kernel operation on a version's rules: POST /run {version | rules, op, args, cpuMs}. The hosted
+   * one is sandbox.ts. */
   SANDBOX: Fetcher;
   ASSETS: Fetcher;
   SHELL_URL: string;

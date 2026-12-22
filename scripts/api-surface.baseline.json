@@ -90,7 +90,8 @@
   "@boardgamecommons/host": {
     "exports": {
       "./api": "./src/api.ts",
-      "./frames": "./src/frames.ts"
+      "./frames": "./src/frames.ts",
+      "./sandbox": "./src/sandbox.ts"
     },
     "symbols": {
       "./api": {
@@ -103,6 +104,10 @@
       },
       "./frames": {
         "default": "{ fetch(req: Request, env: Env): Promise<Response>; }"
+      },
+      "./sandbox": {
+        "default": "{ fetch(req: Request, env: SandboxEnv): Promise<Response>; }",
+        "SandboxEnv": "interface SandboxEnv { LOADER: { get(id: string, code: () => Promise<WorkerCode>): { getEntrypoint(name: string, options: { limits: Limits; }): Rules; }; }; BUNDLES: { get(key: string): Promise<{ text(): Promise<string>; } | null>; }; }"
       }
     }
   },

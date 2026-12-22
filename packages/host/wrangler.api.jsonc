@@ -15,7 +15,7 @@
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Catalog", "MatchRoom"] }],
   "r2_buckets": [{ "binding": "BUNDLES", "bucket_name": "bgc-bundles" }],
   "services": [
-    // The hosted rules sandbox is spike S-1; until it lands, this names the Worker that will run it.
+    // Runs the rules (wrangler.sandbox.jsonc).
     { "binding": "SANDBOX", "service": "bgc-host-sandbox" },
     // MatchRoom reports each commit here; TelemetryEntrypoint routes POST /commit to the Catalog.
     { "binding": "TELEMETRY", "service": "bgc-host-api", "entrypoint": "TelemetryEntrypoint" }

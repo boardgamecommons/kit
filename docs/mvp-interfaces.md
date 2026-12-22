@@ -17,7 +17,7 @@ and in the checks in the same commit, and say why in the commit message.
 | `packages/presentation/src/index.ts` | `@boardgamecommons/presentation`: shared table UI (`mount`, mirror, PixiJS stage, Adaptive Quality, sound) |
 | `packages/runtime/src/stack.ts` | `@boardgamecommons/runtime`: `startStack({dataDir, budget?: {maxRooms, maxBundleBytes}})` → `{apiUrl, shellUrl, sandboxUrl, dataDir, restart(), stop()}`; `restart()` keeps ports and storage. Subpaths `./api`, `./catalog`, `./room` ship source for Worker bundlers |
 | `packages/runtime/src/worker/` | all code that runs inside workerd (rooms); no `setTimeout`/`setInterval` |
-| `packages/host` | `@boardgamecommons/host`: hosted Cloudflare Workers (`./api`, `./frames`), shipped as source |
+| `packages/host` | `@boardgamecommons/host`: hosted Cloudflare Workers (`./api`, `./frames`, and `./sandbox`, which runs each version's rules in a Dynamic Worker behind the API Worker's `SANDBOX` binding), shipped as source |
 | `apps/web` | `@boardgamecommons/shell`: `<Shell apiBase>` component (`.`) and built stylesheet (`./shell.css`) |
 | `packages/cli/src/main.ts` | `@boardgamecommons/cli`: `sim`, `bots`, `fuzz`, `replay`, `push`, `dev`, `init`, `rules` (below) |
 

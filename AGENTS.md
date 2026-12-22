@@ -12,7 +12,7 @@ agent skills, a sandbox, and the Reference host for local play. Names are in `GL
 | `packages/sandbox` | QuickJS-Wasm worker pool that runs a game's rules with no I/O |
 | `packages/presentation` | The shared table UI every game frame imports: `mount`, the mirror, the PixiJS stage, Adaptive Quality, sound |
 | `packages/runtime` | The Reference host: Miniflare Durable Objects, the HTTP API, the built shell |
-| `packages/host` | The hosted host: `@boardgamecommons/host` (the same API handlers, `MatchRoom` and catalogue as Cloudflare Workers: an API Worker with a Catalog Durable Object, and a frame Worker). Published as source to npm; the Platform deploys it |
+| `packages/host` | The hosted host: `@boardgamecommons/host` (the same API handlers, `MatchRoom` and catalogue as Cloudflare Workers: an API Worker with a Catalog Durable Object, a frame Worker, and a rules sandbox on Dynamic Workers). `test/s1/` is the hostile suite to run on Cloudflare. Published as source to npm; the Platform deploys it |
 | `packages/cli` | `bgc`: init, rules lock and check, sim, bots, fuzz, replay, dev, push; the agent skills and templates |
 | `packages/games/` | Reference games: Hearts, Hex, Terraces (not published) |
 | `apps/web` | `@boardgamecommons/shell`: the table shell as a `<Shell apiBase>` component (ticket 62), and the standalone page the Reference host serves |
