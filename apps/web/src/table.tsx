@@ -1225,27 +1225,21 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
               {frame?.outcome && !revokedReason && token !== null && <Feedback tableId={tableId} token={token} />}
               <section className="seats" aria-label="Seats">
                 <h2>Seats</h2>
-                {openSeats > 0 && !frame?.outcome && (
-                  <p className="lobby-status" data-testid="open-seats-banner" role="status">
-                    Waiting for {openSeats === 1 ? '1 player' : `${openSeats} players`} to join. Share the invite below.
-                  </p>
-                )}
                 <ul>
-                  {(frame?.seats ?? info?.seats.map((x) => x.seat) ?? []).map((seat, i) => {
-                    const place = info?.seats.find((x) => x.seat === seat);
-                    const bot = frame ? effectiveBots.includes(seat) : Boolean(place?.bot);
-                    const isOpen = !bot && place?.nickname === null && seat !== frame?.seat;
+                  {(frame?.seats ?? []).map((seat, i) => {
+                    const bot = effectiveBots.includes(seat);
                     const custom = hudInfo?.seatNames?.[seat];
-                    const occupied = Boolean(place?.nickname);
-                    const isTimedOut = !bot && !!frame && !frame.outcome && timedOutSeats.includes(seat);
-                    const canExpelSeat = isTimedOut && canLeave && seat !== frame?.seat;
+                    const infoSeat = info?.seats.find((s) => s.seat === seat);
+                    const occupied = Boolean(infoSeat?.nickname);
+                    const isTimedOut = !bot && !frame!.outcome && timedOutSeats.includes(seat);
+                    const canExpelSeat = isTimedOut && canLeave && seat !== frame!.seat;
                     const seatLabel = bot
                       ? (custom ? `${custom} (Bot)` : `Bot ${botNumber(seat)}`)
-                      : seat === frame?.seat
+                      : seat === frame!.seat
                         ? `${nickname} (you)`
                         : name(seat);
-                    const isSelf = !bot && !!frame && seat === frame.seat && token !== null && !shared;
-                    const canReissue = !bot && !!frame && frame.seat === 's0' && seat !== frame.seat && occupied && token !== null && !shared;
+                    const isSelf = !bot && seat === frame!.seat && token !== null && !shared;
+                    const canReissue = !bot && frame!.seat === 's0' && seat !== frame!.seat && occupied && token !== null && !shared;
                     return (
                       <li
                         key={seat}
@@ -1253,7 +1247,6 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
                         data-testid="seat"
                         data-seat={seat}
                         data-bot={String(bot)}
-                        data-open={String(isOpen)}
                         data-timed-out={String(isTimedOut)}
                         style={{ '--seat': `var(--bgc-seat-${i % SEAT_SHAPES.length})` } as CSSProperties}
                       >
@@ -1262,7 +1255,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
                           <span className="who">{seatLabel}</span>
                           {isTimedOut ? (
                             <span className="tag tag-afk" data-testid={`afk-${seat}`}>Timed out</span>
-                          ) : frame && frame.activeSeats.includes(seat) && !frame.outcome ? (
+                          ) : frame!.activeSeats.includes(seat) && !frame!.outcome ? (
                             <span className="tag">to move</span>
                           ) : null}
                           {isSelf && (
@@ -1282,7 +1275,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
                               className="quiet seat-action"
                               data-testid={`reissue-seat-${seat}`}
                               disabled={recoveryBusy === seat}
-                              onClick={() => reissueSeatLink(seat, place?.nickname ?? seatLabel)}
+                              onClick={() => reissueSeatLink(seat, infoSeat?.nickname ?? seatLabel)}
                             >
                               {recoveryBusy === seat ? 'Reissuing…' : 'Reissue seat link'}
                             </button>
@@ -1418,14 +1411,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
                   </ol>
                 )}
               </section>
-              {info && (openSeats > 0 ? (
-                <Invite tableId={tableId} info={info} />
-              ) : (
-                <section className="card invite-full" data-testid="table-full">
-                  <h2>Table full</h2>
-                  <p data-testid="invite-status">{inviteAvailability(info.seats).message}</p>
-                </section>
-              ))}
+              <Invite tableId={tableId} info={info} />
               <button type="button" className="quiet drawer-report-link" onClick={() => setDrawerTab('report')}>
                 Report a rules or match bug
               </button>
