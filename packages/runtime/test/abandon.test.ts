@@ -97,20 +97,26 @@ test('HTTP and WebSocket abandon persist abandon entries, hand over to bots, and
     const bad = await api(stack, 'POST', `/api/v1/tables/${tableId}/abandon`, { token: 'wrong' });
     assert.equal(bad.status, 403);
 
-    // s0 abandons via HTTP on their turn -> host.abandon runs, bot takes over s0 and immediately steps, so s1 is now active.
+    // s0 abandons via HTTP on their turn -> host.abandon runs, socket closes with 4410, bot takes over s0 and steps.
+    const s0Revoked = s0.next((m) => m.t === 'revoked');
+    const s0Closed = new Promise<number>((done) => s0.ws.addEventListener('close', (e) => done(e.code)));
     const ab = await api(stack, 'POST', `/api/v1/tables/${tableId}/abandon`, { token: s0Join.token });
     assert.equal(ab.status, 200);
+    assert.equal((await s0Revoked).t, 'revoked');
+    assert.equal(await s0Closed, 4410);
+    assert.equal(s0.messages.filter((m) => m.t === 'frame').length, 1, 'abandoned socket must not receive post-abandon frames');
+
     const frameAfterAbandon = await s1.frameAtLeast(2);
     assert.deepEqual((frameAfterAbandon.view as AS).abandoned, ['s0']);
     assert.ok(frameAfterAbandon.bots.includes('s0'));
     assert.deepEqual(frameAfterAbandon.activeSeats, ['s1']);
 
-    // Abandoned seat can no longer send manual moves over its WebSocket.
-    s0.send({ t: 'move', move: 'step', clientMoveId: 'late' });
-    const refused = await s0.next((m) => m.t === 'error');
-    assert.equal(refused.t, 'error');
+    // Catalog reports bot: true and refuses seat reissue for abandoned seat.
+    const infoAfterHttp = await api(stack, 'GET', `/api/v1/tables/${tableId}`);
+    assert.equal(infoAfterHttp.status, 200);
+    assert.equal(infoAfterHttp.body.seats[0].bot, true);
+    assert.equal((await api(stack, 'POST', `/api/v1/tables/${tableId}/seats/s0/reissue`, { token: s0Join.token })).status, 400);
 
-    s0.close();
     s1.close();
 
     // Restart stack to prove SQLite reload preserves the abandon action row and bots list.
@@ -135,7 +141,7 @@ test('HTTP and WebSocket abandon persist abandon entries, hand over to bots, and
     const verified = await replay(hostOf(abandonGame as unknown as Game), replayRes.body, replayRes.body.log);
     assert.equal(verified.hash, replayRes.body.finalHash);
 
-    // 2. Test WebSocket abandon path ({ t: 'abandon' }).
+    // 2. Test WebSocket abandon path ({ t: 'abandon' }) closes with 4410 and syncs catalog via telemetry.
     const t2 = await createTable(stack, pub.body.linkToken, 2, []);
     const p0 = await join(stack, t2.tableId, 'carol');
     const p1 = await join(stack, t2.tableId, 'dave');
@@ -143,11 +149,130 @@ test('HTTP and WebSocket abandon persist abandon entries, hand over to bots, and
     const ws1 = new Seat(stack, t2.tableId, p1.token);
     await ws0.connect();
     await ws1.connect();
+    const ws0Closed = new Promise<number>((done) => ws0.ws.addEventListener('close', (e) => done(e.code)));
     ws0.send({ t: 'abandon' });
+    assert.equal((await ws0.next((m) => m.t === 'revoked')).t, 'revoked');
+    assert.equal(await ws0Closed, 4410);
     const wsFrame = await ws1.frameAtLeast(2);
     assert.deepEqual((wsFrame.view as AS).abandoned, ['s0']);
     assert.ok(wsFrame.bots.includes('s0'));
-    ws0.close();
+
+    const infoAfterWs = await api(stack, 'GET', `/api/v1/tables/${t2.tableId}`);
+    assert.equal(infoAfterWs.status, 200);
+    assert.equal(infoAfterWs.body.seats[0].bot, true);
+    assert.equal((await api(stack, 'POST', `/api/v1/tables/${t2.tableId}/seats/s0/reissue`, { token: p0.token })).status, 400);
     ws1.close();
+  });
+});
+
+const HIDDEN_RULES = `
+globalThis.__bgc = (op, raw) => {
+  const a = JSON.parse(raw);
+  const done = (s) => s.turn >= 4;
+  const status = (s) => ({ activeSeats: done(s) ? [] : [s.seats[s.turn % 2]], outcome: done(s) ? { winners: ['s0'] } : null });
+  switch (op) {
+    case 'setup':
+      return JSON.stringify({ turn: 0, seats: [...a.seats], hands: { s0: ['C2'], s1: ['D2'] } });
+    case 'status':
+      return JSON.stringify(status(a.state));
+    case 'view': {
+      const st = status(a.state);
+      const hand = a.seat ? a.state.hands[a.seat] : [];
+      return JSON.stringify({ ...st, view: { turn: a.state.turn, hand }, legalMoves: a.seat !== null && st.activeSeats.includes(a.seat) ? ['pass'] : [] });
+    }
+    case 'apply': {
+      const s = a.state;
+      const nextTurn = s.turn + 1;
+      const hands = { ...s.hands, [a.seat]: [...s.hands[a.seat], 'SECRET-' + a.seat + '-' + nextTurn] };
+      return JSON.stringify({ ok: true, legal: true, state: { ...s, turn: nextTurn, hands }, events: [{ type: 'passed', seat: a.seat }] });
+    }
+    case 'bot':
+      return JSON.stringify('pass');
+    case 'abandon':
+      return JSON.stringify({ ...a.state, hands: { ...a.state.hands, [a.seat]: [...a.state.hands[a.seat], 'QS', 'KS', 'AS'] } });
+    case 'secrets': {
+      const hidden = [];
+      for (const [owner, cards] of Object.entries(a.state.hands)) {
+        if (owner !== a.seat) hidden.push(...cards);
+      }
+      return JSON.stringify(hidden);
+    }
+    case 'secretAudiences': {
+      const aud = {};
+      for (const [owner, cards] of Object.entries(a.state.hands)) {
+        for (const c of cards) aud[c] = [owner];
+      }
+      return JSON.stringify(aud);
+    }
+  }
+  throw new Error('unknown op ' + op);
+};
+`;
+
+test('hidden-information match isolates bot secrets, blocks ghost messages, and syncs catalog across HTTP and WS abandon', async () => {
+  await withStack(async (stack) => {
+    const pub = await api(stack, 'POST', '/api/v1/publish', {
+      manifest: { ...MANIFEST, id: 'hidden-abandon', name: 'Hidden Abandon' },
+      files: { 'rules.js': Buffer.from(HIDDEN_RULES).toString('base64') },
+    });
+    assert.equal(pub.status, 200, JSON.stringify(pub.body));
+
+    for (const mode of ['http', 'ws'] as const) {
+      const { tableId } = await createTable(stack, pub.body.linkToken, 2, []);
+      const s0Join = await join(stack, tableId, 'host');
+      const s1Join = await join(stack, tableId, 'guest');
+      const s0 = new Seat(stack, tableId, s0Join.token);
+      const s1 = new Seat(stack, tableId, s1Join.token);
+      await s0.connect();
+      await s1.connect();
+
+      const s1Revoked = s1.next((m) => m.t === 'revoked');
+      const s1Closed = new Promise<number>((done) => s1.ws.addEventListener('close', (e) => done(e.code)));
+      if (mode === 'http') {
+        const res = await api(stack, 'POST', `/api/v1/tables/${tableId}/abandon`, { token: s1Join.token });
+        assert.equal(res.status, 200);
+      } else {
+        s1.send({ t: 'abandon' });
+        // Queue chat/reaction/sync immediately behind abandon to prove bot guard rejects them.
+        s1.send({ t: 'sync' });
+        s1.send({ t: 'chat', text: 'ghost chat', clientMessageId: `ghost-${mode}` });
+        s1.send({ t: 'reaction', reaction: 'clap' });
+      }
+
+      assert.equal((await s1Revoked).t, 'revoked', `${mode}: departing socket receives revoked`);
+      assert.equal(await s1Closed, 4410, `${mode}: departing socket closes with 4410`);
+
+      // Host moves -> bot for s1 immediately takes a turn and receives new secret cards.
+      s0.send({ t: 'move', move: 'pass', clientMoveId: `m-${mode}` });
+      const afterBotMove = await s0.frameAtLeast(3);
+      assert.ok(afterBotMove.bots.includes('s1'));
+
+      // Departed socket must never have received any post-abandon secret cards.
+      const leaked = s1.raw.join('\n');
+      assert.ok(!leaked.includes('QS') && !leaked.includes('KS') && !leaked.includes('AS'), `${mode}: leaked abandoned secrets`);
+      assert.ok(!leaked.includes('SECRET-s1-'), `${mode}: leaked bot turn secrets`);
+
+      // Remaining player must never have received ghost chat or reactions from s1.
+      assert.equal(s0.messages.some((m) => m.t === 'chat' && m.message.seat === 's1'), false, `${mode}: ghost chat leaked`);
+      assert.equal(s0.messages.some((m) => m.t === 'reaction' && m.event.seat === 's1'), false, `${mode}: ghost reaction leaked`);
+
+      // Reconnecting with the abandoned seat token immediately revokes and closes with 4410.
+      const recon = new WebSocket(`${stack.apiUrl.replace(/^http/, 'ws')}/api/v1/tables/${tableId}/ws?token=${s1Join.token}`);
+      const reconMsgs: any[] = [];
+      const reconClosed = new Promise<number>((done) => recon.addEventListener('close', (e) => done(e.code)));
+      recon.addEventListener('message', (e) => reconMsgs.push(JSON.parse(String(e.data))));
+      assert.equal(await reconClosed, 4410, `${mode}: reconnect closes with 4410`);
+      assert.equal(reconMsgs.length, 1);
+      assert.equal(reconMsgs[0].t, 'revoked');
+
+      // Catalog reports bot: true and host reissue for s1 returns HTTP 400.
+      const info = await api(stack, 'GET', `/api/v1/tables/${tableId}`);
+      assert.equal(info.status, 200);
+      assert.equal(info.body.seats[1].bot, true, `${mode}: catalog marks s1 as bot`);
+      const reissue = await api(stack, 'POST', `/api/v1/tables/${tableId}/seats/s1/reissue`, { token: s0Join.token });
+      assert.equal(reissue.status, 400, `${mode}: reissue refuses bot seat`);
+
+      s0.close();
+    }
   });
 });
