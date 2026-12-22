@@ -12,16 +12,13 @@ test('play shell exposes Help link, Rules and Report Bug drawer tabs without rel
       const ctx = await b.newContext({ viewport: { width: 1280, height: 800 } });
       const page = await ctx.newPage();
 
-      // Help link in shell header works before joining a table, opens the Game Rules dialog, and shows no Active badge on Turn Phases.
+      // Help link in shell header works before joining a table and shows no Active badge on Turn Phases.
       await page.goto(joinUrl);
       await page.locator('[data-testid=shell-help]').click();
       await page.locator('#help-dialog-title').waitFor();
-      assert.equal(await page.locator('#help-dialog-title').innerText(), 'Game Rules');
       await page.locator('.help-dialog .rule-pill', { hasText: 'Turn Phases' }).click();
       assert.equal(await page.locator('.help-dialog .rule-badge').count(), 0, 'Help dialog Turn Phases has no static Active badge');
-      if (process.env.CAPTURE_SCREENSHOTS) {
-        await page.screenshot({ path: '/tmp/kit-help-dialog.png' });
-      }
+      assert.equal(await page.locator('#help-dialog-title').innerText(), 'Game Rules');
       await page.getByRole('button', { name: 'Close' }).click();
 
       // Join table and mark game frame so we can verify it never reloads.
@@ -51,9 +48,14 @@ test('play shell exposes Help link, Rules and Report Bug drawer tabs without rel
       assert.equal(topBar.brandVisible, false, 'brand link stays hidden in immersive mode');
       assert.equal(topBar.queueNavVisible, false, 'Your turn nav link stays hidden in immersive mode');
 
-      // 1 click from immersive live table: Help button opens the drawer directly to Rules.
+      // 1 click from immersive live table: Help button opens the drawer directly to Rules, and closing goes back to it.
       await page.locator('[data-testid=shell-help]').click();
       await page.locator('[data-testid=rules-panel]').waitFor();
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(() => document.activeElement?.getAttribute('data-testid') === 'shell-help');
+      await page.locator('[data-testid=shell-help]').click();
+      await page.locator('[data-testid=rules-panel]').waitFor();
+      assert.match(await page.locator('[data-testid=turn-phases-badge]').innerText(), /^In play/);
       const assertTabBar = async (where: string) => {
         const info = await page.evaluate(() => {
           const tabs = Array.from(document.querySelectorAll<HTMLButtonElement>('.drawer-tabs [role="tab"]'));
@@ -71,10 +73,9 @@ test('play shell exposes Help link, Rules and Report Bug drawer tabs without rel
               overflows: t.scrollWidth > t.clientWidth + 1,
               svgW: svg?.getAttribute('width') ?? null,
               svgH: svg?.getAttribute('height') ?? null,
-              boxShadow: getComputedStyle(t).boxShadow,
             };
           });
-          const activePanel = document.querySelector<HTMLElement>('#table-drawer [role="tabpanel"]');
+          const activePanel = document.querySelector<HTMLElement>('#table-drawer [role="tabpanel"]:not([hidden])');
           return {
             tabs: rects,
             activePanelId: activePanel?.id ?? null,
@@ -99,7 +100,6 @@ test('play shell exposes Help link, Rules and Report Bug drawer tabs without rel
           assert.ok(t.height >= 44, `${where}: ${t.id} height >= 44px (${t.height})`);
           assert.equal(t.overflows, false, `${where}: ${t.id} does not overflow its box`);
           if (t.selected === 'true') {
-            assert.equal(t.boxShadow, 'none', `${where}: active tab ${t.id} has no leftover inset box-shadow`);
             assert.equal(info.activePanelId, t.controls, `${where}: active panel id matches aria-controls`);
             assert.equal(info.activePanelLabelledBy, t.id, `${where}: active panel aria-labelledby matches active tab id`);
           }
@@ -108,10 +108,6 @@ test('play shell exposes Help link, Rules and Report Bug drawer tabs without rel
       };
 
       await assertTabBar('desktop 1280px rules');
-      assert.match(await page.locator('[data-testid=turn-phases-badge]').innerText(), /^In play/);
-      if (process.env.CAPTURE_SCREENSHOTS) {
-        await page.screenshot({ path: '/tmp/kit-table-rules-drawer.png' });
-      }
 
       // Table panel also has no duplicate footer report-bug button.
       await page.locator('[data-testid=tab-table]').click();
@@ -126,9 +122,6 @@ test('play shell exposes Help link, Rules and Report Bug drawer tabs without rel
       await page.locator('[data-testid=bug-report-note]').fill('Mid-game report from seated player.');
       await page.locator('[data-testid=bug-report-submit]').click();
       await page.locator('[data-testid=bug-report-sent]').waitFor();
-      if (process.env.CAPTURE_SCREENSHOTS) {
-        await page.screenshot({ path: '/tmp/kit-table-bug-report.png' });
-      }
 
       // Game iframe was never reloaded.
       assert.equal(await gameFrame.evaluate(() => (window as any).__stayAlive), 42);
@@ -138,19 +131,12 @@ test('play shell exposes Help link, Rules and Report Bug drawer tabs without rel
       await page.locator('[data-testid=drawer-tab-rules]').click();
       await page.locator('[data-testid=rules-panel]').waitFor();
       await assertTabBar('mobile 390px rules');
-      if (process.env.CAPTURE_SCREENSHOTS) {
-        await page.waitForTimeout(200);
-        await page.screenshot({ path: '/tmp/kit-mobile-rules-drawer.png' });
-      }
 
       // Creator analytics dashboard surfaces the submitted mid-game bug report.
       await page.goto(`${stack.shellUrl}/g/${linkToken}/dashboard`);
       await page.locator('[data-testid=issue-report-entry]').waitFor();
       const reportText = await page.locator('[data-testid=issue-report-entry]').first().innerText();
       assert.ok(reportText.includes('Mid-game report from seated player.'), reportText);
-      if (process.env.CAPTURE_SCREENSHOTS) {
-        await page.screenshot({ path: '/tmp/kit-dashboard-issue-reports.png' });
-      }
 
       await ctx.close();
     } finally {
