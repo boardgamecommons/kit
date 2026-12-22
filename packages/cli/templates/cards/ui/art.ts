@@ -95,11 +95,31 @@ function back(g: G, w: number, h: number, p: Paint): void {
   g.restore();
 }
 
+/** The seal on a card that would score double. */
+function seal(g: G, cx: number, cy: number, r: number, p: Paint): void {
+  g.save();
+  if (!p.contrast) [g.shadowColor, g.shadowBlur] = ['#ffcf5c', 9 * p.scale];
+  g.beginPath();
+  for (let i = 0; i < 24; i++) {
+    const [a, k] = [(i * Math.PI) / 12, i % 2 ? r * 0.88 : r * 1.06];
+    g.lineTo(cx + Math.cos(a) * k, cy + Math.sin(a) * k);
+  }
+  g.closePath();
+  g.fillStyle = p.contrast ? '#000000' : GOLD;
+  g.fill();
+  g.shadowColor = 'transparent';
+  [g.lineWidth, g.strokeStyle] = [r * 0.08, p.contrast ? '#ffffff' : '#fff1c9'];
+  g.stroke();
+  [g.fillStyle, g.textAlign, g.textBaseline, g.font] = [p.contrast ? '#ffffff' : '#2b1a08', 'center', 'middle', `800 ${r * 1.02}px system-ui, sans-serif`];
+  g.fillText('×2', cx, cy + r * 0.06);
+  g.restore();
+}
+
 export const art: TableArt<TableScene> = {
   surface: { material: 'walnut', tint: '#4b3021' },
 
   board(g, s, p) {
-    // A linen play mat, stitched round the edge, with a place for the pile.
+    // A linen play mat, stitched round the edge, with a place for the row of played cards.
     const { x, y, w, h } = s.mat;
     g.save();
     if (!p.contrast) [g.shadowColor, g.shadowBlur, g.shadowOffsetY] = ['rgba(0, 0, 0, 0.55)', 22 * p.scale, 7 * p.scale];
@@ -117,7 +137,8 @@ export const art: TableArt<TableScene> = {
     g.setLineDash([]);
     g.globalAlpha = p.contrast ? 1 : 0.55;
     g.beginPath();
-    g.roundRect(s.pile.x + 3, s.pile.y + 3, s.card.w - 6, s.card.h - 6, s.card.w * 0.07);
+    const [first, last] = [s.row[0], s.row[s.row.length - 1]];
+    g.roundRect(first.x + 3, first.y + 3, last.x - first.x + s.card.w - 6, s.card.h - 6, s.card.w * 0.07);
     g.stroke();
   },
   boardKey: (s) => JSON.stringify(s.mat),
@@ -125,9 +146,17 @@ export const art: TableArt<TableScene> = {
   piece(g, t, p) {
     if (t.kind === 'card') {
       face(g, t.w, t.h, t.card, p);
+      if (t.doubles) seal(g, t.w * 0.83, t.w * 0.17, t.w * 0.135, p);
       if (t.selected) outline(g, t.w, t.h, { radius: t.w * 0.07, state: 'chosen' }, p);
       else if (t.moveIndex !== undefined) outline(g, t.w, t.h, { radius: t.w * 0.07, state: 'legal' }, p);
     } else if (t.kind === 'deck') {
+      if (!t.count) {
+        // Its place on the mat, once the last card has gone.
+        g.beginPath();
+        g.roundRect(3, 3, t.w - 6, t.h - 6, t.w * 0.07);
+        [g.lineWidth, g.strokeStyle, g.globalAlpha] = [1.75, p.contrast ? (p.dark ? '#ffffff' : '#000000') : GOLD, p.contrast ? 1 : 0.55];
+        return g.stroke();
+      }
       // As many cards deep as there are cards left, up to eight.
       for (let i = Math.min(8, t.count) - 1; i >= 0; i--) {
         g.save();

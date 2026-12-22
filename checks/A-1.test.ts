@@ -80,8 +80,8 @@ test('join page, a seated table of every reference game, and the queue pass Tier
           }
           // Seated Hearts starts in the passing phase, so a hand card is labelled Pass, not Play (decisions.tsv row 42).
           if (t.game === 'hearts') {
-            await game.locator('.card-tag', { hasText: 'Pass' }).first().waitFor({ timeout: 5000 });
-            assert.equal(await game.locator('.card-tag', { hasText: 'Play' }).count(), 0, 'a hand card says Play while passing');
+            await game.locator('[data-card][aria-label$=", pass"]').first().waitFor({ timeout: 5000 });
+            assert.equal(await game.locator('[data-card][aria-label$=", play"]').count(), 0, 'a hand card says play while passing');
           }
           if (t.game === 'hearts') {
             await page.goto(`${stack.shellUrl}/queue`);

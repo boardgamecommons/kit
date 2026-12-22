@@ -36,6 +36,8 @@ interface Actor extends Pose {
   journey: Journey | null;
   turning: number | null;
   leaving: boolean;
+  /** How far up the pile being chosen puts it. */
+  top: number;
 }
 
 export interface SyncOptions {
@@ -97,7 +99,7 @@ export class Motion {
       const tilt = item.tilt ?? 0;
       let a = this.actors.get(id);
       if (!a || a.leaving) {
-        a = { id, item, next: item, x, y, toX: x, toY: y, tilt, toTilt: tilt, scale: 1, turn: 1, up: 0, lift: 0, liftTo: 0, alpha: 1, z: order, pointed: false, journey: null, turning: null, leaving: false };
+        a = { id, item, next: item, x, y, toX: x, toY: y, tilt, toTilt: tilt, scale: 1, turn: 1, up: 0, lift: 0, liftTo: 0, alpha: 1, z: order, pointed: false, journey: null, turning: null, leaving: false, top: 0 };
         this.actors.set(id, a);
         const from = at(item.from);
         if (o.move && from) {
@@ -145,8 +147,9 @@ export class Motion {
         a.turn = 1;
         a.item = item;
       }
-      // Held above moving, moving above chosen, chosen above its neighbours.
-      a.z = held ? 1e6 : order + (a.journey ? 1e4 : item.selected ? 5e3 : 0);
+      // Held above moving, moving above chosen, chosen above its neighbours. A chosen place printed on the board stays under what stands on it.
+      a.top = item.selected && o.height(item) > 0 ? 5e3 : 0;
+      a.z = held ? 1e6 : order + (a.journey ? 1e4 : a.top);
       a.up = a.lift;
     });
     for (const [id, a] of this.actors) {
@@ -178,14 +181,14 @@ export class Motion {
         a.tilt = j.tilt + (a.toTilt - j.tilt) * e;
         a.scale = a.leaving ? j.scale + (0.45 - j.scale) * e : j.scale + (1 - j.scale) * settle(p);
         a.alpha = a.leaving ? j.alpha * (1 - clamp(p * 3 - 2)) : j.alpha + (1 - j.alpha) * clamp(p * 3);
-        arc = Math.sin(Math.PI * p) * j.arc;
+        arc = p < 1 ? Math.sin(Math.PI * p) * j.arc : 0;
         if (p >= 1) {
           if (a.leaving) {
             this.actors.delete(id);
             continue;
           }
           a.journey = null;
-          if (a.z >= 1e4 && a.z < 1e6) a.z -= a.next.selected ? 5e3 : 1e4;
+          if (a.z >= 1e4 && a.z < 1e6) a.z += a.top - 1e4;
           [a.scale, a.alpha] = [1, 1];
         } else this.busy = true;
       }

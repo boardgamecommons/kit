@@ -2,7 +2,7 @@
 // least 44 px, in reading order, with keyboard focus. The canvas and the compat SVG are aria-hidden; this is
 // what screen readers, keyboards and the checks use; items with nothing to press become the group's description. Dragging (@dnd-kit) is an extra: every drag has a tap.
 import { DndContext, PointerSensor, useDraggable, useDroppable, useSensor, useSensors, type DragEndEvent, type DragMoveEvent, type DragStartEvent } from '@dnd-kit/core';
-import { useRef, type CSSProperties, type PointerEvent } from 'react';
+import { useRef, type CSSProperties, type MouseEvent, type PointerEvent } from 'react';
 import type { Pointer } from './pointer.ts';
 import { LIFT, type Item, type Scene } from './scene.ts';
 
@@ -82,7 +82,7 @@ export function Mirror({ scene, label, onPick, onDrag, onAim, pointer }: { scene
   const pressable = (i: Item) => i.move !== undefined || i.select !== undefined;
   const targets = scene.items.filter((i) => pressable(i) || i.dropTarget);
   // Aiming goes by whose centre is nearest, never by which 44 px button happens to lie on top.
-  const aiming = useRef<{ item: Item | null } | null>(null);
+  const aiming = useRef<{ item: Item | null; finger: number } | null>(null);
   const lifted = useRef(0);
   const nearest = (e: PointerEvent<HTMLElement>): Aim & { item: Item | null } => {
     const box = e.currentTarget.getBoundingClientRect();
@@ -98,7 +98,7 @@ export function Mirror({ scene, label, onPick, onDrag, onAim, pointer }: { scene
   };
   const track = (e: PointerEvent<HTMLElement>) => {
     const { item, ...at } = nearest(e);
-    aiming.current = { item };
+    aiming.current = { item, finger: e.pointerId };
     pointer?.set(item?.id ?? null);
     onAim?.(item && at);
   };
@@ -114,18 +114,18 @@ export function Mirror({ scene, label, onPick, onDrag, onAim, pointer }: { scene
       e.currentTarget.setPointerCapture(e.pointerId);
       track(e);
     },
-    onPointerMove: (e: PointerEvent<HTMLElement>) => aiming.current && e.isPrimary && track(e),
-    onPointerUp() {
+    onPointerMove: (e: PointerEvent<HTMLElement>) => aiming.current?.finger === e.pointerId && track(e),
+    onPointerUp(e: PointerEvent<HTMLElement>) {
       // Sliding off the board and lifting there chooses nothing.
       const item = aiming.current?.item;
-      if (!aiming.current) return;
+      if (aiming.current?.finger !== e.pointerId) return;
       lifted.current = performance.now();
       letGo();
       if (item) onPick(item);
     },
-    onPointerCancel: letGo,
-    // The browser's own click follows a lift; the lens has already chosen.
-    onClickCapture: (e: { stopPropagation(): void }) => performance.now() - lifted.current < 500 && e.stopPropagation(),
+    onPointerCancel: (e: PointerEvent<HTMLElement>) => aiming.current?.finger === e.pointerId && letGo(),
+    // The browser's own click follows a lift; the lens has already chosen. Enter and a screen reader's press have no click count.
+    onClickCapture: (e: MouseEvent<HTMLElement>) => e.detail > 0 && performance.now() - lifted.current < 500 && e.stopPropagation(),
   };
   const facts = scene.items.filter((i) => !pressable(i) && !i.dropTarget);
   return (

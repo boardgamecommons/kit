@@ -47,6 +47,8 @@ export type Thing =
   | (Item & { kind: 'card'; card: string; shade: boolean; won: boolean })
   /** A player: a fan of `cards` backs for the others, a name plate for you. */
   | (Item & { kind: 'seat'; cards: number; active: boolean; you: boolean })
+  /** The tricks a player has taken this hand, face down. */
+  | (Item & { kind: 'taken'; tricks: number })
   | (Item & { kind: 'sheet' });
 export interface HeartsScene extends Scene<Thing> {
   holding: boolean;
@@ -108,6 +110,19 @@ function received(f: Frame, seats: string[]): Map<string, string> {
   return from;
 }
 
+/** Tricks taken this hand, from the log. The one still being shown is not on its pile yet. */
+function tricks(f: Frame, holding: boolean): Record<string, number> {
+  const won: Record<string, number> = {};
+  let last = '';
+  for (const e of f.log)
+    for (const ev of e.events) {
+      if (ev.type === 'hearts.deal') for (const s of Object.keys(won)) won[s] = 0;
+      if (ev.type === 'hearts.trick-won') (last = String(ev.seat)), (won[last] = (won[last] ?? 0) + 1);
+    }
+  if (holding && won[last]) won[last]--;
+  return won;
+}
+
 export function model({ frame: f, pending }: ToGame, narrow: boolean, local: string | null = null, extra?: unknown): HeartsScene {
   const v = f.view as unknown as View;
   const holding = Boolean(extra) && v.phase === 'play' && v.lastTrick !== null;
@@ -128,6 +143,8 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean, local: str
   const fan = narrow ? { w: 128, h: 66 } : { w: 236, h: 104 };
   const fans = narrow ? [null, { x: 8, y: 30 }, { x: 146, y: 8 }, { x: 284, y: 30 }] : [null, { x: 52, y: 214 }, { x: 482, y: 6 }, { x: 912, y: 214 }];
   const plate = narrow ? { x: 135, y: 430, w: 150, h: 36 } : { x: 28, y: 580, w: 150, h: 88 };
+  const won = tricks(f, holding);
+  const heap = narrow ? { w: 24, h: 34 } : { w: 50, h: 71 };
   around.forEach((seat, k) => {
     const name = formatSeat(f, seat);
     const score = v.scores[seat] ?? 0;
@@ -140,6 +157,9 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean, local: str
     // North's words sit beside the fan on a wide table, where there is room; everyone else's go under it.
     const beside = !narrow && k === 2;
     const [x, y] = k === 0 ? (narrow ? [W / 2, plate.y + plate.h / 2] : [plate.x + plate.w / 2, plate.y + 30]) : beside ? [at.x + at.w + 22, at.y + 38] : [at.x + at.w / 2, at.y + at.h + (narrow ? 12 : 22)];
+    // Beside the name, clear of the hand and the score.
+    const pile = k === 0 ? (narrow ? { x: plate.x + plate.w + 12, y: plate.y + 1 } : { x: plate.x + 50, y: plate.y - heap.h - 14 }) : beside ? { x: x + 104, y: at.y + 14 } : { x: at.x + (narrow ? 6 : 14), y: at.y + at.h + (narrow ? 2 : 6) };
+    items.push({ id: `taken:${seat}`, kind: 'taken', ...pile, ...heap, tricks: won[seat] ?? 0, label: won[seat] ? `${name} took ${won[seat]} trick${won[seat] === 1 ? '' : 's'}` : '' });
     const shape = SEAT_SHAPES[v.seats.indexOf(seat) % SEAT_SHAPES.length];
     const points = `${score}${taken ? `\u2002+${taken}` : ''}`;
     const align = beside ? ('start' as const) : ('middle' as const);
@@ -183,7 +203,7 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean, local: str
         piece: `card:${c}`,
         from: `seat:${seat}`,
         // Whoever takes the trick gathers it in.
-        to: holding ? `seat:${v.lastTrick!.winner}` : undefined,
+        to: holding ? `taken:${v.lastTrick!.winner}` : undefined,
         kind: 'card',
         ...spots[around.indexOf(seat)],
         ...card,

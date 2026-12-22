@@ -1,0 +1,131 @@
+{
+  "schemaVersion": "1",
+  "gameId": "salvage",
+  "seats": {
+    "min": 2,
+    "max": 4
+  },
+  "status": "locked",
+  "lockedSha256": "1905c732de8d571c441a439492777bc1b6231368c422f60ec83514f56f922eae",
+  "state": [
+    {
+      "name": "seats",
+      "type": "SeatId[]",
+      "visibility": "public",
+      "initial": "The crews in join order."
+    },
+    {
+      "name": "round",
+      "type": "integer",
+      "visibility": "public",
+      "initial": "0. The game has six rounds."
+    },
+    {
+      "name": "hands",
+      "type": "Record<SeatId, card id[]>",
+      "visibility": "owner",
+      "initial": "Cards 1 to 6 for every crew."
+    },
+    {
+      "name": "chosen",
+      "type": "Record<SeatId, { card, wreck } | null>",
+      "visibility": "owner",
+      "initial": "null for every crew. Secret until every crew has chosen."
+    },
+    {
+      "name": "wrecks",
+      "type": "{ haul, coins }[]",
+      "visibility": "public",
+      "initial": "One more wreck than there are crews, from the top of the shuffled treasure."
+    },
+    {
+      "name": "deck",
+      "type": "{ haul, coins }[]",
+      "visibility": "secret",
+      "initial": "The other treasures: 30 in all, five each of 1 to 6 coins, shuffled by the match seed."
+    },
+    {
+      "name": "coins",
+      "type": "Record<SeatId, integer>",
+      "visibility": "public",
+      "initial": "0 for every crew."
+    },
+    {
+      "name": "last",
+      "type": "{ seat, card, wreck, won }[]",
+      "visibility": "public",
+      "initial": "Empty. The last reveal."
+    }
+  ],
+  "phases": [
+    {
+      "id": "choose",
+      "active": "simultaneous",
+      "transitions": []
+    }
+  ],
+  "actions": [
+    {
+      "kind": "send",
+      "phases": [
+        "choose"
+      ],
+      "params": {
+        "card": "The id of a card in the acting seat's hand.",
+        "wreck": "The number of a wreck, from 0."
+      },
+      "revealsHidden": true,
+      "illegalReason": "Send a card from your hand to one of the wrecks."
+    }
+  ],
+  "invariants": [
+    {
+      "id": "same-seed-same-game",
+      "kind": "determinism",
+      "rule": "The same seed, seats and moves give the same state hash; all randomness comes from the match rng."
+    },
+    {
+      "id": "choices-stay-secret",
+      "kind": "hidden-info",
+      "rule": "No frame shows a crew's cards or its choice to anyone else before the reveal, or the treasure still to come."
+    },
+    {
+      "id": "one-card-a-round",
+      "kind": "conservation",
+      "rule": "Every crew plays exactly one card each round, so after n rounds each hand holds 6 - n cards."
+    },
+    {
+      "id": "game-ends",
+      "kind": "termination",
+      "rule": "Each reveal ends a round and the game ends after six."
+    },
+    {
+      "id": "highest-alone",
+      "kind": "custom",
+      "rule": "The highest card at a wreck that no other card there equals wins its coins; if there is none, the coins stay."
+    }
+  ],
+  "decisions": [
+    {
+      "id": "ties",
+      "tag": "[NEEDS DECISION]",
+      "question": "What happens when crews tie for the highest card at a wreck?",
+      "options": [
+        "They cancel out and the next highest wins",
+        "They share the coins",
+        "Nobody wins"
+      ],
+      "resolution": "They cancel out, and the next highest card that is alone wins."
+    },
+    {
+      "id": "quiet-wrecks",
+      "tag": "[NEEDS DECISION]",
+      "question": "What happens to a wreck nobody visits?",
+      "options": [
+        "It gains a coin",
+        "Nothing"
+      ],
+      "resolution": "It gains a coin."
+    }
+  ]
+}

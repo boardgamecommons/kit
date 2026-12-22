@@ -1,4 +1,4 @@
-// bgc init: a new game folder from a template: `cards`, or `grid` for pieces on a board. Rules run in a sandbox with no file access, so the
+// bgc init: a new game folder from a template: `cards`, `grid` (pieces on a board) or `bluff` (secret choices made at once). Rules run in a sandbox with no file access, so the
 // CSV (the template's, or --csv with its images/ folder beside it) is baked into src/cards.ts here and the card
 // images are copied to assets/. The game-frame UI (ui/, on ADR 0005's stack) is copied as it is. The agent skills go to
 // .agents/skills/ (.claude/skills is a relative link to it), AGENTS.md lists the upstream skills, and the worked rules.json is locked for the id.
@@ -8,7 +8,7 @@ import { importComponents } from '@boardgamecommons/tabletop';
 import { lockedFor } from './rules.ts';
 
 const templates = resolve(import.meta.dirname, '../templates');
-const TEMPLATES = ['cards', 'grid'];
+const TEMPLATES = ['cards', 'grid', 'bluff'];
 
 // ADR 0006 (e): a managed block naming the upstream skills that match the installed versions. Never vendored.
 const AGENTS = `# Agent notes
@@ -44,9 +44,9 @@ Agent skills are in \`.agents/skills/\` (Claude Code reads the same folder as \`
 `;
 
 export async function init(name: string | undefined, template = 'cards', csv?: string) {
-  if (!name) throw new Error('Usage: bgc init <name> [--template cards|grid]');
+  if (!name) throw new Error('Usage: bgc init <name> [--template cards|grid|bluff]');
   if (!/^[a-z0-9][a-z0-9-]{0,62}$/.test(name)) throw new Error('The name must be lower-case letters, digits and dashes, such as my-game.');
-  if (!TEMPLATES.includes(template)) throw new Error(`There is no "${template}" template. Choose ${TEMPLATES.join(' or ')}.`);
+  if (!TEMPLATES.includes(template)) throw new Error(`There is no "${template}" template. Choose ${TEMPLATES.join(', ')}.`);
   const cards = template === 'cards';
   if (csv !== undefined && !cards) throw new Error(`--csv goes with the cards template; ${template} has no cards.`);
   const dest = resolve(name);

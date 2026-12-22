@@ -218,7 +218,7 @@ export function railMarkers(n: number): RailMarker[] {
 
 /** The stone, rail and board colours of each display. Stones differ from the board by 3:1 and carry their owner's shape. */
 export const COLOURS = {
-  table: { board: '#39434e', cell: '#242c35', stone: ['#4b97ec', '#ec7357'], ink: '#ffffff' },
+  table: { board: '#303a45', cell: '#1f262e', stone: ['#4893ea', '#e0654a'], ink: '#ffffff' },
   light: { board: '#ffffff', cell: '#ffffff', stone: ['#0b4a94', '#9a1f12'], ink: '#ffffff' },
   dark: { board: '#000000', cell: '#000000', stone: ['#8cc4ff', '#ffa08c'], ink: '#000000' },
 } as const;

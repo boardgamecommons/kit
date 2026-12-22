@@ -2,7 +2,7 @@
 // where they are. Loaded on demand by painted(), so PixiJS stays out of the first download.
 import { Container, Graphics, NineSliceSprite, Sprite, Text, Texture } from 'pixi.js';
 import { settle, Motion } from './motion.ts';
-import { explained, HAZE, makePaint, Paintings, SHADOW, softShadow, SPILL, spotIn, type Fx, type TableArt } from './paint.ts';
+import { explained, HAZE, litKey, makePaint, Paintings, SHADOW, softShadow, SPILL, spotIn, type Fx, type TableArt } from './paint.ts';
 import type { Draw, DrawContext } from './pixi-stage.tsx';
 import type { Item, Scene } from './scene.ts';
 
@@ -103,7 +103,9 @@ class Table<S extends Scene> {
       this.board.setSize(scene.width, scene.height);
       this.boardKey = boardKey;
     }
-    if (prev && (prev.width !== scene.width || prev.height !== scene.height)) {
+    // Motion turned off, or a new layout: whatever was still playing is over, and a line half drawn is drawn.
+    if (!ctx.motion && this.effects.size) this.lineKey = '';
+    if ((!ctx.motion && this.effects.size) || (prev && (prev.width !== scene.width || prev.height !== scene.height))) {
       this.effects.clear();
       for (const c of this.top.removeChildren()) if (c !== this.mark) c.destroy({ children: true });
     }
@@ -124,7 +126,7 @@ class Table<S extends Scene> {
 
   private explain(scene: S, ctx: DrawContext): void {
     const item = explained(scene, ctx.hover);
-    const key = item ? `${item.id}|${JSON.stringify(item.preview)}|${scene.width}` : '';
+    const key = litKey(scene, item);
     if (key === this.litKey) return;
     this.litKey = key;
     const lit = item && this.paintings!.preview(scene, item);
@@ -136,14 +138,14 @@ class Table<S extends Scene> {
 
   /** The Scene's lit line. It runs along its places when it first appears in front of the player. */
   private path(scene: S, seen: boolean): void {
-    const key = scene.path ? `${JSON.stringify(scene.path)}|${scene.width}|${this.ctx.contrast}` : '';
+    const pts = scene.path?.through.map((s) => spotIn(scene, s)).filter((p) => p !== null) ?? [];
+    const key = scene.path ? JSON.stringify([scene.path, pts, scene.width, this.ctx.contrast]) : '';
     if (key === this.lineKey) return;
     const arrives = seen && !this.lineKey && this.ctx.motion;
     this.lineKey = key;
     const g = this.line.clear();
     if (!scene.path) return;
-    const { through, colour = '#ffe2a0', width = 9 } = scene.path;
-    const pts = through.map((s) => spotIn(scene, s)).filter((p) => p !== null);
+    const { colour = '#ffe2a0', width = 9 } = scene.path;
     if (pts.length < 2) return;
     const run = (q: number, w: number, alpha: number) => {
       const end = q * (pts.length - 1);
@@ -184,15 +186,16 @@ class Table<S extends Scene> {
   }
 
   /** The shadow a piece's look calls for: a marker that becomes a stone gains one. */
-  private cast(n: Node, item: Item): void {
+  private cast(n: Node, item: Item): boolean {
     const height = this.art.height?.(item as S['items'][number]) ?? 1;
     const cast = height <= 0 || this.ctx.contrast ? 'none' : this.art.cut?.(item as S['items'][number]) ? 'cut' : 'box';
-    if (cast === n.cast) return;
+    if (cast === n.cast) return false;
     n.shadow?.destroy();
     n.cast = cast;
     const s = SHADOW.slice;
     n.shadow = cast === 'none' ? null : cast === 'cut' ? new Sprite() : new NineSliceSprite({ texture: this.shadow, leftWidth: s, rightWidth: s, topHeight: s, bottomHeight: s });
     if (n.shadow) n.root.addChildAt(n.shadow, 0);
+    return true;
   }
 
   private pose(): void {
@@ -202,8 +205,7 @@ class Table<S extends Scene> {
       let n = this.nodes.get(p.id);
       if (!n) this.nodes.set(p.id, (n = this.node()));
       const look = this.paintings!.look(p);
-      if (n.look !== look) {
-        this.cast(n, p.item);
+      if (this.cast(n, p.item) || n.look !== look) {
         n.art.texture = this.texture(p.item, look, p.pointed);
         if (n.shadow instanceof Sprite) {
           let t = this.casts.get(look);

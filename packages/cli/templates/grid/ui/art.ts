@@ -17,7 +17,7 @@ function shape(g: G, owner: number, cx: number, cy: number, r: number): void {
 }
 
 /** A brass lantern from above, its shutter open towards the top. The Kit turns it to its facing. */
-function lamp(g: G, w: number, owner: number, caught: boolean, p: Paint): void {
+function lamp(g: G, w: number, owner: number, gone: boolean, p: Paint): void {
   const [c, r] = [w / 2, w * 0.3];
   const { glass } = SIDES[owner];
   // The shutter it shines from.
@@ -56,14 +56,16 @@ function lamp(g: G, w: number, owner: number, caught: boolean, p: Paint): void {
   shape(g, owner, c, c, r * 0.4);
   [g.lineWidth, g.strokeStyle] = [w * 0.035, p.contrast ? (p.dark ? '#ffffff' : '#000000') : 'rgba(40, 24, 6, 0.75)'];
   g.stroke();
-  // Caught once: a dashed ring. A second beam puts it out.
-  if (!caught) return;
+  if (!gone) return;
+  // Going out: struck through.
   g.save();
-  g.setLineDash([w * 0.07, w * 0.055]);
-  g.beginPath();
-  g.arc(c, c, w * 0.47, 0, Math.PI * 2);
-  [g.lineWidth, g.strokeStyle] = [w * 0.035, p.contrast ? (p.dark ? '#ffffff' : '#000000') : '#ff7a5c'];
-  g.stroke();
+  g.lineCap = 'round';
+  for (const [width, colour] of [[0.15, p.contrast ? '#000000' : '#1c0b06'], [0.08, p.contrast ? '#ffffff' : '#ff8a66']] as const) {
+    g.beginPath();
+    for (const k of [-1, 1]) g.moveTo(c - r * 0.95, c - r * 0.95 * k), g.lineTo(c + r * 0.95, c + r * 0.95 * k);
+    [g.lineWidth, g.strokeStyle] = [w * width, colour];
+    g.stroke();
+  }
   g.restore();
 }
 
@@ -155,8 +157,22 @@ export const art: TableArt<HarbourScene> = {
       g.stroke();
       g.restore();
     } else if (t.kind === 'lamp') {
-      lamp(g, t.w, t.owner, t.caught, p);
+      lamp(g, t.w, t.owner, t.gone, p);
       if (t.selected || t.select !== undefined) outline(g, t.w, t.h, { radius: t.w * 0.16, state: t.selected ? 'chosen' : 'legal' }, p);
+    } else if (t.kind === 'pips') {
+      const ink = p.dark ? '#ffffff' : '#000000';
+      g.beginPath();
+      g.roundRect(0, 0, t.w, t.h, t.h / 2);
+      g.fillStyle = p.contrast ? (p.dark ? '#000000' : '#ffffff') : 'rgba(12, 10, 10, 0.86)';
+      g.fill();
+      [g.lineWidth, g.strokeStyle] = [t.h * 0.08, p.contrast ? ink : '#ff8a66'];
+      g.stroke();
+      for (const i of [0, 1]) {
+        shape(g, t.owner, t.w * (i ? 0.7 : 0.3), t.h / 2, t.h * 0.27);
+        [g.fillStyle, g.lineWidth, g.strokeStyle] = [p.contrast ? ink : SIDES[t.owner].glass, t.h * 0.09, p.contrast ? ink : lighter(SIDES[t.owner].glass, 0.35)];
+        if (i < t.lit) g.fill();
+        g.stroke();
+      }
     } else if (t.kind === 'turn') {
       const [c, r] = [t.w / 2, t.w * 0.3];
       g.save();
@@ -225,7 +241,7 @@ export const art: TableArt<HarbourScene> = {
       }
     }
   },
-  look: (t) => JSON.stringify([t.kind, t.w, t.h, t.selected, 'owner' in t && t.owner, 'face' in t && t.face, 'open' in t && t.open, 'caught' in t && t.caught, 'lamps' in t && [t.lamps, t.active], 'left' in t && t.left, t.kind === 'lamp' && t.select !== undefined]),
+  look: (t) => JSON.stringify([t.kind, t.w, t.h, t.selected, 'owner' in t && t.owner, 'face' in t && t.face, 'open' in t && t.open, 'gone' in t && t.gone, 'lit' in t && t.lit, 'lamps' in t && [t.lamps, t.active], 'left' in t && t.left, t.kind === 'lamp' && t.select !== undefined]),
   height: (t) => (t.kind === 'lamp' ? 3 : 0),
   cut: (t) => t.kind === 'lamp',
 

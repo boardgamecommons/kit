@@ -4,7 +4,7 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import type { Aim, Drag } from './mirror.tsx';
 import { surfaceColour } from './materials.ts';
 import { Motion, type Pose } from './motion.ts';
-import { explained, HAZE, makePaint, motionOff, motionSpeed, Paintings, SHADOW, softShadow, SPILL, spotIn, type Lit, type TableArt } from './paint.ts';
+import { explained, HAZE, litKey, makePaint, motionOff, motionSpeed, Paintings, SHADOW, softShadow, SPILL, spotIn, type Lit, type TableArt } from './paint.ts';
 import type { Pointer } from './pointer.ts';
 import type { Scene } from './scene.ts';
 import type { GameUi } from './table.tsx';
@@ -63,7 +63,7 @@ function PaintedCompat<S extends Scene>({ art, scene, drag, contrast, pointer }:
       g.globalAlpha = 1;
       paintings.keep(looks);
       const item = explained(scene, pointer?.id ?? null);
-      const key = item ? `${item.id}|${JSON.stringify(item.preview)}|${theme}` : '';
+      const key = item ? `${litKey(scene, item)}|${theme}` : '';
       if (key !== lit.key) lit = { key, at: item && paintings.preview(now.scene, item) };
       if (lit.at) g.drawImage(lit.at.canvas, lit.at.x, lit.at.y, lit.at.w, lit.at.h);
       if (scene.path) {

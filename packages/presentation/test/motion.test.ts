@@ -1,0 +1,115 @@
+// The motion engine decides where every piece is, for both renderers, so it is tested as plain numbers: no browser and no clock.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { Motion, type SyncOptions } from '../src/motion.ts';
+import type { Item, Scene } from '../src/scene.ts';
+
+const item = (id: string, x: number, more: Partial<Item> = {}): Item => ({ id, kind: 'card', x, y: 0, w: 10, h: 10, label: id, ...more });
+const scene = (...items: Item[]): Scene => ({ width: 100, height: 100, status: '', items });
+const opts = (more: Partial<SyncOptions> = {}): SyncOptions => ({ move: true, drag: null, hover: null, height: () => 1, ...more });
+const pose = (m: Motion, id: string) => m.poses().find((p) => p.id === id)!;
+const rest = (m: Motion) => {
+  for (let i = 0; i < 200 && m.busy; i++) m.tick(16);
+  assert.ok(!m.busy, 'it comes to rest');
+};
+
+test('the first scene is simply there; a piece that then moves travels and arrives', () => {
+  const m = new Motion();
+  const a = scene(item('a', 0));
+  m.sync(a, null, opts());
+  assert.equal(pose(m, 'a').x, 5);
+  const b = scene(item('a', 80));
+  m.sync(b, a, opts());
+  m.tick(60);
+  const { x, up } = pose(m, 'a');
+  assert.ok(x > 5 && x < 85, `part way at ${x}`);
+  assert.ok(up > 0, 'and off the table');
+  rest(m);
+  assert.deepEqual([pose(m, 'a').x, pose(m, 'a').up], [85, 0]);
+});
+
+test('one piece under two item ids is one piece: a card goes from the hand to the table', () => {
+  const m = new Motion();
+  const hand = scene(item('hand:7', 0, { piece: 'card:7' }));
+  const table = scene(item('trick', 50, { piece: 'card:7' }));
+  m.sync(hand, null, opts());
+  m.sync(table, hand, opts());
+  assert.equal(m.poses().length, 1);
+  assert.equal(pose(m, 'card:7').x, 5, 'it starts where it was');
+  rest(m);
+  assert.equal(pose(m, 'card:7').x, 55);
+});
+
+test('a new piece comes from its `from`, and one that leaves goes to its `to` and is gone', () => {
+  const m = new Motion();
+  const before = scene(item('deck', 0), item('old', 40, { to: 'deck' }));
+  const after = scene(item('deck', 0), item('new', 80, { from: 'deck' }));
+  m.sync(before, null, opts());
+  m.sync(after, before, opts());
+  assert.equal(pose(m, 'new').x, 5);
+  assert.ok(pose(m, 'old'), 'the old one is still on its way');
+  rest(m);
+  assert.equal(pose(m, 'new').x, 85);
+  assert.equal(pose(m, 'old'), undefined);
+});
+
+test('a piece turns over half way, so neither face shows on the wrong side', () => {
+  const m = new Motion();
+  const back = scene(item('c', 0, { side: 'back' }));
+  const face = scene(item('c', 0, { side: 'face' }));
+  m.sync(back, null, opts());
+  m.sync(face, back, opts());
+  m.tick(100);
+  assert.equal(pose(m, 'c').item.side, 'back');
+  assert.ok(pose(m, 'c').turn < 1);
+  m.tick(100);
+  assert.equal(pose(m, 'c').item.side, 'face');
+  rest(m);
+  assert.equal(pose(m, 'c').turn, 1);
+});
+
+test('turning takes the short way round', () => {
+  const m = new Motion();
+  const a = scene(item('l', 0, { tilt: 270 }));
+  const b = scene(item('l', 0, { tilt: 0 }));
+  m.sync(a, null, opts());
+  m.sync(b, a, opts());
+  for (let i = 0; i < 40; i++) {
+    m.tick(16);
+    const { tilt } = pose(m, 'l');
+    assert.ok(tilt >= -90.01 && tilt <= 0.01, `a quarter turn never passes ${tilt}`);
+  }
+});
+
+test('with motion off everything is in place at once, even a journey already begun', () => {
+  const m = new Motion();
+  const a = scene(item('a', 0));
+  const b = scene(item('a', 80), item('b', 40, { from: 'a' }));
+  m.sync(a, null, opts());
+  m.sync(b, a, opts());
+  m.tick(30);
+  m.sync(b, b, opts({ move: false }));
+  assert.ok(!m.busy);
+  assert.deepEqual(m.poses().map((p) => [p.id, p.x, p.alpha]), [['a', 85, 1], ['b', 45, 1]]);
+  m.sync(a, b, opts({ move: false }));
+  assert.deepEqual(m.poses().map((p) => p.id), ['a']);
+});
+
+test('a chosen card lies over its neighbours; a chosen place on the board stays under what stands on it', () => {
+  const m = new Motion();
+  const s = scene(item('place', 0, { kind: 'place', selected: true }), item('chosen', 0, { selected: true }), item('beside', 5));
+  m.sync(s, null, opts({ height: (i) => (i.kind === 'place' ? 0 : 1) }));
+  assert.deepEqual(m.poses().map((p) => p.id), ['place', 'beside', 'chosen']);
+});
+
+test('a dragged piece is under the pointer, above everything, and goes home when let go', () => {
+  const m = new Motion();
+  const s = scene(item('a', 0), item('b', 40));
+  m.sync(s, null, opts());
+  m.sync(s, s, opts({ drag: { id: 'a', dx: 30, dy: 20 } }));
+  assert.deepEqual([pose(m, 'a').x, pose(m, 'a').y], [35, 25]);
+  assert.equal(m.poses().at(-1)!.id, 'a');
+  m.sync(s, s, opts());
+  rest(m);
+  assert.deepEqual([pose(m, 'a').x, pose(m, 'a').y], [5, 5]);
+});

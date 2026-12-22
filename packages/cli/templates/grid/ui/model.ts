@@ -4,13 +4,15 @@
 // A move is three choices: a lamp, a square, a facing. `choose` keeps track of them, so a tap, a drag and the keyboard all work the same way, and
 // `preview` lights what each choice would do before it is made.
 import { SEAT_SHAPES, type Frame, type ToGame } from '@boardgamecommons/core';
-import { choose, type Item, type Label, type Scene } from '@boardgamecommons/presentation';
+import { choose, formatSeat, type Item, type Label, type Scene } from '@boardgamecommons/presentation';
 import { AHEAD, beamOf, FACES, litBy, nameOf, OIL, PILLARS, play, SIZE, type Move, type State } from '../src/index.ts';
 
 export type Thing =
   | (Item & { kind: 'square'; open: boolean })
   /** `side` 0 plays round lamps, 1 square ones. */
-  | (Item & { kind: 'lamp'; owner: number; caught: boolean })
+  | (Item & { kind: 'lamp'; owner: number; gone: boolean })
+  /** The rival beams a lamp is caught in, as two pips: one lit is a warning, two put it out. */
+  | (Item & { kind: 'pips'; owner: number; lit: number })
   | (Item & { kind: 'beam'; owner: number; face: number })
   | (Item & { kind: 'turn'; face: number })
   | (Item & { kind: 'seat'; owner: number; lamps: number; active: boolean })
@@ -23,7 +25,6 @@ export type HarbourScene = Scene<Thing> & {
 };
 
 const ARROWS = ['↑', '→', '↓', '←'];
-export const seatName = (f: Frame, seat: string) => (seat === f.seat ? 'You' : f.bots.includes(seat) ? `Bot ${f.seats.indexOf(seat) + 1}` : `Player ${f.seats.indexOf(seat) + 1}`);
 
 export function model(msg: ToGame, narrow: boolean, local: string | null): HarbourScene {
   const f = msg.frame;
@@ -45,8 +46,8 @@ export function model(msg: ToGame, narrow: boolean, local: string | null): Harbo
     const below = f.seat === null ? owner === 0 : seat === f.seat;
     const [x, y] = narrow ? [21, below ? 526 : 22] : [34, below ? 540 : 56];
     const lamps = s.lamps.filter((l) => l.seat === seat).length;
-    items.push({ id: `seat:${seat}`, kind: 'seat', x, y, ...plate, owner, lamps, active: f.activeSeats.includes(seat), label: `${seatName(f, seat)}: ${lamps} lamps` });
-    labels.push({ id: `name:${seat}`, x: x + 16, y: y + plate.h * 0.3, text: `${SEAT_SHAPES[owner]} ${seatName(f, seat)}`, size: narrow ? 16 : 20, align: 'start', look: 'strong' });
+    items.push({ id: `seat:${seat}`, kind: 'seat', x, y, ...plate, owner, lamps, active: f.activeSeats.includes(seat), label: `${formatSeat(f, seat)}: ${lamps} lamps` });
+    labels.push({ id: `name:${seat}`, x: x + 16, y: y + plate.h * 0.3, text: `${SEAT_SHAPES[owner]} ${formatSeat(f, seat)}`, size: narrow ? 16 : 20, align: 'start', look: 'strong' });
   });
   const oil = narrow ? { x: 259, y: 526, w: 140, h: 74 } : { x: 972, y: 238, w: 190, h: 224 };
   items.push({ id: 'oil', kind: 'oil', ...oil, left: OIL - s.moves, label: `${OIL - s.moves} moves of oil left` });
@@ -79,18 +80,19 @@ export function model(msg: ToGame, narrow: boolean, local: string | null): Harbo
   for (let y = 0; y < SIZE; y++)
     for (let x = 0; x < SIZE; x++) {
       const at = `${x},${y}`;
-      if (PILLARS.includes(at)) continue;
+      const cell = { kind: 'square' as const, x: board.x + x * size, y: board.y + y * size, w: size, h: size };
+      if (PILLARS.includes(at)) {
+        items.push({ id: `pillar:${at}`, ...cell, label: `${nameOf(at)}, pillar`, open: false });
+        continue;
+      }
       // The square under the lamp is the lamp's own to offer, below.
       const offer = mine && chosen && !to && at !== `${chosen.x},${chosen.y}` ? c.tap('to', at, settle) : {};
       const what = offer.move ? seen(offer.move as unknown as Move) : null;
       items.push({
         id: `sq:${at}`,
-        kind: 'square',
-        x: board.x + x * size,
-        y: board.y + y * size,
-        w: size,
-        h: size,
-        label: what ? `${nameOf(at)}, move here${what.says}` : `${nameOf(at)}, empty`,
+        ...cell,
+        // Only somewhere to go is worth saying: lamps and pillars name their own squares.
+        label: what ? `${nameOf(at)}, move here${what.says}` : '',
         short: nameOf(at),
         ...offer,
         dropTarget: Boolean(what),
@@ -144,12 +146,13 @@ export function model(msg: ToGame, narrow: boolean, local: string | null): Harbo
       to: `seat:${l.seat}`,
       raise: 8,
       draggable: mine && own && !to,
-      label: `${own ? 'Your' : `${seatName(f, l.seat)}'s`} lamp on ${nameOf(at)}, facing ${FACES[l.face]}${gone ? ', going out' : lit[l.id] ? ', caught in one beam' : ''}${picked ? ', chosen' : ''}`,
+      label: `${own ? 'Your' : `${formatSeat(f, l.seat)}'s`} lamp on ${nameOf(at)}, facing ${FACES[l.face]}${gone ? ', going out' : lit[l.id] ? ', caught in one beam' : ''}${picked ? ', chosen' : ''}`,
       owner: s.seats.indexOf(l.seat),
-      caught: lit[l.id] > 0,
+      gone: Boolean(gone),
       data: { lamp: l.id },
     });
-    if (gone) labels.push({ id: `gone:${l.id}`, x: board.x + (l.x + 0.5) * size, y: board.y + (l.y + 0.16) * size, text: 'Out', size: size * 0.24, look: 'badge' });
+    // In the corner of its square, clear of the shutter whichever way it faces.
+    if (lit[l.id]) items.push({ id: `pips:${l.id}`, kind: 'pips', x: board.x + (l.x + 0.56) * size, y: board.y + (l.y + 0.03) * size, w: size * 0.41, h: size * 0.23, label: '', owner: 1 - s.seats.indexOf(l.seat), lit: Math.min(2, lit[l.id]) });
   }
 
   // Last, the way it faces: a tap on the square next to it turns it.
@@ -168,9 +171,9 @@ export function model(msg: ToGame, narrow: boolean, local: string | null): Harbo
     width: W,
     height: H,
     status: f.outcome
-      ? `Game over: ${f.outcome.winners.length > 1 ? 'a draw' : `${seatName(f, f.outcome.winners[0])} ${f.outcome.winners[0] === f.seat ? 'win' : 'wins'}`}.`
+      ? `Game over: ${f.outcome.winners.length > 1 ? 'a draw' : `${formatSeat(f, f.outcome.winners[0])} ${f.outcome.winners[0] === f.seat ? 'win' : 'wins'}`}.`
       : mine ? `Your turn: ${!lamp ? 'choose a lamp' : !to ? 'choose a square' : 'point it, or confirm'}.`
-      : turn ? `Waiting for ${seatName(f, turn)}…` : 'Watching.',
+      : turn ? `Waiting for ${formatSeat(f, turn)}…` : 'Watching.',
     confirmLabel: c.whole ? `${nameOf(to!)} ${ARROWS[face!]}${next?.out.length ? ` · ${next.out.length} out` : ''}` : undefined,
     items,
     labels,

@@ -211,6 +211,10 @@ export interface Lit { canvas: HTMLCanvasElement; x: number; y: number; w: numbe
 export const explained = (scene: Scene, pointed: string | null): Item | null =>
   scene.items.find((i) => i.preview && i.id === pointed) ?? scene.items.find((i) => i.preview && i.selected) ?? null;
 
+/** Changes whenever an item's preview would paint differently, a piece it lights having moved included. */
+export const litKey = (scene: Scene, item: Item | null): string =>
+  item ? JSON.stringify([item.id, item.preview, scene.items.filter((i) => i === item || item.preview?.light?.includes(i.id)).map((i) => [i.x, i.y, i.w, i.h])]) : '';
+
 let blurred: HTMLCanvasElement | null = null;
 /** One soft square shadow, blurred once. Renderers stretch its middle, so a shadow costs a sprite and not a blur pass. */
 export const SHADOW = { size: 96, slice: 44 };

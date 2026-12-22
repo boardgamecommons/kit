@@ -4,14 +4,14 @@
 // the shared table UI from @boardgamecommons/presentation.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
+import { mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { browser, cli, createTable, GAMES, push, root, withStack } from '../../../checks/lib.ts';
 import { bundleGame } from '../src/bundle.ts';
 
 const axeSource = readFileSync(join(root, 'node_modules/axe-core/axe.min.js'), 'utf8');
-const ui = join(root, 'packages/cli/templates/cards/ui');
+const STARTERS = ['cards', 'grid', 'bluff'];
 
 /** Seats one player at a new table and returns the game frame once it shows its stage. */
 async function seat(b: any, stack: any, linkToken: string, seats: number, bypassCSP = false) {
@@ -110,8 +110,8 @@ test('a bgc init game draws PixiJS with assets/ textures, falls back to Compatib
       try {
         const { frame } = await seat(none, stack, linkToken, 2);
         assert.equal(await frame.locator('.stage').getAttribute('data-renderer'), 'compat', 'no WebGL draws the Compatibility renderer');
-        assert.equal(await frame.locator('canvas').count(), 0);
-        assert.ok((await frame.locator('.stage-svg').count()) === 1);
+        assert.equal(await frame.locator('.stage-canvas').count(), 0, 'no GPU stage');
+        assert.equal(await frame.locator('.stage-paint').count(), 1, 'the painting is on a 2D canvas');
         // PixiJS is lazy: a Compatibility device never downloads the chunks that hold it.
         const { files } = await bundleGame(join(cwd, 'stage-game'));
         const pixi = Object.keys(files).filter((f) => f.endsWith('.js') && /WebGLRenderer|PixiJS/.test(new TextDecoder().decode(files[f])));
@@ -157,9 +157,54 @@ test('each Reference game draws PixiJS on request and Compatibility without WebG
   });
 });
 
-test('the template imports the shared table UI from @boardgamecommons/presentation and carries no copy of it', () => {
+test('the grid and bluff starters draw on both renderers, pass axe in High Contrast too, and play a move made in steps', { timeout: 300_000 }, async () => {
+  const cwd = mkdtempSync(join(tmpdir(), 'bgc-starters-'));
+  try {
+    for (const template of ['grid', 'bluff']) {
+      assert.equal((await cli(['init', template, '--template', template], { cwd })).code, 0);
+      symlinkSync(join(root, 'node_modules'), join(cwd, template, 'node_modules'), 'junction');
+    }
+    await withStack(async (stack) => {
+      const soft = await browser();
+      try {
+        // What a player taps, in order: a piece, then where it goes.
+        for (const [template, piece, target] of [['grid', '[data-lamp]', '[data-cell][data-legal=true]'], ['bluff', '[aria-label^="Card"]', '[data-wreck][data-legal=true]']]) {
+          const { linkToken } = await push(stack, join(cwd, template));
+          const { ctx, page, frame, errors } = await seat(soft, stack, linkToken, 2, true);
+          assert.equal(await frame.locator('.stage').getAttribute('data-renderer'), 'compat', `${template}: software WebGL starts on Compatibility`);
+          await frame.evaluate(axeSource);
+          for (const contrast of ['standard', 'more']) {
+            await frame.evaluate((c: string) => ((document.documentElement.dataset.contrast = c), window.dispatchEvent(new Event('bgc:settings'))), contrast);
+            const axe = await frame.evaluate(async () => (window as any).axe.run(document, { resultTypes: ['violations'] }));
+            assert.deepEqual(axe.violations.filter((v: any) => v.impact === 'critical' || v.impact === 'serious').map((v: any) => v.id), [], `${template}: axe, contrast ${contrast}`);
+          }
+          await page.getByRole('button', { name: 'Display' }).click();
+          await frame.getByRole('radio', { name: 'Ultra' }).click();
+          await frame.locator('.stage[data-renderer=pixi] canvas').waitFor();
+          assert.equal(await frame.locator('[data-legal=true]').count(), 0, `${template}: nothing is a whole move yet`);
+          // By keyboard, so the steps never depend on a pointer.
+          await frame.locator(piece).first().press('Enter');
+          await frame.locator(target).first().press('Enter');
+          await page.locator('[data-testid=confirm-move]:enabled').click();
+          await page.locator('[data-testid=confirm-move]:disabled').waitFor();
+          assert.deepEqual(errors, [], `${template}: no errors`);
+          await ctx.close();
+        }
+      } finally {
+        await soft.close();
+      }
+    });
+  } finally {
+    rmSync(cwd, { recursive: true, force: true, maxRetries: 5 });
+  }
+});
+
+test('each starter imports the shared table UI from @boardgamecommons/presentation and carries no copy of it', () => {
   // Ticket 60: a new game gets the package, at the Kit's version. A Designer who forks a file copies it in by hand.
-  assert.ok(!existsSync(join(ui, 'lib')), 'packages/cli/templates/cards/ui/lib/ is back: change packages/presentation instead');
-  assert.match(readFileSync(join(ui, 'main.ts'), 'utf8'), /from '@boardgamecommons\/presentation'/);
-  assert.match(readFileSync(join(ui, 'index.html'), 'utf8'), /href="\.\/main\.css"/, 'index.html links the shared styles esbuild emits as main.css');
+  for (const template of STARTERS) {
+    const ui = join(root, 'packages/cli/templates', template, 'ui');
+    assert.deepEqual(readdirSync(ui).sort(), ['art.ts', 'index.html', 'main.ts', 'model.ts', 'style.css'], `${template}: a starter is one model and one painting; shared code goes in packages/presentation`);
+    assert.match(readFileSync(join(ui, 'main.ts'), 'utf8'), /from '@boardgamecommons\/presentation'/);
+    assert.match(readFileSync(join(ui, 'index.html'), 'utf8'), /href="\.\/main\.css"/, 'index.html links the shared styles esbuild emits as main.css');
+  }
 });

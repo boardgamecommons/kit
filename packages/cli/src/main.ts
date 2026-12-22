@@ -147,7 +147,7 @@ async function rulesCommand() {
 const commands: Record<string, () => Promise<void>> = { sim: simCommand, bots: botsCommand, fuzz: fuzzCommand, replay: replayCommand, push, dev, init: initCommand, rules: rulesCommand };
 const USAGE = `Usage: bgc <command> <game folder> [options]
 
-  init <name> [--template cards|grid] [--csv <file>]   make a new game folder
+  init <name> [--template cards|grid|bluff] [--csv <file>]   make a new game folder
   rules <lock|check> <folder> [--json]           lock or check rules.json
   sim <folder> [--seed s] [--seats n]            play one seeded match with bots
   bots <folder> [--matches n] [--bot random|mcts] [--seats n]

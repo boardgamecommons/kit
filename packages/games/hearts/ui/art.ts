@@ -1,6 +1,6 @@
 // Hearts' look: ivory cards on bottle-green baize, gold thread sewn into the cloth, burgundy engraved backs. Painted once here; the Kit draws it
 // on the GPU stage and on Compatibility, moves the cards and casts their shadows.
-import { cardFan, HC_MARK, outline, playingCard, type TableArt } from '@boardgamecommons/presentation';
+import { cardBack, cardFan, HC_MARK, outline, playingCard, type TableArt } from '@boardgamecommons/presentation';
 import { rank, suit, type HeartsScene } from './model.ts';
 
 const GOLD = '#d9b56a';
@@ -56,6 +56,16 @@ export const art: TableArt<HeartsScene> = {
         g.fill();
       } else if (t.selected || t.won) outline(g, t.w, t.h, { radius, state: 'chosen' }, p);
       else if (t.moveIndex !== undefined && p.contrast) outline(g, t.w, t.h, { radius, state: 'legal' }, p);
+    } else if (t.kind === 'taken') {
+      // Each trick lies across the one before, so they can be counted.
+      for (let i = 0; i < Math.min(t.tricks, 13); i++) {
+        g.save();
+        g.translate(t.w / 2, t.h / 2 - i * t.h * 0.035);
+        if (i % 2) g.rotate(-0.24);
+        g.translate(-t.w / 2, -t.h / 2);
+        cardBack(g, t.w, t.h, {}, p);
+        g.restore();
+      }
     } else if (t.kind === 'seat') {
       const edge = p.contrast ? (t.active ? HC_MARK.chosen : p.dark ? '#ffffff' : '#000000') : t.active ? '#ffcf5c' : null;
       if (t.you) {
@@ -92,6 +102,7 @@ export const art: TableArt<HeartsScene> = {
 
   look: (t) => {
     if (t.kind === 'card') return `card:${t.card}:${t.w}:${t.shade}:${Boolean(t.selected || t.won)}:${t.moveIndex !== undefined}`;
+    if (t.kind === 'taken') return `taken:${t.w}:${t.tricks}`;
     return t.kind === 'seat' ? `seat:${t.w}:${t.cards}:${t.active}:${t.you}` : `sheet:${t.w}`;
   },
   height: (t) => (t.kind === 'card' ? 1 : t.kind === 'sheet' ? 2 : 0),

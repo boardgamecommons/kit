@@ -4,22 +4,23 @@
 // A card is one physical piece wherever it lies: `piece` names it, `from` says where it is dealt from and `to` where it goes. That is all the Kit
 // needs to deal, play and stack it.
 import { SEAT_SHAPES, type Frame, type ToGame } from '@boardgamecommons/core';
-import { handLayout, indexOf, type Item, type Label, type Scene } from '@boardgamecommons/presentation';
+import { formatSeat, handLayout, indexOf, type Item, type Label, type Scene } from '@boardgamecommons/presentation';
 import { CARDS } from '../src/cards.ts';
 
 type View = { hand: string[]; handSizes: Record<string, number>; deckSize: number; last: string | null; scores: Record<string, number> };
 export type CardData = { id: string; image: string; name: string; suit: string; value: string; text: string };
 
 export type Thing =
-  | (Item & { kind: 'card'; card: CardData })
+  /** `doubles` is a card whose suit matches the last one played. */
+  | (Item & { kind: 'card'; card: CardData; doubles: boolean })
   | (Item & { kind: 'seat'; cards: number; active: boolean })
   | (Item & { kind: 'you'; active: boolean })
   | (Item & { kind: 'deck'; count: number })
   | (Item & { kind: 'zone' });
 export type TableScene = Scene<Thing> & {
   card: { w: number; h: number };
-  /** Where played cards go. */
-  pile: { x: number; y: number };
+  /** Where played cards go: a row, the newest on top at its right end. */
+  row: { x: number; y: number }[];
   mat: { x: number; y: number; w: number; h: number };
   /** The last play, for celebrating it. */
   play: { card: string; points: number; doubled: boolean } | null;
@@ -28,24 +29,26 @@ export type TableScene = Scene<Thing> & {
 const byId = new Map(CARDS.map((c) => [c.id, { id: c.id, image: `../${c.image}`, name: c.fields.name ?? c.id, suit: c.fields.suit ?? '', value: c.fields.value ?? '', text: c.fields.text ?? '' }]));
 const data = (id: string): CardData => byId.get(id) ?? { id, image: '', name: id, suit: '', value: '', text: '' };
 
-export const seatName = (f: Frame, seat: string) => (seat === f.seat ? 'You' : f.bots.includes(seat) ? `Bot ${f.seats.indexOf(seat) + 1}` : `Player ${f.seats.indexOf(seat) + 1}`);
 
 function status(f: Frame, v: View): string {
   if (f.outcome) {
-    const w = f.outcome.winners.map((s) => seatName(f, s));
+    const w = f.outcome.winners.map((s) => formatSeat(f, s));
     return `Game over: ${w.join(' and ')} ${w.length > 1 || w[0] === 'You' ? 'win' : 'wins'} with ${v.scores[f.outcome.winners[0]]} points.`;
   }
-  if (f.seat !== null && f.activeSeats.includes(f.seat)) return v.last ? `Your turn: a ${data(v.last).suit} card scores double.` : 'Your turn: play a card.';
-  return f.activeSeats.length ? `Waiting for ${seatName(f, f.activeSeats[0])}…` : 'Watching.';
+  if (f.seat !== null && f.activeSeats.includes(f.seat)) return v.last ? `Your turn: ${data(v.last).suit} cards score double.` : 'Your turn: play a card.';
+  return f.activeSeats.length ? `Waiting for ${formatSeat(f, f.activeSeats[0])}…` : 'Watching.';
 }
+
+/** How many played cards show. Each keeps its left edge in view, where its value and suit are, so the table shows the streak. */
+const RUN = 4;
 
 export function model({ frame: f, pending }: ToGame, narrow: boolean): TableScene {
   const v = f.view as unknown as View;
   const [W, H] = narrow ? [420, 690] : [1200, 700];
-  const card = narrow ? { w: 116, h: 166 } : { w: 152, h: 218 };
+  const card = narrow ? { w: 116, h: 166 } : { w: 160, h: 229 };
   const items: Thing[] = [];
   const labels: Label[] = [];
-  const say = (seat: string) => `${SEAT_SHAPES[f.seats.indexOf(seat) % SEAT_SHAPES.length]} ${seatName(f, seat)}`;
+  const say = (seat: string) => `${SEAT_SHAPES[f.seats.indexOf(seat) % SEAT_SHAPES.length]} ${formatSeat(f, seat)}`;
 
   // The other players, in rows across the top.
   const others = f.seats.filter((s) => s !== f.seat);
@@ -60,7 +63,7 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean): TableScen
     const gap = narrow ? 8 : 24;
     const x = W / 2 + ((i % cols) - n / 2) * (plate.w + gap) + gap / 2;
     const y = (narrow ? 6 : 10) + row * (plate.h + 8);
-    items.push({ id: `seat:${seat}`, kind: 'seat', x, y, ...plate, cards: v.handSizes[seat] ?? 0, active: f.activeSeats.includes(seat), label: `${seatName(f, seat)}: ${v.handSizes[seat]} cards, ${v.scores[seat]} points` });
+    items.push({ id: `seat:${seat}`, kind: 'seat', x, y, ...plate, cards: v.handSizes[seat] ?? 0, active: f.activeSeats.includes(seat), label: `${formatSeat(f, seat)}: ${v.handSizes[seat]} cards, ${v.scores[seat]} points` });
     const tx = x + plate.w * (narrow ? 0.5 : 0.52);
     labels.push(
       { id: `name:${seat}`, x: tx, y: y + plate.h * 0.3, text: say(seat), size: narrow ? 13 : 19, align: 'start' },
@@ -70,10 +73,12 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean): TableScen
 
   // The mat in the middle: the deck, and the pile everyone plays to.
   const midY = Math.max(narrow ? 220 : 196, 26 + rows * (plate.h + 8));
-  const gap = narrow ? 26 : 44;
-  const deck = { x: W / 2 - card.w - gap / 2, y: midY };
-  const pile = { x: W / 2 + gap / 2, y: midY };
-  const mat = { x: deck.x - (narrow ? 20 : 34), y: midY - 14, w: card.w * 2 + gap + (narrow ? 40 : 68), h: card.h + 28 };
+  const gap = narrow ? 22 : 44;
+  const step = narrow ? 32 : 58;
+  const span = card.w * 2 + gap + step * (RUN - 1);
+  const deck = { x: (W - span) / 2, y: midY };
+  const row = Array.from({ length: RUN }, (_, i) => ({ x: deck.x + card.w + gap + i * step, y: midY }));
+  const mat = { x: deck.x - (narrow ? 14 : 34), y: midY - 14, w: span + (narrow ? 28 : 68), h: card.h + 28 };
   const mine = f.seat !== null && f.activeSeats.includes(f.seat);
   if (mine) items.push({ id: 'zone', kind: 'zone', ...mat, label: 'Table', dropTarget: true });
   items.push({ id: 'deck', kind: 'deck', ...deck, ...card, label: `Deck, ${v.deckSize} cards`, count: v.deckSize });
@@ -81,31 +86,35 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean): TableScen
 
   const plays = f.log.flatMap((e) => e.events).filter((e) => e.type === 'play');
   const lastPlay = plays.at(-1);
-  if (v.last)
+  const shown = plays.slice(-RUN);
+  shown.forEach((e, i) => {
+    const c = data(String(e.card));
+    const newest = i === shown.length - 1;
     items.push({
-      id: 'played',
-      piece: `card:${v.last}`,
-      from: lastPlay ? `seat:${lastPlay.seat}` : undefined,
-      // The next card lands on this one, so it stays put while it goes.
-      to: 'played',
+      id: newest ? 'played' : `played:${shown.length - 1 - i}`,
+      piece: `card:${e.card}`,
+      from: `seat:${e.seat}`,
       kind: 'card',
-      ...pile,
+      ...row[i],
       ...card,
-      tilt: [-3, 2, 4, -1][plays.length % 4],
-      card: data(v.last),
-      label: `Last played: ${data(v.last).name}`,
+      // Put down by hand, so no two lie quite straight.
+      tilt: [-2, 1.5, 2.5, -1][(plays.length - shown.length + i) % 4],
+      card: c,
+      doubles: false,
+      label: newest ? `Last played: ${c.name}, ${c.suit}` : '',
     });
+  });
 
   // Your hand and your score.
   if (f.seat !== null) {
-    const you = narrow ? { x: W / 2 - 75, y: H - card.h - 62, w: 150, h: 36 } : { x: 34, y: H - 116, w: 156, h: 90 };
+    const you = narrow ? { x: W / 2 - 75, y: H - card.h - 72, w: 150, h: 36 } : { x: 34, y: H - 116, w: 156, h: 90 };
     items.push({ id: `seat:${f.seat}`, kind: 'you', ...you, active: mine, label: `You: ${v.scores[f.seat]} points` });
     const score = String(v.scores[f.seat] ?? 0);
     if (narrow) labels.push({ id: 'you', x: W / 2, y: you.y + 18, text: `${say(f.seat)}  ${score}`, size: 17, look: 'strong' });
     else labels.push({ id: 'you', x: you.x + you.w / 2, y: you.y + 26, text: say(f.seat), size: 19 }, { id: 'yours', x: you.x + you.w / 2, y: you.y + 60, text: score, size: 34, look: 'strong' });
   }
   const hand = v.hand ?? [];
-  const places = handLayout(hand.length, { x: W / 2, bottom: H - 6, width: narrow ? W - 12 : 780, card, step: card.w + (narrow ? 8 : 14), arc: narrow ? 0 : 8, spread: narrow ? 0 : 4 });
+  const places = handLayout(hand.length, { x: W / 2, bottom: H - 14, width: narrow ? W - 12 : 780, card, step: card.w + (narrow ? 8 : 14), arc: narrow ? 0 : 8, spread: narrow ? 0 : 4 });
   const suit = v.last && data(v.last).suit;
   hand.forEach((id, i) => {
     const move = { kind: 'play', card: id };
@@ -123,8 +132,9 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean): TableScen
       selected: JSON.stringify(pending) === JSON.stringify(move),
       raise: 24,
       draggable: mine,
-      preview: mine ? { value: `+${Number(c.value) * (doubles ? 2 : 1)}` } : undefined,
+      preview: mine ? { value: doubles ? `${c.value}×2 = ${Number(c.value) * 2}` : `+${c.value}`, light: doubles ? ['played'] : undefined } : undefined,
       card: c,
+      doubles,
     });
   });
   return {
@@ -135,7 +145,7 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean): TableScen
     items,
     labels,
     card,
-    pile,
+    row,
     mat,
     play: lastPlay ? { card: String(lastPlay.card), points: Number(lastPlay.points), doubled: Number(lastPlay.points) > Number(data(String(lastPlay.card)).value) } : null,
   };

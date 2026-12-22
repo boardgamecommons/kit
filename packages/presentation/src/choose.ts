@@ -16,7 +16,8 @@ export interface Choice<M> {
   /** The legal moves that would remain after choosing `value` for `field`, keeping the fields before it. */
   after<K extends keyof M & string>(field: K, value: M[K]): M[];
   /** Spread into an item: a tap, a drop or Enter on it chooses `value`. Empty when no legal move has it. When later fields are still open,
-   * `settle` may pick one of the moves left, such as the one that keeps its facing: it is proposed at once and the rest can be changed. */
+   * `settle` may pick one of the moves left, such as the one that keeps its facing: it is proposed at once and the rest can be changed.
+   * Taking the proposal back (Esc, or a tap elsewhere) keeps the first choice, the piece in hand, and asks for the rest again. */
   tap<K extends keyof M & string>(field: K, value: M[K], settle?: (left: M[]) => M | undefined): Pick<Item, 'select' | 'move' | 'moveIndex' | 'selected'>;
 }
 
@@ -31,9 +32,10 @@ export function choose<M extends { [key: string]: Json }>({ frame, pending }: Ch
   if (waiting) picked = Object.fromEntries(fields.map((f) => [f, waiting[f]])) as Partial<M>;
   else if (local?.startsWith('{')) {
     // A choice belongs to the turn it was made in: the same piece is not still in hand on your next one.
-    const was = JSON.parse(local) as { seq: number; picks: Partial<M> };
+    const was = JSON.parse(local) as { seq: number; picks: Partial<M>; proposed?: boolean };
     if (was.seq === frame.seq)
-      for (const f of fields) {
+      // A choice that proposed a move, with no move waiting now, was taken back.
+      for (const f of was.proposed ? fields.slice(0, -1).slice(0, 1) : fields) {
         if (!(f in was.picks) || !fits({ ...picked, [f]: was.picks[f] }).length) break;
         picked[f] = was.picks[f];
       }
@@ -49,9 +51,11 @@ export function choose<M extends { [key: string]: Json }>({ frame, pending }: Ch
       const left = after(field, value);
       if (!left.length) return {};
       const picks = { ...before(field), [field]: value };
-      const move = fields.indexOf(field) === fields.length - 1 ? left[0] : settle?.(left);
+      // Whatever `settle` hands back, only one of the legal moves left is proposed.
+      const pick = fields.indexOf(field) === fields.length - 1 ? left[0] : settle?.(left);
+      const move = pick && left.find((m) => same(m, pick));
       return {
-        select: JSON.stringify({ seq: frame.seq, picks }),
+        select: JSON.stringify({ seq: frame.seq, picks, ...(move ? { proposed: true } : {}) }),
         selected: field in picked && same(picked[field], value),
         ...(move ? { move, moveIndex: legal.indexOf(move) } : {}),
       };
