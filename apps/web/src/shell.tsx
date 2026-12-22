@@ -9,6 +9,7 @@ import { Dashboard } from './dashboard.tsx';
 import { isCapError, RecoveryPanel } from './recovery.tsx';
 import { SHELL_RULEBOOKS, rulebookFor, type RuleSectionId } from './rules.ts';
 import { clampBotCount, formatBotDifficulty, landingSeatSummary, normalizeBotSeats, resizeBotSeats, seatPreviewEntries, toggleBotSeat, trailingBotIndices } from './seats.ts';
+import { ModalShell } from './modal-shell.tsx';
 import { SharedBallot } from './shared-ballot.tsx';
 import { Invite, Table } from './table.tsx';
 
@@ -56,18 +57,28 @@ function App() {
     if (!detail.handled) setHelpOpen(true);
   };
   return (
-    <>
-      <header className="top">
-        <a className="brand" href="/queue">Board Game Commons</a>
-        {/* A seated table puts its turn banner and actions here, so a table has one bar above the game. */}
-        <div id="top-slot" className="slot" />
-        <a className="nav" href="/queue">Your turn</a>
-        <button type="button" className="nav help-nav" data-testid="shell-help" onClick={openHelp}>Help</button>
-        <Settings />
-      </header>
+    <ModalShell
+      header={(
+        <>
+          <a className="brand" href="/queue">Board Game Commons</a>
+          {/* A seated table puts its turn banner and actions here, so a table has one bar above the game. */}
+          <div id="top-slot" className="slot" />
+          <a className="nav" href="/queue">Your turn</a>
+          <button type="button" className="nav help-nav icon-btn quiet" data-testid="shell-help" aria-label="Help" data-tooltip="Help" onClick={openHelp}>
+            <svg className="icon" viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <circle cx="10" cy="10" r="7.5" />
+              <path d="M7.8 7.6a2.3 2.3 0 0 1 4.4.8c0 1.4-2.2 1.8-2.2 3.1" />
+              <circle cx="10" cy="14.3" r="0.65" fill="currentColor" stroke="none" />
+            </svg>
+            <span className="help-nav-label">Help</span>
+          </button>
+          <Settings />
+        </>
+      )}
+    >
       <main>{page}</main>
       <HelpDialog open={helpOpen} onClose={() => setHelpOpen(false)} />
-    </>
+    </ModalShell>
   );
 }
 
@@ -93,13 +104,10 @@ function HelpDialog({ open, onClose }: { open: boolean; onClose(): void }) {
   return (
     <dialog ref={ref} className="ballot-dialog help-dialog" aria-labelledby="help-dialog-title" onClose={onClose}>
       <div className="ballot-head">
-        <h2 id="help-dialog-title">Rules &amp; Bug Reports</h2>
+        <h2 id="help-dialog-title">Game Rules</h2>
         <button type="button" className="secondary ballot-close" onClick={onClose}>Close</button>
       </div>
       <div className="help-body">
-        <p className="ballot-intro">
-          Read game rules here, or open the <strong>Table</strong> drawer during any live match to read rules and send a mid-game bug report with your move sequence attached.
-        </p>
         <label htmlFor="help-game-select">Game rulebook</label>
         <select
           id="help-game-select"
