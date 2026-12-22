@@ -154,6 +154,7 @@ test('a bgc init game installed from packed tarballs checks, simulates and plays
     const resolved = run(process.execPath, ['--input-type=module', '-e', "for (const s of ['@boardgamecommons/host/api', '@boardgamecommons/host/frames', '@boardgamecommons/runtime/api', '@boardgamecommons/runtime/catalog', '@boardgamecommons/runtime/room']) console.log(import.meta.resolve(s))"], app).trim().split('\n');
     assert.equal(resolved.length, 5);
     for (const url of resolved) assert.ok(existsSync(new URL(url)), `installed file exists: ${url}`);
+    assert.ok(existsSync(new URL('./quickjs-metered.wasm', resolved[0])), 'the hosted rules engine ships');
 
     // Downstream bundlers must bundle every source-shipped browser and Worker package from installed tarballs.
     const browserBundle = await build({
@@ -187,7 +188,8 @@ test('a bgc init game installed from packed tarballs checks, simulates and plays
       platform: 'browser',
       format: 'esm',
       target: 'es2022',
-      external: ['cloudflare:workers', 'node:*'],
+      // Wrangler hands a .wasm file to the Worker as a compiled module.
+      external: ['cloudflare:workers', 'node:*', '*.wasm'],
       logLevel: 'silent',
     });
     assert.ok(workerBundle.outputFiles.some((f) => f.path.endsWith('.js') && f.contents.length > 0), 'Worker bundle emits JS');
