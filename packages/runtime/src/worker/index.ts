@@ -5,14 +5,29 @@
 import { DurableObject } from 'cloudflare:workers';
 import { CHAT_HISTORY_LIMIT, CHAT_MAX_LENGTH, REACTION_IDS, act, botMove, frameFor, frameFromView, playBotsWithStatus, startMatch, stateHash } from '@boardgamecommons/core';
 import type { Action, ChatMessage, ClientMessage, GameEvent, GameHost, Json, MatchRecord, ReactionId, SeatId, ServerMessage, Status } from '@boardgamecommons/core';
+import { PRE_TIMEOUT_MIN_SECONDS, computeAlarmSchedule } from '../push.ts';
 
 interface Env {
   ROOMS: any;
   SANDBOX: { fetch(url: string, init: object): Promise<Response> };
   TELEMETRY: { fetch(url: string, init: object): Promise<Response> };
   INTERNAL_KEY: string;
+  PUSH_WARNING_MIN_SECONDS?: string;
 }
-type Meta = { tableId?: string; turnSeconds?: number; turnDeadlineMs?: number; timerPhase?: string; timerSeconds?: number | null; revoked?: string; timeouts?: Record<SeatId, number>; rematchTableId?: string; rematchInitiatedBy?: string; seatNames?: Record<SeatId, string> };
+type Meta = {
+  tableId?: string;
+  turnSeconds?: number;
+  turnDeadlineMs?: number;
+  alarmStage?: 'warning' | 'timeout';
+  warningSentDeadlineMs?: number;
+  timerPhase?: string;
+  timerSeconds?: number | null;
+  revoked?: string;
+  timeouts?: Record<SeatId, number>;
+  rematchTableId?: string;
+  rematchInitiatedBy?: string;
+  seatNames?: Record<SeatId, string>;
+};
 
 const BOT_CPU_MS = 1000;
 // One room action may chain this many bot moves; a game whose bots never yield stalls instead of hogging the room.
@@ -136,33 +151,55 @@ export class MatchRoom extends DurableObject<Env> {
     this.rec = next;
     const effectiveTurnSeconds = status.turnSeconds !== undefined ? status.turnSeconds : (this.meta!.turnSeconds ?? null);
     const nextPhase = status.phaseKey;
+    const nowMs = Date.now();
+    let priorStatusResolved = prevStatus;
+    const getPriorStatus = async () => {
+      if (!priorStatusResolved && prev) priorStatusResolved = await host.status(prev.state);
+      return priorStatusResolved;
+    };
     if (over || !effectiveTurnSeconds) {
       await this.ctx.storage.deleteAlarm();
-      if (this.meta!.timerPhase !== undefined || this.meta!.timerSeconds !== null || this.meta!.turnDeadlineMs !== undefined) {
-        this.meta = { ...this.meta, timerPhase: undefined, timerSeconds: null, turnDeadlineMs: undefined };
+      if (this.meta!.timerPhase !== undefined || this.meta!.timerSeconds !== null || this.meta!.turnDeadlineMs !== undefined || this.meta!.alarmStage !== undefined) {
+        this.meta = { ...this.meta, timerPhase: undefined, timerSeconds: null, turnDeadlineMs: undefined, alarmStage: undefined, warningSentDeadlineMs: undefined };
         this.put('meta', this.meta);
       }
     } else {
       const currentAlarm = await this.ctx.storage.getAlarm();
-      const hasRunningAlarm = currentAlarm !== null && currentAlarm > Date.now();
+      const hasRunningAlarm = currentAlarm !== null && currentAlarm > nowMs;
       let preserve = false;
       if (prev && hasRunningAlarm && this.meta!.timerSeconds === effectiveTurnSeconds) {
         if (nextPhase !== undefined) {
           preserve = this.meta!.timerPhase === nextPhase;
         } else if (next.log.length > prev.log.length) {
-          const prior = prevStatus ?? await host.status(prev.state);
+          const prior = (await getPriorStatus())!;
           preserve =
             status.activeSeats.length > 0 &&
             status.activeSeats.length < prior.activeSeats.length &&
             status.activeSeats.every((s) => prior.activeSeats.includes(s));
         }
       }
-      const deadline = preserve && currentAlarm !== null ? currentAlarm : Date.now() + effectiveTurnSeconds * 1000;
+      const warningMinSeconds = Number(this.env.PUSH_WARNING_MIN_SECONDS) || PRE_TIMEOUT_MIN_SECONDS;
+      const preservedDeadline = this.meta!.turnDeadlineMs ?? currentAlarm;
+      const schedule = preserve && preservedDeadline !== null
+        ? { deadlineMs: preservedDeadline, alarmAtMs: currentAlarm!, alarmStage: this.meta!.alarmStage ?? ('timeout' as const) }
+        : computeAlarmSchedule(effectiveTurnSeconds, nowMs, warningMinSeconds);
       if (!preserve) {
-        await this.ctx.storage.setAlarm(deadline);
+        await this.ctx.storage.setAlarm(schedule.alarmAtMs);
       }
-      if (this.meta!.timerPhase !== nextPhase || this.meta!.timerSeconds !== effectiveTurnSeconds || this.meta!.turnDeadlineMs !== deadline) {
-        this.meta = { ...this.meta, timerPhase: nextPhase, timerSeconds: effectiveTurnSeconds, turnDeadlineMs: deadline };
+      if (
+        this.meta!.timerPhase !== nextPhase ||
+        this.meta!.timerSeconds !== effectiveTurnSeconds ||
+        this.meta!.turnDeadlineMs !== schedule.deadlineMs ||
+        this.meta!.alarmStage !== schedule.alarmStage
+      ) {
+        this.meta = {
+          ...this.meta,
+          timerPhase: nextPhase,
+          timerSeconds: effectiveTurnSeconds,
+          turnDeadlineMs: schedule.deadlineMs,
+          alarmStage: schedule.alarmStage,
+          ...(preserve ? {} : { warningSentDeadlineMs: undefined }),
+        };
         this.put('meta', this.meta);
       }
     }
@@ -171,6 +208,54 @@ export class MatchRoom extends DurableObject<Env> {
       await this.env.TELEMETRY.fetch('http://telemetry/commit', { method: 'POST', body });
     } catch (e) {
       console.error(`analytics report failed: ${(e as Error).message}`); // the move is committed; only its statistic is lost
+    }
+    if (!over && prev !== null) {
+      const activeHumans = status.activeSeats.filter((s) => !next.bots.includes(s));
+      if (activeHumans.length) {
+        const connected = this.connectedSeats();
+        const disconnected = activeHumans.filter((s) => !connected.has(s));
+        if (disconnected.length) {
+          try {
+            const prior = await getPriorStatus();
+            const priorActive = prior?.activeSeats ?? [];
+            const newlyActive = disconnected.filter((s) => !priorActive.includes(s));
+            if (newlyActive.length) {
+              await this.notifyPush('turn', newlyActive);
+            }
+          } catch (e) {
+            console.error(`turn push dispatch failed: ${(e as Error).message}`);
+          }
+        }
+      }
+    }
+  }
+
+  connectedSeats(): Set<SeatId> {
+    const connected = new Set<SeatId>();
+    for (const ws of this.ctx.getWebSockets() as WebSocket[]) {
+      const att = (ws as any).deserializeAttachment() as { seat?: SeatId | null } | null;
+      if (att?.seat) connected.add(att.seat);
+    }
+    return connected;
+  }
+
+  async notifyPush(kind: 'turn' | 'low-time', seats: SeatId[], remainingMs?: number) {
+    if (!seats.length || !this.meta?.tableId) return;
+    try {
+      const body = JSON.stringify({ tableId: this.meta.tableId, kind, seats, ...(remainingMs !== undefined ? { remainingMs } : {}) });
+      await this.env.TELEMETRY.fetch('http://telemetry/push', { method: 'POST', body });
+    } catch (e) {
+      console.error(`push dispatch failed: ${(e as Error).message}`);
+    }
+  }
+
+  async notifySeatCleared(seat: SeatId) {
+    if (!this.meta?.tableId) return;
+    try {
+      const body = JSON.stringify({ tableId: this.meta.tableId, seat });
+      await this.env.TELEMETRY.fetch('http://telemetry/seat-cleared', { method: 'POST', body });
+    } catch (e) {
+      console.error(`seat-cleared telemetry failed: ${(e as Error).message}`);
     }
   }
 
@@ -584,6 +669,7 @@ export class MatchRoom extends DurableObject<Env> {
       if (!res.ok) return this.send(ws, { t: 'error', error: res.error, clientMoveId });
       if (res.duplicate) return this.send(ws, { t: 'frame', frame: await this.makeFrame(host, rec, seat) });
       if (action.kind === 'move' || action.kind === 'abandon') this.clearTimeout(seat);
+      if (action.kind === 'abandon') await this.notifySeatCleared(seat);
       const settled = await this.bots(host, res.rec);
       await this.commit(host, rec, settled.rec, settled.status);
       await this.broadcast(host, rec, settled.rec);
@@ -609,6 +695,23 @@ export class MatchRoom extends DurableObject<Env> {
       const initialStatus = await host.status(rec.state);
       const effectiveTurnSeconds = initialStatus.turnSeconds !== undefined ? initialStatus.turnSeconds : (this.meta!.turnSeconds ?? null);
       if (initialStatus.outcome || !effectiveTurnSeconds) return;
+      const nowMs = Date.now();
+      const deadline = this.meta!.turnDeadlineMs;
+      if (this.meta!.alarmStage === 'warning' && typeof deadline === 'number' && deadline > nowMs) {
+        const activeHumans = initialStatus.activeSeats.filter((s) => !rec.bots.includes(s));
+        const alreadySent = this.meta!.warningSentDeadlineMs === deadline;
+        this.meta = { ...this.meta, alarmStage: 'timeout', warningSentDeadlineMs: deadline };
+        this.put('meta', this.meta);
+        await this.ctx.storage.setAlarm(deadline);
+        if (!alreadySent && activeHumans.length) {
+          const connected = this.connectedSeats();
+          const disconnected = activeHumans.filter((s) => !connected.has(s));
+          if (disconnected.length) {
+            await this.notifyPush('low-time', disconnected, Math.max(0, deadline - nowMs));
+          }
+        }
+        return;
+      }
       let status: Status | undefined = initialStatus;
       for (const seat of initialStatus.activeSeats.filter((s) => !rec.bots.includes(s))) {
         const current: Status = status ?? await host.status(next.state);

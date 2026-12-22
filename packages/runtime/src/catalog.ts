@@ -21,6 +21,7 @@ export type Table = { table_id: string; version_id: string; link_token: string; 
   /** Server-linked successor table once a seated player starts a rematch. */
   rematch_table_id: string | null };
 export type IssueReport = { id: number; table_id: string; seat: string; category: string; note: string; seq: number; submitted: number };
+export type PushSubscriptionRow = { table_id: string; seat: string; endpoint: string; p256dh: string; auth: string; warn_low_time: number; updated: number };
 
 /** The catalogue's queries on any `Db`, creating and migrating its tables first. */
 export function catalogOn(db: Db) {
@@ -42,11 +43,16 @@ export function catalogOn(db: Db) {
       expires INTEGER NOT NULL, redeemed INTEGER);
     CREATE TABLE IF NOT EXISTS issue_reports (id INTEGER PRIMARY KEY AUTOINCREMENT, table_id TEXT NOT NULL, seat TEXT NOT NULL,
       category TEXT NOT NULL, note TEXT NOT NULL, seq INTEGER NOT NULL, submitted INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS push_subscriptions (table_id TEXT NOT NULL, seat TEXT NOT NULL, endpoint TEXT NOT NULL,
+      p256dh TEXT NOT NULL, auth TEXT NOT NULL, warn_low_time INTEGER NOT NULL DEFAULT 1, updated INTEGER NOT NULL,
+      PRIMARY KEY (table_id, seat, endpoint));
     CREATE INDEX IF NOT EXISTS idx_versions_game_created ON versions(game_id, created);
     CREATE INDEX IF NOT EXISTS idx_tables_version_created ON tables(version_id, created);
     CREATE INDEX IF NOT EXISTS idx_tables_created ON tables(created);
     CREATE INDEX IF NOT EXISTS idx_seats_link_token ON seats(link_token);
     CREATE INDEX IF NOT EXISTS idx_issue_reports_table_seat_submitted ON issue_reports(table_id, seat, submitted);
+    CREATE INDEX IF NOT EXISTS idx_push_subscriptions_table_seat ON push_subscriptions(table_id, seat);
+    CREATE INDEX IF NOT EXISTS idx_push_subscriptions_endpoint ON push_subscriptions(endpoint);
   `);
   if (!db.all<{ name: string }>('PRAGMA table_info(versions)').some((c) => c.name === 'ai'))
     db.exec('ALTER TABLE versions ADD COLUMN ai TEXT;');
@@ -198,6 +204,29 @@ export function catalogOn(db: Db) {
         if (!seatRow) return null;
         return { seat: row.seat, nickname: seatRow.nickname, token: newSeatToken };
       });
+    },
+    upsertPushSubscription: (s: { table_id: string; seat: string; endpoint: string; p256dh: string; auth: string; warn_low_time?: boolean; now?: number }) =>
+      run(
+        'INSERT INTO push_subscriptions (table_id, seat, endpoint, p256dh, auth, warn_low_time, updated) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (table_id, seat, endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth, warn_low_time = excluded.warn_low_time, updated = excluded.updated',
+        s.table_id, s.seat, s.endpoint, s.p256dh, s.auth, s.warn_low_time === false ? 0 : 1, s.now ?? Date.now(),
+      ),
+    deletePushSubscription: (tableId: string, seat: string, endpoint?: string) =>
+      endpoint
+        ? run('DELETE FROM push_subscriptions WHERE table_id = ? AND seat = ? AND endpoint = ?', tableId, seat, endpoint).changes
+        : run('DELETE FROM push_subscriptions WHERE table_id = ? AND seat = ?', tableId, seat).changes,
+    deletePushSubscriptionsForSeat: (tableId: string, seat: string) =>
+      run('DELETE FROM push_subscriptions WHERE table_id = ? AND seat = ?', tableId, seat).changes,
+    deletePushSubscriptionsByEndpoint: (endpoint: string) =>
+      run('DELETE FROM push_subscriptions WHERE endpoint = ?', endpoint).changes,
+    pushSubscriptionsForSeat: (tableId: string, seat: string) =>
+      all<PushSubscriptionRow>('SELECT table_id, seat, endpoint, p256dh, auth, warn_low_time, updated FROM push_subscriptions WHERE table_id = ? AND seat = ?', tableId, seat),
+    pushSubscriptionsForSeats: (tableId: string, seats: string[]) => {
+      if (!seats.length) return [] as PushSubscriptionRow[];
+      const placeholders = seats.map(() => '?').join(', ');
+      return all<PushSubscriptionRow>(
+        `SELECT table_id, seat, endpoint, p256dh, auth, warn_low_time, updated FROM push_subscriptions WHERE table_id = ? AND seat IN (${placeholders})`,
+        tableId, ...seats,
+      );
     },
   };
 }

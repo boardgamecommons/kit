@@ -5,6 +5,7 @@ import { DurableObject, WorkerEntrypoint } from 'cloudflare:workers';
 import { admit, type GameHost } from '@boardgamecommons/core';
 import { handleApi } from '@boardgamecommons/runtime/api';
 import { catalogOn, type Db } from '@boardgamecommons/runtime/catalog';
+import { dispatchPushForTable, type PushRuntime } from '@boardgamecommons/runtime/push';
 import { MatchRoom } from '@boardgamecommons/runtime/room';
 import { shellSecurityHeaders } from '@boardgamecommons/runtime/security';
 
@@ -26,6 +27,10 @@ export interface Env {
   MAX_ROOMS?: string;
   /** A Worker secret: issues and withdraws Designer tokens and revokes any version (ticket 63). */
   ADMIN_SECRET?: string;
+  /** Optional Web Push VAPID keys; if omitted, the Catalog generates and stores a keypair automatically. */
+  VAPID_PUBLIC_KEY?: string;
+  VAPID_PRIVATE_KEY_JWK?: string;
+  VAPID_SUBJECT?: string;
 }
 
 const DAY = 86_400_000;
@@ -73,6 +78,55 @@ export class Catalog extends DurableObject<Env> {
       catalog.recordMoves(tableId, moves, winners, Date.now());
       return Response.json({});
     }
+    const pushRuntime: PushRuntime = {
+      vapid: env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY_JWK
+        ? { publicKey: env.VAPID_PUBLIC_KEY, privateKeyJwk: env.VAPID_PRIVATE_KEY_JWK, subject: env.VAPID_SUBJECT }
+        : undefined,
+      subject: env.VAPID_SUBJECT,
+    };
+    if (url.pathname === '/internal/push') {
+      if (req.method !== 'POST') return Response.json({ error: 'Method not allowed.' }, { status: 405 });
+      let body: unknown;
+      try {
+        body = await req.json();
+      } catch {
+        return Response.json({ error: 'Invalid JSON.' }, { status: 400 });
+      }
+      if (!body || typeof body !== 'object' || Array.isArray(body)) {
+        return Response.json({ error: 'Invalid push payload.' }, { status: 400 });
+      }
+      const { tableId, kind, seats, remainingMs } = body as Record<string, unknown>;
+      if (
+        typeof tableId !== 'string' ||
+        (kind !== 'turn' && kind !== 'low-time') ||
+        !Array.isArray(seats) ||
+        !seats.every((s) => typeof s === 'string')
+      ) {
+        return Response.json({ error: 'Invalid push payload.' }, { status: 400 });
+      }
+      await dispatchPushForTable(catalog, {
+        tableId,
+        kind,
+        seats,
+        remainingMs: typeof remainingMs === 'number' ? remainingMs : undefined,
+        runtime: pushRuntime,
+      });
+      return Response.json({});
+    }
+    if (url.pathname === '/internal/seat-cleared') {
+      if (req.method !== 'POST') return Response.json({ error: 'Method not allowed.' }, { status: 405 });
+      let body: unknown;
+      try {
+        body = await req.json();
+      } catch {
+        return Response.json({ error: 'Invalid JSON.' }, { status: 400 });
+      }
+      const { tableId, seat } = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
+      if (typeof tableId === 'string' && typeof seat === 'string') {
+        catalog.deletePushSubscriptionsForSeat(tableId, seat);
+      }
+      return Response.json({});
+    }
     const res = await handleApi(req, {
       catalog,
       bucket: env.BUNDLES,
@@ -90,6 +144,7 @@ export class Catalog extends DurableObject<Env> {
       analyticsStaleMs: 7 * DAY,
       // With no ADMIN_SECRET set, nobody is admin: the checks still hold.
       hosted: { adminSecret: env.ADMIN_SECRET ?? '' },
+      push: pushRuntime,
     });
     // A refusal can answer before the body is read. workerd then closes the connection, and the client's next request
     // on it fails, so read what is left first. Cancelling the body closes the connection too.
@@ -134,9 +189,11 @@ function sandboxHost(sandbox: Fetcher, from: { rules: string }): GameHost {
 export class TelemetryEntrypoint extends WorkerEntrypoint<Env> {
   async fetch(req: Request): Promise<Response> {
     const url = new URL(req.url);
-    if (url.pathname !== '/commit') return new Response('Not found', { status: 404 });
     if (req.method !== 'POST') return new Response('Method not allowed', { status: 405 });
-    return catalogOf(this.env).fetch(new Request('http://catalog/internal/commit', { method: 'POST', body: req.body }));
+    if (url.pathname === '/commit') return catalogOf(this.env).fetch(new Request('http://catalog/internal/commit', { method: 'POST', body: req.body }));
+    if (url.pathname === '/push') return catalogOf(this.env).fetch(new Request('http://catalog/internal/push', { method: 'POST', body: req.body }));
+    if (url.pathname === '/seat-cleared') return catalogOf(this.env).fetch(new Request('http://catalog/internal/seat-cleared', { method: 'POST', body: req.body }));
+    return new Response('Not found', { status: 404 });
   }
 }
 

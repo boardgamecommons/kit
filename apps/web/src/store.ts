@@ -46,6 +46,9 @@ export function saveSeat(tableId: string, token: string, nickname: string, game?
   } catch {
     markStorageFailed();
   }
+  try {
+    dispatchEvent(new CustomEvent('bgc:seat-saved', { detail: { tableId, token } }));
+  } catch {}
   return entry;
 }
 
@@ -112,12 +115,18 @@ export function updateSeatMeta(tableId: string, patch: { game?: string; status?:
 
 export function removeSeat(tableId: string) {
   const all = { ...seats() };
+  const removed = all[tableId];
   delete memorySeats[tableId];
   if (!(tableId in all)) return;
   delete all[tableId];
   try {
     localStorage.setItem('bgc:seats', JSON.stringify(all));
   } catch {}
+  if (removed?.token) {
+    try {
+      dispatchEvent(new CustomEvent('bgc:seat-removed', { detail: { tableId, token: removed.token } }));
+    } catch {}
+  }
 }
 
 export const lastNickname = () => {
@@ -184,6 +193,26 @@ export function saveSettings(s: Settings) {
     localStorage.setItem('bgc:settings', JSON.stringify(s));
   } catch {} // private mode: the settings last for this page only
   dispatchEvent(new Event('bgc:settings'));
+}
+
+const PUSH_WARN_KEY = 'bgc:push-warn-low-time';
+
+/** Whether pre-timeout warning pushes (at 25% remaining time) are enabled on this device; defaults to true. */
+export function pushWarnLowTime(): boolean {
+  try {
+    return localStorage.getItem(PUSH_WARN_KEY) !== '0';
+  } catch {
+    return true;
+  }
+}
+
+export function setPushWarnLowTime(enabled: boolean) {
+  try {
+    localStorage.setItem(PUSH_WARN_KEY, enabled ? '1' : '0');
+  } catch {}
+  try {
+    dispatchEvent(new Event('bgc:push-prefs'));
+  } catch {}
 }
 
 /** JSON from the runtime API, or `{error, status, code?, resetsAt?, openTableId?}` with a sentence a player can read. */

@@ -7,6 +7,7 @@ import { CHAT_HISTORY_LIMIT, CHAT_MAX_LENGTH, HOST_PROTOCOL_VERSIONS, INIT, SEAT
 import { api, apiUrl, isStorageFailed, joinTable, removeSeat, saveSettings, settings, updateSeatMeta, wsUrl, type ApiError } from './store.ts';
 import { isCapError, RecoveryPanel } from './recovery.tsx';
 import { computeSkewMs, formatCountdown, isLowTime, notifyTurn, playTurnChime, remainingTurnMs } from './turn-clock.ts';
+import { hasActivePushSubscription } from './push.ts';
 import { inviteAvailability, type TableSeatInfo } from './seats.ts';
 import { onFrame, onKeep, posted, type Picked } from './pick.ts';
 import { mergeFrameMessage, mergeSpectatorFrame, shouldAckMove } from './frame-sync.ts';
@@ -638,7 +639,9 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
     if (prevYourTurnRef.current === false && yourTurn) {
       const s = settings();
       playTurnChime(s, 'turn');
-      notifyTurn(tableId, shown.version.split('@')[0] ?? '', s);
+      if (!hasActivePushSubscription()) {
+        notifyTurn(tableId, shown.version.split('@')[0] ?? '', s);
+      }
     }
     prevYourTurnRef.current = yourTurn;
   }, [shown, yourTurn, revoked, tableId]);

@@ -3,8 +3,9 @@
 // @boardgamecommons/shell (ticket 62): a host mounts <Shell />; the Reference host's own page is main.tsx.
 import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { applySettings, type Frame, type Platform, type ServerMessage, type Settings } from '@boardgamecommons/core';
-import { api, apiUrl, clearHotSeats, lastNickname, loadHotSeats, removeSeat, saveHotSeats, saveSeat, saveSettings, seats, setApiBase, settings, startTable, testerId, updateSeatMeta, wsUrl, type ApiError, type LocalSeat } from './store.ts';
+import { api, apiUrl, clearHotSeats, lastNickname, loadHotSeats, pushWarnLowTime, removeSeat, saveHotSeats, saveSeat, saveSettings, seats, setApiBase, setPushWarnLowTime, settings, startTable, testerId, updateSeatMeta, wsUrl, type ApiError, type LocalSeat } from './store.ts';
 import { TURN_TIMER_PRESETS, computeSkewMs, formatCountdown, isLowTime, remainingTurnMs } from './turn-clock.ts';
+import { disablePushSubscriptions, ensurePushSubscription, getExistingPushSubscription, getPushSupport, pushSupportMessage, removeSeatPushSubscription, sendTestPushAlert, syncAllSeatPushSubscriptions, syncSeatPushSubscription } from './push.ts';
 import { Dashboard } from './dashboard.tsx';
 import { RecoveryPanel } from './recovery.tsx';
 import { SHELL_RULEBOOKS, rulebookFor, type RuleSectionId } from './rules.ts';
@@ -932,14 +933,70 @@ function Queue() {
 // AccessibilitySettingsHub, minimal (PRD §9, T-8): text size, animation speed, contrast and turn alerts, kept per device.
 function Settings() {
   const [s, setS] = useState(settings);
+  const [warnLowTime, setWarnLowTime] = useState(pushWarnLowTime);
   const [notifHint, setNotifHint] = useState('');
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushSubscribed, setPushSubscribed] = useState(false);
+  const [seatCount, setSeatCount] = useState(() => Object.keys(seats()).length);
+  const [testAlertStatus, setTestAlertStatus] = useState('');
   const detailsRef = useRef<HTMLDetailsElement>(null);
   const summaryRef = useRef<HTMLElement>(null);
+  const pushSupport = getPushSupport();
+  const notificationsOn = Boolean(s.notifications) && (typeof Notification === 'undefined' || Notification.permission === 'granted');
+
   useEffect(() => {
     const sync = () => setS(settings());
+    const syncPrefs = () => setWarnLowTime(pushWarnLowTime());
+    const onSeatSaved = (ev: Event) => {
+      setSeatCount(Object.keys(seats()).length);
+      const detail = (ev as CustomEvent<{ tableId?: string; token?: string }>).detail;
+      if (detail?.tableId && detail?.token && settings().notifications && getPushSupport() === 'supported') {
+        void syncSeatPushSubscription(detail.tableId, detail.token, { warnLowTime: pushWarnLowTime() }).then((ok) => {
+          if (ok) setPushSubscribed(true);
+        });
+      }
+    };
+    const onSeatRemoved = (ev: Event) => {
+      setSeatCount(Object.keys(seats()).length);
+      const detail = (ev as CustomEvent<{ tableId?: string; token?: string }>).detail;
+      if (detail?.tableId && detail?.token) {
+        void removeSeatPushSubscription(detail.tableId, detail.token);
+      }
+    };
     window.addEventListener('bgc:settings', sync);
-    return () => window.removeEventListener('bgc:settings', sync);
+    window.addEventListener('bgc:push-prefs', syncPrefs);
+    window.addEventListener('bgc:seat-saved', onSeatSaved);
+    window.addEventListener('bgc:seat-removed', onSeatRemoved);
+    return () => {
+      window.removeEventListener('bgc:settings', sync);
+      window.removeEventListener('bgc:push-prefs', syncPrefs);
+      window.removeEventListener('bgc:seat-saved', onSeatSaved);
+      window.removeEventListener('bgc:seat-removed', onSeatRemoved);
+    };
   }, []);
+
+  useEffect(() => {
+    if (!notificationsOn || pushSupport !== 'supported') {
+      setPushSubscribed(false);
+      return;
+    }
+    let cancelled = false;
+    void getExistingPushSubscription().then((existing) => {
+      if (cancelled) return;
+      if (existing) {
+        setPushSubscribed(true);
+        void syncAllSeatPushSubscriptions({ subscription: existing, warnLowTime });
+      } else {
+        void syncAllSeatPushSubscriptions({ warnLowTime }).then((res) => {
+          if (!cancelled && res.subscription) setPushSubscribed(true);
+        });
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [notificationsOn, pushSupport, warnLowTime]);
+
   useEffect(() => {
     applySettings(s);
     const cur = settings();
@@ -986,35 +1043,78 @@ function Settings() {
     };
   }, []);
   const clearTooltipSuppression = () => summaryRef.current?.removeAttribute('data-tooltip-suppressed');
-  const notifyPanel = () => window.dispatchEvent(new Event('bgc:panel'));
+  const notifyPanel = () => {
+    setSeatCount(Object.keys(seats()).length);
+    window.dispatchEvent(new Event('bgc:panel'));
+  };
   const turnSoundOn = s.turnSound !== false;
-  const notificationsOn = Boolean(s.notifications) && (typeof Notification === 'undefined' || Notification.permission === 'granted');
   const toggleNotifications = async () => {
     setNotifHint('');
+    setTestAlertStatus('');
     if (notificationsOn) {
-      setS((cur) => ({ ...cur, notifications: false }));
+      setPushBusy(true);
+      try {
+        await disablePushSubscriptions();
+      } finally {
+        setPushBusy(false);
+        setPushSubscribed(false);
+        setS((cur) => ({ ...cur, notifications: false }));
+      }
       return;
     }
-    if (typeof Notification === 'undefined') {
-      setNotifHint('Notifications are not supported in this browser.');
+    const support = getPushSupport();
+    if (support === 'ios-home-screen-required' || support === 'unsupported' || support === 'denied') {
+      setNotifHint(pushSupportMessage(support));
       return;
     }
-    if (Notification.permission === 'granted') {
-      setS((cur) => ({ ...cur, notifications: true }));
-      return;
-    }
-    if (Notification.permission === 'denied') {
-      setNotifHint('Notifications are blocked in browser settings.');
-      return;
-    }
+    setPushBusy(true);
     try {
-      const perm = await Notification.requestPermission();
-      if (perm === 'granted') setS((cur) => ({ ...cur, notifications: true }));
-      else setNotifHint('Browser notification permission was not granted.');
+      let perm = Notification.permission;
+      if (perm !== 'granted') {
+        perm = await Notification.requestPermission();
+      }
+      if (perm !== 'granted') {
+        setNotifHint('Browser notification permission was not granted.');
+        return;
+      }
+      if (support === 'push-unsupported') {
+        setS((cur) => ({ ...cur, notifications: true }));
+        setNotifHint(pushSupportMessage(support));
+        return;
+      }
+      const ensured = await ensurePushSubscription();
+      if (!ensured.subscription) {
+        setS((cur) => ({ ...cur, notifications: true }));
+        setNotifHint(ensured.error ?? 'Could not subscribe to background push; tab alerts remain enabled.');
+        return;
+      }
+      setPushSubscribed(true);
+      setS((cur) => ({ ...cur, notifications: true }));
+      await syncAllSeatPushSubscriptions({ subscription: ensured.subscription, warnLowTime });
     } catch {
-      setNotifHint('Could not request notification permission.');
+      setNotifHint('Could not enable push alerts.');
+    } finally {
+      setPushBusy(false);
     }
   };
+  const toggleWarnLowTime = (checked: boolean) => {
+    setWarnLowTime(checked);
+    setPushWarnLowTime(checked);
+    if (notificationsOn && pushSupport === 'supported') {
+      void syncAllSeatPushSubscriptions({ warnLowTime: checked });
+    }
+  };
+  const handleTestAlert = async () => {
+    setNotifHint('');
+    setTestAlertStatus('Sending…');
+    const res = await sendTestPushAlert();
+    setTestAlertStatus(res.message);
+    setTimeout(() => setTestAlertStatus((cur) => (cur === res.message ? '' : cur)), 2500);
+  };
+  const supportNotice = !notificationsOn && pushSupport !== 'supported' ? pushSupportMessage(pushSupport) : '';
+  const activeStatusText = notificationsOn && pushSubscribed
+    ? (seatCount > 0 ? `Active on this device for ${seatCount} ${seatCount === 1 ? 'table' : 'tables'}` : 'Active on this device')
+    : '';
   return (
     <details ref={detailsRef} className="settings" onToggle={notifyPanel}>
       <summary
@@ -1074,26 +1174,59 @@ function Settings() {
             </span>
           </button>
         </div>
-        <div className="settings-toggle">
-          <div className="settings-toggle-copy">
-            <span className="settings-toggle-label" id="setting-notifications-label">Browser notifications</span>
-            <span className="settings-toggle-desc">Alert when tab is in background</span>
+        <div className="settings-push-group">
+          <div className="settings-toggle">
+            <div className="settings-toggle-copy">
+              <span className="settings-toggle-label" id="setting-notifications-label">Browser push alerts</span>
+              <span className="settings-toggle-desc">Alerts even when this tab is closed</span>
+            </div>
+            <button
+              type="button"
+              role="switch"
+              aria-checked={notificationsOn}
+              aria-labelledby="setting-notifications-label"
+              aria-busy={pushBusy || undefined}
+              disabled={pushBusy}
+              className="toggle-switch"
+              data-testid="setting-notifications"
+              onClick={() => void toggleNotifications()}
+            >
+              <span className="toggle-track" aria-hidden="true">
+                <span className="toggle-thumb" />
+              </span>
+            </button>
           </div>
-          <button
-            type="button"
-            role="switch"
-            aria-checked={notificationsOn}
-            aria-labelledby="setting-notifications-label"
-            className="toggle-switch"
-            data-testid="setting-notifications"
-            onClick={() => void toggleNotifications()}
-          >
-            <span className="toggle-track" aria-hidden="true">
-              <span className="toggle-thumb" />
-            </span>
-          </button>
+          {activeStatusText && (
+            <p className="settings-push-status" data-testid="push-active-status" role="status">
+              <span className="settings-push-dot" aria-hidden="true" />
+              {activeStatusText}
+            </p>
+          )}
+          {notificationsOn && (
+            <>
+              <label className="settings-checkbox">
+                <input
+                  type="checkbox"
+                  checked={warnLowTime}
+                  data-testid="setting-warn-low-time"
+                  onChange={(e) => toggleWarnLowTime(e.target.checked)}
+                />
+                <span>Warn before turn timeout (at 25% time left)</span>
+              </label>
+              <button
+                type="button"
+                className="secondary settings-test-btn"
+                data-testid="send-test-alert"
+                onClick={() => void handleTestAlert()}
+              >
+                {testAlertStatus || 'Send test alert'}
+              </button>
+            </>
+          )}
+          {(notifHint || supportNotice) && (
+            <p className="settings-hint" role="status">{notifHint || supportNotice}</p>
+          )}
         </div>
-        {notifHint && <p className="settings-hint" role="status">{notifHint}</p>}
       </div>
     </details>
   );

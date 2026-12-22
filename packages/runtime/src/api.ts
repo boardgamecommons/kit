@@ -6,6 +6,7 @@ import { HOST_PROTOCOL_VERSIONS, licenceProblem, manifestProblem } from '@boardg
 import QRCode from 'qrcode';
 import { gameAnalytics } from './analytics.ts';
 import type { Catalog } from './catalog.ts';
+import { dispatchPushForTable, ensureVapidKeys, validatePushSubscription, type PushRuntime } from './push.ts';
 
 /** An admission problem; the seed and move are missing when the sandbox itself failed. */
 type Problem = { kind: string; message: string; seed?: number; seq?: number };
@@ -25,6 +26,8 @@ export type ApiCtx = {
   /** Set on the hosted host (ticket 63): publish and revoke need a Designer's token, publish needs licences inside
    * ADR 0006 (c), and the admin secret issues tokens and revokes anything. The Reference host leaves it unset. */
   hosted?: { adminSecret: string };
+  /** Optional Web Push VAPID keys and transport override. */
+  push?: PushRuntime;
 };
 
 type ErrorMeta = { code?: string; resetsAt?: string; openTableId?: string | null };
@@ -118,7 +121,9 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
     }
     const route = parts[0] === 'tables' && parts.length === 5 && parts[2] === 'seats' && parts[4] === 'reissue'
       ? `${req.method} tables/:id/seats/:seat/reissue`
-      : `${req.method} ${parts[0]}${parts.length > 1 ? '/:id' : ''}${parts.slice(2).map((p) => `/${p}`).join('')}`;
+      : parts[0] === 'push' && parts.length === 2
+        ? `${req.method} push/${parts[1]}`
+        : `${req.method} ${parts[0]}${parts.length > 1 ? '/:id' : ''}${parts.slice(2).map((p) => `/${p}`).join('')}`;
     const { catalog } = ctx;
     const linkOf = (t: string) => `${ctx.shellUrl}/g/${t}`;
     const frameUrl = (versionId: string) => `${ctx.sandboxUrl}/bundle/${encodeURIComponent(versionId)}/${catalog.version(versionId)?.ui ?? 'ui/index.html'}`;
@@ -371,7 +376,10 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         const seat = typeof seatToken === 'string' ? catalog.seatFor(t.table_id, seatToken) : undefined;
         if (!seat) throw new HttpError(403, 'Only a player seated at this table can leave it.');
         const r = await ctx.room(t.table_id, 'leave', { seat });
-        if (r.status === 200) catalog.addBot(t.table_id, Number(seat.slice(1)));
+        if (r.status === 200) {
+          catalog.addBot(t.table_id, Number(seat.slice(1)));
+          catalog.deletePushSubscriptionsForSeat(t.table_id, seat);
+        }
         return send(r.status, r.body);
       }
       case 'POST tables/:id/expel': {
@@ -382,7 +390,10 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         if (!by) throw new HttpError(403, 'Only a player seated at this table can expel a timed-out opponent.');
         if (typeof targetSeat !== 'string' || !targetSeat) throw new HttpError(400, 'Choose the seat to expel.');
         const r = await ctx.room(t.table_id, 'expel', { by, seat: targetSeat });
-        if (r.status === 200) catalog.addBot(t.table_id, Number(targetSeat.slice(1)));
+        if (r.status === 200) {
+          catalog.addBot(t.table_id, Number(targetSeat.slice(1)));
+          catalog.deletePushSubscriptionsForSeat(t.table_id, targetSeat);
+        }
         return send(r.status, r.body);
       }
       case 'POST tables/:id/reclaim-token': {
@@ -418,6 +429,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         const kind = rawToken ? 'token' : 'code';
         const redeemed = catalog.redeemReclaimToken(t.table_id, hash, kind, Date.now(), token());
         if (!redeemed) throw new HttpError(403, 'That seat recovery link or code is invalid, already used, or expired.');
+        catalog.deletePushSubscriptionsForSeat(t.table_id, redeemed.seat);
         await ctx.room(t.table_id, 'disconnect', { seat: redeemed.seat });
         return send(200, { seat: redeemed.seat, token: redeemed.token, nickname: redeemed.nickname });
       }
@@ -435,6 +447,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         const info = catalog.seatInfoBySeat(t.table_id, targetSeat);
         if (!info) throw new HttpError(404, 'That seat is not occupied.');
         catalog.rotateSeatToken(t.table_id, targetSeat, token());
+        catalog.deletePushSubscriptionsForSeat(t.table_id, targetSeat);
         await ctx.room(t.table_id, 'disconnect', { seat: targetSeat });
         const now = Date.now();
         const expiresAt = now + RECLAIM_TTL_MS;
@@ -474,7 +487,60 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         const seat = typeof seatToken === 'string' ? catalog.seatFor(t.table_id, seatToken) : undefined;
         if (!seat) throw new HttpError(403, 'Only a player seated at this table can abandon it.');
         const r = await ctx.room(t.table_id, 'abandon', { seat });
+        if (r.status === 200) catalog.deletePushSubscriptionsForSeat(t.table_id, seat);
         return send(r.status, r.body);
+      }
+      case 'GET push/vapid-public-key': {
+        const vapid = await ensureVapidKeys(catalog, ctx.push);
+        return send(200, { publicKey: vapid.publicKey });
+      }
+      case 'PUT tables/:id/push-subscription':
+      case 'POST tables/:id/push-subscription': {
+        const t = table(parts[1]);
+        liveVersion(t.version_id);
+        const body = await readJson(req, 10_000);
+        const seatToken = typeof body.token === 'string' ? body.token : bearer;
+        const seat = typeof seatToken === 'string' ? catalog.seatFor(t.table_id, seatToken) : undefined;
+        if (!seat) throw new HttpError(403, 'Only a player seated at this table can subscribe to push alerts.');
+        const validated = validatePushSubscription(body.subscription);
+        if (!validated.ok) throw new HttpError(400, validated.error);
+        const warnLowTime = body.warnLowTime !== false;
+        catalog.upsertPushSubscription({
+          table_id: t.table_id,
+          seat,
+          endpoint: validated.value.endpoint,
+          p256dh: validated.value.keys.p256dh,
+          auth: validated.value.keys.auth,
+          warn_low_time: warnLowTime,
+        });
+        return send(200, { ok: true, tableId: t.table_id, seat, warnLowTime });
+      }
+      case 'DELETE tables/:id/push-subscription': {
+        const t = table(parts[1]);
+        const body = await readJson(req, 10_000);
+        const seatToken = typeof body.token === 'string' ? body.token : bearer;
+        const seat = typeof seatToken === 'string' ? catalog.seatFor(t.table_id, seatToken) : undefined;
+        if (!seat) throw new HttpError(403, 'Only a player seated at this table can remove push alerts.');
+        const endpoint = typeof body.endpoint === 'string' && body.endpoint.trim() ? body.endpoint.trim() : undefined;
+        const deleted = catalog.deletePushSubscription(t.table_id, seat, endpoint);
+        return send(200, { ok: true, deleted });
+      }
+      case 'POST tables/:id/push-test': {
+        const t = table(parts[1]);
+        liveVersion(t.version_id);
+        const body = await readJson(req, 10_000);
+        const seatToken = typeof body.token === 'string' ? body.token : bearer;
+        const seat = typeof seatToken === 'string' ? catalog.seatFor(t.table_id, seatToken) : undefined;
+        if (!seat) throw new HttpError(403, 'Only a player seated at this table can send a test alert.');
+        const endpoint = typeof body.endpoint === 'string' && body.endpoint.trim() ? body.endpoint.trim() : undefined;
+        const result = await dispatchPushForTable(catalog, {
+          tableId: t.table_id,
+          seats: [seat],
+          kind: 'test',
+          endpointFilter: endpoint,
+          runtime: ctx.push,
+        });
+        return send(200, { ok: true, ...result });
       }
       case 'GET tables/:id/public-frame': {
         const t = table(parts[1]);
