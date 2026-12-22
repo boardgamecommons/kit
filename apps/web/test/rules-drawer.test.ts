@@ -16,6 +16,7 @@ test('play shell exposes Help link, Rules and Report Bug drawer tabs without rel
       await page.goto(joinUrl);
       await page.locator('[data-testid=shell-help]').click();
       await page.locator('#help-dialog-title').waitFor();
+      assert.equal(await page.locator('#help-game-select').inputValue(), 'hex', 'Help opens at the game the guest was invited to');
       await page.locator('.help-dialog .rule-pill', { hasText: 'Turn Phases' }).click();
       assert.equal(await page.locator('.help-dialog .rule-badge').count(), 0, 'Help dialog Turn Phases has no static Active badge');
       assert.equal(await page.locator('#help-dialog-title').innerText(), 'Game Rules');

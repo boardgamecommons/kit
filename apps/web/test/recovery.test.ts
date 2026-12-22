@@ -610,11 +610,11 @@ test('Join TABLE_FULL and TESTER_CAP_REACHED are player-scoped without waitlist,
         // 1. Join 409 TABLE_FULL: single unified full-table view with Watch live, Join an open table, Start a new table, no waitlist.
         joinMode = 'TABLE_FULL';
         await page.goto(`${baseUrl}/t/tbl1`);
-        await page.getByRole('textbox', { name: 'Nickname' }).fill('Sam');
+        await page.getByRole('textbox', { name: 'Your name' }).fill('Sam');
         await page.getByTestId('join').click();
-        await page.getByTestId('recovery-panel').waitFor();
-        assert.equal(await page.getByTestId('table-full').count(), 1);
-        assert.equal(await page.getByTestId('recovery-panel').count(), 1);
+        await page.getByTestId('table-full').waitFor();
+        assert.equal(await page.getByTestId('recovery-panel').count(), 0, 'the invite card itself says the table is full');
+        assert.equal(await page.getByRole('alert').count(), 1, 'and says why the seat was not taken');
         assert.equal(await page.getByTestId('watch-live').count(), 1);
         assert.ok((await page.getByTestId('watch-live').getAttribute('class'))?.includes('primary'));
         assert.equal(await page.getByTestId('join-open-table').getAttribute('href'), '/t/open-tbl-2');
@@ -624,7 +624,7 @@ test('Join TABLE_FULL and TESTER_CAP_REACHED are player-scoped without waitlist,
         // 2. Join 403 TESTER_CAP_REACHED: Playtest invite limit reached, no Phase 1, no monthly reset text, Watch live, no waitlist.
         joinMode = 'TESTER_CAP_REACHED';
         await page.goto(`${baseUrl}/t/tbl1`);
-        await page.getByRole('textbox', { name: 'Nickname' }).fill('NewPlayer');
+        await page.getByRole('textbox', { name: 'Your name' }).fill('NewPlayer');
         await page.getByTestId('join').click();
         const testerPanel = page.getByTestId('recovery-panel');
         await testerPanel.waitFor();

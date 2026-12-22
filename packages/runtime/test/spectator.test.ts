@@ -7,7 +7,7 @@ test('spectator watch flow: full table, open table, ?watch=1, 409 race, live WS 
     const { linkToken } = await push(stack, `${root}/packages/games/hex`);
     const browserInstance = await browser();
     try {
-      // 1. Open table: shows Take a seat (primary) + Watch live (secondary); watching shows Watching badge + Take a seat button.
+      // 1. Open table: shows Take a seat (primary) and a quieter Watch; watching shows Watching badge + Take a seat button.
       const openTable = await createTable(stack, linkToken, 2);
       await join(stack, openTable.tableId, 'Alice');
       const openCtx = await browserInstance.newContext();
@@ -22,7 +22,7 @@ test('spectator watch flow: full table, open table, ?watch=1, 409 race, live WS 
       await joinBtn.waitFor();
       await watchBtn.waitFor();
       assert.ok((await joinBtn.getAttribute('class'))?.includes('primary'));
-      assert.ok((await watchBtn.getAttribute('class'))?.includes('secondary'));
+      assert.ok(!(await watchBtn.getAttribute('class'))?.includes('primary'));
 
       await watchBtn.click();
       await openPage.locator('[data-testid=waiting-lobby]').waitFor();
@@ -39,12 +39,12 @@ test('spectator watch flow: full table, open table, ?watch=1, 409 race, live WS 
       await openPage.getByTestId('take-seat').click();
       await openPage.getByTestId('join').waitFor();
 
-      // 2. 409 race condition: last seat fills while visitor is on the join form.
-      await openPage.getByRole('textbox', { name: 'Nickname' }).fill('Latecomer');
+      // 2. The last seat fills while a visitor types their name: the card says so before they press anything.
+      //    (A press that loses the race gets a 409, which apps/web/test/recovery.test.ts covers.)
+      await openPage.getByRole('textbox', { name: 'Your name' }).fill('Latecomer');
       await join(stack, openTable.tableId, 'Bob');
-      await openPage.getByTestId('join').click();
-      await openPage.getByTestId('message').waitFor();
       await openPage.getByTestId('table-full').waitFor();
+      assert.equal(await openPage.getByTestId('join').count(), 0);
       assert.ok((await openPage.getByTestId('watch-live').getAttribute('class'))?.includes('primary'));
       await openCtx.close();
 

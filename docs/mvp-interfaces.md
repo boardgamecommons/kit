@@ -18,7 +18,7 @@ and in the checks in the same commit, and say why in the commit message.
 | `packages/runtime/src/stack.ts` | `@boardgamecommons/runtime`: `startStack({dataDir, budget?: {maxRooms, maxBundleBytes}})` → `{apiUrl, shellUrl, sandboxUrl, dataDir, restart(), stop()}`; `restart()` keeps ports and storage. Subpaths `./api`, `./catalog`, `./push`, `./room`, `./security` ship source for Worker bundlers |
 | `packages/runtime/src/worker/` | all code that runs inside workerd (rooms); no `setTimeout`/`setInterval` |
 | `packages/host` | `@boardgamecommons/host`: hosted Cloudflare Workers (`./api`, `./frames`), shipped as source. The API Worker runs rules itself (`src/rules.ts`): it needs `limits.cpu_ms`, and no sandbox binding |
-| `apps/web` | `@boardgamecommons/shell`: `<Shell apiBase>` component (`.`) and built stylesheet (`./shell.css`) |
+| `apps/web` | `@boardgamecommons/shell`: `<Shell apiBase gameArt table>` component (`.`): `gameArt(gameId)` is the picture shown until a game has drawn, `table` is a `TableInfo` the host already fetched and built stylesheet (`./shell.css`) |
 | `packages/cli/src/main.ts` | `@boardgamecommons/cli`: `sim`, `bots`, `fuzz`, `replay`, `push`, `dev`, `init`, `rules` (below) |
 
 `hostOf` adapts a `Game` to the async host the kernel calls, so the same kernel runs in-process (CLI,
@@ -131,7 +131,7 @@ Playtest analytics (R-6, ADR 0003):
 
 | Selector | Meaning |
 | -------- | ------- |
-| `/t/:tableId` | join page, then the table; `input[name=nickname]`, `[data-testid=join]`, `img[data-testid=invite-qr]` (QR of the join URL) |
+| `/t/:tableId` | one table page from invite to match. A guest gets `[data-testid=arrival]` ("Hex with Priya", the open seats, `input[name=nickname]`, `[data-testid=join]`) beside the game, which loads while they read. A seated player gets `[data-testid=waiting-lobby]` until the match starts: `[data-testid=invite-share]` where the device has a share sheet, `[data-testid=invite-copy]`, `img[data-testid=invite-qr]` (QR of the join URL) |
 | `[data-testid=seated]` | shown once seated |
 | `[data-testid=seat-view]` | `data-seq` (frame seq), `data-your-turn` (`true`/`false`) |
 | `iframe[data-testid=game-frame]` | the game UI, from `sandboxUrl`, `sandbox="allow-scripts"`, `connect-src 'none'` |

@@ -1,7 +1,7 @@
 // The Board Game Commons platform shell (PRD §9): join, game landing, Your-turn queue, settings. Pages are full loads;
 // the only client state worth keeping across them is the seat tokens in store.ts. Published as
 // @boardgamecommons/shell (ticket 62): a host mounts <Shell />; the Reference host's own page is main.tsx.
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { BOT_DIFFICULTIES, SEAT_SHAPES, applySettings, type BotDifficulty, type Frame, type Platform, type ServerMessage, type Settings } from '@boardgamecommons/core';
 import { SEAT_LOST, api, apiUrl, clearHotSeats, lastNickname, loadHotSeats, pushWarnLowTime, removeSeat, saveHotSeats, saveSeat, saveSettings, seats, setApiBase, setPushWarnLowTime, settings, startTable, testerId, updateSeatMeta, wsUrl, type ApiError, type LocalSeat, type OpenTableListing, type TableVisibility } from './store.ts';
 import { TURN_TIMER_PRESETS, computeSkewMs, formatCountdown, isLowTime, remainingTurnMs } from './turn-clock.ts';
@@ -13,7 +13,8 @@ import { clampBotCount, formatBotDifficulty, landingSeatSummary, normalizeBotSea
 import { computeMatchResult, formatCompletionDate, outcomeLabel, type MatchOutcomeResult } from './match-summary.ts';
 import { ModalShell } from './modal-shell.tsx';
 import { SharedBallot } from './shared-ballot.tsx';
-import { Invite, Table } from './table.tsx';
+import { Arrival } from './arrival.tsx';
+import { GameArt, KnownTable, Table, type TableInfo } from './table.tsx';
 
 /** Detect host OS family once for HUD chrome material tokens (ADR 0007). Never branch game layouts on this. */
 function detectPlatform(): Platform {
@@ -37,16 +38,17 @@ export function formatShellTitle(pageTitle?: string): string {
   return trimmed ? `${trimmed} · ${SITE_TITLE}` : SITE_TITLE;
 }
 
-/** Keeps `document.title` aligned with the active Kit Shell view and async loaded game or table metadata. */
-export function useDocumentTitle(title: string) {
+/** Keeps `document.title` aligned with the active Kit Shell view and async loaded game or table metadata. `null` leaves it alone. */
+export function useDocumentTitle(title: string | null) {
   useEffect(() => {
-    if (typeof document !== 'undefined') document.title = title;
+    if (typeof document !== 'undefined' && title !== null) document.title = title;
   }, [title]);
 }
 
 function App() {
   const path = location.pathname;
   const [helpOpen, setHelpOpen] = useState(false);
+  const [helpGame, setHelpGame] = useState<string>();
   let m: RegExpMatchArray | null;
   const page = (m = path.match(/^\/t\/([^/]+)/)) ? (new URLSearchParams(location.search).has('shared') ? <SharedTablePage tableId={m[1]} /> : <TablePage tableId={m[1]} />)
     : (m = path.match(/^\/g\/([^/]+)\/dashboard/)) ? <DashboardPage linkToken={m[1]} />
@@ -54,9 +56,11 @@ function App() {
     : path === '/queue' ? <Queue />
     : <Home />;
   const openHelp = () => {
-    const detail = { tab: 'rules' as const, handled: false };
+    const detail: { tab: 'rules'; handled: boolean; gameId?: string } = { tab: 'rules', handled: false };
     window.dispatchEvent(new CustomEvent('bgc:open-help', { detail }));
-    if (!detail.handled) setHelpOpen(true);
+    if (detail.handled) return;
+    setHelpGame(detail.gameId);
+    setHelpOpen(true);
   };
   return (
     <ModalShell
@@ -79,14 +83,14 @@ function App() {
       )}
     >
       <main>{page}</main>
-      <HelpDialog open={helpOpen} onClose={() => setHelpOpen(false)} />
+      <HelpDialog key={helpGame} game={helpGame} open={helpOpen} onClose={() => setHelpOpen(false)} />
     </ModalShell>
   );
 }
 
-function HelpDialog({ open, onClose }: { open: boolean; onClose(): void }) {
+function HelpDialog({ game = 'harbour-watch', open, onClose }: { game?: string; open: boolean; onClose(): void }) {
   const ref = useRef<HTMLDialogElement>(null);
-  const [gameId, setGameId] = useState('harbour-watch');
+  const [gameId, setGameId] = useState(game);
   const [section, setSection] = useState<RuleSectionId>('overview');
   const rulebook = rulebookFor(gameId);
 
@@ -265,7 +269,8 @@ function TablePage({ tableId }: { tableId: string }) {
   const [reclaimError, setReclaimError] = useState('');
   const [gameName, setGameName] = useState<string | null>(null);
   const shortId = tableId.slice(0, 6);
-  useDocumentTitle(formatShellTitle(gameName ? `${gameName} — Table ${shortId}` : `Table ${shortId}`));
+  const arriving = !seat && !watching && !reclaiming;
+  useDocumentTitle(arriving ? null : formatShellTitle(gameName ? `${gameName} — Table ${shortId}` : `Table ${shortId}`));
 
   useEffect(() => {
     if (!reclaimToken) return;
@@ -293,9 +298,19 @@ function TablePage({ tableId }: { tableId: string }) {
       </section>
     );
   }
-  if (seat) return <Table tableId={tableId} token={seat.token} nickname={seat.nickname} onGameName={setGameName} />;
-  if (watching) return <Table tableId={tableId} token={null} nickname="" onTakeSeat={() => setWatching(false)} onGameName={setGameName} />;
-  return <Join tableId={tableId} onSeated={setSeat} onWatch={() => setWatching(true)} initialError={reclaimError} />;
+  // One Table from arriving to playing: the game it loaded for a guest is the game they then play.
+  return (
+    <Table
+      tableId={tableId}
+      token={seat?.token ?? null}
+      nickname={seat?.nickname ?? ''}
+      onTakeSeat={() => setWatching(false)}
+      onGameName={setGameName}
+      arrival={!arriving ? undefined : (info) => (
+        <Arrival tableId={tableId} info={info} onSeated={setSeat} onWatch={() => setWatching(true)} initialError={reclaimError} />
+      )}
+    />
+  );
 }
 
 function NicknameField({ value, onChange }: { value: string; onChange(v: string): void }) {
@@ -307,142 +322,33 @@ function NicknameField({ value, onChange }: { value: string; onChange(v: string)
   );
 }
 
-function Join({ tableId, onSeated, onWatch, shared = false, initialError = '' }: { tableId: string; onSeated(s: LocalSeat): void; onWatch?: () => void; shared?: boolean; initialError?: string }) {
-  const [nickname, setNickname] = useState(() => shared ? '' : lastNickname());
-  const [error, setError] = useState(initialError);
-  const [joinError, setJoinError] = useState<ApiError | null>(null);
+/** Adds a player to a shared device. An invited guest meets `Arrival` instead. */
+function SharedJoin({ tableId, onSeated }: { tableId: string; onSeated(s: LocalSeat): void }) {
+  const [nickname, setNickname] = useState('');
+  const [error, setError] = useState<ApiError | null>(null);
   const [busy, setBusy] = useState(false);
-  const [showRecover, setShowRecover] = useState(false);
-  const [code, setCode] = useState('');
-  const [recoverBusy, setRecoverBusy] = useState(false);
-  const [full, setFull] = useState(false);
-  const [openTableId, setOpenTableId] = useState<string | null>(null);
-  const [linkToken, setLinkToken] = useState('');
-  useEffect(() => {
-    let stopped = false;
-    void api('GET', `/tables/${tableId}`).then((r) => {
-      if (stopped) return;
-      if (r.error) setError(r.error);
-      else if (r.revoked) setError(`This game version was withdrawn: ${r.revoked}`);
-      else {
-        setLinkToken(typeof r.linkToken === 'string' ? r.linkToken : '');
-        const open = (r.seats ?? []).filter((x: { bot: boolean; nickname: string | null }) => !x.bot && x.nickname === null).length;
-        setFull(open === 0);
-        setOpenTableId(typeof r.openTableId === 'string' ? r.openTableId : null);
-      }
-    });
-    return () => { stopped = true; };
-  }, [tableId]);
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
-    setError('');
-    setJoinError(null);
+    setError(null);
     const r = await api('POST', `/tables/${tableId}/join`, { nickname: nickname.trim(), testerId: testerId() });
     setBusy(false);
-    if (r.error) {
-      setError(r.error);
-      setJoinError(r);
-      if (r.status === 409) {
-        setFull(true);
-        if (typeof r.openTableId === 'string') setOpenTableId(r.openTableId);
-      }
-    } else {
-      onSeated(shared ? { token: r.token, nickname: nickname.trim(), id: r.seat } : saveSeat(tableId, r.token, nickname.trim(), r.gameName));
-    }
+    if (r.error) setError(r);
+    else onSeated({ token: r.token, nickname: nickname.trim(), id: r.seat });
   };
-  const submitCode = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!code.trim()) return;
-    setRecoverBusy(true);
-    setError('');
-    setJoinError(null);
-    const r = await api('POST', `/tables/${tableId}/reclaim`, { code: code.trim() });
-    setRecoverBusy(false);
-    if (r.error) setError(r.error);
-    else onSeated(shared ? { token: r.token, nickname: r.nickname, id: r.seat } : saveSeat(tableId, r.token, r.nickname));
-  };
-  const isFullError = joinError?.code === 'TABLE_FULL';
-  const hasCapError = isCapError(joinError);
-  const showFullView = full || isFullError;
   return (
-    <div className="join">
-      <section className="card">
-        <h1>{showFullView ? 'This table is full' : 'Join this table'}</h1>
-        {showFullView ? (
-          <>
-            <p data-testid="table-full">Every seat at this table is taken. You can watch the match live{openTableId ? ' or join another open table' : ' or jump into another open table'}.</p>
-            {isFullError && joinError ? (
-              <RecoveryPanel error={joinError} linkToken={linkToken || undefined} onWatch={onWatch} audience="player" />
-            ) : (
-              (onWatch || openTableId || linkToken) && (
-                <div className="join-actions">
-                  {onWatch && (
-                    <button type="button" className="primary" data-testid="watch-live" onClick={onWatch}>Watch live</button>
-                  )}
-                  {openTableId && (
-                    <a className="btn secondary" data-testid="join-open-table" href={`/t/${encodeURIComponent(openTableId)}`}>
-                      Join another open table
-                    </a>
-                  )}
-                  {linkToken && (
-                    <a className="btn secondary" data-testid="start-new-table" href={`/g/${linkToken}`}>
-                      Start a new table
-                    </a>
-                  )}
-                </div>
-              )
-            )}
-          </>
-        ) : hasCapError && joinError ? (
-          <RecoveryPanel error={joinError} linkToken={linkToken || undefined} onWatch={onWatch} audience="player" />
-        ) : (
-          <>
-            <p>Pick a nickname. No account needed.</p>
-            <form onSubmit={submit} className="form">
-              <NicknameField value={nickname} onChange={setNickname} />
-              <div className="join-actions">
-                <button className="primary" data-testid="join" aria-busy={busy || undefined} disabled={busy}>
-                  {busy ? 'Taking seat…' : 'Take a seat'}
-                </button>
-                {onWatch && (
-                  <button type="button" className="secondary" data-testid="watch-live" onClick={onWatch}>
-                    Watch live
-                  </button>
-                )}
-              </div>
-            </form>
-          </>
-        )}
-        {!shared && (
-          <div className="recover-toggle">
-            <button type="button" className="quiet" onClick={() => setShowRecover((v) => !v)} aria-expanded={showRecover}>
-              {showRecover ? 'Hide recovery code' : 'Already seated? Enter a recovery code'}
-            </button>
-            {showRecover && (
-              <form onSubmit={submitCode} className="form recover-form">
-                <label htmlFor="recovery-code">6-character recovery code</label>
-                <input
-                  id="recovery-code"
-                  name="code"
-                  placeholder="e.g. H4W-92K"
-                  maxLength={12}
-                  autoCapitalize="characters"
-                  required
-                  value={code}
-                  onChange={(e) => setCode(e.target.value)}
-                />
-                <button className="secondary" data-testid="reclaim-code" aria-busy={recoverBusy || undefined} disabled={recoverBusy}>
-                  {recoverBusy ? 'Restoring seat…' : 'Restore my seat'}
-                </button>
-              </form>
-            )}
-          </div>
-        )}
-        {!hasCapError && error && <p className="msg" data-testid="message" role="alert">{error}</p>}
-      </section>
-      {!shared && <Invite tableId={tableId} />}
-    </div>
+    <section className="card">
+      <h1>Join this table</h1>
+      {error && isCapError(error) ? <RecoveryPanel error={error} audience="player" /> : (
+        <form onSubmit={submit} className="form">
+          <NicknameField value={nickname} onChange={setNickname} />
+          <button className="primary" data-testid="join" aria-busy={busy || undefined} disabled={busy}>
+            {busy ? 'Taking seat…' : 'Take a seat'}
+          </button>
+        </form>
+      )}
+      {error && !isCapError(error) && <p className="msg" data-testid="message" role="alert">{error.error}</p>}
+    </section>
   );
 }
 
@@ -480,7 +386,7 @@ function SharedTablePage({ tableId }: { tableId: string }) {
 
   if (mode.kind === 'join') {
     return <div className="cover-wrap">
-      <Join tableId={tableId} shared onSeated={seat => {
+      <SharedJoin tableId={tableId} onSeated={seat => {
         const all = [...localSeats, seat];
         setLocalSeats(all);
         const savedToLocal = saveHotSeats(tableId, all, persistSeats);
@@ -1711,13 +1617,26 @@ function Settings() {
   );
 }
 
+const noArt = () => null;
+
 /** The table shell. `apiBase` is where /api/v1 lives: this origin unless a host names another. data-bgc-shell marks
  * the root that High Contrast always reaches, whatever theme the host sets (ticket 70). */
-export function Shell({ apiBase = '' }: { apiBase?: string }) {
+export function Shell({ apiBase = '', gameArt = noArt, table = null }: {
+  apiBase?: string;
+  /** A picture of a game's table, by game id. It fills the stage until the game has drawn. */
+  gameArt?: (gameId: string) => ReactNode;
+  /** What `GET /api/v1/tables/:id` said about the table at this address, if the host asked while serving the page. The
+   * invite card and the game then start at once; the shell still checks for changes. */
+  table?: TableInfo | null;
+}) {
   setApiBase(apiBase);
   return (
-    <div data-bgc-shell="" style={{ display: 'contents' }}>
-      <App />
-    </div>
+    <GameArt value={gameArt}>
+      <KnownTable value={table}>
+        <div data-bgc-shell="" style={{ display: 'contents' }}>
+          <App />
+        </div>
+      </KnownTable>
+    </GameArt>
   );
 }

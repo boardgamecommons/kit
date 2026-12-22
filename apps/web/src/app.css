@@ -295,12 +295,10 @@ main { max-width: 1200px; margin: 0 auto; padding: var(--bgc-space-4); }
   margin: var(--bgc-space-2) 0 0; padding: var(--bgc-space-3); border-radius: var(--bgc-btn-radius);
   background: var(--bgc-danger-bg); color: var(--bgc-danger); border: 1.5px solid var(--bgc-danger); font-weight: 600;
 }
-.join { display: grid; gap: var(--bgc-space-4); }
-.join-actions { display: flex; flex-wrap: wrap; gap: var(--bgc-space-2); margin-top: var(--bgc-space-2); }
-.join-actions button { margin-top: 0; }
-@media (min-width: 640px) { .join { grid-template-columns: minmax(0, 1fr) 16rem; align-items: start; } }
-
 .invite { display: grid; justify-items: start; gap: var(--bgc-space-2); }
+.invite-send { display: flex; flex-wrap: wrap; gap: var(--bgc-space-2); width: 100%; }
+.invite-send button { flex: 1 1 auto; margin: 0; }
+.invite-qr summary { display: inline-flex; align-items: center; min-height: var(--bgc-target); font-size: var(--bgc-text-sm); font-weight: 600; cursor: pointer; }
 .invite-status { margin: 0; color: var(--bgc-ink-soft); font-size: var(--bgc-text-sm); }
 .invite img { background: #fff; padding: var(--bgc-space-3); border-radius: var(--bgc-radius); box-sizing: content-box; }
 .invite .url { overflow-wrap: anywhere; color: var(--bgc-ink-soft); font-size: var(--bgc-text-sm); margin: 0; }
@@ -637,6 +635,7 @@ html.immersive body { display: flex; flex-direction: column; height: 100dvh; }
 html.immersive #root { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 html.immersive main { flex: 1; min-height: 0; max-width: none; width: 100%; margin: 0; padding: 0; }
 html.immersive .brand, html.immersive .top > .nav:not(.help-nav) { display: none; }
+html.immersive .slot:empty ~ .help-nav { margin-left: auto; }
 html.immersive .top {
   position: relative; z-index: 20;
   flex-wrap: nowrap; min-height: 48px; gap: 6px;
@@ -731,6 +730,42 @@ html.immersive .settings-body select, html.shared-cover .settings-body select {
 .table { height: 100%; display: flex; flex-direction: column; }
 .stagebox { position: relative; flex: 1; min-height: 0; }
 .stagebox .game { position: absolute; inset: 0; display: block; width: 100%; height: 100%; border: 0; background: #141311; }
+.stagebox .game[data-loading] { opacity: 0; pointer-events: none; }
+.stage-picture { position: absolute; inset: 0; background: #141311; }
+.stage-picture :is(img, picture) { display: block; width: 100%; height: 100%; object-fit: cover; }
+.stagebox:not(:has(> .dock)) .stage-picture :is(img, picture) { opacity: 0.35; }
+
+/* The panel for someone the match has not started for: an invite to answer, or players to wait for. It sits under the
+ * table on a phone and beside it on a wide screen, so it never covers the table. */
+.stagebox:has(> .dock) { display: grid; grid-template: minmax(9rem, 1fr) auto / minmax(0, 1fr); }
+.stagebox:has(> .dock) > :is(.game, .stage-picture) { position: relative; grid-area: 1 / 1; min-height: 0; }
+.dock {
+  grid-area: 2 / 1; display: grid; align-content: start; gap: var(--bgc-space-1); min-height: 0; overflow-y: auto; overscroll-behavior: contain;
+  padding: var(--bgc-space-4) max(var(--bgc-space-4), env(safe-area-inset-right)) max(var(--bgc-space-4), env(safe-area-inset-bottom)) max(var(--bgc-space-4), env(safe-area-inset-left));
+  background: var(--bgc-surface); color: var(--bgc-ink); border-top: 1px solid var(--bgc-line);
+}
+.dock-title { font-size: var(--bgc-text-xl); font-weight: 650; line-height: 1.2; margin: 0; overflow-wrap: anywhere; }
+.dock-status { margin: 0; color: var(--bgc-ink-soft); }
+.dock-form { display: grid; gap: var(--bgc-space-2); margin-top: var(--bgc-space-3); }
+.dock-form > :is(button, .btn) { width: 100%; margin: 0; }
+.dock-form > .primary { min-height: 52px; }
+.dock .msg { margin: var(--bgc-space-2) 0 0; }
+.dock-recover { font-size: var(--bgc-text-sm); }
+.dock-recover summary { display: flex; align-items: center; justify-content: center; min-height: var(--bgc-target); color: var(--bgc-ink-soft); cursor: pointer; list-style: none; }
+.dock-recover summary::-webkit-details-marker { display: none; }
+.dock-recover[open] summary { color: var(--bgc-ink); font-weight: 600; }
+.dock .invite { padding: 0; border: 0; background: none; }
+.dock .invite > h2, .dock .invite-status { display: none; }
+/* With no picture of the game to show, the players take the whole table until the match starts. */
+.stagebox:has(> .game[data-loading="waiting"]):not(:has(> .stage-picture)) { grid-template: minmax(0, 1fr) / minmax(0, 1fr); }
+.stagebox:has(> .game[data-loading="waiting"]):not(:has(> .stage-picture)) > .dock {
+  grid-area: 1 / 1; max-height: none; width: 100%; max-width: 26rem; margin-inline: auto; align-content: safe center; border: 0; background: none;
+}
+@media (max-width: 719px) { .dock { max-height: calc(100dvh - 48px - 9rem); } }
+@media (min-width: 720px), (max-height: 500px) {
+  .stagebox:has(> .dock) { grid-template: minmax(0, 1fr) / minmax(0, 1fr) 21rem; }
+  .dock { grid-area: 1 / 2; align-content: safe center; padding-inline: var(--bgc-space-6); border-top: 0; border-left: 1px solid var(--bgc-line); }
+}
 .table.flow .stagebox { flex: none; }
 .table.flow .stagebox .game { position: static; }
 .load-error-wrap {
@@ -963,8 +998,6 @@ html.immersive .side .invite .url, html.immersive .side .invite .invite-status {
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--bgc-space-2);
 }
 .storage-warn p { margin: 0; flex: 1 1 14rem; font-size: var(--bgc-text-sm); font-weight: 600; }
-.recover-toggle { margin-top: var(--bgc-space-3); display: grid; gap: var(--bgc-space-2); }
-.recover-form { padding-top: var(--bgc-space-2); border-top: 1px solid var(--bgc-line); }
 .hotseat-storage { display: grid; gap: var(--bgc-space-2); padding-top: var(--bgc-space-2); border-top: 1px solid var(--shell-line, var(--bgc-line)); }
 .hotseat-persist { display: flex; align-items: flex-start; gap: var(--bgc-space-2); font-size: var(--bgc-text-sm); font-weight: 500; cursor: pointer; }
 .hotseat-persist input[type="checkbox"] { width: 1.25rem; height: 1.25rem; min-height: 0; min-width: 0; margin: 2px 0 0; flex: none; }
@@ -1160,11 +1193,8 @@ html.immersive .side .invite .url, html.immersive .side .invite .invite-status {
   border-top: 4px solid var(--bgc-danger);
 }
 .dash-aside .recovery-panel, .live .recovery-panel { margin-top: 0; }
-.join .recovery-panel {
+.dock .recovery-panel {
   margin-top: var(--bgc-space-3); padding: 0; border: 0; border-radius: 0; background: transparent;
-}
-.join .recover-toggle {
-  border-top: 1px solid var(--bgc-line); padding-top: var(--bgc-space-3); margin-top: var(--bgc-space-4);
 }
 .recovery-callout {
   background: var(--bgc-danger-bg); color: var(--bgc-danger);
@@ -1387,26 +1417,17 @@ html.immersive .side .invite .url, html.immersive .side .invite .invite-status {
   color: var(--bgc-ink-soft); font-size: var(--bgc-text-sm); font-weight: 600;
   font-variant-numeric: tabular-nums; white-space: nowrap;
 }
-.lobby { flex: 1 1 auto; width: 100%; max-width: 880px; margin: 0 auto; padding: var(--bgc-space-4); }
-.lobby-title { font-size: var(--bgc-text-xl); margin: 0 0 var(--bgc-space-4); }
-.lobby-grid { display: grid; gap: var(--bgc-space-4); align-items: start; }
-@media (min-width: 720px) { .lobby-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-.lobby-card-title { font-size: var(--bgc-text-lg); margin: 0 0 var(--bgc-space-4); }
-.lobby-seats { list-style: none; padding: 0; margin: 0 0 var(--bgc-space-4); display: grid; gap: var(--bgc-space-2); }
+.lobby-seats { list-style: none; padding: 0; margin: var(--bgc-space-3) 0; display: flex; flex-wrap: wrap; gap: var(--bgc-space-2); }
 .lobby-seat {
-  display: flex; align-items: center; justify-content: space-between; gap: var(--bgc-space-3);
-  padding: 12px 16px; border-radius: var(--bgc-btn-radius); background: var(--bgc-bg); border: 1px solid var(--bgc-line);
+  display: inline-flex; align-items: center; gap: var(--bgc-space-2); min-width: 0; max-width: 100%; min-height: 36px;
+  padding: 4px 12px; border-radius: 999px; background: var(--bgc-bg); border: 1px solid var(--bgc-line);
 }
 .lobby-seat.open { background: none; border-style: dashed; }
-.lobby-seat-who { display: inline-flex; align-items: center; gap: 12px; min-width: 0; }
-.lobby-shape { font-size: 1.15rem; line-height: 1; color: var(--seat); flex: none; }
+.lobby-shape { line-height: 1; color: var(--seat); flex: none; }
 .lobby-seat-name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.lobby-seat.open .lobby-shape, .lobby-seat.open .lobby-seat-name { color: var(--bgc-ink-soft); font-weight: 400; }
-.lobby-badge {
-  padding: 2px 10px; border-radius: 999px; border: 1px solid var(--bgc-legal); flex: none;
-  background: var(--bgc-legal-bg); color: var(--bgc-legal); font-size: var(--bgc-text-sm); font-weight: 600;
-}
-.lobby-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--bgc-space-3); }
+.lobby-seat.open :is(.lobby-shape, .lobby-seat-name) { color: var(--bgc-ink-soft); font-weight: 400; }
+.lobby-badge { flex: none; color: var(--bgc-legal); font-size: var(--bgc-text-sm); font-weight: 600; }
+.lobby-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--bgc-space-2); margin-top: var(--bgc-space-3); }
 .lobby-leave { margin-left: auto; }
 
 .landing-stack, .home-stack { display: grid; gap: var(--bgc-space-4); }
