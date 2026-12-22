@@ -12,7 +12,7 @@ agent skills, a sandbox, and the Reference host for local play. Names are in `GL
 | `packages/sandbox` | QuickJS-Wasm worker pool that runs a game's rules with no I/O |
 | `packages/presentation` | The shared table UI every game frame imports: `mount`, the mirror, the PixiJS stage, Adaptive Quality, sound |
 | `packages/runtime` | The Reference host: Miniflare Durable Objects, the HTTP API, the built shell |
-| `packages/host` | The hosted host: `@boardgamecommons/host` (the same API handlers, `MatchRoom` and catalogue as Cloudflare Workers: an API Worker with a Catalog Durable Object, and a frame Worker). Published as source to npm; the Platform deploys it |
+| `packages/host` | The hosted host: `@boardgamecommons/host` (the same API handlers, `MatchRoom` and catalogue as Cloudflare Workers: an API Worker with a Catalog Durable Object, and a frame Worker). Rules run inside the API Worker on a QuickJS that counts its own CPU use (`src/rules.ts`); `node scripts/meter-quickjs.ts` rebuilds that engine after a QuickJS update. Published as source to npm; the Platform deploys it |
 | `packages/cli` | `bgc`: init, rules lock and check, sim, bots, fuzz, replay, dev, push; the agent skills and templates |
 | `packages/games/` | Reference games: Hearts, Hex, Terraces (not published) |
 | `apps/web` | `@boardgamecommons/shell`: the table shell as a `<Shell apiBase>` component (ticket 62), and the standalone page the Reference host serves |
@@ -21,8 +21,9 @@ agent skills, a sandbox, and the Reference host for local play. Names are in `GL
 
 ## Rules
 
-- `npm run check` must pass: the name check, `scripts/check-boundaries.ts`, `scripts/check-docs.ts`, every package and reference game's own tests (`scripts/test.ts`), then
-  `scripts/mvp-check`.
+- `npm run check` must pass: `scripts/check-names.ts`, `scripts/check-boundaries.ts`, `scripts/check-api-surface.ts`,
+  `scripts/check-docs.ts`, `scripts/check-size-perf-baseline.ts`, every package and reference game's own tests (`scripts/test.ts`),
+  then `scripts/mvp-check`.
 - Import another Kit package by name, through its `exports`, never by relative path.
 - `scripts/pack-kit.ts` builds the npm tarballs. The published Kit packages share one version. A local pack is
   stamped `<version>-local.<commit>`; only `publish.yml` passes `--version`, and pack-kit refuses a version already

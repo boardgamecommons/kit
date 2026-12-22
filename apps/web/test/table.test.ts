@@ -99,6 +99,10 @@ test('mergeSpectatorFrame handles deltas, unchanged polls, undo snapshots, and s
   assert.equal(rUndo.frame?.seq, 1);
   assert.deepEqual(rUndo.frame?.log, [e1]);
 
+  // An undo and another move bring back the same count: the full log says the reader's entry is gone.
+  const e2b = { seq: 2, seat: 's1', events: [{ type: 'stepped-elsewhere' }] };
+  assert.deepEqual(mergeSpectatorFrame(rDelta.frame, makeFrame(2, [e1, e2b], null), 2).frame?.log, [e1, e2b]);
+
   // Sequence mismatch signals resync to fetch a full snapshot.
   const rMismatch = mergeSpectatorFrame(rDelta.frame, makeFrame(3, [{ seq: 3, seat: 's0', events: [] }], null), 1);
   assert.equal(rMismatch.resync, true);

@@ -12,11 +12,13 @@ test('play shell exposes Help link, Rules and Report Bug drawer tabs without rel
       const ctx = await b.newContext({ viewport: { width: 1280, height: 800 } });
       const page = await ctx.newPage();
 
-      // Help link in shell header works before joining a table and opens the Game Rules dialog.
+      // Help link in shell header works before joining a table, opens the Game Rules dialog, and shows no Active badge on Turn Phases.
       await page.goto(joinUrl);
       await page.locator('[data-testid=shell-help]').click();
       await page.locator('#help-dialog-title').waitFor();
       assert.equal(await page.locator('#help-dialog-title').innerText(), 'Game Rules');
+      await page.locator('.help-dialog .rule-pill', { hasText: 'Turn Phases' }).click();
+      assert.equal(await page.locator('.help-dialog .rule-badge').count(), 0, 'Help dialog Turn Phases has no static Active badge');
       if (process.env.CAPTURE_SCREENSHOTS) {
         await page.screenshot({ path: '/tmp/kit-help-dialog.png' });
       }
@@ -52,7 +54,6 @@ test('play shell exposes Help link, Rules and Report Bug drawer tabs without rel
       // 1 click from immersive live table: Help button opens the drawer directly to Rules.
       await page.locator('[data-testid=shell-help]').click();
       await page.locator('[data-testid=rules-panel]').waitFor();
-
       const assertTabBar = async (where: string) => {
         const info = await page.evaluate(() => {
           const tabs = Array.from(document.querySelectorAll<HTMLButtonElement>('.drawer-tabs [role="tab"]'));
@@ -107,6 +108,7 @@ test('play shell exposes Help link, Rules and Report Bug drawer tabs without rel
       };
 
       await assertTabBar('desktop 1280px rules');
+      assert.match(await page.locator('[data-testid=turn-phases-badge]').innerText(), /^In play/);
       if (process.env.CAPTURE_SCREENSHOTS) {
         await page.screenshot({ path: '/tmp/kit-table-rules-drawer.png' });
       }
