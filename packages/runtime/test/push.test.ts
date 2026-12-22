@@ -7,10 +7,27 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { api, createTable, join as joinSeat, push, root, Seat } from '../../../checks/lib.ts';
+import { openCatalog } from '../src/catalog-node.ts';
 import { startStack } from '../src/stack.ts';
-import { base64UrlEncode, computeAlarmSchedule, type PushSendRequest } from '../src/push.ts';
+import {
+  MAX_PUSH_SUBSCRIPTIONS_PER_SEAT,
+  base64UrlEncode,
+  computeAlarmSchedule,
+  ensureVapidKeys,
+  isAllowedPushEndpoint,
+  type PushSendRequest,
+} from '../src/push.ts';
 
-async function makeFakeSubscription(endpoint = 'https://push.example/sub/device-1') {
+async function waitFor(predicate: () => boolean, timeoutMs = 2000) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (predicate()) return;
+    await new Promise((r) => setTimeout(r, 20));
+  }
+  assert.ok(predicate(), 'condition was not met before timeout');
+}
+
+async function makeFakeSubscription(endpoint = 'https://fcm.googleapis.com/fcm/send/device-1') {
   const kp = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
   const rawPub = new Uint8Array(await crypto.subtle.exportKey('raw', kp.publicKey));
   const auth = new Uint8Array(16);
@@ -64,11 +81,15 @@ test('VAPID public key, seat-authenticated subscription CRUD, off-tab turn push,
   const sent: PushSendRequest[] = [];
   let nextStatus = 201;
   let shouldThrow = false;
+  let throwCount = 0;
 
   await withPushStack(
     {
       onSend: async (req) => {
-        if (shouldThrow) throw new Error('Simulated push transport outage');
+        if (shouldThrow) {
+          throwCount++;
+          throw new Error('Simulated push transport outage');
+        }
         sent.push(req);
         return { status: nextStatus };
       },
@@ -86,9 +107,9 @@ test('VAPID public key, seat-authenticated subscription CRUD, off-tab turn push,
       const { tableId } = await createTable(stack, linkToken, 2, [], { turnSeconds: 86_400 });
       const s0 = await joinSeat(stack, tableId, 'alice');
       const s1 = await joinSeat(stack, tableId, 'bob');
-      const sub1 = await makeFakeSubscription('https://push.example/sub/bob-phone');
+      const sub1 = await makeFakeSubscription('https://fcm.googleapis.com/fcm/send/bob-phone');
 
-      // 2. Rejects unauthorised or invalid subscriptions
+      // 2. Rejects unauthorised, non-HTTPS, or non-allowlisted subscriptions
       const unauth = await api(stack, 'PUT', `/api/v1/tables/${tableId}/push-subscription`, {
         token: 'not-a-seat-token',
         subscription: sub1,
@@ -100,6 +121,12 @@ test('VAPID public key, seat-authenticated subscription CRUD, off-tab turn push,
         subscription: { endpoint: 'http://insecure.example/sub', keys: sub1.keys },
       });
       assert.equal(badSub.status, 400);
+
+      const nonAllowlistedSub = await api(stack, 'PUT', `/api/v1/tables/${tableId}/push-subscription`, {
+        token: s1.token,
+        subscription: { endpoint: 'https://internal.attacker.test/ssrf', keys: sub1.keys },
+      });
+      assert.equal(nonAllowlistedSub.status, 400);
 
       // 3. Registers subscription for s1 (Bob) and sends a test alert
       const reg = await api(stack, 'PUT', `/api/v1/tables/${tableId}/push-subscription`, {
@@ -129,6 +156,7 @@ test('VAPID public key, seat-authenticated subscription CRUD, off-tab turn push,
       aliceWs.send({ t: 'move', move: f0.legalMoves[0], clientMoveId: 'm-1' });
       const f1 = await aliceWs.frameAtLeast(1);
       assert.deepEqual(f1.activeSeats, ['s1']);
+      await waitFor(() => sent.length === 1);
       assert.equal(sent.length, 1, 'disconnected next seat receives turn push');
       assert.equal(sent[0].seat, 's1');
       assert.equal(sent[0].payload.kind, 'turn');
@@ -138,7 +166,7 @@ test('VAPID public key, seat-authenticated subscription CRUD, off-tab turn push,
       sent.length = 0;
 
       // 5. Subscribe Alice (s0), keep Alice's WS open, and have Bob (s1) move -> Alice does NOT get duplicate push
-      const subAlice = await makeFakeSubscription('https://push.example/sub/alice-laptop');
+      const subAlice = await makeFakeSubscription('https://updates.push.services.mozilla.com/wpush/v2/alice-laptop');
       await api(stack, 'PUT', `/api/v1/tables/${tableId}/push-subscription`, { token: s0.token, subscription: subAlice });
       const bobWs = new Seat(stack, tableId, s1.token);
       const bobFrame = await bobWs.connect();
@@ -154,6 +182,7 @@ test('VAPID public key, seat-authenticated subscription CRUD, off-tab turn push,
       aliceWs.send({ t: 'move', move: f2.legalMoves[0], clientMoveId: 'm-3' });
       const f3 = await aliceWs.frameAtLeast(3);
       assert.equal(f3.seq, 3, 'move committed despite push transport error');
+      await waitFor(() => throwCount === 1);
       shouldThrow = false;
 
       // 7. HTTP 410 Gone automatically deletes the stale subscription
@@ -221,8 +250,8 @@ test('MatchRoom sends one pre-timeout warning push at 25% remaining before auto-
       const { linkToken } = await push(stack, `${root}/packages/games/hex`);
       const { tableId } = await createTable(stack, linkToken, 2, [1], { turnSeconds: 2 });
       const s0 = await joinSeat(stack, tableId, 'alice');
-      const subWarnOn = await makeFakeSubscription('https://push.example/sub/warn-on');
-      const subWarnOff = await makeFakeSubscription('https://push.example/sub/warn-off');
+      const subWarnOn = await makeFakeSubscription('https://web.push.apple.com/sub/warn-on');
+      const subWarnOff = await makeFakeSubscription('https://wns2-bl2p.notify.windows.com/w/?token=warn-off');
 
       await api(stack, 'PUT', `/api/v1/tables/${tableId}/push-subscription`, {
         token: s0.token,
@@ -261,4 +290,170 @@ test('MatchRoom sends one pre-timeout warning push at 25% remaining before auto-
       assert.ok(timeouts.length >= 1, 'final timeout alarm still auto-plays the seat');
     },
   );
+});
+
+test('isAllowedPushEndpoint enforces browser push service allowlist and blocks SSRF targets', () => {
+  const allowed = [
+    'https://fcm.googleapis.com/fcm/send/abc',
+    'https://android.googleapis.com/gcm/send/abc',
+    'https://updates.push.services.mozilla.com/wpush/v2/abc',
+    'https://web.push.apple.com/QBS001',
+    'https://us-east-1.push.apple.com/QBS001',
+    'https://wns2-bl2p.notify.windows.com/w/?token=xyz',
+  ];
+  for (const endpoint of allowed) {
+    assert.equal(isAllowedPushEndpoint(endpoint), true, `expected allowlisted: ${endpoint}`);
+  }
+
+  const blocked = [
+    'http://fcm.googleapis.com/fcm/send/abc',
+    'http://localhost:8080/push',
+    'http://127.0.0.1/push',
+    'https://127.0.0.1/push',
+    'https://[::1]/push',
+    'https://169.254.169.254/latest/meta-data/',
+    'https://push.example/sub/device-1',
+    'https://fcm.googleapis.com:8443/fcm/send/abc',
+    'https://user:pass@fcm.googleapis.com/fcm/send/abc',
+    'https://evil-notify.windows.com/w/?token=xyz',
+    'https://fcm.googleapis.com.evil.test/fcm/send/abc',
+    'https://push.apple.com./QBS001',
+  ];
+  for (const endpoint of blocked) {
+    assert.equal(isAllowedPushEndpoint(endpoint), false, `expected blocked: ${endpoint}`);
+  }
+});
+
+test('per-seat push subscription cap blocks excess endpoints while allowing updates and replacement after delete', async () => {
+  await withPushStack({}, async (stack) => {
+    const { linkToken } = await push(stack, `${root}/packages/games/hex`);
+    const { tableId } = await createTable(stack, linkToken, 2, [], { turnSeconds: 86_400 });
+    const s0 = await joinSeat(stack, tableId, 'alice');
+
+    const subs = await Promise.all(
+      Array.from({ length: MAX_PUSH_SUBSCRIPTIONS_PER_SEAT + 1 }, (_, i) =>
+        makeFakeSubscription(`https://fcm.googleapis.com/fcm/send/device-${i}`),
+      ),
+    );
+
+    for (let i = 0; i < MAX_PUSH_SUBSCRIPTIONS_PER_SEAT; i++) {
+      const res = await api(stack, 'PUT', `/api/v1/tables/${tableId}/push-subscription`, {
+        token: s0.token,
+        subscription: subs[i],
+        warnLowTime: true,
+      });
+      assert.equal(res.status, 200, `subscription ${i + 1} should succeed`);
+    }
+
+    // Updating an existing endpoint still succeeds at the cap
+    const updateExisting = await api(stack, 'PUT', `/api/v1/tables/${tableId}/push-subscription`, {
+      token: s0.token,
+      subscription: subs[0],
+      warnLowTime: false,
+    });
+    assert.equal(updateExisting.status, 200);
+
+    // Adding one more distinct endpoint is refused with 429
+    const overCap = await api(stack, 'PUT', `/api/v1/tables/${tableId}/push-subscription`, {
+      token: s0.token,
+      subscription: subs[MAX_PUSH_SUBSCRIPTIONS_PER_SEAT],
+    });
+    assert.equal(overCap.status, 429);
+
+    // Deleting an existing endpoint frees a slot
+    const del = await api(stack, 'DELETE', `/api/v1/tables/${tableId}/push-subscription`, {
+      token: s0.token,
+      endpoint: subs[0].endpoint,
+    });
+    assert.equal(del.status, 200);
+    assert.equal(del.body.deleted, 1);
+
+    const replacement = await api(stack, 'PUT', `/api/v1/tables/${tableId}/push-subscription`, {
+      token: s0.token,
+      subscription: subs[MAX_PUSH_SUBSCRIPTIONS_PER_SEAT],
+    });
+    assert.equal(replacement.status, 200);
+  });
+});
+
+test('slow push service does not block the room queue or delay subsequent moves', async () => {
+  const sent: PushSendRequest[] = [];
+  let releasePush!: () => void;
+  let pushStarted = false;
+  const pushGate = new Promise<void>((resolve) => {
+    releasePush = resolve;
+  });
+
+  await withPushStack(
+    {
+      onSend: async (req) => {
+        pushStarted = true;
+        await pushGate;
+        sent.push(req);
+        return { status: 201 };
+      },
+    },
+    async (stack) => {
+      const { linkToken } = await push(stack, `${root}/packages/games/hex`);
+      const { tableId } = await createTable(stack, linkToken, 2, [], { turnSeconds: 86_400 });
+      const s0 = await joinSeat(stack, tableId, 'alice');
+      const s1 = await joinSeat(stack, tableId, 'bob');
+      const subBob = await makeFakeSubscription('https://fcm.googleapis.com/fcm/send/bob-slow');
+      await api(stack, 'PUT', `/api/v1/tables/${tableId}/push-subscription`, {
+        token: s1.token,
+        subscription: subBob,
+      });
+
+      const aliceWs = new Seat(stack, tableId, s0.token);
+      const f0 = await aliceWs.connect();
+      aliceWs.send({ t: 'move', move: f0.legalMoves[0], clientMoveId: 'slow-1' });
+
+      // Move 1 commits and broadcasts even though the push service is still blocked on pushGate.
+      const f1 = await aliceWs.frameAtLeast(1);
+      assert.deepEqual(f1.activeSeats, ['s1']);
+      await waitFor(() => pushStarted);
+      assert.equal(sent.length, 0, 'push is still in flight');
+
+      // Bob connects and plays move 2 while the first push is STILL blocked on pushGate.
+      const bobWs = new Seat(stack, tableId, s1.token);
+      const bobFrame = await bobWs.connect();
+      bobWs.send({ t: 'move', move: bobFrame.legalMoves[0], clientMoveId: 'slow-2' });
+      const f2 = await aliceWs.frameAtLeast(2);
+      assert.equal(f2.seq, 2, 'subsequent move completed without waiting for slow push');
+      assert.equal(sent.length, 0, 'slow push was still blocked while move 2 completed');
+
+      // Now let the slow push complete and verify it delivered.
+      releasePush();
+      await waitFor(() => sent.length === 1);
+      assert.equal(sent[0].seat, 's1');
+      aliceWs.close();
+      bobWs.close();
+    },
+  );
+});
+
+test('concurrent VAPID key initialization converges on a single signing key', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bgc-vapid-race-'));
+  const dbPath = join(dir, 'catalog.sqlite');
+  const catA = openCatalog(dbPath);
+  const catB = openCatalog(dbPath);
+  try {
+    // Simulate concurrent initialization both within one catalog and across two separate catalog handles on the same DB.
+    const [k1, k2, k3, k4] = await Promise.all([
+      ensureVapidKeys(catA),
+      ensureVapidKeys(catA),
+      ensureVapidKeys(catB),
+      ensureVapidKeys(catB),
+    ]);
+    assert.equal(k2.publicKey, k1.publicKey);
+    assert.equal(k3.publicKey, k1.publicKey);
+    assert.equal(k4.publicKey, k1.publicKey);
+    assert.equal(catA.setting('vapid_public_key'), k1.publicKey);
+    assert.equal(catB.setting('vapid_public_key'), k1.publicKey);
+    assert.equal(catA.setting('vapid_private_jwk'), catB.setting('vapid_private_jwk'));
+  } finally {
+    catA.close();
+    catB.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
 });

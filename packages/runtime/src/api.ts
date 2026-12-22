@@ -6,7 +6,7 @@ import { BOT_DIFFICULTIES, HOST_PROTOCOL_VERSIONS, licenceProblem, manifestProbl
 import QRCode from 'qrcode';
 import { gameAnalytics } from './analytics.ts';
 import type { Catalog, Table } from './catalog.ts';
-import { dispatchPushForTable, ensureVapidKeys, validatePushSubscription, type PushRuntime } from './push.ts';
+import { MAX_PUSH_SUBSCRIPTIONS_PER_SEAT, dispatchPushForTable, ensureVapidKeys, validatePushSubscription, type PushRuntime } from './push.ts';
 
 /** An admission problem; the seed and move are missing when the sandbox itself failed. */
 type Problem = { kind: string; message: string; seed?: number; seq?: number };
@@ -558,14 +558,17 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         const validated = validatePushSubscription(body.subscription);
         if (!validated.ok) throw new HttpError(400, validated.error);
         const warnLowTime = body.warnLowTime !== false;
-        catalog.upsertPushSubscription({
+        const saved = catalog.upsertPushSubscription({
           table_id: t.table_id,
           seat,
           endpoint: validated.value.endpoint,
           p256dh: validated.value.keys.p256dh,
           auth: validated.value.keys.auth,
           warn_low_time: warnLowTime,
-        });
+        }, MAX_PUSH_SUBSCRIPTIONS_PER_SEAT);
+        if (!saved) {
+          throw new HttpError(429, `Each seat can have at most ${MAX_PUSH_SUBSCRIPTIONS_PER_SEAT} push subscriptions at a table. Remove an older device before adding another.`);
+        }
         return send(200, { ok: true, tableId: t.table_id, seat, warnLowTime });
       }
       case 'DELETE tables/:id/push-subscription': {

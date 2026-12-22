@@ -259,7 +259,7 @@ export class MatchRoom extends DurableObject<Env> {
             const priorActive = prior?.activeSeats ?? [];
             const newlyActive = disconnected.filter((s) => !priorActive.includes(s));
             if (newlyActive.length) {
-              await this.notifyPush('turn', newlyActive);
+              this.notifyPush('turn', newlyActive);
             }
           } catch (e) {
             console.error(`turn push dispatch failed: ${(e as Error).message}`);
@@ -299,14 +299,17 @@ export class MatchRoom extends DurableObject<Env> {
     return connected;
   }
 
-  async notifyPush(kind: 'turn' | 'low-time', seats: SeatId[], remainingMs?: number) {
+  notifyPush(kind: 'turn' | 'low-time', seats: SeatId[], remainingMs?: number): void {
     if (!seats.length || !this.meta?.tableId) return;
-    try {
-      const body = JSON.stringify({ tableId: this.meta.tableId, kind, seats, ...(remainingMs !== undefined ? { remainingMs } : {}) });
-      await this.env.TELEMETRY.fetch('http://telemetry/push', { method: 'POST', body });
-    } catch (e) {
-      console.error(`push dispatch failed: ${(e as Error).message}`);
-    }
+    const body = JSON.stringify({ tableId: this.meta.tableId, kind, seats, ...(remainingMs !== undefined ? { remainingMs } : {}) });
+    const work = this.env.TELEMETRY.fetch('http://telemetry/push', { method: 'POST', body })
+      .then((res) => {
+        if (!res.ok) console.error(`push dispatch refused: ${res.status}`);
+      })
+      .catch((e) => {
+        console.error(`push dispatch failed: ${(e as Error).message}`);
+      });
+    this.ctx.waitUntil?.(work);
   }
 
   send(ws: WebSocket, msg: ServerMessage) {
@@ -935,7 +938,7 @@ export class MatchRoom extends DurableObject<Env> {
             const connected = this.connectedSeats();
             const disconnected = activeHumans.filter((s) => !connected.has(s));
             if (disconnected.length) {
-              await this.notifyPush('low-time', disconnected, Math.max(0, deadline - nowMs));
+              this.notifyPush('low-time', disconnected, Math.max(0, deadline - nowMs));
             }
           }
           return;

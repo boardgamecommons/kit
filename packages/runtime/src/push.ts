@@ -46,6 +46,38 @@ export type PushRuntime = {
 
 const subtle = globalThis.crypto.subtle;
 const textEncoder = new TextEncoder();
+const pendingVapidInit = new WeakMap<Catalog, Promise<{ publicKey: string; privateKey: CryptoKey }>>();
+
+export const MAX_PUSH_SUBSCRIPTIONS_PER_SEAT = 5;
+
+const ALLOWED_PUSH_EXACT_HOSTS = new Set([
+  'fcm.googleapis.com',
+  'android.googleapis.com',
+  'updates.push.services.mozilla.com',
+  'web.push.apple.com',
+]);
+
+const ALLOWED_PUSH_HOST_SUFFIXES = [
+  '.push.services.mozilla.com',
+  '.push.apple.com',
+  '.notify.windows.com',
+];
+
+/** Returns true only for default-port HTTPS URLs hosted by known browser Web Push services. */
+export function isAllowedPushEndpoint(raw: string | URL): boolean {
+  let parsed: URL;
+  try {
+    parsed = typeof raw === 'string' ? new URL(raw) : raw;
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'https:') return false;
+  if (parsed.port !== '' || parsed.username !== '' || parsed.password !== '') return false;
+  const host = parsed.hostname.toLowerCase();
+  if (!host || host.endsWith('.') || host.includes('..')) return false;
+  if (ALLOWED_PUSH_EXACT_HOSTS.has(host)) return true;
+  return ALLOWED_PUSH_HOST_SUFFIXES.some((suffix) => host.length > suffix.length && host.endsWith(suffix));
+}
 
 export function base64UrlEncode(bytes: Uint8Array): string {
   let binary = '';
@@ -87,9 +119,11 @@ export function validatePushSubscription(raw: unknown): { ok: true; value: PushS
   } catch {
     return { ok: false, error: 'The push subscription endpoint is not a valid URL.' };
   }
-  const isLocalHttp = parsed.protocol === 'http:' && (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1');
-  if (parsed.protocol !== 'https:' && !isLocalHttp) {
+  if (parsed.protocol !== 'https:') {
     return { ok: false, error: 'The push subscription endpoint must use HTTPS.' };
+  }
+  if (!isAllowedPushEndpoint(parsed)) {
+    return { ok: false, error: 'The push subscription endpoint must be a supported browser push service.' };
   }
   const keys = obj.keys as Record<string, unknown> | undefined;
   if (!keys || typeof keys !== 'object' || typeof keys.p256dh !== 'string' || typeof keys.auth !== 'string') {
@@ -143,13 +177,31 @@ export async function ensureVapidKeys(catalog: Catalog, runtime?: PushRuntime): 
     const privateKey = await subtle.importKey('jwk', JSON.parse(storedPriv) as JsonWebKey, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
     return { publicKey: storedPub, privateKey, subject };
   }
-  const generated = await subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
-  const rawPub = new Uint8Array(await subtle.exportKey('raw', generated.publicKey));
-  const jwkPriv = await subtle.exportKey('jwk', generated.privateKey);
-  const publicKey = base64UrlEncode(rawPub);
-  catalog.setSetting('vapid_public_key', publicKey);
-  catalog.setSetting('vapid_private_jwk', JSON.stringify(jwkPriv));
-  return { publicKey, privateKey: generated.privateKey, subject };
+  const existingInit = pendingVapidInit.get(catalog);
+  if (existingInit) {
+    const pair = await existingInit;
+    return { ...pair, subject };
+  }
+  const init = (async () => {
+    const generated = await subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+    const rawPub = new Uint8Array(await subtle.exportKey('raw', generated.publicKey));
+    const jwkPriv = await subtle.exportKey('jwk', generated.privateKey);
+    const candidatePub = base64UrlEncode(rawPub);
+    const candidatePriv = JSON.stringify(jwkPriv);
+    const winner = catalog.initVapidKeys(candidatePub, candidatePriv);
+    if (winner.publicKey === candidatePub) {
+      return { publicKey: candidatePub, privateKey: generated.privateKey };
+    }
+    const privateKey = await subtle.importKey('jwk', JSON.parse(winner.privateKeyJwk) as JsonWebKey, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+    return { publicKey: winner.publicKey, privateKey };
+  })();
+  pendingVapidInit.set(catalog, init);
+  try {
+    const pair = await init;
+    return { ...pair, subject };
+  } finally {
+    if (pendingVapidInit.get(catalog) === init) pendingVapidInit.delete(catalog);
+  }
 }
 
 /** Creates an RFC 8292 VAPID Authorization header (`vapid t=<jwt>, k=<pub>`). */
@@ -240,8 +292,19 @@ export function buildPushPayload(opts: { tableId: string; gameName: string; kind
   return payload;
 }
 
+const PUSH_FETCH_TIMEOUT_MS = 10_000;
+
 const defaultTransport: PushTransport = async ({ endpoint, headers, body }) => {
-  const res = await fetch(endpoint, { method: 'POST', headers, body: body as BodyInit });
+  if (!isAllowedPushEndpoint(endpoint)) {
+    throw new Error('Refused push delivery to non-allowlisted endpoint.');
+  }
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers,
+    body: body as BodyInit,
+    redirect: 'manual',
+    signal: AbortSignal.timeout(PUSH_FETCH_TIMEOUT_MS),
+  });
   return { status: res.status };
 };
 
@@ -252,6 +315,9 @@ export async function sendPushNotification(
   vapid: ResolvedVapidKeys,
   transport: PushTransport = defaultTransport,
 ): Promise<{ ok: boolean; status: number; stale: boolean }> {
+  if (!isAllowedPushEndpoint(sub.endpoint)) {
+    throw new Error('Refused push delivery to non-allowlisted endpoint.');
+  }
   const body = await encryptWebPushPayload(JSON.stringify(payload), sub.p256dh, sub.auth);
   const authorization = await buildVapidAuthHeader(sub.endpoint, vapid);
   const headers: Record<string, string> = {

@@ -114,6 +114,17 @@ export function catalogOn(db: Db) {
     liveProtocols: () => all<{ p: number }>('SELECT DISTINCT host_protocol AS p FROM versions WHERE revoked IS NULL ORDER BY p').map((r) => r.p),
     setting: (k: string) => one<{ v: string }>('SELECT v FROM settings WHERE k = ?', k)?.v,
     setSetting: (k: string, v: string) => run('INSERT INTO settings (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v', k, v),
+    /** Atomically persists a generated VAPID keypair if none is stored yet, returning the winning pair. */
+    initVapidKeys(publicKey: string, privateKeyJwk: string): { publicKey: string; privateKeyJwk: string } {
+      return db.transaction(() => {
+        const existingPub = one<{ v: string }>('SELECT v FROM settings WHERE k = ?', 'vapid_public_key')?.v;
+        const existingPriv = one<{ v: string }>('SELECT v FROM settings WHERE k = ?', 'vapid_private_jwk')?.v;
+        if (existingPub && existingPriv) return { publicKey: existingPub, privateKeyJwk: existingPriv };
+        run('INSERT INTO settings (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v', 'vapid_public_key', publicKey);
+        run('INSERT INTO settings (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v', 'vapid_private_jwk', privateKeyJwk);
+        return { publicKey, privateKeyJwk };
+      });
+    },
     addTable: (t: Omit<Table, 'created' | 'moves' | 'last_move' | 'ended' | 'winners' | 'rematch_table_id' | 'bot_difficulty'> & { bot_difficulty?: string | null }) =>
       run('INSERT INTO tables (table_id, version_id, link_token, seats, bots, bot_difficulty, turn_seconds, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', t.table_id, t.version_id, t.link_token, t.seats, t.bots, t.bot_difficulty ?? null, t.turn_seconds, Date.now()),
     dropTable: (id: string) => run('DELETE FROM tables WHERE table_id = ?', id),
@@ -257,11 +268,30 @@ export function catalogOn(db: Db) {
         return { seat: row.seat, nickname: seatRow.nickname, token: newSeatToken };
       });
     },
-    upsertPushSubscription: (s: { table_id: string; seat: string; endpoint: string; p256dh: string; auth: string; warn_low_time?: boolean; now?: number }) =>
-      run(
-        'INSERT INTO push_subscriptions (table_id, seat, endpoint, p256dh, auth, warn_low_time, updated) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (table_id, seat, endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth, warn_low_time = excluded.warn_low_time, updated = excluded.updated',
-        s.table_id, s.seat, s.endpoint, s.p256dh, s.auth, s.warn_low_time === false ? 0 : 1, s.now ?? Date.now(),
-      ),
+    /** Saves or updates a push subscription for a seat, refusing new endpoints once the seat holds `maxPerSeat`. */
+    upsertPushSubscription(
+      s: { table_id: string; seat: string; endpoint: string; p256dh: string; auth: string; warn_low_time?: boolean; now?: number },
+      maxPerSeat = 5,
+    ): boolean {
+      return db.transaction(() => {
+        const existing = one<{ n: number }>(
+          'SELECT 1 AS n FROM push_subscriptions WHERE table_id = ? AND seat = ? AND endpoint = ?',
+          s.table_id, s.seat, s.endpoint,
+        );
+        if (!existing) {
+          const count = one<{ n: number }>(
+            'SELECT COUNT(*) AS n FROM push_subscriptions WHERE table_id = ? AND seat = ?',
+            s.table_id, s.seat,
+          )!.n;
+          if (count >= maxPerSeat) return false;
+        }
+        run(
+          'INSERT INTO push_subscriptions (table_id, seat, endpoint, p256dh, auth, warn_low_time, updated) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (table_id, seat, endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth, warn_low_time = excluded.warn_low_time, updated = excluded.updated',
+          s.table_id, s.seat, s.endpoint, s.p256dh, s.auth, s.warn_low_time === false ? 0 : 1, s.now ?? Date.now(),
+        );
+        return true;
+      });
+    },
     deletePushSubscription: (tableId: string, seat: string, endpoint?: string) =>
       endpoint
         ? run('DELETE FROM push_subscriptions WHERE table_id = ? AND seat = ? AND endpoint = ?', tableId, seat, endpoint).changes
