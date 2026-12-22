@@ -688,3 +688,102 @@ test('catalog read queries use secondary indexes without full table scans', () =
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('leave, expel, and abandon revoke seat tokens and reclaim tokens, reject departed REST calls, and preserve tester accounting', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bgc-revoke-seat-'));
+  const db = nodeDb(join(dir, 'catalog.sqlite'));
+  const roomOps: { tableId: string; op: string; body: any }[] = [];
+  try {
+    const catalog = catalogOn(db);
+    catalog.addVersion({ version_id: 'g@1.0.0+d', game_id: 'g', semver: '1.0.0', name: 'G', digest: 'd', ui: null, min_seats: 2, max_seats: 3, ai: null }, 'link-rev');
+    const ctx: ApiCtx = {
+      catalog,
+      bucket: { put: async () => {} },
+      room: async (tableId, op, body) => {
+        roomOps.push({ tableId, op, body });
+        return { status: 200, body: { ok: true } };
+      },
+      admit: async () => ({ problems: [], moves: 0, matches: 0 }),
+      shellUrl: 'https://shell.example',
+      sandboxUrl: 'https://frames.example',
+      budget: { maxRooms: 10, maxBundleBytes: 100 },
+      analyticsStaleMs: 60_000,
+    };
+    const call = (method: string, path: string, body?: unknown) =>
+      handleApi(new Request(`https://shell.example/api/v1/${path}`, {
+        method,
+        body: body === undefined ? undefined : JSON.stringify(body),
+      }), ctx);
+
+    for (const mode of ['leave', 'expel', 'abandon'] as const) {
+      const created = await (await call('POST', 'tables', { linkToken: 'link-rev', seats: 2, bots: [] })).json() as { tableId: string };
+      const tableId = created.tableId;
+      const testerId = `tester-${mode}-s0`;
+      const s0 = await (await call('POST', `tables/${tableId}/join`, { nickname: 'Host', testerId })).json() as { seat: string; token: string };
+      const s1 = await (await call('POST', `tables/${tableId}/join`, { nickname: 'Guest', testerId: `tester-${mode}-s1` })).json() as { seat: string; token: string };
+      const testersBefore = catalog.testers('link-rev');
+
+      // Mint a reclaim token + code for s0 before s0 transitions to a bot.
+      const mintedRes = await call('POST', `tables/${tableId}/reclaim-token`, { token: s0.token });
+      assert.equal(mintedRes.status, 200);
+      const minted = await mintedRes.json() as { reclaimToken: string; code: string };
+
+      // Transition s0 to a bot via leave, expel, or abandon.
+      roomOps.length = 0;
+      if (mode === 'leave') {
+        assert.equal((await call('POST', `tables/${tableId}/leave`, { token: s0.token })).status, 200);
+      } else if (mode === 'expel') {
+        assert.equal((await call('POST', `tables/${tableId}/expel`, { token: s1.token, seat: 's0' })).status, 200);
+      } else {
+        assert.equal((await call('POST', `tables/${tableId}/abandon`, { token: s0.token })).status, 200);
+      }
+
+      // Seat row, nickname display, tester quota, and full-table join guard remain intact.
+      assert.equal(catalog.testers('link-rev'), testersBefore, `${mode}: tester count preserved`);
+      assert.equal(catalog.hasTester('link-rev', testerId), true, `${mode}: hasTester preserved`);
+      assert.equal(catalog.seatsAt(tableId).length, 2, `${mode}: seatsAt row preserved`);
+      const tableInfo = await (await call('GET', `tables/${tableId}`)).json() as any;
+      assert.equal(tableInfo.seats[0].bot, true, `${mode}: s0 marked as bot`);
+      assert.equal(tableInfo.seats[0].nickname, 'Host', `${mode}: s0 nickname preserved`);
+      assert.equal((await call('POST', `tables/${tableId}/join`, { nickname: 'Latecomer' })).status, 409, `${mode}: departed seat not reopened`);
+
+      // Departed s0 cannot reissue s1, disconnect s1, or call any seat-authenticated endpoint.
+      roomOps.length = 0;
+      assert.equal((await call('POST', `tables/${tableId}/seats/s1/reissue`, { token: s0.token })).status, 403, `${mode}: reissue`);
+      assert.equal(roomOps.some((o) => o.op === 'disconnect'), false, `${mode}: s1 must not be disconnected`);
+      assert.equal(catalog.seatFor(tableId, s1.token), 's1', `${mode}: s1 token must not be rotated`);
+
+      assert.equal((await call('POST', `tables/${tableId}/reclaim-token`, { token: s0.token })).status, 403, `${mode}: reclaim-token`);
+      assert.equal((await call('POST', `tables/${tableId}/reclaim`, { token: minted.reclaimToken })).status, 403, `${mode}: reclaim by token`);
+      assert.equal((await call('POST', `tables/${tableId}/reclaim`, { code: minted.code })).status, 403, `${mode}: reclaim by code`);
+      assert.equal((await call('POST', `tables/${tableId}/reports`, { token: s0.token, category: 'other', note: 'probe' })).status, 403, `${mode}: reports`);
+      assert.equal((await call('POST', `tables/${tableId}/ballot`, { key: 'k', votes: [{ token: s0.token, choice: 0 }] })).status, 403, `${mode}: ballot`);
+      assert.equal((await call('POST', `tables/${tableId}/leave`, { token: s0.token })).status, 403, `${mode}: leave again`);
+      assert.equal((await call('POST', `tables/${tableId}/expel`, { token: s0.token, seat: 's1' })).status, 403, `${mode}: expel`);
+      assert.equal((await call('POST', `tables/${tableId}/abandon`, { token: s0.token })).status, 403, `${mode}: abandon again`);
+
+      // Even after the match ends, departed s0 cannot rate or start a rematch; active s1 still can.
+      catalog.recordMoves(tableId, 4, ['s1'], Date.now());
+      assert.equal((await call('POST', `tables/${tableId}/feedback`, { token: s0.token, rating: 1 })).status, 403, `${mode}: feedback`);
+      assert.equal((await call('POST', `tables/${tableId}/rematch`, { token: s0.token })).status, 403, `${mode}: rematch`);
+      assert.equal((await call('POST', `tables/${tableId}/feedback`, { token: s1.token, rating: 5 })).status, 201, `${mode}: active s1 feedback`);
+      assert.equal((await call('POST', `tables/${tableId}/rematch`, { token: s1.token })).status, 200, `${mode}: active s1 rematch`);
+    }
+
+    // Defense in depth: even if a seat is only added to tables.bots (without revokeSeat), activeHumanSeat and redeemReclaimToken reject it.
+    const created2 = await (await call('POST', 'tables', { linkToken: 'link-rev', seats: 2, bots: [] })).json() as { tableId: string };
+    const tableId2 = created2.tableId;
+    const h0 = await (await call('POST', `tables/${tableId2}/join`, { nickname: 'Host' })).json() as { seat: string; token: string };
+    const g1 = await (await call('POST', `tables/${tableId2}/join`, { nickname: 'Guest' })).json() as { seat: string; token: string };
+    const preMint = await (await call('POST', `tables/${tableId2}/reclaim-token`, { token: h0.token })).json() as { reclaimToken: string; code: string };
+    catalog.addBot(tableId2, 0);
+    assert.equal((await call('POST', `tables/${tableId2}/seats/s1/reissue`, { token: h0.token })).status, 403);
+    assert.equal((await call('POST', `tables/${tableId2}/reclaim`, { token: preMint.reclaimToken })).status, 403);
+    assert.equal((await call('POST', `tables/${tableId2}/reclaim`, { code: preMint.code })).status, 403);
+    assert.equal(catalog.seatFor(tableId2, g1.token), 's1');
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+

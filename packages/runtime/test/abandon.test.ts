@@ -97,18 +97,26 @@ test('HTTP and WebSocket abandon persist abandon entries, hand over to bots, and
     const bad = await api(stack, 'POST', `/api/v1/tables/${tableId}/abandon`, { token: 'wrong' });
     assert.equal(bad.status, 403);
 
-    // s0 abandons via HTTP on their turn -> host.abandon runs, bot takes over s0 and immediately steps, so s1 is now active.
+    // s0 abandons via HTTP on their turn -> host.abandon runs, bot takes over s0, s0's socket is revoked/closed, and s1 is now active.
+    const s0Revoked = s0.next((m) => m.t === 'revoked');
+    const s0Closed = new Promise<number>((resolve) => s0.ws.addEventListener('close', (e) => resolve(e.code), { once: true }));
     const ab = await api(stack, 'POST', `/api/v1/tables/${tableId}/abandon`, { token: s0Join.token });
     assert.equal(ab.status, 200);
+    assert.equal((await s0Revoked).t, 'revoked');
+    assert.equal(await s0Closed, 4410);
     const frameAfterAbandon = await s1.frameAtLeast(2);
     assert.deepEqual((frameAfterAbandon.view as AS).abandoned, ['s0']);
     assert.ok(frameAfterAbandon.bots.includes('s0'));
     assert.deepEqual(frameAfterAbandon.activeSeats, ['s1']);
 
-    // Abandoned seat can no longer send manual moves over its WebSocket.
-    s0.send({ t: 'move', move: 'step', clientMoveId: 'late' });
-    const refused = await s0.next((m) => m.t === 'error');
-    assert.equal(refused.t, 'error');
+    // Catalog reflects s0 as a bot and rejects further REST calls from s0's old token.
+    const infoAfterAbandon = await api(stack, 'GET', `/api/v1/tables/${tableId}`);
+    assert.equal(infoAfterAbandon.status, 200);
+    assert.equal(infoAfterAbandon.body.seats[0].bot, true);
+    assert.equal(infoAfterAbandon.body.seats[0].nickname, 'alice');
+    assert.equal((await api(stack, 'POST', `/api/v1/tables/${tableId}/seats/s1/reissue`, { token: s0Join.token })).status, 403);
+    assert.equal((await api(stack, 'POST', `/api/v1/tables/${tableId}/reclaim-token`, { token: s0Join.token })).status, 403);
+    assert.equal((await api(stack, 'POST', `/api/v1/tables/${tableId}/reports`, { token: s0Join.token, category: 'other', note: 'probe' })).status, 403);
 
     s0.close();
     s1.close();

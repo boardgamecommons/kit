@@ -5,7 +5,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { HOST_PROTOCOL_VERSIONS, licenceProblem, manifestProblem } from '@boardgamecommons/core';
 import QRCode from 'qrcode';
 import { gameAnalytics } from './analytics.ts';
-import type { Catalog } from './catalog.ts';
+import type { Catalog, Table } from './catalog.ts';
 
 /** An admission problem; the seed and move are missing when the sandbox itself failed. */
 type Problem = { kind: string; message: string; seed?: number; seq?: number };
@@ -129,6 +129,24 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
       return v;
     };
     const table = (id: string) => catalog.table(id) ?? (() => { throw new HttpError(404, 'No such table.'); })();
+    const seatIndexOf = (seat: string): number | null => {
+      const m = /^s(\d+)$/.exec(seat);
+      return m ? Number(m[1]) : null;
+    };
+    const isBotSeat = (t: Table, seat: string): boolean => {
+      const idx = seatIndexOf(seat);
+      return idx !== null && (JSON.parse(t.bots) as number[]).includes(idx);
+    };
+    const activeHumanSeat = (t: Table, seatToken: unknown, deniedMessage: string): { seat: string; nickname: string } => {
+      const info = typeof seatToken === 'string' ? catalog.seatInfo(t.table_id, seatToken) : undefined;
+      if (!info || isBotSeat(t, info.seat)) throw new HttpError(403, deniedMessage);
+      return info;
+    };
+    const convertSeatToBot = (tableId: string, seat: string) => {
+      const idx = seatIndexOf(seat);
+      if (idx !== null) catalog.addBot(tableId, idx);
+      catalog.revokeSeat(tableId, seat, `revoked:${token()}`);
+    };
     const bearer = /^Bearer (\S+)$/.exec(req.headers.get('authorization') ?? '')?.[1];
     const hosted = ctx.hosted;
     const isAdmin = !!hosted?.adminSecret && !!bearer && timingSafeEqual(sha256(bearer), sha256(hosted.adminSecret));
@@ -292,8 +310,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
       case 'POST tables/:id/rematch': {
         const t = table(parts[1]);
         const { token: seatToken } = await readJson(req, 10_000);
-        const seat = typeof seatToken === 'string' ? catalog.seatInfo(t.table_id, seatToken) : undefined;
-        if (!seat) throw new HttpError(403, 'Only a player seated at this table can start a rematch.');
+        const seat = activeHumanSeat(t, seatToken, 'Only a player seated at this table can start a rematch.');
         if (t.ended === null) throw new HttpError(409, 'This match has not finished, so a rematch cannot start yet.');
         const v = liveVersion(t.version_id);
         const claimed = catalog.claimRematch(t.table_id, token(), () => {
@@ -368,21 +385,19 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         const t = table(parts[1]);
         liveVersion(t.version_id);
         const { token: seatToken } = await readJson(req, 10_000);
-        const seat = typeof seatToken === 'string' ? catalog.seatFor(t.table_id, seatToken) : undefined;
-        if (!seat) throw new HttpError(403, 'Only a player seated at this table can leave it.');
+        const { seat } = activeHumanSeat(t, seatToken, 'Only a player seated at this table can leave it.');
         const r = await ctx.room(t.table_id, 'leave', { seat });
-        if (r.status === 200) catalog.addBot(t.table_id, Number(seat.slice(1)));
+        if (r.status === 200) convertSeatToBot(t.table_id, seat);
         return send(r.status, r.body);
       }
       case 'POST tables/:id/expel': {
         const t = table(parts[1]);
         liveVersion(t.version_id);
         const { token: seatToken, seat: targetSeat } = await readJson(req, 10_000);
-        const by = typeof seatToken === 'string' ? catalog.seatFor(t.table_id, seatToken) : undefined;
-        if (!by) throw new HttpError(403, 'Only a player seated at this table can expel a timed-out opponent.');
+        const { seat: by } = activeHumanSeat(t, seatToken, 'Only a player seated at this table can expel a timed-out opponent.');
         if (typeof targetSeat !== 'string' || !targetSeat) throw new HttpError(400, 'Choose the seat to expel.');
         const r = await ctx.room(t.table_id, 'expel', { by, seat: targetSeat });
-        if (r.status === 200) catalog.addBot(t.table_id, Number(targetSeat.slice(1)));
+        if (r.status === 200) convertSeatToBot(t.table_id, targetSeat);
         return send(r.status, r.body);
       }
       case 'POST tables/:id/reclaim-token': {
@@ -390,8 +405,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         liveVersion(t.version_id);
         const body = await readJson(req, 10_000);
         const seatToken = typeof body.token === 'string' ? body.token : bearer;
-        const seat = typeof seatToken === 'string' ? catalog.seatFor(t.table_id, seatToken) : undefined;
-        if (!seat) throw new HttpError(403, 'Only a player seated at this table can create a seat recovery link.');
+        const { seat } = activeHumanSeat(t, seatToken, 'Only a player seated at this table can create a seat recovery link.');
         const now = Date.now();
         const expiresAt = now + RECLAIM_TTL_MS;
         const reclaimToken = token();
@@ -427,11 +441,9 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         const targetSeat = parts[3];
         const body = await readJson(req, 10_000);
         const hostToken = typeof body.token === 'string' ? body.token : bearer;
-        const callerSeat = typeof hostToken === 'string' ? catalog.seatFor(t.table_id, hostToken) : undefined;
+        const { seat: callerSeat } = activeHumanSeat(t, hostToken, 'Only the table host (first seat) can reissue a seat link.');
         if (callerSeat !== 's0') throw new HttpError(403, 'Only the table host (first seat) can reissue a seat link.');
-        const bots = new Set<number>(JSON.parse(t.bots));
-        const seatIndex = /^s(\d+)$/.exec(targetSeat)?.[1];
-        if (seatIndex !== undefined && bots.has(Number(seatIndex))) throw new HttpError(400, 'Bot seats do not have a player recovery link.');
+        if (isBotSeat(t, targetSeat)) throw new HttpError(400, 'Bot seats do not have a player recovery link.');
         const info = catalog.seatInfoBySeat(t.table_id, targetSeat);
         if (!info) throw new HttpError(404, 'That seat is not occupied.');
         catalog.rotateSeatToken(t.table_id, targetSeat, token());
@@ -460,8 +472,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         const entries = votes.map(v => {
           if (!v || typeof v.token !== 'string' || !Number.isSafeInteger(v.choice) || v.choice < 0)
             throw new HttpError(400, 'Each ballot needs a seat token and a choice.');
-          const seat = catalog.seatFor(t.table_id, v.token);
-          if (!seat) throw new HttpError(403, 'A ballot seat is not authorised at this table.');
+          const { seat } = activeHumanSeat(t, v.token, 'A ballot seat is not authorised at this table.');
           return { seat, choice: v.choice as number };
         });
         const r = await ctx.room(t.table_id, 'ballot', { key, entries });
@@ -471,9 +482,9 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         const t = table(parts[1]);
         liveVersion(t.version_id);
         const { token: seatToken } = await readJson(req, 10_000);
-        const seat = typeof seatToken === 'string' ? catalog.seatFor(t.table_id, seatToken) : undefined;
-        if (!seat) throw new HttpError(403, 'Only a player seated at this table can abandon it.');
+        const { seat } = activeHumanSeat(t, seatToken, 'Only a player seated at this table can abandon it.');
         const r = await ctx.room(t.table_id, 'abandon', { seat });
+        if (r.status === 200) convertSeatToBot(t.table_id, seat);
         return send(r.status, r.body);
       }
       case 'GET tables/:id/public-frame': {
@@ -496,8 +507,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
       case 'POST tables/:id/feedback': {
         const t = table(parts[1]);
         const { token: seatToken, rating, comment } = await readJson(req, 10_000);
-        const seat = typeof seatToken === 'string' ? catalog.seatFor(t.table_id, seatToken) : undefined;
-        if (!seat) throw new HttpError(403, 'Only a player seated at this table can rate it.');
+        const { seat } = activeHumanSeat(t, seatToken, 'Only a player seated at this table can rate it.');
         if (!Number.isInteger(rating) || rating < 1 || rating > 5) throw new HttpError(400, 'Give a rating from 1 to 5.');
         if (comment !== undefined && comment !== null && typeof comment !== 'string') throw new HttpError(400, 'A comment must be text.');
         const text = typeof comment === 'string' ? comment.trim() : '';
@@ -509,8 +519,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
       case 'POST tables/:id/reports': {
         const t = table(parts[1]);
         const { token: seatToken, category, note, seq } = await readJson(req, 10_000);
-        const seat = typeof seatToken === 'string' ? catalog.seatFor(t.table_id, seatToken) : undefined;
-        if (!seat) throw new HttpError(403, 'Only a player seated at this table can report an issue.');
+        const { seat } = activeHumanSeat(t, seatToken, 'Only a player seated at this table can report an issue.');
         const cat = typeof category === 'string' && REPORT_CATEGORIES.has(category) ? category : null;
         if (!cat) throw new HttpError(400, 'Choose an issue category: rules, display, softlock, or other.');
         if (typeof note !== 'string' || !note.trim()) throw new HttpError(400, 'Describe the issue you hit.');

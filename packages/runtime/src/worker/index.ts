@@ -426,6 +426,15 @@ export class MatchRoom extends DurableObject<Env> {
         this.clearTimeout(seat);
         const settled = await this.bots(host, res.rec);
         await this.commit(host, rec, settled.rec, settled.status);
+        for (const ws of this.ctx.getWebSockets() as WebSocket[]) {
+          const att = (ws as any).deserializeAttachment() as { seat: SeatId | null };
+          if (att.seat === seat) {
+            this.send(ws, { t: 'revoked', reason: 'You left this table.' });
+            try {
+              ws.close(4410, 'abandoned');
+            } catch {}
+          }
+        }
         await this.broadcast(host, rec, settled.rec);
         return Response.json({ seq: settled.rec.seq, seat });
       }

@@ -175,6 +175,14 @@ export function catalogOn(db: Db) {
     waitlistEntries: () => all<{ contact: string; tier: string; created: number }>('SELECT contact, tier, created FROM waitlist ORDER BY created DESC, id DESC'),
     rotateSeatToken: (tableId: string, seat: string, newToken: string) =>
       run('UPDATE seats SET token = ? WHERE table_id = ? AND seat = ?', newToken, tableId, seat).changes === 1,
+    /** Atomically revokes a seat's active capability token (preserving the row for tester/seat accounting)
+     * and deletes any unredeemed reclaim tokens for that seat. */
+    revokeSeat(tableId: string, seat: string, revokedToken: string) {
+      db.transaction(() => {
+        run('UPDATE seats SET token = ? WHERE table_id = ? AND seat = ?', revokedToken, tableId, seat);
+        run('DELETE FROM reclaim_tokens WHERE table_id = ? AND seat = ? AND redeemed IS NULL', tableId, seat);
+      });
+    },
     addReclaimToken(r: { token_hash: string; code_hash: string; table_id: string; seat: string; expires: number; now?: number }) {
       const now = r.now ?? Date.now();
       db.transaction(() => {
@@ -191,6 +199,11 @@ export function catalogOn(db: Db) {
           tableId, hash, now,
         );
         if (!row) return null;
+        const tableRow = one<{ bots: string }>('SELECT bots FROM tables WHERE table_id = ?', tableId);
+        if (!tableRow) return null;
+        const bots: number[] = JSON.parse(tableRow.bots);
+        const seatIndex = /^s(\d+)$/.exec(row.seat)?.[1];
+        if (seatIndex !== undefined && bots.includes(Number(seatIndex))) return null;
         if (run('UPDATE reclaim_tokens SET redeemed = ? WHERE token_hash = ? AND redeemed IS NULL', now, row.token_hash).changes !== 1) return null;
         run('DELETE FROM reclaim_tokens WHERE table_id = ? AND seat = ? AND redeemed IS NULL', tableId, row.seat);
         if (run('UPDATE seats SET token = ? WHERE table_id = ? AND seat = ?', newSeatToken, tableId, row.seat).changes !== 1) return null;
