@@ -12,7 +12,7 @@ const root = resolve(import.meta.dirname, '../../..');
 test('bundling @boardgamecommons/host/api for a Worker target succeeds without node:sqlite', async () => {
   const result = await build({
     stdin: {
-      contents: "export { default, Catalog, MatchRoom, sqlDb } from '@boardgamecommons/host/api';",
+      contents: "export { default, Admission, Catalog, MatchRoom, TelemetryEntrypoint, sqlDb } from '@boardgamecommons/host/api';",
       resolveDir: root,
       loader: 'ts',
     },
@@ -21,7 +21,7 @@ test('bundling @boardgamecommons/host/api for a Worker target succeeds without n
     format: 'esm',
     platform: 'browser',
     target: 'es2022',
-    external: ['cloudflare:workers', 'node:crypto'],
+    external: ['cloudflare:workers', 'node:crypto', '*.wasm'], // a Worker bundler compiles the engine
     logLevel: 'silent',
   });
   const code = result.outputFiles[0].text;
