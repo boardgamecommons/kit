@@ -137,3 +137,110 @@ test('a reveal move recycling a previously public token into a secret does not t
   const { problems } = await admit(host, seats, { matches: 1, moves: 1 });
   assert.deepEqual(problems, []);
 });
+
+test('admission catches exposing a hidden deck card without reveal: true (peek-and-undo bypass)', async () => {
+  type S = { deck: string[]; hand: Record<string, string[]>; done: boolean };
+  const makeGame = (reveal: boolean): Game<S, { kind: 'draw' }, any> => ({
+    id: 'missing-reveal-draw',
+    name: 'Missing Reveal Draw',
+    minSeats: 2,
+    maxSeats: 2,
+    setup: () => ({ deck: ['SECRET_A', 'SECRET_B'], hand: { s0: [], s1: [] }, done: false }),
+    activeSeats: (s) => (s.done ? [] : ['s0']),
+    getLegalMoves: (s, seat) => (!s.done && seat === 's0' ? [{ kind: 'draw' }] : []),
+    applyMove: (s, seat) => {
+      const [top, ...rest] = s.deck;
+      return {
+        ok: true,
+        reveal,
+        state: { deck: rest, hand: { ...s.hand, [seat]: [...s.hand[seat], top] }, done: true },
+        events: [{ type: 'draw', seat }],
+      };
+    },
+    projectView: (s, viewer) => ({
+      deckCount: s.deck.length,
+      hand: viewer ? s.hand[viewer] : [],
+    }),
+    computeBotMove: () => ({ kind: 'draw' }),
+    handleAbandon: (s) => s,
+    outcome: (s) => (s.done ? { winners: ['s0'] } : null),
+    secretsFor: (s, viewer) => [
+      ...s.deck,
+      ...Object.entries(s.hand).flatMap(([seat, cards]) => (seat === viewer ? [] : cards)),
+    ],
+  });
+
+  const missingReveal = await admit(hostOf(makeGame(false) as unknown as Game), ['s0', 's1'], { matches: 1, moves: 5 });
+  assert.ok(
+    missingReveal.problems.some((p) => p.kind === 'leak' && p.seed === 0 && p.seq === 1 && p.message.includes('SECRET_A') && p.message.includes("s0's view") && p.message.includes('reveal: true')),
+    JSON.stringify(missingReveal.problems),
+  );
+
+  const withReveal = await admit(hostOf(makeGame(true) as unknown as Game), ['s0', 's1'], { matches: 1, moves: 5 });
+  assert.deepEqual(withReveal.problems, []);
+});
+
+test('admission catches a consumed prior secret leaked into public logs without reveal: true', async () => {
+  type S = { deck: string[]; done: boolean };
+  const burnedSecretGame: Game<S, { kind: 'burn' }, any> = {
+    id: 'burned-secret-log',
+    name: 'Burned Secret Log',
+    minSeats: 2,
+    maxSeats: 2,
+    setup: () => ({ deck: ['SECRET_A', 'SECRET_B'], done: false }),
+    activeSeats: (s) => (s.done ? [] : ['s0']),
+    getLegalMoves: (s, seat) => (!s.done && seat === 's0' ? [{ kind: 'burn' }] : []),
+    applyMove: (s, seat) => {
+      const [burned, ...rest] = s.deck;
+      return {
+        ok: true,
+        state: { deck: rest, done: true },
+        events: [{ type: 'burn', seat, card: burned }],
+      };
+    },
+    projectView: (s) => ({ deckCount: s.deck.length }),
+    computeBotMove: () => ({ kind: 'burn' }),
+    handleAbandon: (s) => s,
+    outcome: (s) => (s.done ? { winners: ['s0'] } : null),
+    secretsFor: (s) => s.deck,
+  };
+
+  const { problems } = await admit(hostOf(burnedSecretGame as unknown as Game), ['s0', 's1'], { matches: 1, moves: 5 });
+  assert.ok(problems.some((p) => p.kind === 'leak' && p.seed === 0 && p.seq === 1 && p.message.includes('SECRET_A') && p.message.includes("s0's log") && p.message.includes('reveal: true')), JSON.stringify(problems));
+  assert.ok(problems.some((p) => p.kind === 'leak' && p.seed === 0 && p.seq === 1 && p.message.includes('SECRET_A') && p.message.includes("s1's log") && p.message.includes('reveal: true')), JSON.stringify(problems));
+  assert.ok(problems.some((p) => p.kind === 'leak' && p.seed === 0 && p.seq === 1 && p.message.includes('SECRET_A') && p.message.includes("a spectator's log") && p.message.includes('reveal: true')), JSON.stringify(problems));
+});
+
+test('admission allows legitimate non-reveal plays from a mover\'s own hand', async () => {
+  type S = { hands: Record<string, string[]>; table: string[]; done: boolean };
+  const handPlayGame: Game<S, { kind: 'play'; card: string }, any> = {
+    id: 'hand-play-non-reveal',
+    name: 'Hand Play Non-Reveal',
+    minSeats: 2,
+    maxSeats: 2,
+    setup: () => ({ hands: { s0: ['OWN_CARD_2C'], s1: ['OTHER_CARD_3D'] }, table: [], done: false }),
+    activeSeats: (s) => (s.done ? [] : ['s0']),
+    getLegalMoves: (s, seat) => (!s.done && seat === 's0' ? s.hands.s0.map((card) => ({ kind: 'play', card })) : []),
+    applyMove: (s, seat, move) => ({
+      ok: true,
+      state: {
+        hands: { ...s.hands, [seat]: s.hands[seat].filter((c) => c !== move.card) },
+        table: [...s.table, move.card],
+        done: true,
+      },
+      events: [{ type: 'play', seat, card: move.card }],
+    }),
+    projectView: (s, viewer) => ({
+      table: s.table,
+      hand: viewer ? s.hands[viewer] : [],
+    }),
+    computeBotMove: (s, seat) => ({ kind: 'play', card: s.hands[seat][0] }),
+    handleAbandon: (s) => s,
+    outcome: (s) => (s.done ? { winners: ['s0'] } : null),
+    secretsFor: (s, viewer) => Object.entries(s.hands).flatMap(([seat, cards]) => (seat === viewer ? [] : cards)),
+  };
+
+  const { problems } = await admit(hostOf(handPlayGame as unknown as Game), ['s0', 's1'], { matches: 1, moves: 5 });
+  assert.deepEqual(problems, []);
+});
+

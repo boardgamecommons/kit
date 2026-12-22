@@ -8,7 +8,7 @@ body { font-family: var(--bgc-font); background: var(--bgc-surface); color: var(
 .table { height: 100%; display: flex; flex-direction: column; gap: var(--bgc-space-2); padding: var(--bgc-space-2); }
 /* The game's table, edge to edge. Text and quiet controls on it take their colour from it, not from the page theme. */
 .table { position: relative; }
-.table > :not(.table-top, .display-backdrop) { position: relative; }
+.table > :not(.table-top, .display-backdrop, [data-bgc-text-probe]) { position: relative; }
 .table-top { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .table[data-surface] .stage { background: none; }
 .table[data-surface] .stage-canvas, .table[data-surface] .stage-svg { border-radius: 0; overflow: visible; }

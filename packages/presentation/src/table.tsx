@@ -16,6 +16,7 @@ import { detectTier, TIERS, type Tier } from './quality.ts';
 import { minWidthFine, type Item, type Scene } from './scene.ts';
 import { buildSeatNames, formatSeat } from './seat.ts';
 import { onMutePersist, setMuted } from './sound.ts';
+import { useTextScale } from './text-scale.ts';
 // The frame's shared styles; esbuild emits them as ui/main.css, which the game's index.html links first.
 import { answered, keeping, type Decision } from './kept.ts';
 import './table.css';
@@ -30,9 +31,9 @@ export interface GameUi<S extends Scene> {
   /** The PixiJS draw function, loaded on demand: `stage: () => import('./draw.ts')`. Keep anything the
    * Compatibility renderer shares with it out of draw.ts, or PixiJS comes back into the first download. */
   stage(): Promise<{ draw: Draw<S> }>;
-  Compat(props: { scene: S; drag: Drag; contrast: boolean; pointer?: Pointer }): ReactNode;
+  Compat(props: { scene: S; drag: Drag; contrast: boolean; pointer?: Pointer; textScale: number }): ReactNode;
   /** The enlarged view under a finger, for a Scene with `aim`. `painted(art)` gives one. */
-  Lens?(props: { scene: S; aim: Aim; contrast: boolean }): ReactNode;
+  Lens?(props: { scene: S; aim: Aim; contrast: boolean; textScale?: number }): ReactNode;
   /** The table under the stage, edge to edge behind the HUD and the tray, on every renderer. */
   surface?: Surface;
   /** For games where players choose at the same time: what this player is being asked, such as the round. A move waiting for Confirm normally
@@ -209,6 +210,8 @@ function Table<S extends Scene>({
   };
   // Portrait space gets the game's narrow layout: the stage then fills a phone held upright.
   const [narrow, setNarrow] = useState(innerWidth < innerHeight);
+  const tableRef = useRef<HTMLDivElement>(null);
+  const textScale = useTextScale(tableRef);
   const area = useRef<HTMLDivElement>(null);
   const pointer = useMemo(makePointer, []);
   useEffect(() => {
@@ -249,7 +252,7 @@ function Table<S extends Scene>({
   const fineMinWidth = minWidthFine(scene);
   return (
     <LiveAnnouncerProvider>
-      <div className="table" data-surface={ui.surface && !contrast ? (isDarkSurface(ui.surface) ? 'dark' : 'light') : undefined} style={ui.surface && !contrast ? { backgroundColor: surfaceColour(ui.surface) } : undefined}>
+      <div ref={tableRef} className="table" data-surface={ui.surface && !contrast ? (isDarkSurface(ui.surface) ? 'dark' : 'light') : undefined} style={ui.surface && !contrast ? { backgroundColor: surfaceColour(ui.surface) } : undefined}>
         {ui.surface && !contrast && <TableTop surface={ui.surface} />}
         {ui.Hud && (
           <div className="hud-strip">
@@ -259,16 +262,16 @@ function Table<S extends Scene>({
         <div className="stage-area" ref={area} data-scroll-x>
           <div className="stage" data-renderer={tier === 'compatibility' ? 'compat' : 'pixi'} data-tier={tier} style={{ '--aspect': scene.width / scene.height, '--min-width': scene.minWidth && `${scene.minWidth}px`, '--min-width-fine': fineMinWidth !== undefined ? `${fineMinWidth}px` : undefined } as CSSProperties}>
             {tier === 'compatibility' ? (
-              <ui.Compat scene={scene} drag={drag} contrast={contrast} pointer={pointer} />
+              <ui.Compat scene={scene} drag={drag} contrast={contrast} pointer={pointer} textScale={textScale} />
             ) : (
               // Until PixiJS arrives the same Scene shows as Compatibility, so the table is never blank.
-              <Suspense fallback={<ui.Compat scene={scene} drag={drag} contrast={contrast} pointer={pointer} />}>
-                <Stage scene={scene} tier={tier} drag={drag} contrast={contrast} pointer={pointer} onSlower={slower} />
+              <Suspense fallback={<ui.Compat scene={scene} drag={drag} contrast={contrast} pointer={pointer} textScale={textScale} />}>
+                <Stage scene={scene} tier={tier} drag={drag} contrast={contrast} pointer={pointer} textScale={textScale} onSlower={slower} />
               </Suspense>
             )}
-            {scene.labels && <Labels scene={scene} labels={scene.labels} pointer={pointer} />}
+            {scene.labels && <Labels scene={scene} labels={scene.labels} pointer={pointer} textScale={textScale} />}
             <Mirror scene={scene} label={ui.board} onPick={pick} onDrag={setDrag} onAim={setAim} pointer={pointer} />
-            {aim && ui.Lens && <ui.Lens scene={scene} aim={aim} contrast={contrast} />}
+            {aim && ui.Lens && <ui.Lens scene={scene} aim={aim} contrast={contrast} textScale={textScale} />}
           </div>
         </div>
         {ui.Tray && <ui.Tray scene={scene} msg={msg} propose={propose} />}

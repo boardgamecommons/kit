@@ -2,7 +2,6 @@
 declare module 'cloudflare:workers' {
   interface SqlCursor {
     toArray(): Record<string, unknown>[];
-    readonly rowsWritten: number;
   }
   export interface DurableObjectState {
     storage: {
