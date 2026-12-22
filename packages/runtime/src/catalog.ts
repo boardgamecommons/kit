@@ -250,9 +250,9 @@ export function catalogOn(db: Db) {
         run('DELETE FROM push_subscriptions WHERE table_id = ? AND seat = ?', tableId, seat);
       });
     },
-    /** Recent unfinished tables on a private link, newest first, for open-seat recovery lookup. */
+    /** Recent unfinished tables on a private link, newest first, for open-seat recovery lookup. A rematch of a public table is only for its players. */
     openTablesForLink: (linkToken: string) =>
-      all<Table>('SELECT * FROM tables WHERE link_token = ? AND ended IS NULL ORDER BY created DESC, rowid DESC LIMIT 20', linkToken),
+      all<Table>("SELECT * FROM tables WHERE link_token = ? AND ended IS NULL AND visibility != 'unlisted' ORDER BY created DESC, rowid DESC LIMIT 20", linkToken),
     /** Recent unfinished public tables of games cleared under the name they carry, newest first. */
     openPublicTables: (gameId: string | null = null, now = Date.now()) =>
       all<OpenPublicTableRow>(

@@ -465,7 +465,9 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
     let stopped = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const fetchInfo = async () => {
-      const r = await api('GET', `/tables/${tableId}`);
+      // With the seat token, because the host tells only players where the rematch of a public table is.
+      const seatToken = rematchToken ?? token;
+      const r = await api('GET', `/tables/${tableId}`, undefined, seatToken ? { authorization: `Bearer ${seatToken}` } : {});
       if (stopped) return;
       setRetryingLoad(false);
       if (r.error) {
@@ -484,7 +486,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
       stopped = true;
       if (timer) clearTimeout(timer);
     };
-  }, [tableId, frame?.seq, loadAttempt, setMessage]);
+  }, [tableId, token, rematchToken, frame?.seq, loadAttempt, setMessage]);
 
   // Full viewport (ADR 0005 (b)5): the game frame fills the play area and the page never scrolls. A game whose
   // document is taller than that area (one not yet laid out for the viewport) gets the old flow instead: the frame

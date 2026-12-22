@@ -125,6 +125,11 @@ test('a rematch of a public table is told to its players only, and never shows t
     assert.equal(nextInfo.visibility, 'private');
     assert.equal('linkToken' in nextInfo, false, 'the stranger who played would otherwise hold the creator link');
     assert.equal((await api(stack, 'GET', '/api/v1/tables?visibility=public')).body.tables.length, 0);
+
+    // Nor is it the "table with room" offered to someone who finds another table of this game full.
+    const full = await createTable(stack, linkToken, 2);
+    for (const name of ['Ada', 'Ben']) await join(stack, full.tableId, name);
+    assert.equal((await info(full.tableId)).openTableId, null);
   });
 });
 
