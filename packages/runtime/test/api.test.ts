@@ -747,6 +747,7 @@ test('catalog read queries use secondary indexes without full table scans', () =
     catalog.addSeat({ token: 'seat-tok', table_id: 't1', seat: 's0', nickname: 'Alice', link_token: 'link-g' });
     catalog.addFeedback({ table_id: 't1', seat: 's0', rating: 5, comment: 'fun' });
     catalog.addIssueReport({ table_id: 't1', seat: 's0', category: 'rules', note: 'overlap', seq: 2, submitted: now });
+    catalog.addWaitlist({ contact: 'probe@example.com', tier: 'creator_pro', now }, { maxRows: 10, rateLimit: 10, windowMs: 1000 });
 
     const cases: { name: string; sql: string; args: (string | number)[]; noTempBTree?: boolean }[] = [
       { name: 'versionsOf', sql: 'SELECT * FROM versions WHERE game_id = ? ORDER BY created DESC, rowid DESC', args: ['g'], noTempBTree: true },
@@ -784,6 +785,11 @@ test('catalog read queries use secondary indexes without full table scans', () =
         name: 'issueReportsForGame',
         sql: 'SELECT t.version_id, r.id, r.table_id, r.seat, r.category, r.note, r.seq, r.submitted FROM issue_reports r JOIN tables t ON t.table_id = r.table_id JOIN versions v ON v.version_id = t.version_id WHERE v.game_id = ? ORDER BY r.submitted DESC, r.id DESC',
         args: ['g'],
+      },
+      {
+        name: 'waitlistSince',
+        sql: 'SELECT COUNT(*) AS n FROM waitlist WHERE created >= ?',
+        args: [now - 1000],
       },
     ];
 
@@ -964,5 +970,133 @@ test('POST /tables validates and persists botDifficulty, exposes it on GET /tabl
   } finally {
     db.close();
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('POST /waitlist deduplicates normalised emails, migrates legacy duplicates, and enforces write rate limit and row cap', async () => {
+  // 1. Legacy database migration deduplicates mixed-case rows and enforces UNIQUE(contact, tier).
+  {
+    const dir = mkdtempSync(join(tmpdir(), 'bgc-wl-mig-'));
+    const db = nodeDb(join(dir, 'catalog.sqlite'));
+    try {
+      db.exec('CREATE TABLE waitlist (id INTEGER PRIMARY KEY AUTOINCREMENT, contact TEXT NOT NULL, tier TEXT NOT NULL, created INTEGER NOT NULL);');
+      db.run('INSERT INTO waitlist (contact, tier, created) VALUES (?, ?, ?)', 'Probe@Example.com', 'creator_pro', 100);
+      db.run('INSERT INTO waitlist (contact, tier, created) VALUES (?, ?, ?)', 'probe@example.com', 'creator_pro', 200);
+      db.run('INSERT INTO waitlist (contact, tier, created) VALUES (?, ?, ?)', '  PROBE@EXAMPLE.COM  ', 'creator_pro', 300);
+      db.run('INSERT INTO waitlist (contact, tier, created) VALUES (?, ?, ?)', 'Probe@Example.com', 'host_pass', 400);
+
+      const catalog = catalogOn(db);
+      // Re-running catalogOn is idempotent.
+      catalogOn(db);
+
+      assert.equal(catalog.waitlistCount(), 2);
+      assert.deepEqual(
+        catalog.waitlistEntries().map((e) => ({ contact: e.contact, tier: e.tier, created: e.created })),
+        [
+          { contact: 'probe@example.com', tier: 'host_pass', created: 400 },
+          { contact: 'probe@example.com', tier: 'creator_pro', created: 100 },
+        ],
+      );
+    } finally {
+      db.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  // 2. Duplicate submissions (including mixed-case) insert only once; distinct-email bursts hit 429 rate limit.
+  {
+    const dir = mkdtempSync(join(tmpdir(), 'bgc-wl-rate-'));
+    const db = nodeDb(join(dir, 'catalog.sqlite'));
+    try {
+      const catalog = catalogOn(db);
+      const ctx = makeCtx(catalog);
+      const postWaitlist = (contact: string, tier: string) =>
+        handleApi(
+          new Request('https://shell.example/api/v1/waitlist', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ contact, tier }),
+          }),
+          ctx,
+        );
+
+      // 20 repeated submissions for the same email (mixed case and whitespace) insert only 1 row.
+      const first = await postWaitlist('Probe@Example.com', 'creator_pro');
+      assert.equal(first.status, 201);
+      assert.deepEqual(await first.json(), { ok: true, tier: 'creator_pro' });
+
+      for (let i = 0; i < 19; i++) {
+        const variant = i % 2 === 0 ? 'probe@example.com' : '  PROBE@Example.COM ';
+        const dup = await postWaitlist(variant, 'creator_pro');
+        assert.equal(dup.status, 201, 'the answer does not say the address was already there');
+        assert.deepEqual(await dup.json(), { ok: true, tier: 'creator_pro' });
+      }
+      assert.equal(catalog.waitlistCount(), 1);
+
+      // Same email for a different tier is allowed and creates 1 more row.
+      const otherTier = await postWaitlist('PROBE@example.com', 'host_pass');
+      assert.equal(otherTier.status, 201);
+      assert.deepEqual(await otherTier.json(), { ok: true, tier: 'host_pass' });
+      assert.equal(catalog.waitlistCount(), 2);
+
+      // Fill remaining 8 slots in the 10-entry sliding window; subsequent distinct emails return 429 without growing the table.
+      for (let i = 0; i < 8; i++) {
+        const res = await postWaitlist(`user${i}@example.com`, 'creator_pro');
+        assert.equal(res.status, 201);
+      }
+      assert.equal(catalog.waitlistCount(), 10);
+
+      for (let i = 8; i < 15; i++) {
+        const blocked = await postWaitlist(`user${i}@example.com`, 'creator_pro');
+        assert.equal(blocked.status, 429);
+      }
+      assert.equal(catalog.waitlistCount(), 10);
+
+      // An address already on the list is answered like any other while the limit holds.
+      const existingDuringLimit = await postWaitlist('Probe@Example.com', 'creator_pro');
+      assert.equal(existingDuringLimit.status, 429);
+      assert.equal(catalog.waitlistCount(), 10);
+    } finally {
+      db.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  // 3. Total row cap (10,000 rows outside the rate-limit window) rejects new distinct emails with 503.
+  {
+    const dir = mkdtempSync(join(tmpdir(), 'bgc-wl-cap-'));
+    const db = nodeDb(join(dir, 'catalog.sqlite'));
+    try {
+      const catalog = catalogOn(db);
+      const oldTs = Date.now() - 60 * 60_000;
+      db.transaction(() => {
+        for (let i = 0; i < 10_000; i++) {
+          db.run('INSERT INTO waitlist (contact, tier, created) VALUES (?, ?, ?)', `seed${i}@example.com`, 'creator_pro', oldTs);
+        }
+      });
+      assert.equal(catalog.waitlistCount(), 10_000);
+
+      const ctx = makeCtx(catalog);
+      const postWaitlist = (contact: string, tier: string) =>
+        handleApi(
+          new Request('https://shell.example/api/v1/waitlist', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ contact, tier }),
+          }),
+          ctx,
+        );
+
+      const overCap = await postWaitlist('overflow@example.com', 'creator_pro');
+      assert.equal(overCap.status, 503);
+      assert.equal(catalog.waitlistCount(), 10_000);
+
+      const existingAtCap = await postWaitlist('SEED0@EXAMPLE.COM', 'creator_pro');
+      assert.equal(existingAtCap.status, 503);
+      assert.equal(catalog.waitlistCount(), 10_000);
+    } finally {
+      db.close();
+      rmSync(dir, { recursive: true, force: true });
+    }
   }
 });

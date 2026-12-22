@@ -133,6 +133,17 @@ test('the hosted host publishes, seats and plays a table, and serves frames with
     assert.equal(analytics.versions[0].matches.completed, 0);
     assert.equal(analytics.versions[0].matches.inProgress, 1);
 
+    // A seat recovery link works once on a Durable Object's SQLite too, where writing an indexed column writes two rows.
+    const guest = (await call('POST', `/api/v1/tables/${table.tableId}/join`, { nickname: 'Bea' })).body;
+    assert.equal((await next()).frame.seatNames.s1, 'Bea', 'the table learns the new name');
+    assert.equal((await specNext()).frame.seatNames.s1, 'Bea');
+    const recovery = (await call('POST', `/api/v1/tables/${table.tableId}/reclaim-token`, { token: guest.token })).body;
+    const reclaimed = await call('POST', `/api/v1/tables/${table.tableId}/reclaim`, { token: recovery.reclaimToken });
+    assert.equal(reclaimed.status, 200, JSON.stringify(reclaimed.body));
+    assert.equal((await call('POST', `/api/v1/tables/${table.tableId}/reclaim`, { token: recovery.reclaimToken })).status, 403);
+    assert.equal((await call('POST', '/api/v1/waitlist', { contact: 'Ada@Example.com', tier: 'creator_pro' })).status, 201);
+    assert.equal((await call('POST', '/api/v1/waitlist', { contact: 'ada@example.com', tier: 'creator_pro' })).status, 201);
+
     // Operations (ticket 72): the admin's monthly table limit refuses new tables, and status reports it.
     assert.equal((await call('POST', '/api/v1/limits', { monthlyTables: 1 })).status, 403);
     assert.equal((await call('POST', '/api/v1/limits', { monthlyTables: 1 }, 'admin-secret')).status, 200);

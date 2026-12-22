@@ -151,7 +151,10 @@ export function sqlDb(ctx: Catalog['ctx']): Db {
     exec: (q) => void sql.exec(q),
     one: <T>(q: string, ...args: unknown[]) => sql.exec(q, ...args).toArray()[0] as T | undefined,
     all: <T>(q: string, ...args: unknown[]) => sql.exec(q, ...args).toArray() as T[],
-    run: (q, ...args) => ({ changes: sql.exec(q, ...args).rowsWritten }),
+    run(q, ...args) {
+      sql.exec(q, ...args);
+      return { changes: Number(sql.exec('SELECT changes() AS n').toArray()[0].n) }; // rowsWritten also counts index entries
+    },
     transaction: (fn) => ctx.storage.transactionSync(fn),
   };
 }

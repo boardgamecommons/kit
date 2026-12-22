@@ -8,7 +8,7 @@ export type Db = {
   exec(sql: string): void;
   one<T>(sql: string, ...args: Arg[]): T | undefined;
   all<T>(sql: string, ...args: Arg[]): T[];
-  /** `changes` counts the rows the statement wrote. */
+  /** `changes` counts the table rows the statement wrote, never its index entries. */
   run(sql: string, ...args: Arg[]): { changes: number };
   /** Runs `fn` atomically: all of its writes or none. */
   transaction<T>(fn: () => T): T;
@@ -51,6 +51,7 @@ export function catalogOn(db: Db) {
     CREATE INDEX IF NOT EXISTS idx_seats_link_token ON seats(link_token);
     CREATE INDEX IF NOT EXISTS idx_reclaim_attempts_table_attempted ON reclaim_attempts(table_id, attempted);
     CREATE INDEX IF NOT EXISTS idx_issue_reports_table_seat_submitted ON issue_reports(table_id, seat, submitted);
+    CREATE INDEX IF NOT EXISTS idx_waitlist_created ON waitlist(created);
   `);
   if (!db.all<{ name: string }>('PRAGMA table_info(versions)').some((c) => c.name === 'ai'))
     db.exec('ALTER TABLE versions ADD COLUMN ai TEXT;');
@@ -72,6 +73,16 @@ export function catalogOn(db: Db) {
     db.exec('ALTER TABLE tables ADD COLUMN rematch_table_id TEXT;');
   if (!db.all<{ name: string }>('PRAGMA table_info(tables)').some((c) => c.name === 'bot_difficulty'))
     db.exec('ALTER TABLE tables ADD COLUMN bot_difficulty TEXT;');
+  // Waitlist deduplication: normalise existing contacts to lowercase, drop duplicates, and enforce UNIQUE(contact, tier).
+  if (!db.all<{ name: string }>('PRAGMA index_list(waitlist)').some((i) => i.name === 'idx_waitlist_contact_tier')) {
+    db.transaction(() => {
+      db.exec(`
+        DELETE FROM waitlist WHERE id NOT IN (SELECT MIN(id) FROM waitlist GROUP BY LOWER(TRIM(contact)), tier);
+        UPDATE waitlist SET contact = LOWER(TRIM(contact)) WHERE contact != LOWER(TRIM(contact));
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_waitlist_contact_tier ON waitlist(contact, tier);
+      `);
+    });
+  }
   const { one, all, run } = db;
 
   return {
@@ -182,9 +193,20 @@ export function catalogOn(db: Db) {
     /** Recent unfinished tables on a private link, newest first, for open-seat recovery lookup. */
     openTablesForLink: (linkToken: string) =>
       all<Table>('SELECT * FROM tables WHERE link_token = ? AND ended IS NULL ORDER BY created DESC, rowid DESC LIMIT 20', linkToken),
-    /** Waitlist interest capture (E-4 / E-5): stores only contact and selected tier interest. */
-    addWaitlist: (w: { contact: string; tier: 'creator_pro' | 'host_pass' }) =>
-      run('INSERT INTO waitlist (contact, tier, created) VALUES (?, ?, ?)', w.contact, w.tier, Date.now()),
+    /** Waitlist interest capture (E-4 / E-5): stores only the address, lower-cased, and the tier, once each. The answer
+     * never says whether an address was already there. */
+    addWaitlist(
+      w: { contact: string; tier: 'creator_pro' | 'host_pass'; now?: number },
+      limits: { maxRows: number; rateLimit: number; windowMs: number },
+    ): 'added' | 'full' | 'rate_limited' {
+      const now = w.now ?? Date.now();
+      return db.transaction(() => {
+        if (one<{ n: number }>('SELECT COUNT(*) AS n FROM waitlist')!.n >= limits.maxRows) return 'full';
+        if (one<{ n: number }>('SELECT COUNT(*) AS n FROM waitlist WHERE created >= ?', now - limits.windowMs)!.n >= limits.rateLimit) return 'rate_limited';
+        run('INSERT OR IGNORE INTO waitlist (contact, tier, created) VALUES (?, ?, ?)', w.contact.trim().toLowerCase(), w.tier, now);
+        return 'added';
+      });
+    },
     waitlistCount: () => one<{ n: number }>('SELECT COUNT(*) AS n FROM waitlist')!.n,
     waitlistEntries: () => all<{ contact: string; tier: string; created: number }>('SELECT contact, tier, created FROM waitlist ORDER BY created DESC, id DESC'),
     /** Makes a seat's one recovery link. With `newSeatToken`, the seat's present token stops working in the same step. */
