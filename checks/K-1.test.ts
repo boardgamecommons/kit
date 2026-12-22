@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { build } from 'esbuild';
@@ -92,29 +92,65 @@ test('a bgc init game installed from packed tarballs checks, simulates and plays
     const tsc = join(root, 'node_modules/typescript/bin/tsc');
 
     // Consumers typechecking source-shipped entry points must pass tsc --noEmit without extra ambient includes.
+    // Browser and non-Node Worker subpaths must typecheck without Node types.
+    const consumerCompilerOptions = {
+      target: 'es2024',
+      lib: ['es2024', 'dom', 'dom.iterable'],
+      module: 'nodenext',
+      moduleResolution: 'nodenext',
+      strict: true,
+      noEmit: true,
+      allowImportingTsExtensions: true,
+      skipLibCheck: true,
+      jsx: 'react-jsx',
+    };
     writeFileSync(
       join(app, 'tsconfig.consumer.json'),
       JSON.stringify({
-        compilerOptions: {
-          target: 'es2024',
-          lib: ['es2024', 'dom', 'dom.iterable'],
-          module: 'nodenext',
-          moduleResolution: 'nodenext',
-          strict: true,
-          noEmit: true,
-          allowImportingTsExtensions: true,
-          skipLibCheck: true,
-          jsx: 'react-jsx',
-        },
+        compilerOptions: consumerCompilerOptions,
         include: ['consumer-check.ts'],
       }, null, 2) + '\n',
     );
     writeFileSync(
       join(app, 'consumer-check.ts'),
-      "import { mount, play } from '@boardgamecommons/presentation';\nimport { MatchRoom } from '@boardgamecommons/runtime/room';\nvoid mount; void play; void MatchRoom;\n",
+      [
+        "import { mount, play } from '@boardgamecommons/presentation';",
+        "import { Shell } from '@boardgamecommons/shell';",
+        "import hostFrames from '@boardgamecommons/host/frames';",
+        "import { catalogOn } from '@boardgamecommons/runtime/catalog';",
+        "import { MatchRoom } from '@boardgamecommons/runtime/room';",
+        "import { shellSecurityHeaders } from '@boardgamecommons/runtime/security';",
+        'void mount; void play; void Shell; void hostFrames; void catalogOn; void MatchRoom; void shellSecurityHeaders;',
+      ].join('\n') + '\n',
     );
     const consumerTsc = spawnSync(process.execPath, [tsc, '--noEmit', '-p', 'tsconfig.consumer.json'], { cwd: app, encoding: 'utf8' });
     assert.equal(consumerTsc.status, 0, `consumer tsc --noEmit failed:\n${consumerTsc.stdout}${consumerTsc.stderr}`);
+
+    // API subpaths rely on node:crypto / Buffer and must typecheck cleanly with only @types/node enabled.
+    const nodeTypesRoot = join(dir, 'node-types');
+    mkdirSync(nodeTypesRoot, { recursive: true });
+    symlinkSync(join(root, 'node_modules/@types/node'), join(nodeTypesRoot, 'node'));
+    writeFileSync(
+      join(app, 'tsconfig.consumer-api.json'),
+      JSON.stringify({
+        compilerOptions: {
+          ...consumerCompilerOptions,
+          typeRoots: [nodeTypesRoot],
+          types: ['node'],
+        },
+        include: ['consumer-api-check.ts'],
+      }, null, 2) + '\n',
+    );
+    writeFileSync(
+      join(app, 'consumer-api-check.ts'),
+      [
+        "import hostApi, { Catalog, MatchRoom } from '@boardgamecommons/host/api';",
+        "import { handleApi } from '@boardgamecommons/runtime/api';",
+        'void hostApi; void Catalog; void MatchRoom; void handleApi;',
+      ].join('\n') + '\n',
+    );
+    const consumerApiTsc = spawnSync(process.execPath, [tsc, '--noEmit', '-p', 'tsconfig.consumer-api.json'], { cwd: app, encoding: 'utf8' });
+    assert.equal(consumerApiTsc.status, 0, `consumer API tsc --noEmit failed:\n${consumerApiTsc.stdout}${consumerApiTsc.stderr}`);
 
     run(bgc, ['init', 'my-game', '--template', 'cards'], app);
     const pkg = JSON.parse(readFileSync(join(app, 'my-game/package.json'), 'utf8'));
@@ -151,8 +187,8 @@ test('a bgc init game installed from packed tarballs checks, simulates and plays
     assert.match(missing.stderr, /There is no game at "no-such-game": that folder has no bgc\.json\./);
 
     // The Platform deploys the hosted host from npm: its source and the runtime subpaths it imports must resolve.
-    const resolved = run(process.execPath, ['--input-type=module', '-e', "for (const s of ['@boardgamecommons/host/api', '@boardgamecommons/host/frames', '@boardgamecommons/runtime/api', '@boardgamecommons/runtime/catalog', '@boardgamecommons/runtime/room']) console.log(import.meta.resolve(s))"], app).trim().split('\n');
-    assert.equal(resolved.length, 5);
+    const resolved = run(process.execPath, ['--input-type=module', '-e', "for (const s of ['@boardgamecommons/host/api', '@boardgamecommons/host/frames', '@boardgamecommons/runtime/api', '@boardgamecommons/runtime/catalog', '@boardgamecommons/runtime/room', '@boardgamecommons/runtime/security']) console.log(import.meta.resolve(s))"], app).trim().split('\n');
+    assert.equal(resolved.length, 6);
     for (const url of resolved) assert.ok(existsSync(new URL(url)), `installed file exists: ${url}`);
 
     // Downstream bundlers must bundle every source-shipped browser and Worker package from installed tarballs.
@@ -177,7 +213,7 @@ test('a bgc init game installed from packed tarballs checks, simulates and plays
 
     const workerBundle = await build({
       stdin: {
-        contents: "import * as hostApi from '@boardgamecommons/host/api';\nimport * as hostFrames from '@boardgamecommons/host/frames';\nimport * as runtimeApi from '@boardgamecommons/runtime/api';\nimport * as runtimeCatalog from '@boardgamecommons/runtime/catalog';\nimport * as runtimeRoom from '@boardgamecommons/runtime/room';\nexport { hostApi, hostFrames, runtimeApi, runtimeCatalog, runtimeRoom };\n",
+        contents: "import * as hostApi from '@boardgamecommons/host/api';\nimport * as hostFrames from '@boardgamecommons/host/frames';\nimport * as runtimeApi from '@boardgamecommons/runtime/api';\nimport * as runtimeCatalog from '@boardgamecommons/runtime/catalog';\nimport * as runtimeRoom from '@boardgamecommons/runtime/room';\nimport * as runtimeSecurity from '@boardgamecommons/runtime/security';\nexport { hostApi, hostFrames, runtimeApi, runtimeCatalog, runtimeRoom, runtimeSecurity };\n",
         resolveDir: app,
         loader: 'ts',
       },
