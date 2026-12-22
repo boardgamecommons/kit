@@ -295,7 +295,7 @@ export class MatchRoom extends DurableObject<Env> {
     for (const ws of this.ctx.getWebSockets() as WebSocket[]) {
       const att = (ws as any).deserializeAttachment() as { seat: SeatId | null } | null;
       if (att?.seat === seat) {
-        this.send(ws, { t: 'revoked', reason: closeReason });
+        this.send(ws, { t: 'revoked', reason: closeReason, kind: 'bot_takeover' });
         try {
           ws.close(4410, 'abandoned');
         } catch {}
@@ -434,7 +434,7 @@ export class MatchRoom extends DurableObject<Env> {
   }
 
   revokedMessage(): ServerMessage {
-    return { t: 'revoked', reason: this.meta!.revoked! };
+    return { t: 'revoked', reason: this.meta!.revoked!, kind: 'withdrawn' };
   }
 
   rematchMessage(): ServerMessage | null {
@@ -496,7 +496,7 @@ export class MatchRoom extends DurableObject<Env> {
           return server.close(4410, 'revoked');
         }
         if (rec.bots.includes(seat)) {
-          this.send(server, { t: 'revoked', reason: 'A bot has taken over this seat.' });
+          this.send(server, { t: 'revoked', reason: 'A bot has taken over this seat.', kind: 'bot_takeover' });
           return server.close(4410, 'abandoned');
         }
         this.send(server, { t: 'frame', frame: await this.makeFrame(this.host(rec.version), rec, seat) });

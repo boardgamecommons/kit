@@ -81,7 +81,7 @@ All commands take `--json` and then print one JSON line last.
 | Hosted host only (ticket 72), admin: `GET /api/v1/status`; `POST /api/v1/limits` `{monthlyTables}` | `{protocols: {spoken, live, missing}, monthlyTables: {limit, started}}`: a deploy must not go ahead while `missing` is non-empty. New tables past the month's limit (500 until set) get 429 |
 | `POST /api/v1/tables` `{linkToken, seats, bots: [seatIndex], botDifficulty?, turnSeconds?}` | `{tableId, joinUrl, botDifficulty}`; `normal` for a game without `botDifficulty`; uses the link's latest version; 400 outside the game's seat range; 429 past `maxRooms` |
 | `GET /api/v1/links/:linkToken` | `{name, versionId, minSeats, maxSeats, botDifficulty}` for the game landing page; 404 for an unknown link |
-| `GET /api/v1/tables/:id` | `{tableId, versionId, ranked: false, seats}` |
+| `GET /api/v1/tables/:id` | `{tableId, versionId, ranked: false, seats}`; with a seat token as `Authorization: Bearer`, also `seat`, the seat it holds, or `null` once a bot or another device has it |
 | `POST /api/v1/tables/:id/join` `{nickname}` | `{seat, token}`; 403 once the link has 50 testers; 410 if revoked |
 | `POST /api/v1/tables/:id/rematch` `{token}` | `{tableId, joinUrl}`; finished tables only, creates or joins the linked rematch table and broadcasts `{t: 'rematch', tableId, initiatedBy}`; 403 for non-seat, 409 while unfinished, 410 if revoked, 429 on room or monthly cap |
 | `POST /api/v1/tables/:id/leave` `{token}` | seated player leaves the table and hands their seat to a bot; 403 for non-seat, 410 if revoked |

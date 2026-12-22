@@ -209,6 +209,13 @@ export async function api(method: string, path: string, body?: unknown, headers:
   }
 }
 
+/** Whether `token` has stopped holding a seat at this table: a bot plays it, or it moved to another device. False when the host can't say. */
+export async function seatLost(tableId: string, token: string): Promise<boolean> {
+  return (await api('GET', `/tables/${tableId}`, undefined, { authorization: `Bearer ${token}` })).seat === null;
+}
+
+export const SEAT_LOST = 'This seat is no longer yours.';
+
 /** Where the API lives: '' (this origin, the default) or another origin's URL (ticket 62). */
 let base = '';
 export function setApiBase(apiBase: string) {

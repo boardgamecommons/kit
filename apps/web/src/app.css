@@ -312,8 +312,28 @@ main { max-width: 1200px; margin: 0 auto; padding: var(--bgc-space-4); }
 .queue .status { font-size: var(--bgc-text-sm); font-weight: 600; color: var(--bgc-ink-soft); margin-left: auto; }
 .queue-row.mine .status { color: var(--bgc-legal); }
 .queue-row.unreachable .status { color: var(--bgc-danger); }
+.queue-row[data-revoked-kind="bot_takeover"] .status {
+  padding: 2px 10px;
+  border-radius: var(--bgc-btn-radius);
+  background: var(--bgc-danger-bg);
+  color: var(--bgc-danger);
+  border: 1px solid var(--bgc-danger);
+}
 .queue-actions { display: flex; flex: none; align-items: center; gap: var(--bgc-space-2); }
 .queue-btn { font-size: var(--bgc-text-sm); padding: 0 var(--bgc-space-3); }
+.queue-confirm {
+  flex: 1 0 100%;
+  margin-top: var(--bgc-space-2);
+  padding: var(--bgc-space-3);
+  border-radius: var(--bgc-btn-radius);
+  background: var(--bgc-surface);
+  border: 1.5px solid var(--bgc-danger);
+  display: grid;
+  gap: var(--bgc-space-3);
+}
+.queue-confirm-copy { margin: 0; font-size: var(--bgc-text-sm); color: var(--bgc-ink); }
+.queue-confirm-error { margin: 0; font-size: var(--bgc-text-sm); font-weight: 600; color: var(--bgc-danger); }
+.queue-confirm-actions { display: flex; flex-wrap: wrap; align-items: center; gap: var(--bgc-space-2); }
 .queue-timer {
   flex: none; display: inline-flex; align-items: center; gap: 4px;
   padding: 2px 8px; border-radius: 999px; font-size: var(--bgc-text-sm); font-weight: 650;
@@ -701,8 +721,8 @@ html.immersive .settings-body select, html.shared-cover .settings-body select {
 .rematch-banner-copy { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .rematch-banner-copy p { margin: 0; font-size: var(--bgc-text-sm); line-height: 1.35; }
 .rematch-banner-icon { flex: none; color: var(--shell-legal, var(--bgc-legal)); }
-.rematch-banner-actions { display: flex; align-items: center; gap: 8px; flex: none; margin-left: auto; }
-.rematch-banner-actions button { font-size: var(--bgc-text-sm); }
+.rematch-banner-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex: none; margin-left: auto; }
+.rematch-banner-actions button, .rematch-banner-actions .btn { font-size: var(--bgc-text-sm); }
 .table.flow .rematch-banner { position: static; margin: var(--bgc-space-2); }
 .side-scrim { position: absolute; inset: 0; z-index: 3; background: rgb(0 0 0 / 0.52); }
 html.immersive[data-contrast="more"] .side-scrim { background: rgb(0 0 0 / 0.72); }
@@ -771,10 +791,12 @@ html.immersive[data-contrast="more"] .side-scrim { background: rgb(0 0 0 / 0.72)
 }
 .chat-empty {
   margin: auto 0; padding: var(--bgc-space-3); text-align: center;
+  display: grid; justify-items: center; gap: var(--bgc-space-2);
   color: var(--shell-ink-soft, var(--bgc-ink-soft)); font-size: var(--bgc-text-sm);
   background: var(--shell-surface, var(--bgc-surface));
   border: 1px solid var(--shell-line, var(--bgc-line)); border-radius: var(--bgc-radius);
 }
+.chat-empty p { margin: 0; }
 .chat-msg {
   display: flex; flex-direction: column; gap: 4px; padding: var(--bgc-space-2) var(--bgc-space-3);
   background: var(--shell-surface, var(--bgc-surface));

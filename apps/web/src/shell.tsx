@@ -3,7 +3,7 @@
 // @boardgamecommons/shell (ticket 62): a host mounts <Shell />; the Reference host's own page is main.tsx.
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { BOT_DIFFICULTIES, SEAT_SHAPES, applySettings, type BotDifficulty, type Frame, type Platform, type ServerMessage, type Settings } from '@boardgamecommons/core';
-import { api, apiUrl, clearHotSeats, lastNickname, loadHotSeats, removeSeat, saveHotSeats, saveSeat, saveSettings, seats, setApiBase, settings, startTable, testerId, updateSeatMeta, wsUrl, type ApiError, type LocalSeat } from './store.ts';
+import { SEAT_LOST, api, apiUrl, clearHotSeats, lastNickname, loadHotSeats, removeSeat, saveHotSeats, saveSeat, saveSettings, seats, setApiBase, settings, startTable, testerId, updateSeatMeta, wsUrl, type ApiError, type LocalSeat } from './store.ts';
 import { TURN_TIMER_PRESETS, computeSkewMs, formatCountdown, isLowTime, remainingTurnMs } from './turn-clock.ts';
 import { Dashboard } from './dashboard.tsx';
 import { isCapError, RecoveryPanel } from './recovery.tsx';
@@ -760,7 +760,7 @@ function Landing({ linkToken }: { linkToken: string }) {
 }
 
 type QueueState = 'checking' | 'live' | 'finished' | 'unreachable' | 'revoked';
-type Item = { tableId: string; yourTurn: boolean; game: string; status: string; rank: number; state: QueueState; order: number; turnDeadlineMs?: number; skewMs?: number };
+type Item = { tableId: string; yourTurn: boolean; game: string; status: string; rank: number; state: QueueState; order: number; turnDeadlineMs?: number; skewMs?: number; revokedKind?: 'withdrawn' | 'bot_takeover' };
 type PeekResult = Omit<Item, 'tableId' | 'order'> | { missing: true };
 
 const PEEK_TIMEOUT_MS = 3_000;
@@ -809,14 +809,17 @@ function peek(tableId: string, token: string): { promise: Promise<PeekResult>; c
       const remaining = deadline - Date.now();
       if (remaining < 150) return finish(unknown);
       abortCtrl = new AbortController();
-      fetch(apiUrl(`/tables/${tableId}`), { signal: abortCtrl.signal })
+      fetch(apiUrl(`/tables/${tableId}`), { signal: abortCtrl.signal, headers: { authorization: `Bearer ${token}` } })
         .then(async (res) => {
           if (res.status === 404) return finish({ missing: true });
           if (res.ok) {
             const json = await res.json().catch(() => null);
             const game = typeof json?.versionId === 'string' ? json.versionId.split('@')[0] : '';
             if (json?.revoked) {
-              return finish({ yourTurn: false, game, status: 'Withdrawn by its creator', rank: 4, state: 'revoked' });
+              return finish({ yourTurn: false, game, status: 'Withdrawn by its creator', rank: 4, state: 'revoked', revokedKind: 'withdrawn' });
+            }
+            if (json?.seat === null) {
+              return finish({ yourTurn: false, game, status: SEAT_LOST, rank: 4, state: 'revoked', revokedKind: 'bot_takeover' });
             }
             return finish({ ...unknown, game });
           }
@@ -830,8 +833,17 @@ function peek(tableId: string, token: string): { promise: Promise<PeekResult>; c
       let m: ServerMessage;
       try { m = JSON.parse(e.data) as ServerMessage; } catch { return; }
       if (m.t === 'revoked') {
-        updateSeatMeta(tableId, { status: m.reason || 'Withdrawn by its creator' });
-        return finish({ yourTurn: false, game: savedGame ?? '', status: 'Withdrawn by its creator', rank: 4, state: 'revoked' });
+        const botTakeover = m.kind === 'bot_takeover';
+        const status = botTakeover ? 'Bot took over your seat' : 'Withdrawn by its creator';
+        updateSeatMeta(tableId, { status: m.reason || status });
+        return finish({
+          yourTurn: false,
+          game: savedGame ?? '',
+          status,
+          rank: 4,
+          state: 'revoked',
+          revokedKind: botTakeover ? 'bot_takeover' : 'withdrawn',
+        });
       }
       if (m.t !== 'frame') return;
       const f: Frame = m.frame;
@@ -868,6 +880,9 @@ const sortItems = (list: Item[]) => [...list].sort((a, b) => a.rank - b.rank || 
 function Queue() {
   useDocumentTitle(formatShellTitle('Your Turn'));
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [confirmingId, setConfirmingId] = useState<string | null>(null);
+  const [leavingId, setLeavingId] = useState<string | null>(null);
+  const [leaveError, setLeaveError] = useState<{ tableId: string; message: string } | null>(null);
   const tokensRef = useRef<Record<string, string>>({});
   const probesRef = useRef<Map<string, () => void>>(new Map());
   const dismissedRef = useRef<Set<string>>(new Set());
@@ -946,7 +961,23 @@ function Queue() {
     probesRef.current.delete(tableId);
     pendingUpdatesRef.current.delete(tableId);
     removeSeat(tableId);
+    setConfirmingId((cur) => (cur === tableId ? null : cur));
+    setLeaveError((cur) => (cur?.tableId === tableId ? null : cur));
     setItems((prev) => prev.filter((i) => i.tableId !== tableId));
+  };
+
+  const leaveAndRemove = async (tableId: string) => {
+    const token = tokensRef.current[tableId];
+    if (!token || leavingId) return;
+    setLeavingId(tableId);
+    setLeaveError(null);
+    const r = await api('POST', `/tables/${tableId}/leave`, { token });
+    setLeavingId(null);
+    if (r.error) {
+      setLeaveError({ tableId, message: r.error });
+      return;
+    }
+    dismiss(tableId);
   };
 
   const retry = (tableId: string) => {
@@ -985,10 +1016,15 @@ function Queue() {
           const rem = typeof i.turnDeadlineMs === 'number' ? remainingTurnMs(i.turnDeadlineMs, nowMs, i.skewMs ?? 0) : null;
           const low = rem !== null && isLowTime(rem);
           const timeText = rem !== null ? formatCountdown(rem) : null;
-          const dismissLabel = i.state === 'revoked' ? 'Remove' : 'Dismiss';
-          const rowClass = `queue-row${i.yourTurn ? ' mine' : ''}${i.state === 'unreachable' || i.state === 'revoked' ? ' unreachable' : ''}${i.state === 'checking' ? ' checking' : ''}`;
+          // Only a table that is over, or a seat that is gone, can go without a question.
+          const needsConfirm = i.state === 'live' || i.state === 'checking' || i.state === 'unreachable';
+          const isConfirming = needsConfirm && confirmingId === i.tableId;
+          const isLeaving = leavingId === i.tableId;
+          const rowError = leaveError?.tableId === i.tableId ? leaveError.message : '';
+          const dismissLabel = i.state === 'revoked' ? 'Remove' : needsConfirm ? 'Leave' : 'Dismiss';
+          const rowClass = `queue-row${i.yourTurn ? ' mine' : ''}${i.state === 'unreachable' || i.state === 'revoked' ? ' unreachable' : ''}${i.state === 'checking' ? ' checking' : ''}${isConfirming ? ' confirming' : ''}`;
           return (
-            <li key={i.tableId} className={rowClass} data-state={i.state}>
+            <li key={i.tableId} className={rowClass} data-state={i.state} data-revoked-kind={i.revokedKind}>
               <a
                 href={`/t/${i.tableId}`}
                 data-testid="queue-item"
@@ -1031,12 +1067,79 @@ function Queue() {
                   type="button"
                   className={`${i.state === 'finished' || i.state === 'unreachable' || i.state === 'revoked' ? 'secondary' : 'quiet'} queue-btn`}
                   data-testid={`dismiss-${i.tableId}`}
-                  onClick={() => dismiss(i.tableId)}
+                  aria-expanded={needsConfirm ? isConfirming : undefined}
+                  aria-controls={needsConfirm ? `queue-confirm-${i.tableId}` : undefined}
+                  onClick={() => {
+                    if (needsConfirm) {
+                      setLeaveError(null);
+                      setConfirmingId((cur) => (cur === i.tableId ? null : i.tableId));
+                    } else {
+                      dismiss(i.tableId);
+                    }
+                  }}
                   aria-label={`${dismissLabel} Table ${shortId}`}
                 >
                   {dismissLabel}
                 </button>
               </div>
+              {isConfirming && (
+                <div
+                  id={`queue-confirm-${i.tableId}`}
+                  className="queue-confirm"
+                  data-testid={`queue-confirm-${i.tableId}`}
+                  role="region"
+                  aria-label={`Confirm leaving Table ${shortId}`}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape') {
+                      e.preventDefault();
+                      setConfirmingId(null);
+                      setLeaveError(null);
+                    }
+                  }}
+                >
+                  <p className="queue-confirm-copy">
+                    Leaving gives your seat to a bot. Removing keeps the seat, but this device forgets it.
+                  </p>
+                  {rowError && (
+                    <p className="queue-confirm-error" role="alert" data-testid={`queue-error-${i.tableId}`}>
+                      {rowError}
+                    </p>
+                  )}
+                  <div className="queue-confirm-actions">
+                    <button
+                      type="button"
+                      className="danger queue-btn"
+                      data-testid={`queue-leave-${i.tableId}`}
+                      aria-busy={isLeaving || undefined}
+                      disabled={isLeaving}
+                      onClick={() => void leaveAndRemove(i.tableId)}
+                    >
+                      Leave table
+                    </button>
+                    <button
+                      type="button"
+                      className="secondary queue-btn"
+                      data-testid={`queue-remove-local-${i.tableId}`}
+                      disabled={isLeaving}
+                      onClick={() => dismiss(i.tableId)}
+                    >
+                      Remove from this device
+                    </button>
+                    <button
+                      type="button"
+                      className="quiet queue-btn"
+                      data-testid={`queue-cancel-${i.tableId}`}
+                      disabled={isLeaving}
+                      onClick={() => {
+                        setConfirmingId(null);
+                        setLeaveError(null);
+                      }}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
             </li>
           );
         })}
