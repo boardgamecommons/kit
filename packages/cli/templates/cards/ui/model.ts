@@ -3,7 +3,7 @@
 //
 // A card is one physical piece wherever it lies: `piece` names it, `from` says where it is dealt from and `to` where it goes. That is all the Kit
 // needs to deal, play and stack it.
-import { SEAT_SHAPES, type Frame, type ToGame } from '@boardgamecommons/core';
+import { SEAT_SHAPES, type Frame, type GameEvent, type SeatId, type ToGame } from '@boardgamecommons/core';
 import { formatSeat, handLayout, indexOf, type Item, type Label, type Scene } from '@boardgamecommons/presentation';
 import { CARDS } from '../src/cards.ts';
 
@@ -161,3 +161,21 @@ export const SUITS: Record<string, { colour: string; mark: string }> = {
   Gale: { colour: '#2f6b3a', mark: '◆' },
 };
 export const suitOf = (s: string) => SUITS[s] ?? { colour: '#5b3a8c', mark: '■' };
+
+/** Plain-text Move Log formatter for Suit Streak events. Return null to fall back to the shell's default. */
+export function describeEvent(event: GameEvent, _seatNames: Record<SeatId, string>): string | null {
+  switch (event.type) {
+    case 'play': {
+      if (typeof event.card !== 'string' || !event.card) return null;
+      const name = data(event.card).name.trim() || event.card;
+      if (typeof event.points === 'number' && Number.isFinite(event.points)) {
+        return `played ${name} (+${event.points} pt${event.points === 1 ? '' : 's'})`;
+      }
+      return `played ${name}`;
+    }
+    case 'draw':
+      return typeof event.card === 'string' && event.card ? `drew ${data(event.card).name.trim() || event.card}` : null;
+    default:
+      return null;
+  }
+}

@@ -8,16 +8,17 @@ import { explained, HAZE, litKey, makePaint, motionOff, motionSpeed, Paintings, 
 import type { Pointer } from './pointer.ts';
 import type { Scene } from './scene.ts';
 import type { GameUi } from './table.tsx';
+import { readTextScale } from './text-scale.ts';
 
 /** The Compatibility renderer: the same paintings and the same motion on a plain 2D canvas. It draws only while something moves. */
-function PaintedCompat<S extends Scene>({ art, scene, drag, contrast, pointer }: { art: TableArt<S>; scene: S; drag: Drag; contrast: boolean; pointer?: Pointer }): ReactNode {
+function PaintedCompat<S extends Scene>({ art, scene, drag, contrast, pointer, textScale = readTextScale() }: { art: TableArt<S>; scene: S; drag: Drag; contrast: boolean; pointer?: Pointer; textScale?: number }): ReactNode {
   const ref = useRef<HTMLCanvasElement>(null);
-  const show = useRef<(scene: S, drag: Drag, contrast: boolean) => void>(() => {});
+  const show = useRef<(scene: S, drag: Drag, contrast: boolean, textScale: number) => void>(() => {});
   useEffect(() => {
     const canvas = ref.current!;
     const g = canvas.getContext('2d')!;
     const motion = new Motion();
-    let now: { scene: S; drag: Drag; contrast: boolean } | null = null;
+    let now: { scene: S; drag: Drag; contrast: boolean; textScale: number } | null = null;
     let prev: S | null = null;
     let paintings: Paintings<S> | null = null;
     let theme = '';
@@ -87,11 +88,11 @@ function PaintedCompat<S extends Scene>({ art, scene, drag, contrast, pointer }:
     };
     const update = () => {
       if (!now) return;
-      const { scene, drag, contrast } = now;
+      const { scene, drag, contrast, textScale } = now;
       const box = canvas.getBoundingClientRect();
       if (!box.width) return;
       const pixels = (box.width / scene.width) * Math.min(devicePixelRatio, 2);
-      const paint = makePaint(contrast, pixels, repaint);
+      const paint = makePaint(contrast, pixels, repaint, textScale);
       const t = `${epoch}|${contrast}|${paint.dark}|${paint.textScale}|${pixels.toFixed(3)}|${scene.width}x${scene.height}`;
       if (t !== theme) {
         theme = t;
@@ -117,8 +118,8 @@ function PaintedCompat<S extends Scene>({ art, scene, drag, contrast, pointer }:
         update();
       });
     };
-    show.current = (scene, drag, contrast) => {
-      now = { scene, drag, contrast };
+    show.current = (scene, drag, contrast, textScale) => {
+      now = { scene, drag, contrast, textScale };
       update();
     };
     const size = new ResizeObserver(update);
@@ -136,14 +137,14 @@ function PaintedCompat<S extends Scene>({ art, scene, drag, contrast, pointer }:
       cancelAnimationFrame(repainting);
     };
   }, [art]);
-  useEffect(() => show.current(scene, drag, contrast), [scene, drag, contrast]);
+  useEffect(() => show.current(scene, drag, contrast, textScale), [scene, drag, contrast, textScale]);
   return <canvas ref={ref} className="stage-svg stage-paint" aria-hidden="true" />;
 }
 
 const LENS = { size: 156, zoom: 2.5 };
 
 /** The aim lens: the part of the table under a finger, enlarged above it, with what lifting would choose. */
-function Lens<S extends Scene>({ art, scene, aim, contrast }: { art: TableArt<S>; scene: S; aim: Aim; contrast: boolean }): ReactNode {
+function Lens<S extends Scene>({ art, scene, aim, contrast, textScale = readTextScale() }: { art: TableArt<S>; scene: S; aim: Aim; contrast: boolean; textScale?: number }): ReactNode {
   const ref = useRef<HTMLCanvasElement>(null);
   const kept = useRef<{ key: string; paintings: Paintings<S>; board: HTMLCanvasElement } | null>(null);
   const item = scene.items.find((i) => i.id === aim.id);
@@ -151,8 +152,8 @@ function Lens<S extends Scene>({ art, scene, aim, contrast }: { art: TableArt<S>
     const canvas = ref.current!;
     const unit = aim.width / scene.width;
     const dpr = Math.min(devicePixelRatio, 2);
-    const paint = makePaint(contrast, unit * LENS.zoom * dpr, () => {});
-    const key = `${contrast}|${paint.dark}|${paint.scale.toFixed(3)}|${art.boardKey?.(scene) ?? ''}`;
+    const paint = makePaint(contrast, unit * LENS.zoom * dpr, () => {}, textScale);
+    const key = `${contrast}|${paint.dark}|${paint.textScale}|${paint.scale.toFixed(3)}|${art.boardKey?.(scene) ?? ''}`;
     if (kept.current?.key !== key) {
       const paintings = new Paintings(art, paint, paint.scale);
       kept.current = { key, paintings, board: paintings.board(scene) };
@@ -177,7 +178,7 @@ function Lens<S extends Scene>({ art, scene, aim, contrast }: { art: TableArt<S>
     }
     const lit = item.preview && paintings.preview(scene, item);
     if (lit) g.drawImage(lit.canvas, lit.x, lit.y, lit.w, lit.h);
-  }, [art, scene, aim, item, contrast]);
+  }, [art, scene, aim, item, contrast, textScale]);
   // Above the finger; beside it near the top edge, where above would leave the frame.
   const above = aim.y > LENS.size * 0.75;
   const half = LENS.size / 2;

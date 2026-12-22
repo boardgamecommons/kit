@@ -1,12 +1,12 @@
 // The Board Game Commons kernel (PRD C-1, C-2): seats, seeds, the action log, undo, projection and replay.
 // Game code never sees a seed or another seat's view; the kernel calls it through a GameHost, which is
 // either in-process (hostOf) or the sandbox (the runtime), so both run the same kernel.
-import { canonicalJson, createRng, sha256Hex, stateHash } from './rng.ts';
-import type { Action, Frame, Game, GameEvent, Json, LogEntry, MatchRecord, MoveResult, Outcome, SeatId, TableBallot } from './types.ts';
+import { canonicalJson, createRng, jsonEqual, sha256Hex, stateHash } from './rng.ts';
+import type { Action, BotDifficulty, Frame, Game, GameEvent, Json, LogEntry, MatchRecord, MoveResult, Outcome, SeatId, TableBallot } from './types.ts';
 
 export * from './types.ts';
 export { canonicalJson, createRng, sha256Hex, stateHash } from './rng.ts';
-export { mcts, type MctsOptions } from './mcts.ts';
+export { mcts, mctsOptionsForDifficulty, type MctsDifficultyConfig, type MctsOptions } from './mcts.ts';
 export * from './sdk.ts';
 export * from './frame-kit.ts';
 export { admit, describeProblem, type Problem } from './admission.ts';
@@ -30,7 +30,7 @@ export interface GameHost {
   apply(state: Json, seat: SeatId, move: Json, rngSeed: string): Promise<MoveResult<Json> & { legal: boolean }>;
   view(state: Json, seat: SeatId | null): Promise<HostView>;
   status(state: Json): Promise<Status>;
-  bot(state: Json, seat: SeatId, rngSeed: string): Promise<Json>;
+  bot(state: Json, seat: SeatId, rngSeed: string, difficulty?: BotDifficulty): Promise<Json>;
   abandon(state: Json, seat: SeatId): Promise<Json>;
   /** The game's secretsFor, for admission's leak fuzz. Rooms never call it. */
   secrets?(state: Json, seat: SeatId | null): Promise<string[]>;
@@ -65,8 +65,7 @@ export function callGame(game: Game, op: string, a: any): Json {
       return game.setup({ seats: a.seats, rng: createRng(a.rngSeed), options: a.options });
     case 'apply': {
       const legalMoves = game.getLegalMoves(a.state, a.seat);
-      const moveKey = legalMoves.length ? canonicalJson(a.move) : '';
-      const legal = legalMoves.some((m) => canonicalJson(m) === moveKey);
+      const legal = legalMoves.some((m) => jsonEqual(m, a.move));
       let res: MoveResult<Json>;
       try {
         res = game.applyMove(a.state, a.seat, a.move, createRng(a.rngSeed));
@@ -99,7 +98,7 @@ export function callGame(game: Game, op: string, a: any): Json {
     case 'status':
       return status(a.state) as unknown as Json;
     case 'bot':
-      return game.computeBotMove(a.state, a.seat, createRng(a.rngSeed));
+      return game.computeBotMove(a.state, a.seat, createRng(a.rngSeed), a.difficulty ?? 'normal');
     case 'abandon':
       return game.handleAbandon(a.state, a.seat);
     case 'secretAudiences':
@@ -118,7 +117,7 @@ export function hostOf(game: Game): GameHost {
     apply: (state, seat, move, rngSeed) => call('apply', { state, seat, move, rngSeed }),
     view: (state, seat) => call('view', { state, seat }),
     status: (state) => call('status', { state }),
-    bot: (state, seat, rngSeed) => call('bot', { state, seat, rngSeed }),
+    bot: (state, seat, rngSeed, difficulty) => call('bot', { state, seat, rngSeed, ...(difficulty ? { difficulty } : {}) }),
     abandon: (state, seat) => call('abandon', { state, seat }),
     secretAudiences: (state) => call('secretAudiences', { state }),
     secrets: (state, seat) => call('secrets', { state, seat }),
@@ -129,6 +128,7 @@ export interface MatchInit {
   version: string;
   seats: SeatId[];
   bots: SeatId[];
+  botDifficulty?: BotDifficulty;
   seed: string;
   options?: Json;
 }
@@ -139,7 +139,18 @@ const botSeed = (seed: string, seq: number) => `${seed}:bot:${seq}`;
 
 export async function startMatch(host: GameHost, init: MatchInit): Promise<MatchRecord> {
   const state = await host.setup(init.seats, setupSeed(init.seed), init.options);
-  return { version: init.version, seats: [...init.seats], bots: [...init.bots], seed: init.seed, options: init.options, seq: 0, state, log: [], revealBarrierSeq: 0 };
+  return {
+    version: init.version,
+    seats: [...init.seats],
+    bots: [...init.bots],
+    ...(init.botDifficulty ? { botDifficulty: init.botDifficulty } : {}),
+    seed: init.seed,
+    options: init.options,
+    seq: 0,
+    state,
+    log: [],
+    revealBarrierSeq: 0,
+  };
 }
 
 export type ActResult = { ok: true; rec: MatchRecord; duplicate?: boolean } | { ok: false; error: string };
@@ -211,6 +222,7 @@ export function frameFromView(
     seat,
     seats: rec.seats,
     bots: rec.bots,
+    ...(rec.botDifficulty ? { botDifficulty: rec.botDifficulty } : {}),
     ...(opts?.seatNames && Object.keys(opts.seatNames).length ? { seatNames: { ...opts.seatNames } } : {}),
     activeSeats: v.activeSeats,
     ...(opts?.timedOutSeats?.length ? { timedOutSeats: opts.timedOutSeats } : {}),
@@ -241,8 +253,8 @@ export async function frameFor(
 }
 
 /** A legal move chosen by the game's bot for `seat`, seeded so replays and reruns agree. */
-export async function botMove(host: GameHost, rec: MatchRecord, seat: SeatId): Promise<Json> {
-  return host.bot(rec.state, seat, botSeed(rec.seed, rec.seq + 1));
+export async function botMove(host: GameHost, rec: MatchRecord, seat: SeatId, difficulty?: BotDifficulty): Promise<Json> {
+  return host.bot(rec.state, seat, botSeed(rec.seed, rec.seq + 1), difficulty ?? rec.botDifficulty ?? 'normal');
 }
 
 /** Moves bot seats until a human must act or the game ends, returning the final `Status` for `rec.state`. */

@@ -78,19 +78,38 @@ export const hexGrid = {
     HEX_STEPS.map(([dq, dr]): Pos => [q + dq, r + dr]).filter(([a, b]) => hexGrid.inBounds(g, a, b)),
   /** Whether cells owned by `owner` (equal to the cell value) join board edge `a` to edge `b`: top is r = 0, bottom r = n-1, left q = 0, right q = n-1. */
   connected: (g: HexGrid, owner: Json, a: HexEdge, b: HexEdge): boolean => {
-    const onEdge = ([q, r]: Pos, e: HexEdge) => (e === 'top' ? r === 0 : e === 'bottom' ? r === g.n - 1 : e === 'left' ? q === 0 : q === g.n - 1);
-    const mine = ([q, r]: Pos) => hexGrid.get(g, q, r) === owner;
-    const stack: Pos[] = [];
-    const seen = new Set<string>();
-    for (let r = 0; r < g.n; r++)
-      for (let q = 0; q < g.n; q++) if (mine([q, r]) && onEdge([q, r], a)) (stack.push([q, r]), seen.add(key([q, r])));
-    while (stack.length) {
-      const p = stack.pop()!;
-      if (onEdge(p, b)) return true;
-      for (const n of hexGrid.neighbours(g, p[0], p[1])) {
-        if (seen.has(key(n)) || !mine(n)) continue;
-        seen.add(key(n));
-        stack.push(n);
+    const n = g.n;
+    if (n <= 0) return false;
+    const cells = g.cells;
+    const seen = new Uint8Array(n * n);
+    const stack = new Int32Array(n * n);
+    let top = 0;
+    const last = n - 1;
+    const push = (idx: number) => {
+      if (!seen[idx] && cells[idx] === owner) {
+        seen[idx] = 1;
+        stack[top++] = idx;
+      }
+    };
+    if (a === 'top') for (let q = 0; q < n; q++) push(q);
+    else if (a === 'bottom') for (let q = 0; q < n; q++) push(last * n + q);
+    else if (a === 'left') for (let r = 0; r < n; r++) push(r * n);
+    else for (let r = 0; r < n; r++) push(r * n + last);
+
+    while (top > 0) {
+      const idx = stack[--top];
+      const q = idx % n;
+      const r = (idx - q) / n;
+      if (b === 'top' ? r === 0 : b === 'bottom' ? r === last : b === 'left' ? q === 0 : q === last) return true;
+      if (q + 1 < n) push(idx + 1);
+      if (q > 0) push(idx - 1);
+      if (r + 1 < n) {
+        push(idx + n);
+        if (q > 0) push(idx + n - 1);
+      }
+      if (r > 0) {
+        push(idx - n);
+        if (q + 1 < n) push(idx - n + 1);
       }
     }
     return false;

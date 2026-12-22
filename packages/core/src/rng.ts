@@ -77,12 +77,54 @@ export function canonicalJson(value: Json): string {
     .join(',')}}`;
 }
 
+const hasOwn = Object.prototype.hasOwnProperty;
+const isJsonNull = (v: unknown): boolean => v === null || (typeof v === 'number' && !Number.isFinite(v));
+
+/** Allocation-free structural equality matching `canonicalJson(a) === canonicalJson(b)`. */
+export function jsonEqual(a: Json, b: Json): boolean {
+  if (a === b) return true;
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') {
+    return isJsonNull(a) && isJsonNull(b);
+  }
+  const aArr = Array.isArray(a);
+  const bArr = Array.isArray(b);
+  if (aArr || bArr) {
+    if (!aArr || !bArr || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) {
+      if (!jsonEqual(a[i], b[i])) return false;
+    }
+    return true;
+  }
+  const ao = a as Record<string, Json>;
+  const bo = b as Record<string, Json>;
+  let aCount = 0;
+  for (const k in ao) {
+    if (!hasOwn.call(ao, k)) continue;
+    const av = ao[k];
+    if (av === undefined) continue;
+    aCount++;
+    if (!hasOwn.call(bo, k)) return false;
+    const bv = bo[k];
+    if (bv === undefined || !jsonEqual(av, bv)) return false;
+  }
+  let bCount = 0;
+  for (const k in bo) {
+    if (!hasOwn.call(bo, k)) continue;
+    if (bo[k] !== undefined) bCount++;
+  }
+  return aCount === bCount;
+}
+
 export const stateHash = (state: Json): string => sha256Hex(canonicalJson(state));
 
-/** sfc32 seeded from SHA-256 of the seed string. */
+/** sfc32 seeded from SHA-256 of the seed string, initialised lazily on first draw. */
 export function createRng(seed: string): Rng {
-  let [a, b, c, d] = sha256Words(seed);
-  const next = () => {
+  let a = 0;
+  let b = 0;
+  let c = 0;
+  let d = 0;
+  let seeded = false;
+  const step = () => {
     const t = (((a + b) >>> 0) + d) >>> 0;
     d = (d + 1) >>> 0;
     a = b ^ (b >>> 9);
@@ -91,7 +133,14 @@ export function createRng(seed: string): Rng {
     c = (c + t) >>> 0;
     return t / 4294967296;
   };
-  for (let i = 0; i < 12; i++) next();
+  const next = () => {
+    if (!seeded) {
+      [a, b, c, d] = sha256Words(seed);
+      seeded = true;
+      for (let i = 0; i < 12; i++) step();
+    }
+    return step();
+  };
   const int = (n: number) => Math.floor(next() * n);
   return {
     next,

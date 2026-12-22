@@ -403,6 +403,266 @@ test('floating .live .msg alerts dismiss on click or Escape, Rematch guards doub
   );
 });
 
+test('rematch 403/409/429 without quota code render dismissible .msg alerts, while rematch 429 with MONTHLY_TABLE_CAP_REACHED renders player RecoveryPanel without waitlist', async () => {
+  let rematchMode: '403' | '409' | '429-bare' | '429' = '403';
+  await withMockShellServer(
+    {
+      api: (req, url) => {
+        if (req.method === 'GET' && url.pathname === '/api/v1/tables/rem1') {
+          return {
+            status: 200,
+            body: {
+              tableId: 'rem1',
+              versionId: 'hex@1.0.0+a',
+              linkToken: 'lnk1',
+              frameUrl: `${url.origin}/mock-frame.html`,
+              turnSeconds: null,
+              seats: [{ seat: 's0', bot: false, nickname: 'Alice' }, { seat: 's1', bot: false, nickname: 'Bob' }],
+            },
+          };
+        }
+        if (req.method === 'POST' && url.pathname === '/api/v1/tables/rem1/rematch') {
+          if (rematchMode === '403') {
+            return { status: 403, body: { error: 'Only a player seated at this table can start a rematch.' } };
+          }
+          if (rematchMode === '409') {
+            return { status: 409, body: { error: 'This match has not finished, so a rematch cannot start yet.' } };
+          }
+          if (rematchMode === '429-bare') {
+            return { status: 429, body: { error: 'Too many requests. Please wait a moment.' } };
+          }
+          return {
+            status: 429,
+            body: {
+              error: 'This host has started its 500 tables for the month, so no new table can start until the 1st.',
+              code: 'MONTHLY_TABLE_CAP_REACHED',
+              resetsAt: '2027-01-01T00:00:00.000Z',
+              openTableId: 'open99',
+            },
+          };
+        }
+        return { status: 404, body: { error: 'Not found' } };
+      },
+      ws: (_url, ws) => {
+        ws.send({ t: 'frame', frame: makeFrame({ activeSeats: [], outcome: { winners: ['s0'] } }) });
+      },
+    },
+    async (baseUrl) => {
+      const b = await browser();
+      try {
+        const ctx = await b.newContext();
+        const page = await ctx.newPage();
+        await page.addInitScript(() => {
+          localStorage.setItem('bgc:seats', JSON.stringify({ rem1: { token: 't1', nickname: 'Alice' } }));
+        });
+        await page.goto(`${baseUrl}/t/rem1`);
+        await page.locator('[data-testid=rematch]').waitFor();
+
+        // 1. Rematch 403 without quota code -> standard dismissible .msg alert, no RecoveryPanel.
+        rematchMode = '403';
+        await page.locator('[data-testid=rematch]').click();
+        const msg = page.locator('[data-testid=message]');
+        await msg.waitFor();
+        assert.match((await msg.textContent()) ?? '', /Only a player seated/);
+        assert.equal(await page.locator('[data-testid=recovery-panel]').count(), 0);
+        await msg.getByRole('button', { name: /Dismiss/i }).click();
+
+        // 2. Rematch 409 without quota code -> standard dismissible .msg alert, no RecoveryPanel.
+        rematchMode = '409';
+        await page.locator('[data-testid=rematch]').click();
+        await msg.waitFor();
+        assert.match((await msg.textContent()) ?? '', /has not finished/);
+        assert.equal(await page.locator('[data-testid=recovery-panel]').count(), 0);
+        await msg.getByRole('button', { name: /Dismiss/i }).click();
+
+        // 3. Rematch bare 429 without quota code -> standard dismissible .msg alert, no RecoveryPanel.
+        rematchMode = '429-bare';
+        await page.locator('[data-testid=rematch]').click();
+        await msg.waitFor();
+        assert.match((await msg.textContent()) ?? '', /Too many requests/);
+        assert.equal(await page.locator('[data-testid=recovery-panel]').count(), 0);
+        await msg.getByRole('button', { name: /Dismiss/i }).click();
+
+        // 4. Rematch 429 with MONTHLY_TABLE_CAP_REACHED -> player RecoveryPanel with open-table link, NO waitlist form.
+        rematchMode = '429';
+        await page.locator('[data-testid=rematch]').click();
+        const panel = page.locator('[data-testid=recovery-panel]');
+        await panel.waitFor();
+        assert.match((await panel.textContent()) ?? '', /Monthly table limit reached/);
+        assert.equal(await panel.locator('[data-testid=join-open-table]').getAttribute('href'), '/t/open99');
+        assert.equal(await panel.locator('[data-testid=waitlist-form]').count(), 0);
+
+        await ctx.close();
+      } finally {
+        await b.close();
+      }
+    },
+  );
+});
+
+test('Join TABLE_FULL and TESTER_CAP_REACHED are player-scoped without waitlist, while host Landing and Dashboard show waitlist', async () => {
+  let joinMode: 'TABLE_FULL' | 'TESTER_CAP_REACHED' = 'TABLE_FULL';
+  let landingMode: 'TESTER_CAP_REACHED' | 'MONTHLY_TABLE_CAP_REACHED' = 'TESTER_CAP_REACHED';
+  await withMockShellServer(
+    {
+      api: (req, url) => {
+        if (req.method === 'GET' && url.pathname === '/api/v1/tables/tbl1') {
+          return {
+            status: 200,
+            body: {
+              tableId: 'tbl1',
+              versionId: 'hex@1.0.0+a',
+              linkToken: 'lnk-host',
+              frameUrl: `${url.origin}/mock-frame.html`,
+              turnSeconds: null,
+              seats: [{ seat: 's0', bot: false, nickname: 'Alice' }, { seat: 's1', bot: false, nickname: null }],
+            },
+          };
+        }
+        if (req.method === 'POST' && url.pathname === '/api/v1/tables/tbl1/join') {
+          if (joinMode === 'TABLE_FULL') {
+            return {
+              status: 409,
+              body: {
+                error: 'Every seat at this table is taken.',
+                code: 'TABLE_FULL',
+                openTableId: 'open-tbl-2',
+              },
+            };
+          }
+          return {
+            status: 403,
+            body: {
+              error: 'This private link has reached its 50-tester invite limit.',
+              code: 'TESTER_CAP_REACHED',
+              resetsAt: '2027-01-01T00:00:00.000Z',
+              openTableId: 'open-tbl-2',
+            },
+          };
+        }
+        if (req.method === 'GET' && url.pathname === '/api/v1/links/lnk-host') {
+          return {
+            status: 200,
+            body: {
+              gameId: 'hex',
+              name: 'Hex',
+              versionId: 'hex@1.0.0+a',
+              minSeats: 2,
+              maxSeats: 2,
+              testersUsed: 50,
+              testersLimit: 50,
+              monthlyTablesRemaining: 10,
+              monthlyTablesLimit: 500,
+              resetsAt: '2027-01-01T00:00:00.000Z',
+            },
+          };
+        }
+        if (req.method === 'POST' && url.pathname === '/api/v1/tables') {
+          if (landingMode === 'TESTER_CAP_REACHED') {
+            return {
+              status: 403,
+              body: {
+                error: 'This private link has reached its 50-tester invite limit.',
+                code: 'TESTER_CAP_REACHED',
+                resetsAt: '2027-01-01T00:00:00.000Z',
+                openTableId: null,
+              },
+            };
+          }
+          return {
+            status: 429,
+            body: {
+              error: 'This host has started its 500 tables for the month, so no new table can start until the 1st.',
+              code: 'MONTHLY_TABLE_CAP_REACHED',
+              resetsAt: '2027-01-01T00:00:00.000Z',
+              openTableId: null,
+            },
+          };
+        }
+        if (req.method === 'GET' && url.pathname === '/api/v1/games/hex/analytics') {
+          return {
+            status: 200,
+            body: {
+              gameId: 'hex',
+              name: 'Hex',
+              testersUsed: 50,
+              testersLimit: 50,
+              monthlyTablesRemaining: 10,
+              monthlyTablesLimit: 500,
+              resetsAt: '2027-01-01T00:00:00.000Z',
+              versions: [],
+            },
+          };
+        }
+        return { status: 404, body: { error: 'Not found' } };
+      },
+      ws: (_url, ws) => {
+        ws.send({ t: 'frame', frame: makeFrame() });
+      },
+    },
+    async (baseUrl) => {
+      const b = await browser();
+      try {
+        const ctx = await b.newContext();
+        const page = await ctx.newPage();
+
+        // 1. Join 409 TABLE_FULL: single unified full-table view with Watch live, Join an open table, Start a new table, no waitlist.
+        joinMode = 'TABLE_FULL';
+        await page.goto(`${baseUrl}/t/tbl1`);
+        await page.getByRole('textbox', { name: 'Nickname' }).fill('Sam');
+        await page.getByTestId('join').click();
+        await page.getByTestId('recovery-panel').waitFor();
+        assert.equal(await page.getByTestId('table-full').count(), 1);
+        assert.equal(await page.getByTestId('recovery-panel').count(), 1);
+        assert.equal(await page.getByTestId('watch-live').count(), 1);
+        assert.ok((await page.getByTestId('watch-live').getAttribute('class'))?.includes('primary'));
+        assert.equal(await page.getByTestId('join-open-table').getAttribute('href'), '/t/open-tbl-2');
+        assert.equal(await page.getByTestId('start-new-table').getAttribute('href'), '/g/lnk-host');
+        assert.equal(await page.getByTestId('waitlist-form').count(), 0);
+
+        // 2. Join 403 TESTER_CAP_REACHED: Playtest invite limit reached, no Phase 1, no monthly reset text, Watch live, no waitlist.
+        joinMode = 'TESTER_CAP_REACHED';
+        await page.goto(`${baseUrl}/t/tbl1`);
+        await page.getByRole('textbox', { name: 'Nickname' }).fill('NewPlayer');
+        await page.getByTestId('join').click();
+        const testerPanel = page.getByTestId('recovery-panel');
+        await testerPanel.waitFor();
+        const testerText = (await testerPanel.textContent()) ?? '';
+        assert.match(testerText, /Playtest invite limit reached/);
+        assert.doesNotMatch(testerText, /Phase 1/i);
+        assert.doesNotMatch(testerText, /monthly host tables reset/i);
+        assert.equal(await page.getByTestId('watch-live').count(), 1);
+        assert.equal(await page.getByTestId('waitlist-form').count(), 0);
+
+        // 3. Host Landing (/g/:linkToken) shows waitlist on TESTER_CAP_REACHED and MONTHLY_TABLE_CAP_REACHED.
+        landingMode = 'TESTER_CAP_REACHED';
+        await page.goto(`${baseUrl}/g/lnk-host`);
+        await page.getByRole('textbox', { name: 'Nickname' }).fill('Host');
+        await page.getByRole('button', { name: 'Start table' }).click();
+        await page.getByTestId('recovery-panel').waitFor();
+        assert.match((await page.getByTestId('recovery-panel').textContent()) ?? '', /Playtest invite limit reached/);
+        assert.equal(await page.getByTestId('waitlist-form').count(), 1);
+
+        landingMode = 'MONTHLY_TABLE_CAP_REACHED';
+        await page.getByRole('button', { name: 'Start table' }).click();
+        await page.locator('[data-testid=recovery-panel][data-error-code="MONTHLY_TABLE_CAP_REACHED"]').waitFor();
+        assert.match((await page.getByTestId('recovery-panel').textContent()) ?? '', /Monthly table limit reached/);
+        assert.equal(await page.getByTestId('waitlist-form').count(), 1);
+
+        // 4. Host Dashboard (/g/:linkToken/dashboard) shows waitlist on cap reached.
+        await page.goto(`${baseUrl}/g/lnk-host/dashboard`);
+        await page.getByTestId('recovery-panel').waitFor();
+        assert.match((await page.getByTestId('recovery-panel').textContent()) ?? '', /Playtest invite limit reached/);
+        assert.equal(await page.getByTestId('waitlist-form').count(), 1);
+
+        await ctx.close();
+      } finally {
+        await b.close();
+      }
+    },
+  );
+});
+
 test('/queue protects live rows with inline confirmation and distinguishes bot takeover from creator withdrawal', async () => {
   const leaveCalls: string[] = [];
   await withMockShellServer(
@@ -615,4 +875,3 @@ test('spectator rematch banner avoids 400 join errors, hides unread chat badges,
     },
   );
 });
-
