@@ -163,6 +163,12 @@ export class MatchRoom extends DurableObject<Env> {
     } catch (e) {
       if (!this.rec) return { ok: false, refusal: refused(e) };
       console.error(`the match started, but not everyone was told: ${(e as Error).message}`);
+      // Whoever missed the first frame still shows the waiting table; a client that reconnects gets its frame.
+      for (const ws of this.ctx.getWebSockets() as WebSocket[]) {
+        try {
+          ws.close(1011, 'match started');
+        } catch {}
+      }
     }
     return { ok: true, rec: this.rec! };
   }
@@ -173,7 +179,9 @@ export class MatchRoom extends DurableObject<Env> {
       return Response.json({ error: 'That seat has already left the table.' }, { status: 409 });
     const { [seat]: _, ...seatNames } = this.meta?.seatNames ?? {};
     this.lobby = { ...this.lobby!, bots: [...this.lobby!.bots, seat] };
-    this.meta = { ...this.meta, seatNames };
+    // Owed until the catalogue hears it, like a commit's report: this player's token must stop working there too.
+    const report = JSON.stringify({ tableId: this.meta!.tableId, bots: this.lobby.bots });
+    this.meta = { ...this.meta, seatNames, unreported: report };
     this.put('lobby', this.lobby);
     this.put('meta', this.meta);
     this.closeSeat(seat, 'You left this table.');
@@ -184,6 +192,7 @@ export class MatchRoom extends DurableObject<Env> {
       // The player has left either way. Whoever hosts now can still start the match by hand.
     }
     this.broadcastLobby();
+    await this.report(report);
     return Response.json({ seq: 0, seat, bots });
   }
 
@@ -292,7 +301,7 @@ export class MatchRoom extends DurableObject<Env> {
     await this.report(report);
   }
 
-  /** Tells the catalogue about a commit. More than a statistic: a seat a bot took over loses its player's token there.
+  /** Tells the catalogue about a commit, or a seat left before the match. More than a statistic: a seat a bot took over loses its player's token there.
    * So a report that fails is kept, and sent again before the room's next job. */
   private async report(body: string) {
     let sent = false;
@@ -310,7 +319,8 @@ export class MatchRoom extends DurableObject<Env> {
   }
 
   private async reportAgain() {
-    if (this.load() && this.meta!.unreported) await this.report(this.meta!.unreported);
+    this.load();
+    if (this.meta!.unreported) await this.report(this.meta!.unreported);
   }
 
   send(ws: WebSocket, msg: ServerMessage) {
@@ -681,6 +691,7 @@ export class MatchRoom extends DurableObject<Env> {
         const started = await this.startFromLobby([...bots, ...this.openSeats()]);
         return started.ok ? Response.json({ ok: true, seq: started.rec.seq, bots: started.rec.bots }) : started.refusal;
       }
+      if (op === 'seatname' && this.meta!.revoked) return Response.json({ error: `This game version was withdrawn: ${this.meta!.revoked}` }, { status: 410 });
       if (!rec) {
         if (op === 'seatname') {
           const { seat, nickname } = (await req.json()) as { seat?: unknown; nickname?: unknown };

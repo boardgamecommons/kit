@@ -156,6 +156,17 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
       if (r.status !== 200 || !Array.isArray(r.body?.bots)) throw new HttpError(503, 'The table could not confirm its seats. Please try again shortly.');
       catalog.seatsToBots(tableId, r.body.bots);
     };
+    /** A room call for a table or seat the catalogue has just written. If the room can't be reached, `undo` takes that
+     * row back, so nobody is left holding a table or seat they were never given. */
+    const roomOrUndo = async (tableId: string, op: string, body: object, undo: () => void) => {
+      try {
+        return await ctx.room(tableId, op, body);
+      } catch (e) {
+        undo();
+        console.error(`room ${op} failed: ${(e as Error).message}`);
+        throw new HttpError(503, 'The table could not be reached. Please try again shortly.');
+      }
+    };
     const bearer = /^Bearer (\S+)$/.exec(req.headers.get('authorization') ?? '')?.[1];
     const hosted = ctx.hosted;
     const isAdmin = !!hosted?.adminSecret && !!bearer && timingSafeEqual(sha256(bearer), sha256(hosted.adminSecret));
@@ -300,7 +311,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         const tableId = token();
         const seatIds = Array.from({ length: seats }, (_, i) => `s${i}`);
         catalog.addTable({ table_id: tableId, version_id: v.version_id, link_token: linkToken, seats, bots: JSON.stringify(bots), bot_difficulty: difficulty ?? null, turn_seconds: turnSeconds ?? null });
-        const r = await ctx.room(tableId, 'init', { version: v.version_id, seats: seatIds, bots: bots.map((b: number) => seatIds[b]), ...(difficulty ? { botDifficulty: difficulty } : {}), seed: randomBytes(32).toString('hex'), turnSeconds });
+        const r = await roomOrUndo(tableId, 'init', { version: v.version_id, seats: seatIds, bots: bots.map((b: number) => seatIds[b]), ...(difficulty ? { botDifficulty: difficulty } : {}), seed: randomBytes(32).toString('hex'), turnSeconds }, () => catalog.dropTable(tableId));
         if (r.status !== 200) {
           catalog.dropTable(tableId);
           throw new HttpError(r.status === 409 || r.status === 503 ? r.status : 422, r.body?.error ?? 'The table could not start.');
@@ -358,34 +369,37 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         });
         if (!claimed) throw new HttpError(404, 'No such table.');
         const nextTableId = claimed.tableId;
-        if (claimed.created) {
+        let work = pendingRematches.get(t.table_id);
+        // A host that stopped between claiming the table and starting its room left a link to nothing: start it now.
+        if (!work && (claimed.created || (await ctx.room(nextTableId, 'bots')).status === 404)) {
           const bots: number[] = JSON.parse(t.bots);
           const seatIds = Array.from({ length: t.seats }, (_, i) => `s${i}`);
-          const initWork = (async () => {
-            const r = await ctx.room(nextTableId, 'init', {
+          const undo = () => catalog.clearRematch(t.table_id, nextTableId);
+          work = (async () => {
+            const r = await roomOrUndo(nextTableId, 'init', {
               version: v.version_id,
               seats: seatIds,
               bots: bots.map((b) => seatIds[b]),
               ...(t.bot_difficulty ? { botDifficulty: t.bot_difficulty as BotDifficulty } : {}),
               seed: randomBytes(32).toString('hex'),
               turnSeconds: t.turn_seconds ?? undefined,
-            });
-            if (r.status !== 200) {
-              catalog.clearRematch(t.table_id, nextTableId);
-              throw new HttpError(r.status === 409 || r.status === 503 ? r.status : 422, r.body?.error ?? 'The rematch table could not start.');
+            }, undo);
+            // 409: another request has already started this same table.
+            if (r.status !== 200 && r.status !== 409) {
+              undo();
+              throw new HttpError(r.status === 503 ? 503 : 422, r.body?.error ?? 'The rematch table could not start.');
             }
-            await ctx.room(t.table_id, 'rematch', { tableId: nextTableId, initiatedBy: seat.nickname });
+            // The rematch exists now, whether or not the old table hears of it: its players also find it by reloading.
+            await ctx.room(t.table_id, 'rematch', { tableId: nextTableId, initiatedBy: seat.nickname })
+              .catch((e) => console.error(`rematch not announced: ${(e as Error).message}`));
           })();
-          pendingRematches.set(t.table_id, initWork);
+          pendingRematches.set(t.table_id, work);
           try {
-            await initWork;
+            await work;
           } finally {
-            if (pendingRematches.get(t.table_id) === initWork) pendingRematches.delete(t.table_id);
+            if (pendingRematches.get(t.table_id) === work) pendingRematches.delete(t.table_id);
           }
-        } else {
-          const inflight = pendingRematches.get(t.table_id);
-          if (inflight) await inflight;
-        }
+        } else await work;
         return send(200, { tableId: nextTableId, joinUrl: `${ctx.shellUrl}/t/${nextTableId}` });
       }
       case 'POST tables/:id/join': {
@@ -413,7 +427,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         }
         const seatToken = token();
         catalog.addSeat({ token: seatToken, table_id: t.table_id, seat: `s${free}`, nickname: name, link_token: t.link_token, tester_id: testerId });
-        const roomRes = await ctx.room(t.table_id, 'seatname', { seat: `s${free}`, nickname: name });
+        const roomRes = await roomOrUndo(t.table_id, 'seatname', { seat: `s${free}`, nickname: name }, () => catalog.dropSeat(t.table_id, `s${free}`));
         if (roomRes.status !== 200) {
           catalog.dropSeat(t.table_id, `s${free}`);
           throw new HttpError(roomRes.status, roomRes.body?.error ?? 'That seat could not be taken. Please try again.');

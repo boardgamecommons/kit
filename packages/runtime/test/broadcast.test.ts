@@ -28,6 +28,7 @@ interface SandboxControl {
   viewCalls: { seat: string | null; seq: number }[];
   failViewForSeat: string | null;
   failSetup: boolean;
+  failTelemetry: boolean;
   endAfterMoves: number;
   onViewStart?: (seat: string | null, seq: number) => void;
   telemetryPayloads: any[];
@@ -42,6 +43,7 @@ async function startRoomHarness() {
     viewCalls: [],
     failViewForSeat: null,
     failSetup: false,
+    failTelemetry: false,
     endAfterMoves: Infinity,
     onViewStart: undefined,
     telemetryPayloads: [],
@@ -123,7 +125,7 @@ async function startRoomHarness() {
       },
       async TELEMETRY(req: any) {
         control.telemetryPayloads.push(await req.json());
-        return new MfResponse('{}');
+        return new MfResponse('{}', { status: control.failTelemetry ? 500 : 200 });
       },
     },
   });
@@ -440,6 +442,35 @@ test('a lobby outlives a start that fails, refuses a seat a bot took, and passes
     assert.deepEqual((await room('l2', 'start', { by: 's1' })).body.bots, ['s0', 's2']);
     // Someone who was joining as it started is told, rather than given a bot's seat.
     assert.equal((await room('l2', 'seatname', { seat: 's2', nickname: 'Cy' })).status, 409);
+
+    // A seat left before the match is owed to the catalogue until it answers, though the room has no match yet.
+    await room('l3', 'init', { ...init, seats: ['s0', 's1', 's2'] });
+    await room('l3', 'seatname', { seat: 's0', nickname: 'Ann' });
+    control.telemetryPayloads.length = 0;
+    control.failTelemetry = true;
+    await room('l3', 'leave', { seat: 's0' });
+    control.failTelemetry = false;
+    await room('l3', 'log');
+    await room('l3', 'log');
+    assert.deepEqual(control.telemetryPayloads, [{ tableId: 'l3', bots: ['s0'] }, { tableId: 'l3', bots: ['s0'] }]);
+
+    // A player the first frame can't be made for is cut off to reconnect, not left on the waiting table.
+    await room('l4', 'init', { ...init, seats: ['s0', 's1'] });
+    await room('l4', 'seatname', { seat: 's0', nickname: 'Ann' });
+    const missed = await connectSeat('l4', 's0');
+    assert.equal((await missed.next()).t, 'lobby');
+    const closed = new Promise<number>((done) => missed.ws.addEventListener('close', (e: any) => done(e.code)));
+    control.failViewForSeat = 's0';
+    assert.equal((await room('l4', 'seatname', { seat: 's1', nickname: 'Bo' })).body.started, true);
+    control.failViewForSeat = null;
+    assert.equal(await closed, 1011);
+
+    // A withdrawn version takes no more players, waiting or not.
+    await room('l5', 'init', { ...init, seats: ['s0', 's1'] });
+    for (const table of ['l4', 'l5']) {
+      await room(table, 'revoke', { reason: 'Broken rules' });
+      assert.equal((await room(table, 'seatname', { seat: 's1', nickname: 'Di' })).status, 410);
+    }
   } finally {
     await mf.dispose();
   }

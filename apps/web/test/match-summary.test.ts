@@ -75,6 +75,11 @@ test('with no winner, nobody ranks above anybody', () => {
   assert.deepEqual(buildStandings(['s0', 's1'], { winners: [] }).rows.map((r) => r.rank), [1, 1]);
 });
 
+test('winners share first place even when their own scores differ', () => {
+  const { rows } = buildStandings(['s0', 's1', 's2'], { winners: ['s0', 's2'], scores: { s0: 12, s1: 9, s2: 11 } });
+  assert.deepEqual(rows.map((r) => [r.seat, r.rank]), [['s0', 1], ['s2', 1], ['s1', 3]]);
+});
+
 test('formatDuration and formatCompletionDate handle edge cases cleanly', () => {
   assert.equal(formatDuration(0), '0s');
   assert.equal(formatDuration(42_000), '42s');

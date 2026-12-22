@@ -886,6 +886,7 @@ function peek(tableId: string, token: string): { promise: Promise<PeekResult>; c
         const score = typeof rawScore === 'number' && Number.isFinite(rawScore) ? rawScore : null;
         const status = result ? outcomeLabel(result) : 'Finished';
         const doneWithEndedAt = (endedAt?: number) => {
+          if (finished) return;
           updateSeatMeta(tableId, {
             game,
             status,
@@ -908,7 +909,9 @@ function peek(tableId: string, token: string): { promise: Promise<PeekResult>; c
           doneWithEndedAt(saved.endedAt);
           return;
         }
-        // The frame already said how it ended: closing must not read as a lost connection.
+        // The frame already said how it ended: neither closing nor running out of time may read as a lost connection.
+        clearTimeout(timer);
+        timer = setTimeout(() => doneWithEndedAt(undefined), Math.max(0, deadline - Date.now()));
         if (ws) ws.onclose = null;
         try { ws?.close(); } catch {}
         const remaining = deadline - Date.now();

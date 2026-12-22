@@ -86,15 +86,9 @@ export function buildStandings(seats: readonly SeatId[], outcome: Outcome): { ro
   const rows: StandingRow[] = [];
   for (let i = 0; i < ordered.length; i++) {
     const cur = ordered[i];
-    let rank = i + 1;
-    if (i > 0) {
-      const prev = ordered[i - 1];
-      if (cur.isWinner && prev.isWinner && cur.score === prev.score) {
-        rank = rows[i - 1].rank;
-      } else if (!cur.isWinner && !prev.isWinner && cur.score === prev.score) {
-        rank = rows[i - 1].rank;
-      }
-    }
+    const prev = ordered[i - 1];
+    const tied = prev && !prev.isWinner && cur.score === prev.score;
+    const rank = cur.isWinner ? 1 : tied ? rows[i - 1].rank : i + 1; // winners share first place, whatever they scored
     rows.push({ ...cur, rank });
   }
   return { hasScores: true, rows };

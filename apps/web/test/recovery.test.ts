@@ -353,6 +353,7 @@ test('floating .live .msg alerts dismiss on click or Escape, Rematch guards doub
         assert.equal(await msg.count(), 0, 'alert closed on Escape');
 
         // 3. Invite clipboard fallback when clipboard.writeText rejects.
+        await page.locator('[data-testid=summary-inspect]').click();
         if (!(await drawer.isVisible())) {
           await page.locator('.drawer-toggle').click();
         }
@@ -456,11 +457,11 @@ test('rematch 403/409/429 without quota code render dismissible .msg alerts, whi
           localStorage.setItem('bgc:seats', JSON.stringify({ rem1: { token: 't1', nickname: 'Alice' } }));
         });
         await page.goto(`${baseUrl}/t/rem1`);
-        await page.locator('[data-testid=rematch]').waitFor();
+        await page.locator('[data-testid=summary-rematch]').waitFor();
 
         // 1. Rematch 403 without quota code -> standard dismissible .msg alert, no RecoveryPanel.
         rematchMode = '403';
-        await page.locator('[data-testid=rematch]').click();
+        await page.locator('[data-testid=summary-rematch]').click();
         const msg = page.locator('[data-testid=message]');
         await msg.waitFor();
         assert.match((await msg.textContent()) ?? '', /Only a player seated/);
@@ -469,7 +470,7 @@ test('rematch 403/409/429 without quota code render dismissible .msg alerts, whi
 
         // 2. Rematch 409 without quota code -> standard dismissible .msg alert, no RecoveryPanel.
         rematchMode = '409';
-        await page.locator('[data-testid=rematch]').click();
+        await page.locator('[data-testid=summary-rematch]').click();
         await msg.waitFor();
         assert.match((await msg.textContent()) ?? '', /has not finished/);
         assert.equal(await page.locator('[data-testid=recovery-panel]').count(), 0);
@@ -477,7 +478,7 @@ test('rematch 403/409/429 without quota code render dismissible .msg alerts, whi
 
         // 3. Rematch bare 429 without quota code -> standard dismissible .msg alert, no RecoveryPanel.
         rematchMode = '429-bare';
-        await page.locator('[data-testid=rematch]').click();
+        await page.locator('[data-testid=summary-rematch]').click();
         await msg.waitFor();
         assert.match((await msg.textContent()) ?? '', /Too many requests/);
         assert.equal(await page.locator('[data-testid=recovery-panel]').count(), 0);
@@ -485,7 +486,7 @@ test('rematch 403/409/429 without quota code render dismissible .msg alerts, whi
 
         // 4. Rematch 429 with MONTHLY_TABLE_CAP_REACHED -> player RecoveryPanel with open-table link, NO waitlist form.
         rematchMode = '429';
-        await page.locator('[data-testid=rematch]').click();
+        await page.locator('[data-testid=summary-rematch]').click();
         const panel = page.locator('[data-testid=recovery-panel]');
         await panel.waitFor();
         assert.match((await panel.textContent()) ?? '', /Monthly table limit reached/);
@@ -748,7 +749,7 @@ test('RecoveryPanel dismiss button and inline HudTool buttons satisfy WCAG 2.2 S
         assert.equal(tools.find((t) => t.id === 'dossier')?.ariaLabel, 'Dossier details');
 
         // 2. RecoveryPanel dismiss button starts its accessible name with visible text "Close".
-        await page.locator('[data-testid=rematch]').click();
+        await page.locator('[data-testid=summary-rematch]').click();
         const panel = page.locator('[data-testid=recovery-panel]');
         await panel.waitFor();
         const dismissBtn = panel.locator('.recovery-dismiss');
@@ -936,7 +937,8 @@ test('spectator rematch banner avoids 400 join errors, hides unread chat badges,
         }
         assert.equal(await page.locator('[data-testid=tab-unread-badge]').count(), 0, 'no unread badge on Chat tab for spectator');
         await page.locator('[data-testid=tab-chat]').click();
-        await page.locator('[data-testid=chat-take-seat]').waitFor();
+        await page.getByText('Join a seat to use table chat').waitFor();
+        assert.equal(await page.locator('[data-testid=chat-take-seat]').count(), 0, 'a finished match offers no seat');
         if (process.env.BGC_SPECTATOR_REMATCH_SCREENSHOT) {
           await page.screenshot({ path: process.env.BGC_SPECTATOR_REMATCH_SCREENSHOT });
         }

@@ -1204,3 +1204,62 @@ test('a seat the room will not confirm is given back, and tables from before lob
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('a room that cannot be reached leaves no half-made table, seat or rematch behind', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bgc-unreachable-'));
+  const db = nodeDb(join(dir, 'catalog.sqlite'));
+  try {
+    const catalog = catalogOn(db);
+    catalog.addVersion({ version_id: 'g@1.0.0+d', game_id: 'g', semver: '1.0.0', name: 'G', digest: 'd', ui: null, min_seats: 2, max_seats: 2, ai: null }, 'link1');
+    let down = '';
+    const rooms = new Set<string>();
+    const ctx: ApiCtx = {
+      ...makeCtx(catalog),
+      budget: { maxRooms: 10, maxBundleBytes: 100 },
+      room: async (id, op) => {
+        if (op === down) throw new Error('Network connection lost.');
+        if (op === 'init') rooms.add(id);
+        return rooms.has(id) ? { status: 200, body: { bots: [] } } : { status: 404, body: { error: 'No such table.' } };
+      },
+    };
+    const call = async (path: string, body: unknown) => {
+      const r = await handleApi(new Request(`https://shell.example/api/v1/${path}`, { method: 'POST', body: JSON.stringify(body) }), ctx);
+      return { status: r.status, body: (await r.json()) as any };
+    };
+    const newTable = { linkToken: 'link1', seats: 2, bots: [] };
+
+    down = 'init';
+    assert.equal((await call('tables', newTable)).status, 503);
+    assert.equal(catalog.tableCount(), 0);
+    down = '';
+    const { tableId } = (await call('tables', newTable)).body;
+
+    down = 'seatname';
+    assert.equal((await call(`tables/${tableId}/join`, { nickname: 'Ann' })).status, 503);
+    assert.equal(catalog.seatsAt(tableId).length, 0);
+    down = '';
+    const { token, seat } = (await call(`tables/${tableId}/join`, { nickname: 'Ann' })).body;
+    assert.equal(seat, 's0');
+
+    // A recovery link made for a seat that is then given back must not open the seat for whoever takes it next.
+    catalog.addSeat({ token: 'bo', table_id: tableId, seat: 's1', nickname: 'Bo', link_token: 'link1' });
+    catalog.addReclaimToken({ token_hash: 'th', code_hash: 'ch', table_id: tableId, seat: 's1', expires: Date.now() + 60_000 });
+    catalog.dropSeat(tableId, 's1');
+    assert.equal(db.one<{ n: number }>('SELECT COUNT(*) AS n FROM reclaim_tokens')!.n, 0);
+
+    catalog.recordMoves(tableId, 5, ['s0'], Date.now());
+    down = 'init';
+    assert.equal((await call(`tables/${tableId}/rematch`, { token })).status, 503);
+    assert.equal(catalog.table(tableId)!.rematch_table_id, null);
+    down = 'rematch'; // the rematch stands even if the old table can't announce it
+    const next = await call(`tables/${tableId}/rematch`, { token });
+    assert.equal(next.status, 200);
+    down = '';
+    rooms.delete(next.body.tableId); // as if the host stopped before the room started
+    assert.equal((await call(`tables/${tableId}/rematch`, { token })).body.tableId, next.body.tableId);
+    assert.ok(rooms.has(next.body.tableId));
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

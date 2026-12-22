@@ -205,7 +205,12 @@ export function catalogOn(db: Db) {
     addSeat: (s: { token: string; table_id: string; seat: string; nickname: string; link_token: string; tester_id?: string | null }) =>
       run('INSERT INTO seats (token, table_id, seat, nickname, link_token, joined, tester_id) VALUES (?, ?, ?, ?, ?, ?, ?)', s.token, s.table_id, s.seat, s.nickname, s.link_token, Date.now(), s.tester_id ?? null),
     /** Gives back a seat the room would not confirm, so it can be taken again. */
-    dropSeat: (tableId: string, seat: string) => run('DELETE FROM seats WHERE table_id = ? AND seat = ?', tableId, seat),
+    dropSeat(tableId: string, seat: string) {
+      db.transaction(() => {
+        run('DELETE FROM seats WHERE table_id = ? AND seat = ?', tableId, seat);
+        run('DELETE FROM reclaim_tokens WHERE table_id = ? AND seat = ? AND redeemed IS NULL', tableId, seat); // else it would open the next player's seat
+      });
+    },
     /** Recent unfinished tables on a private link, newest first, for open-seat recovery lookup. */
     openTablesForLink: (linkToken: string) =>
       all<Table>('SELECT * FROM tables WHERE link_token = ? AND ended IS NULL ORDER BY created DESC, rowid DESC LIMIT 20', linkToken),
