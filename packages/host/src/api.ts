@@ -98,18 +98,25 @@ export class Catalog extends DurableObject<Env> {
       if (!body || typeof body !== 'object' || Array.isArray(body)) {
         return Response.json({ error: 'Invalid telemetry payload.' }, { status: 400 });
       }
-      const { tableId, moves, winners, bots } = body as Record<string, unknown>;
+      const { tableId, moves, winners, bots, scores } = body as Record<string, unknown>;
+      // A table still waiting for its match has no moves to report, only the seats bots hold.
+      const waiting = moves === undefined && winners === undefined && scores === undefined && bots !== undefined;
+      const validScores =
+        scores === undefined ||
+        scores === null ||
+        (typeof scores === 'object' &&
+          !Array.isArray(scores) &&
+          Object.values(scores as Record<string, unknown>).every((v) => typeof v === 'number' && Number.isFinite(v)));
       if (
         typeof tableId !== 'string' ||
-        typeof moves !== 'number' ||
-        !Number.isInteger(moves) ||
-        moves < 0 ||
-        !(winners === null || (Array.isArray(winners) && winners.every((w) => typeof w === 'string'))) ||
-        !(bots === undefined || (Array.isArray(bots) && bots.every((b) => typeof b === 'string' && /^s\d+$/.test(b))))
+        !(waiting || (typeof moves === 'number' && Number.isInteger(moves) && moves >= 0)) ||
+        !(waiting || winners === null || (Array.isArray(winners) && winners.every((w) => typeof w === 'string'))) ||
+        !(bots === undefined || (Array.isArray(bots) && bots.every((b) => typeof b === 'string' && /^s\d+$/.test(b)))) ||
+        !validScores
       ) {
         return Response.json({ error: 'Invalid telemetry payload.' }, { status: 400 });
       }
-      catalog.recordMoves(tableId, moves, winners, Date.now());
+      if (!waiting) catalog.recordMoves(tableId, moves as number, winners as string[] | null, Date.now(), (scores as Record<string, number> | null | undefined) ?? null);
       if (Array.isArray(bots)) catalog.seatsToBots(tableId, bots);
       return Response.json({});
     }

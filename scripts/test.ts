@@ -9,6 +9,9 @@ import { resolve, sep } from 'node:path';
 
 const TIMED = ['packages/sandbox/test/', 'packages/runtime/test/turn-clock.test.ts'];
 
+/** A test that waits for something that never comes fails by name, instead of holding CI until its six-hour limit. */
+const TEST_TIMEOUT_MS = 10 * 60_000;
+
 const cwd = resolve(import.meta.dirname, '..');
 const files = globSync(['packages/*/test/**/*.test.ts', 'packages/games/*/test/**/*.test.ts', 'apps/*/test/**/*.test.ts'], { cwd }).map((f) => f.split(sep).join('/')).sort();
 const timed = files.filter((f) => TIMED.some((t) => f.startsWith(t)));
@@ -16,7 +19,7 @@ for (const t of TIMED) if (!timed.some((f) => f.startsWith(t))) throw new Error(
 
 let failed = false;
 const run = (these: string[], concurrency: number) => {
-  failed = spawnSync(process.execPath, ['--test', `--test-concurrency=${concurrency}`, ...these], { cwd, stdio: 'inherit' }).status !== 0 || failed;
+  failed = spawnSync(process.execPath, ['--test', `--test-concurrency=${concurrency}`, `--test-timeout=${TEST_TIMEOUT_MS}`, ...these], { cwd, stdio: 'inherit' }).status !== 0 || failed;
 };
 run(timed, 1);
 run(files.filter((f) => !timed.includes(f)), Math.max(2, Math.floor(availableParallelism() / 2)));

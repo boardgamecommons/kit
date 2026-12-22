@@ -8,7 +8,7 @@ export type Platform = 'ios' | 'macos' | 'windows' | 'android' | 'other';
 export type HudTool = {
   id: string;
   label: string;
-  /** Concise label for inline top-row buttons; defaults to `label`. */
+  /** Concise label for inline top-row buttons; defaults to `label`. Should match the start of `label` for WCAG 2.2 SC 2.5.3 label-in-name; the shell prefixes it into the accessible name otherwise. */
   shortLabel?: string;
   icon?: 'dossier' | 'report' | 'ledger' | 'display';
   badge?: string;

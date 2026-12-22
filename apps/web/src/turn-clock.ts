@@ -26,6 +26,16 @@ export function remainingTurnMs(turnDeadlineMs: number, clientNowMs = Date.now()
   return Math.max(0, turnDeadlineMs - (clientNowMs + skewMs));
 }
 
+/** Formats a configured turn timer duration concisely for lobby badges (e.g. 30s, 1m, 24h, 3d). */
+export function formatTurnDuration(seconds: number): string {
+  if (!Number.isFinite(seconds) || seconds <= 0) return '';
+  if (seconds < 60) return `${Math.round(seconds)}s`;
+  if (seconds % 86_400 === 0) return `${seconds / 86_400}d`;
+  if (seconds % 3600 === 0) return `${seconds / 3600}h`;
+  if (seconds % 60 === 0) return `${seconds / 60}m`;
+  return `${Math.round(seconds / 60)}m`;
+}
+
 /** Formats remaining time: M:SS for real-time (< 1 hour) or Hh MMm for multi-hour games. */
 export function formatCountdown(remainingMs: number): string {
   const totalSeconds = Math.max(0, Math.ceil(remainingMs / 1000));

@@ -100,7 +100,8 @@ export interface TabPanelProps {
 }
 
 export function TabPanel({ id, labelledBy, active, className, testId, tabIndex, children }: TabPanelProps) {
-  if (!active) return null;
+  // A closed panel stays as an empty hidden element, so its tab's aria-controls always names something real.
+  if (!active) return <div id={id} role="tabpanel" aria-labelledby={labelledBy} hidden />;
   return (
     <div
       id={id}

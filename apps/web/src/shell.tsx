@@ -1,14 +1,16 @@
 // The Board Game Commons platform shell (PRD §9): join, game landing, Your-turn queue, settings. Pages are full loads;
 // the only client state worth keeping across them is the seat tokens in store.ts. Published as
 // @boardgamecommons/shell (ticket 62): a host mounts <Shell />; the Reference host's own page is main.tsx.
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { BOT_DIFFICULTIES, SEAT_SHAPES, applySettings, type BotDifficulty, type Frame, type Platform, type ServerMessage, type Settings } from '@boardgamecommons/core';
-import { api, apiUrl, clearHotSeats, lastNickname, loadHotSeats, removeSeat, saveHotSeats, saveSeat, saveSettings, seats, setApiBase, settings, startTable, testerId, updateSeatMeta, wsUrl, type ApiError, type LocalSeat } from './store.ts';
+import { SEAT_LOST, api, apiUrl, clearHotSeats, lastNickname, loadHotSeats, removeSeat, saveHotSeats, saveSeat, saveSettings, seats, setApiBase, settings, startTable, testerId, updateSeatMeta, wsUrl, type ApiError, type LocalSeat } from './store.ts';
 import { TURN_TIMER_PRESETS, computeSkewMs, formatCountdown, isLowTime, remainingTurnMs } from './turn-clock.ts';
 import { Dashboard } from './dashboard.tsx';
 import { isCapError, RecoveryPanel } from './recovery.tsx';
 import { SHELL_RULEBOOKS, rulebookFor, type RuleSectionId } from './rules.ts';
 import { clampBotCount, formatBotDifficulty, landingSeatSummary, normalizeBotSeats, resizeBotSeats, seatPreviewEntries, toggleBotSeat, trailingBotIndices } from './seats.ts';
+import { computeMatchResult, formatCompletionDate, outcomeLabel, type MatchOutcomeResult } from './match-summary.ts';
+import { ModalShell } from './modal-shell.tsx';
 import { SharedBallot } from './shared-ballot.tsx';
 import { Invite, Table } from './table.tsx';
 
@@ -41,78 +43,6 @@ export function useDocumentTitle(title: string) {
   }, [title]);
 }
 
-interface ModalShellController {
-  setModalActive: (id: string, active: boolean) => void;
-}
-
-const ModalShellContext = createContext<ModalShellController | null>(null);
-
-/**
- * Coordinates shell-level modal isolation (WCAG 2.2 SC 2.4.3 / G59): sets `inert` and `aria-hidden="true"` on
- * `<header className="top">` while an overlay modal is open, clears them synchronously on close, and restores focus
- * to the trigger when `restoreFocus` is true.
- */
-export function useModalIsolation({
-  id,
-  active,
-  restoreFocus = false,
-  returnFocusTo,
-}: {
-  id: string;
-  active: boolean;
-  restoreFocus?: boolean;
-  returnFocusTo?: RefObject<HTMLElement | null>;
-}) {
-  const controller = useContext(ModalShellContext);
-  const wasActiveRef = useRef(false);
-
-  useLayoutEffect(() => {
-    if (active) {
-      wasActiveRef.current = true;
-      controller?.setModalActive(id, true);
-      return () => {
-        controller?.setModalActive(id, false);
-      };
-    }
-    controller?.setModalActive(id, false);
-    if (wasActiveRef.current) {
-      wasActiveRef.current = false;
-      if (restoreFocus) returnFocusTo?.current?.focus();
-    }
-  }, [controller, id, active, restoreFocus, returnFocusTo]);
-}
-
-function ModalShell({ header, children }: { header: ReactNode; children: ReactNode }) {
-  const headerRef = useRef<HTMLElement>(null);
-  const activeIdsRef = useRef<Set<string>>(new Set());
-  const [modalActive, setModalActiveState] = useState(false);
-
-  const setModalActive = useCallback((id: string, active: boolean) => {
-    const ids = activeIdsRef.current;
-    if (active) ids.add(id);
-    else ids.delete(id);
-    const next = ids.size > 0;
-    const headerEl = headerRef.current;
-    if (headerEl) {
-      headerEl.inert = next;
-      if (next) headerEl.setAttribute('aria-hidden', 'true');
-      else headerEl.removeAttribute('aria-hidden');
-    }
-    setModalActiveState(next);
-  }, []);
-
-  const controller = useMemo<ModalShellController>(() => ({ setModalActive }), [setModalActive]);
-
-  return (
-    <ModalShellContext.Provider value={controller}>
-      <header ref={headerRef} className="top" inert={modalActive} aria-hidden={modalActive || undefined}>
-        {header}
-      </header>
-      {children}
-    </ModalShellContext.Provider>
-  );
-}
-
 function App() {
   const path = location.pathname;
   const [helpOpen, setHelpOpen] = useState(false);
@@ -135,7 +65,14 @@ function App() {
           {/* A seated table puts its turn banner and actions here, so a table has one bar above the game. */}
           <div id="top-slot" className="slot" />
           <a className="nav" href="/queue">Your turn</a>
-          <button type="button" className="nav help-nav" data-testid="shell-help" onClick={openHelp}>Help</button>
+          <button type="button" className="nav help-nav icon-btn quiet" data-testid="shell-help" aria-label="Help" data-tooltip="Help" onClick={openHelp}>
+            <svg className="icon" viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <circle cx="10" cy="10" r="7.5" />
+              <path d="M7.8 7.6a2.3 2.3 0 0 1 4.4.8c0 1.4-2.2 1.8-2.2 3.1" />
+              <circle cx="10" cy="14.3" r="0.65" fill="currentColor" stroke="none" />
+            </svg>
+            <span className="help-nav-label">Help</span>
+          </button>
           <Settings />
         </>
       )}
@@ -168,13 +105,10 @@ function HelpDialog({ open, onClose }: { open: boolean; onClose(): void }) {
   return (
     <dialog ref={ref} className="ballot-dialog help-dialog" aria-labelledby="help-dialog-title" onClose={onClose}>
       <div className="ballot-head">
-        <h2 id="help-dialog-title">Rules &amp; Bug Reports</h2>
+        <h2 id="help-dialog-title">Game Rules</h2>
         <button type="button" className="secondary ballot-close" onClick={onClose}>Close</button>
       </div>
       <div className="help-body">
-        <p className="ballot-intro">
-          Read game rules here, or open the <strong>Table</strong> drawer during any live match to read rules and send a mid-game bug report with your move sequence attached.
-        </p>
         <label htmlFor="help-game-select">Game rulebook</label>
         <select
           id="help-game-select"
@@ -827,7 +761,21 @@ function Landing({ linkToken }: { linkToken: string }) {
 }
 
 type QueueState = 'checking' | 'live' | 'finished' | 'unreachable' | 'revoked';
-type Item = { tableId: string; yourTurn: boolean; game: string; status: string; rank: number; state: QueueState; order: number; turnDeadlineMs?: number; skewMs?: number };
+type Item = {
+  tableId: string;
+  yourTurn: boolean;
+  game: string;
+  status: string;
+  rank: number;
+  state: QueueState;
+  order: number;
+  turnDeadlineMs?: number;
+  skewMs?: number;
+  revokedKind?: 'withdrawn' | 'bot_takeover';
+  result?: MatchOutcomeResult;
+  score?: number | null;
+  endedAt?: number;
+};
 type PeekResult = Omit<Item, 'tableId' | 'order'> | { missing: true };
 
 const PEEK_TIMEOUT_MS = 3_000;
@@ -839,7 +787,8 @@ function peek(tableId: string, token: string): { promise: Promise<PeekResult>; c
   let timer: ReturnType<typeof setTimeout> | undefined;
   let abortCtrl: AbortController | null = null;
   let finished = false;
-  const savedGame = seats()[tableId]?.game;
+  const saved = seats()[tableId];
+  const savedGame = saved?.game;
   let resolveDone!: (res: PeekResult) => void;
 
   const finish = (res: PeekResult) => {
@@ -876,14 +825,17 @@ function peek(tableId: string, token: string): { promise: Promise<PeekResult>; c
       const remaining = deadline - Date.now();
       if (remaining < 150) return finish(unknown);
       abortCtrl = new AbortController();
-      fetch(apiUrl(`/tables/${tableId}`), { signal: abortCtrl.signal })
+      fetch(apiUrl(`/tables/${tableId}`), { signal: abortCtrl.signal, headers: { authorization: `Bearer ${token}` } })
         .then(async (res) => {
           if (res.status === 404) return finish({ missing: true });
           if (res.ok) {
             const json = await res.json().catch(() => null);
             const game = typeof json?.versionId === 'string' ? json.versionId.split('@')[0] : '';
             if (json?.revoked) {
-              return finish({ yourTurn: false, game, status: 'Withdrawn by its creator', rank: 4, state: 'revoked' });
+              return finish({ yourTurn: false, game, status: 'Withdrawn by its creator', rank: 4, state: 'revoked', revokedKind: 'withdrawn' });
+            }
+            if (json?.seat === null) {
+              return finish({ yourTurn: false, game, status: SEAT_LOST, rank: 4, state: 'revoked', revokedKind: 'bot_takeover' });
             }
             return finish({ ...unknown, game });
           }
@@ -897,22 +849,95 @@ function peek(tableId: string, token: string): { promise: Promise<PeekResult>; c
       let m: ServerMessage;
       try { m = JSON.parse(e.data) as ServerMessage; } catch { return; }
       if (m.t === 'revoked') {
-        updateSeatMeta(tableId, { status: m.reason || 'Withdrawn by its creator' });
-        return finish({ yourTurn: false, game: savedGame ?? '', status: 'Withdrawn by its creator', rank: 4, state: 'revoked' });
+        const botTakeover = m.kind === 'bot_takeover';
+        const status = botTakeover ? 'Bot took over your seat' : 'Withdrawn by its creator';
+        updateSeatMeta(tableId, { status: m.reason || status });
+        return finish({
+          yourTurn: false,
+          game: savedGame ?? '',
+          status,
+          rank: 4,
+          state: 'revoked',
+          revokedKind: botTakeover ? 'bot_takeover' : 'withdrawn',
+        });
+      }
+      if (m.t === 'lobby') {
+        const l = m.lobby;
+        const game = savedGame || l.version.split('@')[0];
+        const open = l.seats.filter((s) => !l.bots.includes(s) && !l.seatNames[s]).length;
+        const status = open > 0 ? `Waiting for ${open} more ${open === 1 ? 'player' : 'players'}` : 'Waiting to start';
+        updateSeatMeta(tableId, { game, status });
+        return finish({
+          yourTurn: false,
+          game,
+          status,
+          rank: 1,
+          state: 'live',
+        });
       }
       if (m.t !== 'frame') return;
       const f: Frame = m.frame;
       const game = savedGame || f.version.split('@')[0];
       const yours = !f.outcome && f.seat !== null && f.activeSeats.includes(f.seat);
       const hasTimer = !f.outcome && typeof f.turnDeadlineMs === 'number';
-      const status = f.outcome ? 'Finished' : yours ? 'Your turn' : 'Waiting for others';
+      if (f.outcome) {
+        const result = computeMatchResult(f.outcome.winners, f.seat);
+        const rawScore = f.seat !== null ? f.outcome.scores?.[f.seat] : undefined;
+        const score = typeof rawScore === 'number' && Number.isFinite(rawScore) ? rawScore : null;
+        const status = result ? outcomeLabel(result) : 'Finished';
+        const doneWithEndedAt = (endedAt?: number) => {
+          if (finished) return;
+          updateSeatMeta(tableId, {
+            game,
+            status,
+            ...(result ? { result } : {}),
+            score,
+            ...(endedAt !== undefined ? { endedAt } : {}),
+          });
+          finish({
+            yourTurn: false,
+            game,
+            status,
+            rank: 3,
+            state: 'finished',
+            ...(result ? { result } : {}),
+            score,
+            ...(endedAt !== undefined ? { endedAt } : {}),
+          });
+        };
+        if (typeof saved?.endedAt === 'number') {
+          doneWithEndedAt(saved.endedAt);
+          return;
+        }
+        // The frame already said how it ended: neither closing nor running out of time may read as a lost connection.
+        clearTimeout(timer);
+        timer = setTimeout(() => doneWithEndedAt(undefined), Math.max(0, deadline - Date.now()));
+        if (ws) ws.onclose = null;
+        try { ws?.close(); } catch {}
+        const remaining = deadline - Date.now();
+        if (remaining < 150) {
+          doneWithEndedAt(undefined);
+          return;
+        }
+        abortCtrl = new AbortController();
+        fetch(apiUrl(`/tables/${tableId}`), { signal: abortCtrl.signal })
+          .then(async (res) => {
+            if (!res.ok) return doneWithEndedAt(undefined);
+            const json = await res.json().catch(() => null);
+            const endedAt = typeof json?.endedAt === 'number' ? json.endedAt : undefined;
+            doneWithEndedAt(endedAt);
+          })
+          .catch(() => doneWithEndedAt(undefined));
+        return;
+      }
+      const status = yours ? 'Your turn' : 'Waiting for others';
       updateSeatMeta(tableId, { game, status });
       finish({
         yourTurn: yours,
         game,
         status,
-        rank: yours ? 0 : f.outcome ? 3 : 1,
-        state: f.outcome ? 'finished' : 'live',
+        rank: yours ? 0 : 1,
+        state: 'live',
         ...(hasTimer ? { turnDeadlineMs: f.turnDeadlineMs, skewMs: computeSkewMs(f.serverNowMs) } : {}),
       });
     };
@@ -935,6 +960,9 @@ const sortItems = (list: Item[]) => [...list].sort((a, b) => a.rank - b.rank || 
 function Queue() {
   useDocumentTitle(formatShellTitle('Your Turn'));
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [confirmingId, setConfirmingId] = useState<string | null>(null);
+  const [leavingId, setLeavingId] = useState<string | null>(null);
+  const [leaveError, setLeaveError] = useState<{ tableId: string; message: string } | null>(null);
   const tokensRef = useRef<Record<string, string>>({});
   const probesRef = useRef<Map<string, () => void>>(new Map());
   const dismissedRef = useRef<Set<string>>(new Set());
@@ -946,10 +974,24 @@ function Queue() {
     const map: Record<string, string> = {};
     const initial = entries.map(([tableId, s], order): Item => {
       map[tableId] = s.token;
+      if (s.result) {
+        return {
+          tableId,
+          yourTurn: false,
+          game: s.game ?? '',
+          status: outcomeLabel(s.result),
+          rank: 3,
+          state: 'finished',
+          order,
+          result: s.result,
+          score: s.score ?? null,
+          endedAt: s.endedAt,
+        };
+      }
       return { tableId, yourTurn: false, game: s.game ?? '', status: 'Checking…', rank: 2, state: 'checking', order };
     });
     tokensRef.current = map;
-    return initial;
+    return sortItems(initial);
   });
 
   const flushPending = useCallback(() => {
@@ -968,6 +1010,8 @@ function Queue() {
         } else if ('missing' in update) {
           removeSeat(item.tableId);
           dismissedRef.current.add(item.tableId);
+        } else if (item.state === 'finished' && update.state === 'unreachable') {
+          next.push(item); // how it ended is saved here; it needs no answer from the table
         } else {
           next.push({
             ...item,
@@ -1013,7 +1057,23 @@ function Queue() {
     probesRef.current.delete(tableId);
     pendingUpdatesRef.current.delete(tableId);
     removeSeat(tableId);
+    setConfirmingId((cur) => (cur === tableId ? null : cur));
+    setLeaveError((cur) => (cur?.tableId === tableId ? null : cur));
     setItems((prev) => prev.filter((i) => i.tableId !== tableId));
+  };
+
+  const leaveAndRemove = async (tableId: string) => {
+    const token = tokensRef.current[tableId];
+    if (!token || leavingId) return;
+    setLeavingId(tableId);
+    setLeaveError(null);
+    const r = await api('POST', `/tables/${tableId}/leave`, { token });
+    setLeavingId(null);
+    if (r.error) {
+      setLeaveError({ tableId, message: r.error });
+      return;
+    }
+    dismiss(tableId);
   };
 
   const retry = (tableId: string) => {
@@ -1032,8 +1092,10 @@ function Queue() {
     return () => clearInterval(id);
   }, [hasTimed]);
 
-  const waiting = items.filter((i) => i.yourTurn).length;
-  const checking = items.filter((i) => i.state === 'checking').length;
+  const activeItems = items.filter((i) => i.state !== 'finished');
+  const completedItems = items.filter((i) => i.state === 'finished');
+  const waiting = activeItems.filter((i) => i.yourTurn).length;
+  const checking = activeItems.filter((i) => i.state === 'checking').length;
   const summary = !items.length
     ? 'You have no tables on this device yet. Open a game link or an invite to join one.'
     : waiting
@@ -1042,72 +1104,179 @@ function Queue() {
         ? 'Checking your tables…'
         : 'Nothing waits on you right now.';
 
+  const renderRow = (i: Item) => {
+    const shortId = i.tableId.slice(0, 6);
+    const rem = typeof i.turnDeadlineMs === 'number' ? remainingTurnMs(i.turnDeadlineMs, nowMs, i.skewMs ?? 0) : null;
+    const low = rem !== null && isLowTime(rem);
+    const timeText = rem !== null ? formatCountdown(rem) : null;
+    // Only a table that is over, or a seat that is gone, can go without a question.
+    const needsConfirm = i.state === 'live' || i.state === 'checking' || i.state === 'unreachable';
+    const isConfirming = needsConfirm && confirmingId === i.tableId;
+    const isLeaving = leavingId === i.tableId;
+    const rowError = leaveError?.tableId === i.tableId ? leaveError.message : '';
+    const dismissLabel = i.state === 'revoked' ? 'Remove' : needsConfirm ? 'Leave' : 'Dismiss';
+    const completedDate = i.state === 'finished' ? formatCompletionDate(i.endedAt, nowMs) : null;
+    const hasScore = i.state === 'finished' && typeof i.score === 'number' && Number.isFinite(i.score);
+    const rowClass = `queue-row${i.yourTurn ? ' mine' : ''}${i.state === 'unreachable' || i.state === 'revoked' ? ' unreachable' : ''}${i.state === 'checking' ? ' checking' : ''}${i.state === 'finished' ? ' finished' : ''}${isConfirming ? ' confirming' : ''}`;
+    return (
+      <li key={i.tableId} className={rowClass} data-state={i.state} data-revoked-kind={i.revokedKind} data-result={i.result}>
+        <a
+          href={`/t/${i.tableId}`}
+          data-testid="queue-item"
+          data-table-id={i.tableId}
+          data-your-turn={String(i.yourTurn)}
+          className={`queue-link${i.yourTurn ? ' mine' : ''}`}
+        >
+          <span className="queue-info">
+            {i.game && <span className="game">{i.game}</span>}
+            <span className="table-id">
+              Table {shortId}
+              {completedDate && <> · {completedDate}</>}
+            </span>
+          </span>
+          {i.state === 'finished' ? (
+            <span className="queue-outcome">
+              {hasScore && (
+                <span className="queue-score" data-testid="queue-score">{i.score} pts</span>
+              )}
+              <span
+                className={`queue-badge${i.result ? ` queue-badge-${i.result}` : ''}`}
+                data-testid="queue-outcome-badge"
+                data-result={i.result}
+              >
+                {i.result ? outcomeLabel(i.result) : i.status}
+              </span>
+            </span>
+          ) : (
+            <span className="status">{i.status}</span>
+          )}
+          {timeText !== null && (
+            <span
+              className={`queue-timer${low ? ' low' : ''}`}
+              data-testid="queue-timer"
+              data-low={low || undefined}
+              aria-label={`${low ? 'Low time remaining' : 'Time remaining'}: ${timeText}`}
+            >
+              <svg className="timer-icon" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <circle cx="8" cy="8" r="6" />
+                <path d="M8 4.75V8l2.25 1.5" />
+              </svg>
+              <span>{timeText}</span>
+            </span>
+          )}
+        </a>
+        <div className="queue-actions">
+          {i.state === 'unreachable' && (
+            <button
+              type="button"
+              className="secondary queue-btn"
+              onClick={() => retry(i.tableId)}
+              aria-label={`Retry Table ${shortId}`}
+            >
+              Retry
+            </button>
+          )}
+          <button
+            type="button"
+            className={`${i.state === 'finished' || i.state === 'unreachable' || i.state === 'revoked' ? 'secondary' : 'quiet'} queue-btn`}
+            data-testid={`dismiss-${i.tableId}`}
+            aria-expanded={needsConfirm ? isConfirming : undefined}
+            aria-controls={needsConfirm ? `queue-confirm-${i.tableId}` : undefined}
+            onClick={() => {
+              if (needsConfirm) {
+                setLeaveError(null);
+                setConfirmingId((cur) => (cur === i.tableId ? null : i.tableId));
+              } else {
+                dismiss(i.tableId);
+              }
+            }}
+            aria-label={`${dismissLabel} Table ${shortId}`}
+          >
+            {dismissLabel}
+          </button>
+        </div>
+        {isConfirming && (
+          <div
+            id={`queue-confirm-${i.tableId}`}
+            className="queue-confirm"
+            data-testid={`queue-confirm-${i.tableId}`}
+            role="region"
+            aria-label={`Confirm leaving Table ${shortId}`}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                setConfirmingId(null);
+                setLeaveError(null);
+              }
+            }}
+          >
+            <p className="queue-confirm-copy">
+              Leaving gives your seat to a bot. Removing keeps the seat, but this device forgets it.
+            </p>
+            {rowError && (
+              <p className="queue-confirm-error" role="alert" data-testid={`queue-error-${i.tableId}`}>
+                {rowError}
+              </p>
+            )}
+            <div className="queue-confirm-actions">
+              <button
+                type="button"
+                className="danger queue-btn"
+                data-testid={`queue-leave-${i.tableId}`}
+                aria-busy={isLeaving || undefined}
+                disabled={isLeaving}
+                onClick={() => void leaveAndRemove(i.tableId)}
+              >
+                Leave table
+              </button>
+              <button
+                type="button"
+                className="secondary queue-btn"
+                data-testid={`queue-remove-local-${i.tableId}`}
+                disabled={isLeaving}
+                onClick={() => dismiss(i.tableId)}
+              >
+                Remove from this device
+              </button>
+              <button
+                type="button"
+                className="quiet queue-btn"
+                data-testid={`queue-cancel-${i.tableId}`}
+                disabled={isLeaving}
+                onClick={() => {
+                  setConfirmingId(null);
+                  setLeaveError(null);
+                }}
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
+      </li>
+    );
+  };
+
   return (
     <section className="card">
       <h1>Your turn</h1>
       <p className="queue-summary">{summary}</p>
-      <ul className="queue">
-        {items.map((i) => {
-          const shortId = i.tableId.slice(0, 6);
-          const rem = typeof i.turnDeadlineMs === 'number' ? remainingTurnMs(i.turnDeadlineMs, nowMs, i.skewMs ?? 0) : null;
-          const low = rem !== null && isLowTime(rem);
-          const timeText = rem !== null ? formatCountdown(rem) : null;
-          const dismissLabel = i.state === 'revoked' ? 'Remove' : 'Dismiss';
-          const rowClass = `queue-row${i.yourTurn ? ' mine' : ''}${i.state === 'unreachable' || i.state === 'revoked' ? ' unreachable' : ''}${i.state === 'checking' ? ' checking' : ''}`;
-          return (
-            <li key={i.tableId} className={rowClass} data-state={i.state}>
-              <a
-                href={`/t/${i.tableId}`}
-                data-testid="queue-item"
-                data-table-id={i.tableId}
-                data-your-turn={String(i.yourTurn)}
-                className={`queue-link${i.yourTurn ? ' mine' : ''}`}
-              >
-                <span className="queue-info">
-                  {i.game && <span className="game">{i.game}</span>}
-                  <span className="table-id">Table {shortId}</span>
-                </span>
-                <span className="status">{i.status}</span>
-                {timeText !== null && (
-                  <span
-                    className={`queue-timer${low ? ' low' : ''}`}
-                    data-testid="queue-timer"
-                    data-low={low || undefined}
-                    aria-label={`${low ? 'Low time remaining' : 'Time remaining'}: ${timeText}`}
-                  >
-                    <svg className="timer-icon" viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                      <circle cx="8" cy="8" r="6" />
-                      <path d="M8 4.75V8l2.25 1.5" />
-                    </svg>
-                    <span>{timeText}</span>
-                  </span>
-                )}
-              </a>
-              <div className="queue-actions">
-                {i.state === 'unreachable' && (
-                  <button
-                    type="button"
-                    className="secondary queue-btn"
-                    onClick={() => retry(i.tableId)}
-                    aria-label={`Retry Table ${shortId}`}
-                  >
-                    Retry
-                  </button>
-                )}
-                <button
-                  type="button"
-                  className={`${i.state === 'finished' || i.state === 'unreachable' || i.state === 'revoked' ? 'secondary' : 'quiet'} queue-btn`}
-                  data-testid={`dismiss-${i.tableId}`}
-                  onClick={() => dismiss(i.tableId)}
-                  aria-label={`${dismissLabel} Table ${shortId}`}
-                >
-                  {dismissLabel}
-                </button>
-              </div>
-            </li>
-          );
-        })}
-      </ul>
+      {activeItems.length > 0 && (
+        <ul className="queue">
+          {activeItems.map(renderRow)}
+        </ul>
+      )}
+      {completedItems.length > 0 && (
+        <details className="queue-completed" open data-testid="queue-completed">
+          <summary className="queue-completed-summary">
+            <span>Completed</span>
+            <span className="queue-completed-count">{completedItems.length}</span>
+          </summary>
+          <ul className="queue">
+            {completedItems.map(renderRow)}
+          </ul>
+        </details>
+      )}
     </section>
   );
 }
