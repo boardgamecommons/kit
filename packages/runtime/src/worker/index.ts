@@ -170,7 +170,11 @@ export class MatchRoom extends DurableObject<Env> {
       const [from, to] = [k ? old[k - 1].seq : 0, old.at(-1)!.seq];
       this.meta = { ...this.meta, rewritten: { from: Math.min(from, was?.from ?? from), to: Math.max(to, was?.to ?? to) } };
     }
-    if ((timeoutUpdates && this.applyTimeoutUpdates(timeoutUpdates)) || undone) this.put('meta', this.meta);
+    if (timeoutUpdates) this.applyTimeoutUpdates(timeoutUpdates);
+    // Saved with the match, before any wait: a room that stops here still owes this report when it wakes.
+    const report = JSON.stringify({ tableId: this.meta!.tableId, moves: next.log.length, winners: outcome?.winners ?? null, bots: next.bots });
+    this.meta = { ...this.meta, unreported: report };
+    this.put('meta', this.meta);
     this.rec = next;
     this.invalidatePublicFrame();
     const effectiveTurnSeconds = status.turnSeconds !== undefined ? status.turnSeconds : (this.meta!.turnSeconds ?? null);
@@ -206,7 +210,7 @@ export class MatchRoom extends DurableObject<Env> {
       }
     }
     this.invalidatePublicFrame();
-    await this.report(JSON.stringify({ tableId: this.meta!.tableId, moves: next.log.length, winners: outcome?.winners ?? null, bots: next.bots }));
+    await this.report(report);
   }
 
   /** Tells the catalogue about a commit. More than a statistic: a seat a bot took over loses its player's token there.
@@ -506,6 +510,11 @@ export class MatchRoom extends DurableObject<Env> {
         if (history.length > 0) this.send(server, { t: 'chat-history', messages: history });
       }).catch((e) => this.send(server, { t: 'error', error: (e as Error).message }));
       return new Response(null, { status: 101, webSocket: client } as ResponseInit);
+    }
+    // Which seats bots hold, as last committed. Not queued: it reads one saved fact and must never wait behind a move.
+    if (op === 'bots') {
+      const rec = this.load();
+      return rec ? Response.json({ bots: rec.bots }) : Response.json({ error: 'No such table.' }, { status: 404 });
     }
     if (op === 'spectate') return this.spectate(new URL(req.url).searchParams.get('afterSeq'));
     return this.run(async () => {

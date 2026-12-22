@@ -165,6 +165,7 @@ test('seat reclaim tokens, 6-character codes, single-use rotation, and host reis
   const db = nodeDb(join(dir, 'catalog.sqlite'));
   const roomOps: { tableId: string; op: string; body: any }[] = [];
   let onRoom: ((op: string) => Promise<void>) | undefined;
+  let botSeats: string[] | null = [];
   try {
     const catalog = catalogOn(db);
     catalog.addVersion({ version_id: 'g@1.0.0+d', game_id: 'g', semver: '1.0.0', name: 'G', digest: 'd', ui: null, min_seats: 2, max_seats: 3, ai: null }, 'link1');
@@ -174,6 +175,7 @@ test('seat reclaim tokens, 6-character codes, single-use rotation, and host reis
       room: async (tableId, op, body) => {
         roomOps.push({ tableId, op, body });
         await onRoom?.(op);
+        if (op === 'bots') return botSeats ? { status: 200, body: { bots: botSeats } } : { status: 500, body: { error: 'down' } };
         return { status: 200, body: { ok: true } };
       },
       admit: async () => ({ problems: [], moves: 0, matches: 0 }),
@@ -283,7 +285,9 @@ test('seat reclaim tokens, 6-character codes, single-use rotation, and host reis
     const raced = await (await call('POST', `tables/${tableId}/reclaim-token`, { token: finalSeat.token })).json();
     let early: { token: string } | undefined;
     onRoom = async (op) => {
-      if (op === 'log' && !early) early = await (await call('POST', `tables/${tableId}/reclaim`, { token: raced.reclaimToken })).json();
+      if (op !== 'bots' || early) return;
+      onRoom = undefined;
+      early = await (await call('POST', `tables/${tableId}/reclaim`, { token: raced.reclaimToken })).json();
     };
     const second = await (await call('POST', `tables/${tableId}/seats/s1/reissue`, { token: hostAfter.token })).json();
     onRoom = undefined;
@@ -312,7 +316,20 @@ test('seat reclaim tokens, 6-character codes, single-use rotation, and host reis
     assert.equal((await call('POST', `tables/${tableId2}/reclaim`, { token: t2Mint.reclaimToken })).status, 200);
     // Another table is unaffected by tableId2's rate limit.
     const t1FreshMint = await (await call('POST', `tables/${tableId}/reclaim-token`, { token: finalSeat.token })).json();
-    assert.equal((await call('POST', `tables/${tableId}/reclaim`, { token: t1FreshMint.reclaimToken })).status, 200);
+    finalSeat = await (await call('POST', `tables/${tableId}/reclaim`, { token: t1FreshMint.reclaimToken })).json();
+    assert.equal(finalSeat.seat, 's1');
+
+    // The room's word on who still plays comes first. Without it, no seat credential is made or used.
+    const held = await (await call('POST', `tables/${tableId}/reclaim-token`, { token: hostAfter.token })).json();
+    botSeats = null;
+    assert.equal((await call('POST', `tables/${tableId}/reclaim-token`, { token: hostAfter.token })).status, 503);
+    assert.equal((await call('POST', `tables/${tableId}/reclaim`, { token: held.reclaimToken })).status, 503);
+    assert.equal((await call('POST', `tables/${tableId}/seats/s1/reissue`, { token: hostAfter.token })).status, 503);
+    // A bot took the host's seat and its report never arrived: the host can neither reissue a seat nor come back.
+    botSeats = ['s0'];
+    assert.equal((await call('POST', `tables/${tableId}/seats/s1/reissue`, { token: hostAfter.token })).status, 403);
+    assert.equal((await call('POST', `tables/${tableId}/reclaim`, { token: held.reclaimToken })).status, 403);
+    assert.equal(catalog.seatFor(tableId, finalSeat.token), 's1');
     // Expired attempt rows are pruned during cleanup.
     const oldTs = Date.now() - 20 * 60 * 1000;
     catalog.recordReclaimAttempt('expired-table', oldTs);
@@ -820,6 +837,7 @@ test('leave, expel, and abandon revoke seat tokens and reclaim tokens, reject de
       bucket: { put: async () => {} },
       room: async (tableId, op, body) => {
         roomOps.push({ tableId, op, body });
+        if (op === 'bots') return { status: 200, body: { bots: [] } };
         return { status: 200, body: { ok: true } };
       },
       admit: async () => ({ problems: [], moves: 0, matches: 0 }),

@@ -149,6 +149,13 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
       return info;
     };
     const convertSeatToBot = (tableId: string, seat: string) => catalog.seatsToBots(tableId, [seat]);
+    /** The room knows first when a bot takes a seat, and its report can be late. No seat credential is made or used
+     * until the room has said who still plays. */
+    const settleSeats = async (tableId: string) => {
+      const r = await ctx.room(tableId, 'bots');
+      if (r.status !== 200 || !Array.isArray(r.body?.bots)) throw new HttpError(503, 'The table could not confirm its seats. Please try again shortly.');
+      catalog.seatsToBots(tableId, r.body.bots);
+    };
     const bearer = /^Bearer (\S+)$/.exec(req.headers.get('authorization') ?? '')?.[1];
     const hosted = ctx.hosted;
     const isAdmin = !!hosted?.adminSecret && !!bearer && timingSafeEqual(sha256(bearer), sha256(hosted.adminSecret));
@@ -421,7 +428,10 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         liveVersion(t.version_id);
         const body = await readJson(req, 10_000);
         const seatToken = typeof body.token === 'string' ? body.token : bearer;
-        const { seat } = activeHumanSeat(t, seatToken, 'Only a player seated at this table can create a seat recovery link.');
+        const denied = 'Only a player seated at this table can create a seat recovery link.';
+        activeHumanSeat(t, seatToken, denied);
+        await settleSeats(t.table_id);
+        const { seat } = activeHumanSeat(table(t.table_id), seatToken, denied);
         const now = Date.now();
         const expiresAt = now + RECLAIM_TTL_MS;
         const reclaimToken = token();
@@ -444,6 +454,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         const rawToken = typeof body.token === 'string' ? body.token.trim() : '';
         const rawCode = typeof body.code === 'string' ? normalizeCode(body.code) : '';
         if (!rawToken && !rawCode) throw new HttpError(400, 'Send a seat recovery token or 6-character code.');
+        await settleSeats(t.table_id); // before the guesses are counted, so guesses sent together can't slip past the limit
         const now = Date.now();
         // Only a short code can be guessed; a link's token can't, so nobody's guesses may block it.
         if (!rawToken && catalog.reclaimAttemptCount(t.table_id, now - RECLAIM_WINDOW_MS) >= RECLAIM_RATE_LIMIT)
@@ -474,8 +485,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
           return info;
         };
         check();
-        // Any word from the room brings the catalogue up to date on seats that bots took over, the caller's included.
-        await ctx.room(t.table_id, 'log');
+        await settleSeats(t.table_id); // the caller's own seat may be a bot's by now
         const info = check();
         const now = Date.now();
         const expiresAt = now + RECLAIM_TTL_MS;

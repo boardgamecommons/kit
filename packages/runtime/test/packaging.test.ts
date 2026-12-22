@@ -44,7 +44,7 @@ test('packed manifests preserve optional/peer/sideEffects metadata and startStac
     };
 
     const runtimePkg = manifestOf('runtime');
-    assert.deepEqual(Object.keys(runtimePkg.dependencies).sort(), ['@boardgamecommons/core', 'qrcode']);
+    assert.deepEqual(Object.keys(runtimePkg.dependencies).sort(), ['@boardgamecommons/core', '@types/qrcode', 'qrcode']);
     assert.equal(runtimePkg.dependencies['@boardgamecommons/core'], version);
     assert.equal(runtimePkg.optionalDependencies['@boardgamecommons/sandbox'], version);
     assert.match(runtimePkg.optionalDependencies.miniflare, /^\^/);
