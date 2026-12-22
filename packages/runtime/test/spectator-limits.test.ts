@@ -102,7 +102,15 @@ async function startRoomHarness() {
       body: JSON.stringify({ version: 'stub@1.0.0', seats, bots: [], seed: 'seed-1', ...extra }),
     });
     assert.equal(res.status, 200);
-    return res.json();
+    // A table for two or more people starts once they have all joined.
+    for (const seat of seats) {
+      const named = await mf.dispatchFetch(`http://room/room/${tableId}/seatname`, {
+        method: 'POST',
+        headers: { 'x-bgc-key': KEY, 'content-type': 'application/json' },
+        body: JSON.stringify({ seat, nickname: seat }),
+      });
+      assert.equal(named.status, 200);
+    }
   }
 
   async function rawConnect(tableId: string, seat: string | null) {

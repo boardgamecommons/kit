@@ -111,21 +111,23 @@ test('browser rematch broadcasts live banner, joins in one click with saved nick
 
       // Finish the match over the wire so both browsers immediately see the end-of-game state.
       await finishHexMatch(stack, tableId, mayaToken, alexToken);
-      await pageMaya.locator('[data-testid=rematch]').waitFor();
+      await pageMaya.locator('[data-testid=summary-rematch]').waitFor();
       await pageAlex.locator('[data-testid=rematch]').waitFor();
 
       // Maya clicks Rematch and lands in the new table.
-      await pageMaya.locator('[data-testid=rematch]').click();
+      await pageMaya.locator('[data-testid=summary-rematch]').click();
       await pageMaya.waitForURL((u) => u.pathname.startsWith('/t/') && !u.pathname.includes(tableId));
       await pageMaya.locator('[data-testid=seated]').waitFor();
       const nextTableId = new URL(pageMaya.url()).pathname.split('/').at(-1)!;
 
-      // Without refreshing, Alex sees the rematch banner and updated header button while Feedback stays open.
+      // Without refreshing, Alex's summary offers the rematch and keeps the rating; the banner waits behind it.
       const banner = pageAlex.locator('[data-testid=rematch-banner]');
       await banner.waitFor({ timeout: 3000 });
       assert.match(await banner.textContent() ?? '', /Maya started a rematch/);
       assert.equal((await pageAlex.locator('[data-testid=rematch]').textContent())?.trim(), 'Join rematch');
       await pageAlex.locator('[data-testid=feedback-form]').waitFor();
+      assert.equal((await pageAlex.locator('[data-testid=summary-rematch]').textContent())?.trim(), 'Join rematch');
+      await pageAlex.locator('[data-testid=summary-inspect]').click();
 
       // Verify immersive viewport does not scroll and banner does not overlap the top header bar.
       const layout = await pageAlex.evaluate(() => {
@@ -153,6 +155,7 @@ test('browser rematch broadcasts live banner, joins in one click with saved nick
       assert.equal((await pageAlex.locator('[data-testid=rematch]').textContent())?.trim(), 'Join rematch');
 
       // Alex joins the rematch in one click without seeing the manual Join form.
+      await pageAlex.locator('[data-testid=summary-inspect]').click();
       await pageAlex.locator('[data-testid=rematch-join]').click();
       await pageAlex.waitForURL((u) => u.pathname === `/t/${nextTableId}`);
       await pageAlex.locator('[data-testid=seated]').waitFor();
@@ -175,20 +178,20 @@ test('browser rematch broadcasts live banner, joins in one click with saved nick
       await pageShared.goto(`${sharedTable.joinUrl}?shared=1`);
       const choose = pageShared.getByRole('button', { name: 'Choose private seat' });
       const sharedTokens: string[] = [];
-      for (const name of ['West', 'East']) {
+      for (const [idx, name] of ['West', 'East'].entries()) {
         await choose.click();
         await pageShared.getByRole('button', { name: 'Add a seat on this device' }).click();
         await pageShared.getByRole('textbox', { name: 'Nickname' }).fill(name);
         await pageShared.getByRole('button', { name: 'Take a seat' }).click();
         await pageShared.getByRole('button', { name: 'Open my seat' }).click();
-        await pageShared.locator('[data-testid=seat-view][data-seq]').waitFor();
+        await pageShared.locator(idx === 0 ? '[data-testid=waiting-lobby]' : '[data-testid=seat-view][data-seq]').waitFor();
         sharedTokens.push(await pageShared.evaluate(() => Reflect.get(window, '__bgcToken') as string));
         await pageShared.getByRole('button', { name: 'Seal & show public table' }).click();
-        await pageShared.locator('[data-testid=seat-view][data-seq]').waitFor();
+        await pageShared.locator(idx === 0 ? '[data-testid=waiting-lobby]' : '[data-testid=seat-view][data-seq]').waitFor();
       }
       await finishHexMatch(stack, sharedTable.tableId, sharedTokens[0], sharedTokens[1]);
-      await pageShared.locator('[data-testid=rematch]').waitFor();
-      await pageShared.locator('[data-testid=rematch]').click();
+      await pageShared.locator('[data-testid=summary-rematch]').waitFor();
+      await pageShared.locator('[data-testid=summary-rematch]').click();
       await pageShared.waitForURL((u) => u.pathname.startsWith('/t/') && !u.pathname.includes(sharedTable.tableId) && u.searchParams.get('shared') === '1');
       const sharedNextId = new URL(pageShared.url()).pathname.split('/').at(-1)!;
       const sharedParent = await api(stack, 'GET', `/api/v1/tables/${sharedTable.tableId}`);

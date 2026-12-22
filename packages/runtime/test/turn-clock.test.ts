@@ -128,13 +128,17 @@ async function startStubRoom(
       headers: { 'x-bgc-key': ROOM_KEY, 'content-type': 'application/json' },
       body: body !== undefined ? JSON.stringify(body) : undefined,
     });
-  return { mf, roomFetch };
+  /** Names both seats: a table for two people starts once both have joined. */
+  const joinBoth = async () => {
+    for (const seat of ['s0', 's1']) assert.equal((await roomFetch('seatname', { seat, nickname: seat })).status, 200);
+  };
+  return { mf, roomFetch, joinBoth };
 }
 
 test('rejected multi-seat ballot preserves timedOutSeats and valid ballot clears them', async () => {
   let rejectSeat: string | null = null;
   const active = (s: { seats: string[]; voted: string[] }) => s.seats.filter((seat) => !s.voted.includes(seat));
-  const { mf, roomFetch } = await startStubRoom('ballot-timeouts', (op, args) => {
+  const { mf, roomFetch, joinBoth } = await startStubRoom('ballot-timeouts', (op, args) => {
     if (op === 'setup') return { value: { round: 1, voted: [], seats: args.seats } };
     if (op === 'status') return { value: { activeSeats: active(args.state), outcome: null } };
     if (op === 'bot') return { value: { vote: 'yes' } };
@@ -160,6 +164,7 @@ test('rejected multi-seat ballot preserves timedOutSeats and valid ballot clears
 
   try {
     assert.equal((await roomFetch('init', { version: 'ballot@1.0.0', seats: ['s0', 's1'], bots: [], seed: 'seed-b', turnSeconds: 1 })).status, 200);
+    await joinBoth();
 
     let frame: any = null;
     for (let i = 0; i < 40; i++) {
@@ -202,7 +207,7 @@ test('throwing botMove in alarm skips timeout and telemetry commit, then resched
   let botCalls = 0;
   let telemetryCommits = 0;
   const active = (s: { turn: number; seats: string[] }) => [s.seats[s.turn % s.seats.length]];
-  const { mf, roomFetch } = await startStubRoom(
+  const { mf, roomFetch, joinBoth } = await startStubRoom(
     'alarm-recover',
     (op, args) => {
       if (op === 'setup') return { value: { turn: 0, seats: args.seats } };
@@ -217,6 +222,7 @@ test('throwing botMove in alarm skips timeout and telemetry commit, then resched
 
   try {
     assert.equal((await roomFetch('init', { version: 'alarm@1.0.0', seats: ['s0', 's1'], bots: [], seed: 'seed-a', turnSeconds: 1 })).status, 200);
+    await joinBoth();
     telemetryCommits = 0;
 
     const initial = (await (await roomFetch('spectate')).json()) as any;
