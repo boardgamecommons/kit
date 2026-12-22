@@ -64,10 +64,21 @@ test('a bgc init game draws PixiJS with assets/ textures, falls back to Compatib
 
         const { page, frame, errors } = await seat(soft, stack, linkToken, 3);
 
+        // PixiJS takes a while to start, and longer on a phone. The painting must stay up until its canvas is there.
+        await frame.evaluate(() => {
+          const w = window as any;
+          w.blanks = 0;
+          const look = () => {
+            if (!document.querySelector('.stage-paint, .stage-canvas canvas')) w.blanks++;
+          };
+          new MutationObserver(look).observe(document.querySelector('.stage')!, { childList: true, subtree: true });
+        });
         // The shell's Display tool opens the Graphics dialog inside the frame: Ultra brings up the PixiJS stage.
         await page.getByRole('button', { name: 'Display' }).click();
         await frame.getByRole('radio', { name: 'Ultra' }).click();
-        await frame.locator('.stage[data-renderer=pixi] canvas').waitFor();
+        await frame.locator('.stage[data-renderer=pixi] .stage-canvas canvas').waitFor();
+        await frame.locator('.stage-paint').waitFor({ state: 'detached' });
+        assert.equal(await frame.evaluate(() => (window as any).blanks), 0, 'the table went blank while PixiJS started');
         // The stage counts textures only after a frame rendered with them, so a refused (tainted) upload never counts.
         await frame.waitForFunction(() => Number(document.querySelector('.stage-canvas')?.getAttribute('data-textures')) > 0, null, { timeout: 20_000 });
         // Let any remaining initial card images finish decoding before measuring the idle window.
@@ -108,10 +119,20 @@ test('a bgc init game draws PixiJS with assets/ textures, falls back to Compatib
 
       const none = await browser(['--disable-webgl', '--disable-3d-apis']);
       try {
-        const { frame } = await seat(none, stack, linkToken, 2);
+        const { page, frame } = await seat(none, stack, linkToken, 2);
         assert.equal(await frame.locator('.stage').getAttribute('data-renderer'), 'compat', 'no WebGL draws the Compatibility renderer');
         assert.equal(await frame.locator('.stage-canvas').count(), 0, 'no GPU stage');
         assert.equal(await frame.locator('.stage-paint').count(), 1, 'the painting is on a 2D canvas');
+        // A keyboard player never has to Tab past the rest of the board to confirm.
+        await frame.locator('[data-move-index]').first().focus();
+        await page.keyboard.press('Enter');
+        // The shell's Confirm wakes a message before the board shows the choice, and only a card shown as chosen confirms.
+        await frame.locator('[data-move-index][aria-pressed=true]').first().waitFor();
+        await page.keyboard.press('Enter');
+        const id = new URL(page.url()).pathname.split('/')[2];
+        const moves = async () => ((await (await fetch(`${stack.shellUrl}/api/v1/tables/${id}/log`)).json()) as { log: { seat: string }[] }).log.filter((m) => m.seat === 's0').length;
+        for (let i = 0; i < 50 && (await moves()) === 0; i++) await page.waitForTimeout(100);
+        assert.equal(await moves(), 1, 'Enter on the chosen card confirms it, once');
         // PixiJS is lazy: a Compatibility device never downloads the chunks that hold it.
         const { files } = await bundleGame(join(cwd, 'stage-game'));
         const pixi = Object.keys(files).filter((f) => f.endsWith('.js') && /WebGLRenderer|PixiJS/.test(new TextDecoder().decode(files[f])));
