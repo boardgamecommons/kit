@@ -115,15 +115,21 @@ export function catalogOn(db: Db) {
         run('DELETE FROM tables WHERE table_id = ?', rematchTableId);
       });
     },
-    /** Adds a seat index to the table's bot list when a human seat leaves or is expelled. */
-    addBot(id: string, seatIndex: number) {
-      const t = one<{ bots: string }>('SELECT bots FROM tables WHERE table_id = ?', id);
-      if (!t) return;
-      const bots: number[] = JSON.parse(t.bots);
-      if (!bots.includes(seatIndex)) {
-        bots.push(seatIndex);
-        run('UPDATE tables SET bots = ? WHERE table_id = ?', JSON.stringify(bots), id);
-      }
+    /** Bots play these seats from now on. The first time for a seat, its player's token and recovery links stop working;
+     * the row stays, for its nickname and tester count. */
+    seatsToBots(id: string, seats: string[]) {
+      db.transaction(() => {
+        const t = one<{ bots: string }>('SELECT bots FROM tables WHERE table_id = ?', id);
+        if (!t) return;
+        const bots: number[] = JSON.parse(t.bots);
+        const taken = seats.filter((s) => /^s\d+$/.test(s) && !bots.includes(Number(s.slice(1))));
+        if (!taken.length) return;
+        run('UPDATE tables SET bots = ? WHERE table_id = ?', JSON.stringify([...bots, ...taken.map((s) => Number(s.slice(1)))]), id);
+        for (const seat of taken) {
+          run('UPDATE seats SET token = ? WHERE table_id = ? AND seat = ?', `revoked:${crypto.randomUUID()}`, id, seat);
+          run('DELETE FROM reclaim_tokens WHERE table_id = ? AND seat = ? AND redeemed IS NULL', id, seat);
+        }
+      });
     },
     /** A room committed: its log length now, and the winners once the match has an outcome. */
     recordMoves: (id: string, moves: number, winners: string[] | null, now: number) =>
@@ -177,11 +183,11 @@ export function catalogOn(db: Db) {
       run('INSERT INTO waitlist (contact, tier, created) VALUES (?, ?, ?)', w.contact, w.tier, Date.now()),
     waitlistCount: () => one<{ n: number }>('SELECT COUNT(*) AS n FROM waitlist')!.n,
     waitlistEntries: () => all<{ contact: string; tier: string; created: number }>('SELECT contact, tier, created FROM waitlist ORDER BY created DESC, id DESC'),
-    rotateSeatToken: (tableId: string, seat: string, newToken: string) =>
-      run('UPDATE seats SET token = ? WHERE table_id = ? AND seat = ?', newToken, tableId, seat).changes === 1,
-    addReclaimToken(r: { token_hash: string; code_hash: string; table_id: string; seat: string; expires: number; now?: number }) {
+    /** Makes a seat's one recovery link. With `newSeatToken`, the seat's present token stops working in the same step. */
+    addReclaimToken(r: { token_hash: string; code_hash: string; table_id: string; seat: string; expires: number; now?: number }, newSeatToken?: string) {
       const now = r.now ?? Date.now();
       db.transaction(() => {
+        if (newSeatToken) run('UPDATE seats SET token = ? WHERE table_id = ? AND seat = ?', newSeatToken, r.table_id, r.seat);
         run('DELETE FROM reclaim_tokens WHERE expires <= ?', now);
         run('DELETE FROM reclaim_attempts WHERE attempted < ?', now - RECLAIM_ATTEMPT_WINDOW_MS);
         run('DELETE FROM reclaim_tokens WHERE table_id = ? AND seat = ? AND redeemed IS NULL', r.table_id, r.seat);
@@ -205,6 +211,11 @@ export function catalogOn(db: Db) {
           tableId, hash, now,
         );
         if (!row) return null;
+        const tableRow = one<{ bots: string }>('SELECT bots FROM tables WHERE table_id = ?', tableId);
+        if (!tableRow) return null;
+        const bots: number[] = JSON.parse(tableRow.bots);
+        const seatIndex = /^s(\d+)$/.exec(row.seat)?.[1];
+        if (seatIndex !== undefined && bots.includes(Number(seatIndex))) return null;
         if (run('UPDATE reclaim_tokens SET redeemed = ? WHERE token_hash = ? AND redeemed IS NULL', now, row.token_hash).changes !== 1) return null;
         run('DELETE FROM reclaim_tokens WHERE table_id = ? AND seat = ? AND redeemed IS NULL', tableId, row.seat);
         if (run('UPDATE seats SET token = ? WHERE table_id = ? AND seat = ?', newSeatToken, tableId, row.seat).changes !== 1) return null;

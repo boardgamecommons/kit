@@ -110,9 +110,7 @@ export class Catalog extends DurableObject<Env> {
         return Response.json({ error: 'Invalid telemetry payload.' }, { status: 400 });
       }
       catalog.recordMoves(tableId, moves, winners, Date.now());
-      if (Array.isArray(bots)) {
-        for (const seat of bots) catalog.addBot(tableId, Number(seat.slice(1)));
-      }
+      if (Array.isArray(bots)) catalog.seatsToBots(tableId, bots);
       return Response.json({});
     }
     const handle = () => handleApi(req, {

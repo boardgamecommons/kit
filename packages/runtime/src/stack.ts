@@ -152,12 +152,7 @@ export async function startStack(opts: StackOptions) {
         async TELEMETRY(req: any) {
           const { tableId, moves, winners, bots } = await req.json();
           catalog.recordMoves(tableId, moves, winners, Date.now());
-          if (Array.isArray(bots)) {
-            for (const seat of bots) {
-              const m = typeof seat === 'string' ? /^s(\d+)$/.exec(seat) : null;
-              if (m) catalog.addBot(tableId, Number(m[1]));
-            }
-          }
+          if (Array.isArray(bots)) catalog.seatsToBots(tableId, bots);
           return new MfResponse('{}');
         },
       },

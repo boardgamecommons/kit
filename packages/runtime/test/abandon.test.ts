@@ -111,11 +111,14 @@ test('HTTP and WebSocket abandon persist abandon entries, hand over to bots, and
     assert.ok(frameAfterAbandon.bots.includes('s0'));
     assert.deepEqual(frameAfterAbandon.activeSeats, ['s1']);
 
-    // Catalog reports bot: true and refuses seat reissue for abandoned seat.
-    const infoAfterHttp = await api(stack, 'GET', `/api/v1/tables/${tableId}`);
-    assert.equal(infoAfterHttp.status, 200);
-    assert.equal(infoAfterHttp.body.seats[0].bot, true);
-    assert.equal((await api(stack, 'POST', `/api/v1/tables/${tableId}/seats/s0/reissue`, { token: s0Join.token })).status, 400);
+    // Catalog reflects s0 as a bot and rejects further REST calls from s0's old token.
+    const infoAfterAbandon = await api(stack, 'GET', `/api/v1/tables/${tableId}`);
+    assert.equal(infoAfterAbandon.status, 200);
+    assert.equal(infoAfterAbandon.body.seats[0].bot, true);
+    assert.equal(infoAfterAbandon.body.seats[0].nickname, 'alice');
+    assert.equal((await api(stack, 'POST', `/api/v1/tables/${tableId}/seats/s1/reissue`, { token: s0Join.token })).status, 403);
+    assert.equal((await api(stack, 'POST', `/api/v1/tables/${tableId}/reclaim-token`, { token: s0Join.token })).status, 403);
+    assert.equal((await api(stack, 'POST', `/api/v1/tables/${tableId}/reports`, { token: s0Join.token, category: 'other', note: 'probe' })).status, 403);
 
     s1.close();
 
@@ -160,7 +163,7 @@ test('HTTP and WebSocket abandon persist abandon entries, hand over to bots, and
     const infoAfterWs = await api(stack, 'GET', `/api/v1/tables/${t2.tableId}`);
     assert.equal(infoAfterWs.status, 200);
     assert.equal(infoAfterWs.body.seats[0].bot, true);
-    assert.equal((await api(stack, 'POST', `/api/v1/tables/${t2.tableId}/seats/s0/reissue`, { token: p0.token })).status, 400);
+    assert.equal((await api(stack, 'POST', `/api/v1/tables/${t2.tableId}/seats/s0/reissue`, { token: p0.token })).status, 403);
     ws1.close();
   });
 });
@@ -256,14 +259,13 @@ test('hidden-information match isolates bot secrets, blocks ghost messages, and 
       assert.equal(s0.messages.some((m) => m.t === 'chat' && m.message.seat === 's1'), false, `${mode}: ghost chat leaked`);
       assert.equal(s0.messages.some((m) => m.t === 'reaction' && m.event.seat === 's1'), false, `${mode}: ghost reaction leaked`);
 
-      // Reconnecting with the abandoned seat token immediately revokes and closes with 4410.
+      // The departed token no longer opens a socket at all.
       const recon = new WebSocket(`${stack.apiUrl.replace(/^http/, 'ws')}/api/v1/tables/${tableId}/ws?token=${s1Join.token}`);
-      const reconMsgs: any[] = [];
-      const reconClosed = new Promise<number>((done) => recon.addEventListener('close', (e) => done(e.code)));
-      recon.addEventListener('message', (e) => reconMsgs.push(JSON.parse(String(e.data))));
-      assert.equal(await reconClosed, 4410, `${mode}: reconnect closes with 4410`);
-      assert.equal(reconMsgs.length, 1);
-      assert.equal(reconMsgs[0].t, 'revoked');
+      const opened = await new Promise<boolean>((done) => {
+        recon.addEventListener('open', () => done(true));
+        recon.addEventListener('error', () => done(false));
+      });
+      assert.equal(opened, false, `${mode}: reconnect is refused`);
 
       // Catalog reports bot: true and host reissue for s1 returns HTTP 400.
       const info = await api(stack, 'GET', `/api/v1/tables/${tableId}`);

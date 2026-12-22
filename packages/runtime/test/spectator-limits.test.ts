@@ -26,6 +26,8 @@ interface SandboxControl {
   applyDelayMs: number;
   viewCalls: { seat: string | null; seq: number }[];
   applyCalls: number;
+  reportStatus: number;
+  reports: { tableId: string; moves: number }[];
   resetMetrics(): void;
 }
 
@@ -35,6 +37,8 @@ async function startRoomHarness() {
     applyDelayMs: 0,
     viewCalls: [],
     applyCalls: 0,
+    reportStatus: 200,
+    reports: [],
     resetMetrics() {
       this.viewCalls = [];
       this.applyCalls = 0;
@@ -82,8 +86,9 @@ async function startRoomHarness() {
         }
         return new MfResponse(JSON.stringify({ error: `unsupported op ${op}` }), { status: 422 });
       },
-      async TELEMETRY() {
-        return new MfResponse('{}');
+      async TELEMETRY(req: any) {
+        control.reports.push(await req.json());
+        return new MfResponse('{}', { status: control.reportStatus });
       },
     },
   });
@@ -364,6 +369,81 @@ test('per-room spectator connection cap rejects excess spectators with 429 witho
     s0.ws.close();
     replacement.ws.close();
     for (const sp of spectators) sp.ws.close();
+  } finally {
+    await mf.dispose();
+  }
+});
+
+const spectate = async (mf: Miniflare, tableId: string, afterSeq?: number) => {
+  const res = await mf.dispatchFetch(`http://room/room/${tableId}/spectate${afterSeq === undefined ? '' : `?afterSeq=${afterSeq}`}`, { headers: { 'x-bgc-key': KEY } });
+  return { status: res.status, body: (await res.json()) as any };
+};
+
+test('a burst of public frames over HTTP shares one view and leaves the queue to players', async () => {
+  const { mf, control, initTable, connect } = await startRoomHarness();
+  try {
+    assert.equal((await spectate(mf, 't-none')).status, 404);
+    await initTable('t-http', ['s0', 's1']);
+    const s0 = await connect('t-http', 's0');
+    await s0.next();
+    control.resetMetrics();
+    control.viewDelayMs = 40;
+    const reads = Promise.all(Array.from({ length: 60 }, () => spectate(mf, 't-http')));
+    await new Promise((r) => setTimeout(r, 15));
+    s0.ws.send(JSON.stringify({ t: 'move', move: { kind: 'ok' }, clientMoveId: 'm1' }));
+    const reply = await s0.nextOfType('frame');
+    assert.equal(reply.frame.seq, 1);
+    for (const r of await reads) assert.equal(r.status, 200);
+    assert.ok(control.viewCalls.filter((v) => v.seat === null).length <= 2, 'one public view for each position');
+    s0.ws.close();
+  } finally {
+    await mf.dispose();
+  }
+});
+
+test('a reader whose entries an undo replaced gets the whole log again', async () => {
+  const { mf, initTable, connect } = await startRoomHarness();
+  try {
+    await initTable('t-undo', ['s0', 's1']);
+    const s0 = await connect('t-undo', 's0');
+    await s0.next();
+    const send = async (msg: object) => {
+      s0.ws.send(JSON.stringify(msg));
+      return (await s0.next()) as any;
+    };
+    await send({ t: 'move', move: { kind: 'ok' }, clientMoveId: 'a' });
+    await send({ t: 'move', move: { kind: 'ok' }, clientMoveId: 'b' });
+    const undone = await send({ t: 'undo' });
+    assert.equal(undone.t, 'frame', JSON.stringify(undone));
+    await send({ t: 'move', move: { kind: 'ok' }, clientMoveId: 'c' });
+    await send({ t: 'move', move: { kind: 'ok' }, clientMoveId: 'd' });
+    const whole = (await spectate(mf, 't-undo')).body;
+    assert.deepEqual((await spectate(mf, 't-undo', 2)).body.log, whole.log, 'entry 2 may be the one that was undone');
+    assert.deepEqual((await spectate(mf, 't-undo', 1)).body.log, whole.log.filter((e: any) => e.seq > 1), 'entry 1 still stands');
+    s0.ws.close();
+  } finally {
+    await mf.dispose();
+  }
+});
+
+test('a commit report the catalogue refuses is sent again before the next job', async () => {
+  const { mf, control, initTable, connect } = await startRoomHarness();
+  try {
+    await initTable('t-report', ['s0', 's1']);
+    const s0 = await connect('t-report', 's0');
+    await s0.next();
+    control.reports.length = 0;
+    control.reportStatus = 500;
+    s0.ws.send(JSON.stringify({ t: 'move', move: { kind: 'ok' }, clientMoveId: 'a' }));
+    assert.equal((await s0.next()).frame.seq, 1, 'the move stands');
+    assert.equal(control.reports.length, 1);
+    control.reportStatus = 200;
+    const log = () => mf.dispatchFetch('http://room/room/t-report/log', { headers: { 'x-bgc-key': KEY } });
+    assert.equal((await log()).status, 200);
+    assert.deepEqual(control.reports[1], control.reports[0]);
+    await log();
+    assert.equal(control.reports.length, 2, 'accepted once, it is not sent again');
+    s0.ws.close();
   } finally {
     await mf.dispose();
   }

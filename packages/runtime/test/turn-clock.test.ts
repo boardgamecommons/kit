@@ -250,3 +250,30 @@ test('throwing botMove in alarm skips timeout and telemetry commit, then resched
     await mf.dispose();
   }
 });
+
+test('the clock also restarts a table where only bots are due', async () => {
+  let botWorks = false;
+  const active = (s: { turn: number; seats: string[] }) => [s.seats[s.turn % s.seats.length]];
+  const { mf, roomFetch } = await startStubRoom('alarm-bots', (op, args) => {
+    if (op === 'setup') return { value: { turn: 0, seats: args.seats } };
+    if (op === 'status') return { value: { activeSeats: active(args.state), outcome: null } };
+    if (op === 'bot') return botWorks ? { value: { kind: 'auto' } } : { error: 'transient bot error' };
+    if (op === 'apply') return { value: { ok: true, state: { ...args.state, turn: args.state.turn + 1 }, events: [{ type: 'step', seat: args.seat }] } };
+    if (op === 'view') return { value: { activeSeats: active(args.state), view: { turn: args.state.turn }, legalMoves: [{ kind: 'auto' }], outcome: null } };
+    return { error: `unsupported op ${op}` };
+  }, () => {});
+  try {
+    assert.equal((await roomFetch('init', { version: 'alarm@1.0.0', seats: ['s0', 's1'], bots: ['s0'], seed: 'seed-b', turnSeconds: 1 })).status, 200);
+    const stalled = (await (await roomFetch('spectate')).json()) as any;
+    assert.deepEqual([stalled.seq, stalled.activeSeats], [0, ['s0']]);
+    botWorks = true;
+    let frame = stalled;
+    for (let i = 0; i < 60 && frame.seq < 1; i++) {
+      await new Promise((r) => setTimeout(r, 50));
+      frame = await (await roomFetch('spectate')).json();
+    }
+    assert.deepEqual([frame.seq, frame.activeSeats, frame.timedOutSeats], [1, ['s1'], undefined]);
+  } finally {
+    await mf.dispose();
+  }
+});
