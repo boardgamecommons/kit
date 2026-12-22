@@ -153,20 +153,6 @@ export class Catalog extends DurableObject<Env> {
       });
       return Response.json({});
     }
-    if (url.pathname === '/internal/seat-cleared') {
-      if (req.method !== 'POST') return Response.json({ error: 'Method not allowed.' }, { status: 405 });
-      let body: unknown;
-      try {
-        body = await req.json();
-      } catch {
-        return Response.json({ error: 'Invalid JSON.' }, { status: 400 });
-      }
-      const { tableId, seat } = (body && typeof body === 'object' ? body : {}) as Record<string, unknown>;
-      if (typeof tableId === 'string' && typeof seat === 'string') {
-        catalog.deletePushSubscriptionsForSeat(tableId, seat);
-      }
-      return Response.json({});
-    }
     const handle = () => handleApi(req, {
       catalog,
       bucket: env.BUNDLES,
@@ -254,7 +240,6 @@ export class TelemetryEntrypoint extends WorkerEntrypoint<Env> {
     if (req.method !== 'POST') return new Response('Method not allowed', { status: 405 });
     if (url.pathname === '/commit') return catalogOf(this.env).fetch(new Request('http://catalog/internal/commit', { method: 'POST', body: req.body }));
     if (url.pathname === '/push') return catalogOf(this.env).fetch(new Request('http://catalog/internal/push', { method: 'POST', body: req.body }));
-    if (url.pathname === '/seat-cleared') return catalogOf(this.env).fetch(new Request('http://catalog/internal/seat-cleared', { method: 'POST', body: req.body }));
     return new Response('Not found', { status: 404 });
   }
 }

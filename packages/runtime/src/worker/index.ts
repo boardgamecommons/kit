@@ -309,16 +309,6 @@ export class MatchRoom extends DurableObject<Env> {
     }
   }
 
-  async notifySeatCleared(seat: SeatId) {
-    if (!this.meta?.tableId) return;
-    try {
-      const body = JSON.stringify({ tableId: this.meta.tableId, seat });
-      await this.env.TELEMETRY.fetch('http://telemetry/seat-cleared', { method: 'POST', body });
-    } catch (e) {
-      console.error(`seat-cleared telemetry failed: ${(e as Error).message}`);
-    }
-  }
-
   send(ws: WebSocket, msg: ServerMessage) {
     try {
       ws.send(JSON.stringify(msg));
@@ -381,7 +371,6 @@ export class MatchRoom extends DurableObject<Env> {
     if (!res.ok) return { ok: false as const, status: 409, error: res.error };
     const settled = await this.bots(host, res.rec);
     await this.commitWithTimeouts(host, rec, settled.rec, settled.status, undefined, { clear: [seat] });
-    await this.notifySeatCleared(seat);
     for (const ws of this.ctx.getWebSockets() as WebSocket[]) {
       const att = (ws as any).deserializeAttachment() as { seat: SeatId | null } | null;
       if (att?.seat === seat) {

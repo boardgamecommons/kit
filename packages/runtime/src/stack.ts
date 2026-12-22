@@ -156,20 +156,13 @@ export async function startStack(opts: StackOptions) {
             return new MfResponse(JSON.stringify({ error: message }), { status: 422 });
           }
         },
-        // The room reports commits (R-6), push triggers, and seat clears here.
+        // The room reports commits (R-6) and push triggers here.
         async TELEMETRY(req: any) {
           const pathname = new URL(req.url).pathname;
           if (pathname === '/push') {
             const { tableId, kind, seats, remainingMs } = await req.json();
             if (typeof tableId === 'string' && (kind === 'turn' || kind === 'low-time') && Array.isArray(seats)) {
               await dispatchPushForTable(catalog, { tableId, kind, seats, remainingMs, runtime: opts.push });
-            }
-            return new MfResponse('{}');
-          }
-          if (pathname === '/seat-cleared') {
-            const { tableId, seat } = await req.json();
-            if (typeof tableId === 'string' && typeof seat === 'string') {
-              catalog.deletePushSubscriptionsForSeat(tableId, seat);
             }
             return new MfResponse('{}');
           }
