@@ -162,10 +162,20 @@ export type ClientMessage =
   | { t: 'chat'; text: string; clientMessageId: string }
   | { t: 'reaction'; reaction: ReactionId };
 
+export interface LobbyState {
+  version: string;
+  seat: SeatId | null;
+  seats: SeatId[];
+  bots: SeatId[];
+  seatNames: Record<SeatId, string>;
+  turnSeconds?: number;
+}
+
 export type ServerMessage =
   | { t: 'frame'; frame: Frame; logFromSeq?: number }
+  | { t: 'lobby'; lobby: LobbyState }
   | { t: 'error'; error: string; clientMoveId?: string; clientMessageId?: string }
-  | { t: 'revoked'; reason: string }
+  | { t: 'revoked'; reason: string; kind?: 'withdrawn' | 'bot_takeover' }
   | { t: 'chat'; message: ChatMessage }
   | { t: 'chat-history'; messages: ChatMessage[] }
   | { t: 'reaction'; event: ReactionEvent }

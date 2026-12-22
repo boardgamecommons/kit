@@ -150,8 +150,8 @@ export async function startStack(opts: StackOptions) {
         },
         // The room reports each commit here (R-6): log length, bot seats, and the winners and optional scores once the match has an outcome.
         async TELEMETRY(req: any) {
-          const { tableId, moves, winners, scores, bots } = await req.json();
-          catalog.recordMoves(tableId, moves, winners, Date.now(), scores ?? null);
+          const { tableId, moves, winners, bots, scores } = await req.json();
+          if (moves !== undefined) catalog.recordMoves(tableId, moves, winners, Date.now(), scores ?? null); // absent: the match has not started
           if (Array.isArray(bots)) catalog.seatsToBots(tableId, bots);
           return new MfResponse('{}');
         },

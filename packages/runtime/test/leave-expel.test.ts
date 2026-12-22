@@ -25,9 +25,18 @@ test('voluntary leave converts seat to bot, revokes leaving socket, advances gam
     let s1Disconnected = false;
     ws1.ws.addEventListener('close', () => { s1Disconnected = true; });
 
+    const leftRevoked = ws0.next((m) => m.t === 'revoked');
     const left = await api(stack, 'POST', `/api/v1/tables/${tableId}/leave`, { token: s0.token });
     assert.equal(left.status, 200);
     assert.ok(left.body.bots.includes('s0'));
+    const leftMsg = await leftRevoked;
+    assert.equal(leftMsg.t, 'revoked');
+    assert.equal(leftMsg.kind, 'bot_takeover');
+
+    // The departed token opens nothing now, and the table says so to whoever holds it.
+    const asked = async (token: string) => (await (await fetch(`${stack.apiUrl}/api/v1/tables/${tableId}`, { headers: { authorization: `Bearer ${token}` } })).json() as any).seat;
+    assert.equal(await asked(s0.token), null);
+    assert.equal(await asked(s1.token), 's1');
 
     // Departed host s0 is blocked from reissuing s1, minting/redeeming reclaim links, or calling seat REST endpoints.
     assert.equal((await api(stack, 'POST', `/api/v1/tables/${tableId}/seats/s1/reissue`, { token: s0.token })).status, 403);
@@ -90,9 +99,14 @@ test('expel is clock-gated (409 before timeout, 200 after alarm fires) and conve
     ws1.ws.addEventListener('close', () => { s1Disconnected = true; });
 
     // Now s1 can expel s0 into a bot.
+    const expelledRevoked = ws0.next((m) => m.t === 'revoked');
     const expelled = await api(stack, 'POST', `/api/v1/tables/${tableId}/expel`, { token: s1.token, seat: 's0' });
     assert.equal(expelled.status, 200);
     assert.ok(expelled.body.bots.includes('s0'));
+    const expelledMsg = await expelledRevoked;
+    assert.equal(expelledMsg.t, 'revoked');
+    assert.equal(expelledMsg.kind, 'bot_takeover');
+    assert.equal(expelledMsg.reason, 'Your seat was handed to a bot after timing out.');
 
     // Expelled host s0 cannot hijack s1 or reuse old seat/reclaim tokens.
     assert.equal((await api(stack, 'POST', `/api/v1/tables/${tableId}/seats/s1/reissue`, { token: s0.token })).status, 403);

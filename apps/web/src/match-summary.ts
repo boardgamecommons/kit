@@ -1,7 +1,8 @@
-// Pure post-game summary & queue outcome helpers: ranked standings, Win/Loss/Tie classification, and duration/date formatting.
+// Pure post-game summary & queue outcome helpers: ranked standings, how a match ended for one seat, and duration/date formatting.
 import type { Outcome, SeatId } from '@boardgamecommons/core';
 
-export type MatchOutcomeResult = 'win' | 'loss' | 'tie';
+/** `shared`: one of several winners, whether they tied or won as a team. `none`: nobody won, as when a co-op table loses. */
+export type MatchOutcomeResult = 'win' | 'shared' | 'loss' | 'none';
 
 export type StandingRow = {
   seat: SeatId;
@@ -14,12 +15,12 @@ export type StandingRow = {
 /** Classifies a completed match outcome for a seated player, or null for spectators. */
 export function computeMatchResult(winners: readonly SeatId[], seat: SeatId | null): MatchOutcomeResult | null {
   if (!seat) return null;
-  if (winners.includes(seat)) return winners.length > 1 ? 'tie' : 'win';
-  return winners.length === 0 ? 'tie' : 'loss';
+  if (winners.includes(seat)) return winners.length > 1 ? 'shared' : 'win';
+  return winners.length === 0 ? 'none' : 'loss';
 }
 
 export function outcomeLabel(result: MatchOutcomeResult): string {
-  return result === 'win' ? 'Win' : result === 'loss' ? 'Loss' : 'Tie';
+  return { win: 'Win', shared: 'Shared win', loss: 'Loss', none: 'No winner' }[result];
 }
 
 /** Builds ranked standings from `seats` and `outcome`, sorting lowest-first or highest-first so winners land at rank 1. */
@@ -34,7 +35,7 @@ export function buildStandings(seats: readonly SeatId[], outcome: Outcome): { ro
     const ordered = seats
       .map((seat, seatIndex) => ({ seat, seatIndex, isWinner: winners.has(seat) }))
       .sort((a, b) => Number(b.isWinner) - Number(a.isWinner) || a.seatIndex - b.seatIndex);
-    const loserRank = Math.max(2, ordered.filter((r) => r.isWinner).length + 1);
+    const loserRank = ordered.filter((r) => r.isWinner).length + 1;
     return {
       hasScores: false,
       rows: ordered.map((r) => ({
@@ -85,15 +86,9 @@ export function buildStandings(seats: readonly SeatId[], outcome: Outcome): { ro
   const rows: StandingRow[] = [];
   for (let i = 0; i < ordered.length; i++) {
     const cur = ordered[i];
-    let rank = i + 1;
-    if (i > 0) {
-      const prev = ordered[i - 1];
-      if (cur.isWinner && prev.isWinner && cur.score === prev.score) {
-        rank = rows[i - 1].rank;
-      } else if (!cur.isWinner && !prev.isWinner && cur.score === prev.score) {
-        rank = rows[i - 1].rank;
-      }
-    }
+    const prev = ordered[i - 1];
+    const tied = prev && !prev.isWinner && cur.score === prev.score;
+    const rank = cur.isWinner ? 1 : tied ? rows[i - 1].rank : i + 1; // winners share first place, whatever they scored
     rows.push({ ...cur, rank });
   }
   return { hasScores: true, rows };

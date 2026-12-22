@@ -80,13 +80,17 @@ test('the hosted host publishes, seats and plays a table, and serves frames with
     const { body: table } = await call('POST', '/api/v1/tables', { linkToken: pub.body.linkToken, seats: 2 });
     const seat = await call('POST', `/api/v1/tables/${table.tableId}/join`, { nickname: 'a' });
     assert.equal(seat.body.seat, 's0');
+    const seat2 = await call('POST', `/api/v1/tables/${table.tableId}/join`, { nickname: 'b' });
+    assert.equal(seat2.body.seat, 's1');
 
     const ws = new WebSocket(`${String(url).replace('http', 'ws')}api/v1/tables/${table.tableId}/ws?token=${seat.body.token}`);
     const inbox: any[] = [];
     const waiting: ((m: any) => void)[] = [];
     ws.addEventListener('message', (e) => (waiting.length ? waiting.shift()!(JSON.parse(String(e.data))) : inbox.push(JSON.parse(String(e.data)))));
     const next = () => new Promise<any>((done) => (inbox.length ? done(inbox.shift()) : waiting.push(done)));
-    assert.equal((await next()).frame.seq, 0);
+    const first = await next();
+    assert.equal(first.frame.seq, 0);
+    assert.deepEqual(first.frame.seatNames, { s0: 'a', s1: 'b' });
 
     // Tokenless spectator socket receives public frames live, allows sync, and rejects move/undo.
     const specWs = new WebSocket(`${String(url).replace('http', 'ws')}api/v1/tables/${table.tableId}/ws`);
@@ -134,10 +138,7 @@ test('the hosted host publishes, seats and plays a table, and serves frames with
     assert.equal(analytics.versions[0].matches.inProgress, 1);
 
     // A seat recovery link works once on a Durable Object's SQLite too, where writing an indexed column writes two rows.
-    const guest = (await call('POST', `/api/v1/tables/${table.tableId}/join`, { nickname: 'Bea' })).body;
-    assert.equal((await next()).frame.seatNames.s1, 'Bea', 'the table learns the new name');
-    assert.equal((await specNext()).frame.seatNames.s1, 'Bea');
-    const recovery = (await call('POST', `/api/v1/tables/${table.tableId}/reclaim-token`, { token: guest.token })).body;
+    const recovery = (await call('POST', `/api/v1/tables/${table.tableId}/reclaim-token`, { token: seat2.body.token })).body;
     const reclaimed = await call('POST', `/api/v1/tables/${table.tableId}/reclaim`, { token: recovery.reclaimToken });
     assert.equal(reclaimed.status, 200, JSON.stringify(reclaimed.body));
     assert.equal((await call('POST', `/api/v1/tables/${table.tableId}/reclaim`, { token: recovery.reclaimToken })).status, 403);
@@ -281,6 +282,7 @@ globalThis.__bgc = (op, a) => JSON.stringify(callGame(game, op, JSON.parse(a)));
 
     const { body: table } = await call('POST', '/api/v1/tables', { linkToken: pub.body.linkToken, seats: 2 });
     const seat = await call('POST', `/api/v1/tables/${table.tableId}/join`, { nickname: 'a' });
+    await call('POST', `/api/v1/tables/${table.tableId}/join`, { nickname: 'b' });
 
     // Public spoofed Host: telemetry request cannot mutate the table.
     const spoofed = await mf.dispatchFetch('http://telemetry/commit', {
@@ -309,6 +311,8 @@ globalThis.__bgc = (op, a) => JSON.stringify(callGame(game, op, JSON.parse(a)));
       JSON.stringify({ tableId: table.tableId, moves: 1, winners: null, bots: 's0' }),
       JSON.stringify({ tableId: table.tableId, moves: 1, winners: null, bots: [0] }),
       JSON.stringify({ tableId: table.tableId, moves: 1, winners: null, bots: ['bad'] }),
+      JSON.stringify({ tableId: table.tableId }),
+      JSON.stringify({ tableId: table.tableId, winners: null, bots: ['s1'] }),
     ]) {
       const res = await TELEMETRY.fetch('http://telemetry/commit', { method: 'POST', body: badBody });
       assert.equal(res.status, 400, `expected 400 for payload: ${badBody}`);
@@ -319,14 +323,14 @@ globalThis.__bgc = (op, a) => JSON.stringify(callGame(game, op, JSON.parse(a)));
       (await TELEMETRY.fetch('http://telemetry/commit', { method: 'POST', body: JSON.stringify({ tableId: table.tableId, moves: 0, winners: null }) })).status,
       200,
     );
-    const seat1 = await call('POST', `/api/v1/tables/${table.tableId}/join`, { nickname: 'b' });
-    assert.equal(seat1.status, 200);
     assert.equal(
       (await TELEMETRY.fetch('http://telemetry/commit', { method: 'POST', body: JSON.stringify({ tableId: table.tableId, moves: 0, winners: null, bots: ['s1'] }) })).status,
       200,
     );
     const tableInfo = await call('GET', `/api/v1/tables/${table.tableId}`);
     assert.equal(tableInfo.body.seats[1].bot, true);
+    // A table still waiting reports only its bots; that alone never starts or scores it.
+    assert.equal((await TELEMETRY.fetch('http://telemetry/commit', { method: 'POST', body: JSON.stringify({ tableId: table.tableId, bots: ['s1'] }) })).status, 200);
     assert.equal((await call('POST', `/api/v1/tables/${table.tableId}/seats/s1/reissue`, { token: seat.body.token })).status, 400);
 
     // Normal MatchRoom move still records telemetry through TelemetryEntrypoint.

@@ -18,6 +18,7 @@ test('play shell exposes Help link, Rules and Report Bug drawer tabs without rel
       await page.locator('#help-dialog-title').waitFor();
       await page.locator('.help-dialog .rule-pill', { hasText: 'Turn Phases' }).click();
       assert.equal(await page.locator('.help-dialog .rule-badge').count(), 0, 'Help dialog Turn Phases has no static Active badge');
+      assert.equal(await page.locator('#help-dialog-title').innerText(), 'Game Rules');
       await page.getByRole('button', { name: 'Close' }).click();
 
       // Join table and mark game frame so we can verify it never reloads.
@@ -27,37 +28,116 @@ test('play shell exposes Help link, Rules and Report Bug drawer tabs without rel
       const gameFrame = page.frames().find((f) => f !== page.mainFrame())!;
       await gameFrame.evaluate(() => { (window as any).__stayAlive = 42; });
 
-      // 2 clicks from live table: Table menu -> Rules tab.
-      await page.locator('button.drawer-toggle').click();
-      await page.locator('[data-testid=drawer-tab-rules]').click();
+      // Immersive table keeps the top-bar Help button visible and hides brand / Your turn links.
+      const topBar = await page.evaluate(() => {
+        const isVisible = (sel: string) => {
+          const el = document.querySelector<HTMLElement>(sel);
+          if (!el) return false;
+          const r = el.getBoundingClientRect();
+          return getComputedStyle(el).display !== 'none' && r.width >= 44 && r.height >= 44;
+        };
+        return {
+          immersive: document.documentElement.classList.contains('immersive'),
+          helpVisible: isVisible('[data-testid="shell-help"]'),
+          brandVisible: isVisible('.top > .brand'),
+          queueNavVisible: isVisible('.top > a.nav'),
+        };
+      });
+      assert.equal(topBar.immersive, true, 'live table enters immersive mode');
+      assert.equal(topBar.helpVisible, true, 'top-bar Help button stays visible in immersive mode');
+      assert.equal(topBar.brandVisible, false, 'brand link stays hidden in immersive mode');
+      assert.equal(topBar.queueNavVisible, false, 'Your turn nav link stays hidden in immersive mode');
+
+      // 1 click from immersive live table: Help button opens the drawer directly to Rules, and closing goes back to it.
+      await page.locator('[data-testid=shell-help]').click();
+      await page.locator('[data-testid=rules-panel]').waitFor();
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(() => document.activeElement?.getAttribute('data-testid') === 'shell-help');
+      await page.locator('[data-testid=shell-help]').click();
       await page.locator('[data-testid=rules-panel]').waitFor();
       assert.match(await page.locator('[data-testid=turn-phases-badge]').innerText(), /^In play/);
-      if (process.env.CAPTURE_SCREENSHOTS) {
-        await page.screenshot({ path: '/tmp/kit-table-rules-drawer.png' });
-      }
+
+      const assertTabBar = async (where: string) => {
+        const info = await page.evaluate(() => {
+          const tabs = Array.from(document.querySelectorAll<HTMLButtonElement>('.drawer-tabs [role="tab"]'));
+          const rects = tabs.map((t) => {
+            const r = t.getBoundingClientRect();
+            const svg = t.querySelector('svg');
+            return {
+              id: t.id,
+              testid: t.dataset.testid,
+              selected: t.getAttribute('aria-selected'),
+              controls: t.getAttribute('aria-controls'),
+              top: Math.round(r.top),
+              height: Math.round(r.height),
+              width: Math.round(r.width),
+              overflows: t.scrollWidth > t.clientWidth + 1,
+              svgW: svg?.getAttribute('width') ?? null,
+              svgH: svg?.getAttribute('height') ?? null,
+            };
+          });
+          const activePanel = document.querySelector<HTMLElement>('#table-drawer [role="tabpanel"]:not([hidden])');
+          return {
+            tabs: rects,
+            activePanelId: activePanel?.id ?? null,
+            activePanelLabelledBy: activePanel?.getAttribute('aria-labelledby') ?? null,
+            duplicateLinks: document.querySelectorAll('#table-drawer .drawer-report-link').length,
+          };
+        });
+        assert.equal(info.tabs.length, 4, `${where}: 4 drawer tabs rendered`);
+        assert.deepEqual(
+          info.tabs.map((t) => [t.testid, t.controls, t.svgW, t.svgH]),
+          [
+            ['tab-table', 'panel-table', '15', '15'],
+            ['tab-chat', 'panel-chat', '15', '15'],
+            ['drawer-tab-rules', 'panel-rules', '15', '15'],
+            ['drawer-tab-report', 'panel-report', '15', '15'],
+          ],
+          `${where}: all four tabs have matching 15px SVG icons and aria-controls`,
+        );
+        const firstTop = info.tabs[0].top;
+        for (const t of info.tabs) {
+          assert.ok(Math.abs(t.top - firstTop) <= 1, `${where}: ${t.id} on single row (${t.top} vs ${firstTop})`);
+          assert.ok(t.height >= 44, `${where}: ${t.id} height >= 44px (${t.height})`);
+          assert.equal(t.overflows, false, `${where}: ${t.id} does not overflow its box`);
+          if (t.selected === 'true') {
+            assert.equal(info.activePanelId, t.controls, `${where}: active panel id matches aria-controls`);
+            assert.equal(info.activePanelLabelledBy, t.id, `${where}: active panel aria-labelledby matches active tab id`);
+          }
+        }
+        assert.equal(info.duplicateLinks, 0, `${where}: no duplicate footer report-bug link`);
+      };
+
+      await assertTabBar('desktop 1280px rules');
+
+      // Table panel also has no duplicate footer report-bug button.
+      await page.locator('[data-testid=tab-table]').click();
+      await page.locator('#panel-table').waitFor();
+      await assertTabBar('desktop 1280px table');
 
       // Switch to Report Bug tab and submit a mid-game report.
       await page.locator('[data-testid=drawer-tab-report]').click();
       await page.locator('[data-testid=bug-report-form]').waitFor();
+      await assertTabBar('desktop 1280px report');
       await page.locator('[data-testid=bug-report-category]').selectOption('rules');
       await page.locator('[data-testid=bug-report-note]').fill('Mid-game report from seated player.');
       await page.locator('[data-testid=bug-report-submit]').click();
       await page.locator('[data-testid=bug-report-sent]').waitFor();
-      if (process.env.CAPTURE_SCREENSHOTS) {
-        await page.screenshot({ path: '/tmp/kit-table-bug-report.png' });
-      }
 
       // Game iframe was never reloaded.
       assert.equal(await gameFrame.evaluate(() => (window as any).__stayAlive), 42);
+
+      // Verify single-row four-tab layout and visible Help button at 390px mobile width.
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.locator('[data-testid=drawer-tab-rules]').click();
+      await page.locator('[data-testid=rules-panel]').waitFor();
+      await assertTabBar('mobile 390px rules');
 
       // Creator analytics dashboard surfaces the submitted mid-game bug report.
       await page.goto(`${stack.shellUrl}/g/${linkToken}/dashboard`);
       await page.locator('[data-testid=issue-report-entry]').waitFor();
       const reportText = await page.locator('[data-testid=issue-report-entry]').first().innerText();
       assert.ok(reportText.includes('Mid-game report from seated player.'), reportText);
-      if (process.env.CAPTURE_SCREENSHOTS) {
-        await page.screenshot({ path: '/tmp/kit-dashboard-issue-reports.png' });
-      }
 
       await ctx.close();
     } finally {

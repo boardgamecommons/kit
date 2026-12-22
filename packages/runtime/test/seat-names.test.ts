@@ -43,14 +43,15 @@ test('joining a table updates Frame.seatNames and broadcasts a fresh frame to co
     });
     const next = () => new Promise<any>((done) => (inbox.length ? done(inbox.shift()) : waiting.push(done)));
 
-    const initial = (await next()).frame;
-    assert.deepEqual(initial.seatNames, { s0: 'Alex' });
+    const initial = await next();
+    assert.equal(initial.t, 'lobby');
+    assert.deepEqual(initial.lobby.seatNames, { s0: 'Alex' });
 
-    // A second player joins: s0's live WebSocket receives a broadcast frame with both nicknames.
+    // A second player joins: the match starts and s0's live WebSocket receives a broadcast frame with both nicknames.
     const s1 = await call('POST', `/api/v1/tables/${table.tableId}/join`, { nickname: 'Maya' });
     assert.equal(s1.status, 200);
     const updated = (await next()).frame;
-    assert.equal(updated.seq, initial.seq);
+    assert.equal(updated.seq, 0);
     assert.deepEqual(updated.seatNames, { s0: 'Alex', s1: 'Maya' });
     ws.close();
 

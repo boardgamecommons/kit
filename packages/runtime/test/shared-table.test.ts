@@ -15,9 +15,9 @@ test('a shared table replaces a private seat with a spectator frame and covers t
       const publicFrame = async () => (await fetch(`${stack.apiUrl}/api/v1/tables/${tableId}/public-frame`)).json();
       assert.equal((await publicFrame()).seat, null);
       assert.deepEqual((await publicFrame()).legalMoves, []);
-      await frame.waitFor();
+      await page.locator('[data-testid=waiting-lobby]').waitFor();
 
-      for (const name of ['West', 'East']) {
+      for (const [idx, name] of ['West', 'East'].entries()) {
         await choose.click();
         await page.getByRole('button', { name: 'Add a seat on this device' }).click();
         await page.getByRole('textbox', { name: 'Nickname' }).fill(name);
@@ -25,12 +25,13 @@ test('a shared table replaces a private seat with a spectator frame and covers t
         await page.getByRole('heading', { name: `Pass to ${name}` }).waitFor();
         assert.equal(await frame.count(), 0);
         await page.getByRole('button', { name: 'Open my seat' }).click();
-        await page.locator('[data-testid=seat-view][data-seq]').waitFor();
+        await page.locator(idx === 0 ? '[data-testid=waiting-lobby]' : '[data-testid=seat-view][data-seq]').waitFor();
         await page.getByRole('button', { name: 'Seal & show public table' }).click();
-        await page.locator('[data-testid=seat-view][data-seq]').waitFor();
+        await page.locator(idx === 0 ? '[data-testid=waiting-lobby]' : '[data-testid=seat-view][data-seq]').waitFor();
         assert.equal(await page.getByTestId('confirm-move').count(), 0);
         assert.equal(await page.evaluate(() => Reflect.get(window, '__bgcToken')), null);
       }
+      await frame.waitFor();
 
       await page.reload();
       await choose.click();

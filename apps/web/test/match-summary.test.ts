@@ -2,16 +2,16 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildStandings, computeMatchResult, formatCompletionDate, formatDuration, outcomeLabel } from '../src/match-summary.ts';
 
-test('computeMatchResult classifies win, loss, tie, and spectator', () => {
+test('computeMatchResult classifies a win, a shared win, a loss, no winner, and a spectator', () => {
   assert.equal(computeMatchResult(['s0'], 's0'), 'win');
   assert.equal(computeMatchResult(['s1'], 's0'), 'loss');
-  assert.equal(computeMatchResult(['s0', 's1'], 's0'), 'tie');
+  assert.equal(computeMatchResult(['s0', 's1'], 's0'), 'shared');
   assert.equal(computeMatchResult(['s0', 's1'], 's2'), 'loss');
-  assert.equal(computeMatchResult([], 's0'), 'tie');
+  assert.equal(computeMatchResult([], 's0'), 'none');
   assert.equal(computeMatchResult(['s0'], null), null);
   assert.equal(outcomeLabel('win'), 'Win');
   assert.equal(outcomeLabel('loss'), 'Loss');
-  assert.equal(outcomeLabel('tie'), 'Tie');
+  assert.equal(outcomeLabel('shared'), 'Shared win');
 });
 
 test('buildStandings sorts lowest-first for Hearts-style games and highest-first for Terraces-style games', () => {
@@ -69,6 +69,15 @@ test('buildStandings handles games without Outcome.scores cleanly', () => {
       { seat: 's0', rank: 2, score: null, isWinner: false },
     ],
   );
+});
+
+test('with no winner, nobody ranks above anybody', () => {
+  assert.deepEqual(buildStandings(['s0', 's1'], { winners: [] }).rows.map((r) => r.rank), [1, 1]);
+});
+
+test('winners share first place even when their own scores differ', () => {
+  const { rows } = buildStandings(['s0', 's1', 's2'], { winners: ['s0', 's2'], scores: { s0: 12, s1: 9, s2: 11 } });
+  assert.deepEqual(rows.map((r) => [r.seat, r.rank]), [['s0', 1], ['s2', 1], ['s1', 3]]);
 });
 
 test('formatDuration and formatCompletionDate handle edge cases cleanly', () => {

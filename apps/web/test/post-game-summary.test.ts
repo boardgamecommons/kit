@@ -15,7 +15,7 @@ async function playOut(stack: Stack, tableId: string, token: string) {
   return f;
 }
 
-test('finished Hearts and Hex matches persist scores, open post-game summary modal, and show Win/Loss/Tie badges in /queue', async () => {
+test('finished Hearts and Hex matches persist scores, open post-game summary modal, and show result badges in /queue', async () => {
   await withStack(async (stack) => {
     const hearts = await push(stack, `${root}/packages/games/hearts`);
     const hex = await push(stack, `${root}/packages/games/hex`);
@@ -85,7 +85,7 @@ test('finished Hearts and Hex matches persist scores, open post-game summary mod
       assert.equal(await page.locator('[data-testid=summary-standings] th').count(), 2, 'No empty Score column for Hex');
       assert.doesNotMatch((await modal.textContent()) ?? '', /undefined|NaN/i);
 
-      // 5. Visit /queue: completed tables appear in Completed section with Win/Loss/Tie badges and Hearts score.
+      // 5. Visit /queue: completed tables appear in Completed section with result badges and Hearts score.
       await page.goto(`${stack.shellUrl}/queue`);
       const completed = page.locator('[data-testid=queue-completed]');
       await completed.waitFor();
@@ -96,8 +96,8 @@ test('finished Hearts and Hex matches persist scores, open post-game summary mod
 
       const heartsBadge = (await heartsRow.locator('[data-testid=queue-outcome-badge]').textContent())?.trim();
       const hexBadge = (await hexRow.locator('[data-testid=queue-outcome-badge]').textContent())?.trim();
-      assert.match(heartsBadge ?? '', /^(Win|Loss|Tie)$/);
-      assert.match(hexBadge ?? '', /^(Win|Loss|Tie)$/);
+      assert.match(heartsBadge ?? '', /^(Win|Shared win|Loss)$/);
+      assert.match(hexBadge ?? '', /^(Win|Shared win|Loss)$/);
       assert.equal(
         (await heartsRow.locator('[data-testid=queue-score]').textContent())?.trim(),
         `${heartsApi.body.scores.s0} pts`,
