@@ -9,7 +9,7 @@ import { createRoot } from 'react-dom/client';
 import { LiveAnnouncerProvider } from './live-announcer.ts';
 import { Labels } from './labels.tsx';
 import { isDarkSurface, paintSurface, surfaceColour, type Surface } from './materials.ts';
-import { Mirror, type Drag } from './mirror.tsx';
+import { Mirror, type Aim, type Drag } from './mirror.tsx';
 import type { Draw, StageProps } from './pixi-stage.tsx';
 import { makePointer, type Pointer } from './pointer.ts';
 import { detectTier, TIERS, type Tier } from './quality.ts';
@@ -30,6 +30,8 @@ export interface GameUi<S extends Scene> {
    * Compatibility renderer shares with it out of draw.ts, or PixiJS comes back into the first download. */
   stage(): Promise<{ draw: Draw<S> }>;
   Compat(props: { scene: S; drag: Drag; contrast: boolean; pointer?: Pointer }): ReactNode;
+  /** The enlarged view under a finger, for a Scene with `aim`. `painted(art)` gives one. */
+  Lens?(props: { scene: S; aim: Aim; contrast: boolean }): ReactNode;
   /** The table under the stage, edge to edge behind the HUD and the tray, on every renderer. */
   surface?: Surface;
   /** Name of the board for screen readers, such as "Hex board". */
@@ -156,10 +158,11 @@ function Table<S extends Scene>({
     return isGraphicsTier(saved) ? saved : 'auto';
   });
   const [drag, setDrag] = useState<Drag>(null);
+  const [aim, setAim] = useState<Aim | null>(null);
   const [local, setLocal] = useState<string | null>(null);
   // High Contrast starts from the OS; the player's choice goes on the root, where the tokens and draw() read it.
   const [contrast, setContrast] = useState(() => document.documentElement.dataset.contrast === 'more' || matchMedia('(prefers-contrast: more)').matches);
-  const [, setThemeTick] = useState(0);
+  const [themeTick, setThemeTick] = useState(0);
   useEffect(() => {
     const scheme = matchMedia('(prefers-color-scheme: dark)');
     const more = matchMedia('(prefers-contrast: more)');
@@ -202,7 +205,8 @@ function Table<S extends Scene>({
   // Frames that run slow step Automatic down; a tier the player chose stays.
   const slower = (t: Tier) => choice === 'auto' && setDetected(t);
   const extra = ui.useExtra ? ui.useExtra(msg) : undefined;
-  const scene = ui.model(msg, narrow, local, extra);
+  // Dragging and aiming re-render many times a second; the Scene stays the same one until the game or the layout changes.
+  const scene = useMemo(() => ui.model(msg, narrow, local, extra), [ui, msg, narrow, local, extra, themeTick]);
   const logSummaries = useMemo(() => {
     if (!ui.describeEvent) return undefined;
     const seatNames = buildSeatNames(msg.frame);
@@ -248,7 +252,8 @@ function Table<S extends Scene>({
               </Suspense>
             )}
             {scene.labels && <Labels scene={scene} labels={scene.labels} />}
-            <Mirror scene={scene} label={ui.board} onPick={pick} onDrag={setDrag} pointer={pointer} />
+            <Mirror scene={scene} label={ui.board} onPick={pick} onDrag={setDrag} onAim={setAim} pointer={pointer} />
+            {aim && ui.Lens && <ui.Lens scene={scene} aim={aim} contrast={contrast} />}
           </div>
         </div>
         {ui.Tray && <ui.Tray scene={scene} msg={msg} propose={propose} />}

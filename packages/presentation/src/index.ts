@@ -8,7 +8,7 @@ export * from './scene.ts';
 export * from './quality.ts';
 export * from './materials.ts';
 export { painted } from './painted.tsx';
-export type { Fx, G, Paint, Spot, TableArt } from './paint.ts';
+export type { Fx, G, Paint, TableArt } from './paint.ts';
 export * from './pieces.ts';
 export * from './layout.ts';
 export type { Pointer } from './pointer.ts';

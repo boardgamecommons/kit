@@ -4,6 +4,18 @@
 // Part of @boardgamecommons/presentation, which every Kit game's frame imports.
 import type { Json } from '@boardgamecommons/core';
 
+/** Explains a move on the board itself. The model works it out from the view; the Kit lights it up on every renderer. Say the same in the
+ * item's `label`, for players who hear the table. */
+export interface Preview {
+  /** Ids of the items it concerns: the tiles it joins, the squares it threatens. Neighbours share one outline. */
+  light?: string[];
+  /** A few characters beside it, such as +5. */
+  value?: string;
+}
+
+/** The lift of a chosen piece, unless its item says otherwise. */
+export const LIFT = 14;
+
 export interface Item {
   id: string;
   /** Kind of thing, for the renderers: 'card', 'cell', 'zone'... */
@@ -42,6 +54,10 @@ export interface Item {
   side?: string;
   /** Degrees it lies turned, clockwise, such as a card in a fanned hand. */
   tilt?: number;
+  /** What playing this would do, shown on the table while the pointer, the keyboard or a finger is on it, and once it is chosen. */
+  preview?: Preview;
+  /** Its short name on the aim lens, such as F6. */
+  short?: string;
   /** How far it lifts when chosen, in scene units. Default 14; 0 for something set into the board. */
   raise?: number;
 }
@@ -62,6 +78,9 @@ export interface Label {
   colour?: string;
 }
 
+/** An item's id (or its piece's), or a point in scene units. */
+export type Spot = string | { x: number; y: number };
+
 export interface Scene<I extends Item = Item> {
   width: number;
   height: number;
@@ -79,6 +98,11 @@ export interface Scene<I extends Item = Item> {
   badge?: string;
   items: I[];
   labels?: Label[];
+  /** A lit line through places in order, such as a winning chain. It draws itself when it first appears and stays while the Scene has it. */
+  path?: { through: Spot[]; colour?: string; width?: number };
+  /** For a board of many small cells. A finger on it opens a lens over the nearest one; sliding aims and lifting chooses, so the whole board
+   * fits a phone and cells may be smaller than a fingertip. */
+  aim?: boolean;
 }
 
 const FINE_TARGET = 24;

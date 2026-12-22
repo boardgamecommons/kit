@@ -57,6 +57,24 @@ export function winningChain(v: HexView): [number, number][] {
   return [];
 }
 
+/** The cells of your stones that a stone at (q, r) would join up with, itself included. */
+function group(v: HexView, q: number, r: number, seat: string): string[] {
+  const n = v.board.n;
+  const seen = new Set([`cell:${q},${r}`]);
+  const todo = [[q, r]];
+  while (todo.length) {
+    const [aq, ar] = todo.pop()!;
+    for (const [dq, dr] of NEXT) {
+      const [bq, br] = [aq + dq, ar + dr];
+      const id = `cell:${bq},${br}`;
+      if (bq < 0 || br < 0 || bq >= n || br >= n || seen.has(id) || v.board.cells[br * n + bq] !== seat) continue;
+      seen.add(id);
+      todo.push([bq, br]);
+    }
+  }
+  return [...seen];
+}
+
 function status(f: Frame, v: HexView): string {
   if (v.winner) return `Game over: ${formatSeat(f, v.winner)} connected their edges.`;
   if (f.seat !== null && f.activeSeats.includes(f.seat)) return `Your turn: join ${f.seat === v.seats[0] ? 'top to bottom' : 'left to right'} (move ${v.ply + 1}).`;
@@ -112,6 +130,8 @@ export function model({ frame: f, pending }: ToGame, narrow = false): HexScene {
         move: take ? swapMove : move,
         moveIndex: take ? swapIndex : moveIndex,
         selected: take ? swapping : selected,
+        short: coord(q, r),
+        preview: owner === null && (moveIndex !== undefined || selected) ? { light: group(v, q, r, v.seats[mine]) } : undefined,
         data: { cell: `${q},${r}` },
       });
       const shown = owner ?? (selected ? mine : null);
@@ -174,6 +194,8 @@ export function model({ frame: f, pending }: ToGame, narrow = false): HexScene {
     layout,
     radius,
     chain,
+    path: chain.length ? { through: chain, colour: '#ffd873', width: radius * 0.3 } : undefined,
+    aim: true,
   };
 }
 

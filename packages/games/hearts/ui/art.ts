@@ -1,39 +1,30 @@
 // Hearts' look: ivory cards on bottle-green baize, gold thread sewn into the cloth, burgundy engraved backs. Painted once here; the Kit draws it
 // on the GPU stage and on Compatibility, moves the cards and casts their shadows.
-import { cardBack, HC_MARK, outline, playingCard, type G, type Paint, type TableArt } from '@boardgamecommons/presentation';
+import { cardFan, HC_MARK, outline, playingCard, type TableArt } from '@boardgamecommons/presentation';
 import { rank, suit, type HeartsScene } from './model.ts';
 
 const GOLD = '#d9b56a';
-
-/** A fan of card backs, held by its foot. */
-function heldFan(g: G, w: number, h: number, n: number, p: Paint): void {
-  const ch = h * 0.8;
-  const cw = ch * 0.7;
-  const spread = Math.min(50, n * 5.4);
-  for (let i = 0; i < n; i++) {
-    const t = n > 1 ? i / (n - 1) - 0.5 : 0;
-    g.save();
-    g.translate(w / 2 + t * w * 0.24, h * 1.62);
-    g.rotate((t * spread * Math.PI) / 180);
-    g.translate(-cw / 2, -h * 1.58);
-    if (!p.contrast) {
-      [g.shadowColor, g.shadowBlur, g.shadowOffsetX] = ['rgba(0, 0, 0, 0.45)', 5 * p.scale, -1.5 * p.scale];
-      g.fillStyle = '#000';
-      g.beginPath();
-      g.roundRect(1, 1, cw - 2, ch - 2, cw * 0.09);
-      g.fill();
-      g.shadowColor = 'transparent';
-    }
-    cardBack(g, cw, ch, {}, p);
-    g.restore();
-  }
-}
 
 export const art: TableArt<HeartsScene> = {
   surface: { material: 'felt', tint: '#14503f' },
 
   board(g, s, p) {
     const ink = p.contrast ? (p.dark ? '#ffffff' : '#000000') : GOLD;
+    // The other players' hands touch the cloth.
+    if (!p.contrast)
+      for (const t of s.items) {
+        if (t.kind !== 'seat' || t.you) continue;
+        const [cx, cy] = [t.x + t.w / 2, t.y + t.h * 0.86];
+        const pool = g.createRadialGradient(0, 0, 0, 0, 0, t.w * 0.46);
+        pool.addColorStop(0, 'rgba(0, 0, 0, 0.5)');
+        pool.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        g.save();
+        g.translate(cx, cy);
+        g.scale(1, 0.34);
+        g.fillStyle = pool;
+        g.fillRect(-t.w, -t.w, t.w * 2, t.w * 2);
+        g.restore();
+      }
     const { w, h } = s.card;
     // A place for each card, stitched in gold.
     for (const at of s.places) {
@@ -74,7 +65,7 @@ export const art: TableArt<HeartsScene> = {
         g.fill();
         if (edge) outline(g, t.w, t.h, { radius: 12, state: t.active ? 'chosen' : 'legal' }, p);
       } else {
-        if (t.cards) heldFan(g, t.w, t.h, t.cards, p);
+        if (t.cards) cardFan(g, t.w, t.h, t.cards, p);
         // Whose turn it is: a bar of light at the foot of the fan.
         if (t.active) {
           g.beginPath();

@@ -61,6 +61,10 @@ body { font-family: var(--bgc-font); background: var(--bgc-surface); color: var(
 .stage-canvas, .stage-svg { position: absolute; inset: 0; width: 100%; height: 100%; display: block; border-radius: 18px; overflow: hidden; }
 .stage-canvas canvas { display: block; border-radius: inherit; }
 .mirror { position: absolute; inset: 0; }
+.mirror[data-aim] { touch-action: none; }
+.lens { position: absolute; z-index: 3; transform: translate(-50%, -50%); pointer-events: none; }
+.lens canvas { width: 100%; height: 100%; border-radius: 50%; border: 3px solid #f6e7c0; box-shadow: 0 0 0 2px rgb(0 0 0 / 0.7), 0 12px 30px rgb(0 0 0 / 0.55); }
+.lens b { position: absolute; left: 50%; bottom: -10px; transform: translateX(-50%); padding: 2px 12px; border-radius: 999px; background: #1b1510; color: #fff8e6; border: 2px solid #f6e7c0; font-size: 1rem; line-height: 1.3; }
 .mirror-target, .mirror-zone {
   position: absolute; transform: translate(-50%, -50%); margin: 0; padding: 0; border: 0; border-radius: 12px;
   background: transparent; color: inherit; cursor: pointer; touch-action: none;

@@ -131,6 +131,10 @@ function garden(g: G, t: { tile: TileKind; joins: number; w: number; h: number }
   if (!down) g.moveTo(a, t.h - m), g.lineTo(c, t.h - m);
   if (!left) g.moveTo(m, b), g.lineTo(m, d);
   if (!right) g.moveTo(t.w - m, b), g.lineTo(t.w - m, d);
+  // Where two joined sides meet round an empty corner, the border turns the corner with them.
+  const [ea, eb, ec, ed] = [0, t.w, 0, t.h];
+  for (const [bit, on, cx, cy, ex, ey] of [[16, up && left, m, m, ea, ec], [32, up && right, t.w - m, m, eb, ec], [64, down && right, t.w - m, t.h - m, eb, ed], [128, down && left, m, t.h - m, ea, ed]] as const)
+    if (on && !(t.joins & bit)) g.moveTo(cx, ey), g.lineTo(cx, cy), g.lineTo(ex, cy);
   g.stroke();
   g.restore();
   motif(g, t.tile, t.w * 0.2, t.h * 0.19, t.w * 0.6, p);
@@ -240,12 +244,20 @@ export const art: TableArt<GardenScene> = {
           g.fill();
         }
         outline(g, w, h, { radius: t.w * 0.12, state: 'legal', colour: '#fff3c9' }, p);
+        // Four corner marks, as a mason would set out a tile.
+        if (!p.contrast) {
+          [g.lineWidth, g.strokeStyle, g.lineCap] = [t.w * 0.026, '#5d4319', 'round'];
+          g.beginPath();
+          const [a, l] = [t.w * 0.11, t.w * 0.1];
+          for (const [cx, cy, sx, sy] of [[a, a, 1, 1], [w - a, a, -1, 1], [w - a, h - a, -1, -1], [a, h - a, 1, -1]]) g.moveTo(cx + sx * l, cy), g.lineTo(cx, cy), g.lineTo(cx, cy + sy * l);
+          g.stroke();
+        }
       }
     } else if (t.kind === 'tile') {
       garden(g, t, p);
       if (t.selected) outline(g, t.w, t.h, { radius: t.w * 0.13, state: 'chosen' }, p);
     } else if (t.kind === 'bag') {
-      bag(g, t.w, t.h, { full: t.count > 0, state: t.moveIndex === undefined ? undefined : t.selected ? 'chosen' : 'legal' }, p);
+      bag(g, t.w, t.h, { full: t.count > 0, state: t.moveIndex === undefined ? undefined : 'chosen' }, p);
     } else {
       // A seat: a limestone plate with its hidden tiles face down.
       g.beginPath();
@@ -263,22 +275,13 @@ export const art: TableArt<GardenScene> = {
     }
   },
 
-  /** What playing here would do: the chosen tile, faint, and its points. */
+  /** The chosen tile, faint, where it would go. The Kit lights the bed it would join (Item.preview). */
   pointed(g, t, p) {
     if (t.kind !== 'cell' || !t.offer || t.taken) return;
     g.save();
     g.globalAlpha = 0.82;
     garden(g, { tile: t.offer, joins: t.joins, w: t.w, h: t.h }, p);
     g.restore();
-    const r = t.w * 0.19;
-    g.beginPath();
-    g.arc(t.w - r * 0.9, r * 0.9, r, 0, Math.PI * 2);
-    g.fillStyle = '#2a1c10';
-    g.fill();
-    g.fillStyle = CREAM;
-    g.font = `800 ${r * 1.15}px system-ui, sans-serif`;
-    [g.textAlign, g.textBaseline] = ['center', 'middle'];
-    g.fillText(`+${t.points}`, t.w - r * 0.9, r * 0.95);
   },
 
   look: (t) => {
@@ -290,6 +293,7 @@ export const art: TableArt<GardenScene> = {
   height: (t) => ({ cell: 0, tile: 2.4, bag: 4, seat: 1.2 })[t.kind],
 
   cut: (t) => t.kind === 'bag',
+  edge: (g, t) => g.rect(0, 0, t.w, t.h),
 
   moments(next, prev, fx) {
     const had = new Set(prev.items.filter((t) => t.kind === 'tile' && t.laid).map((t) => t.data?.at));

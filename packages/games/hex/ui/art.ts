@@ -134,7 +134,12 @@ export const art: TableArt<HexScene> = {
       if (t.selected || t.won) {
         if (p.contrast) ring(1.16, r * 0.42, HC_MARK.halo);
         ring(1.14, r * (p.contrast ? 0.24 : 0.15), p.contrast ? HC_MARK.chosen : '#ffcf5c');
-      } else if (t.last) ring(1.12, r * 0.09, p.contrast ? (p.dark ? '#ffffff' : '#000000') : '#f3ead8');
+      } else if (t.last) {
+        // The newest stone: two fine rings.
+        const line = p.contrast ? (p.dark ? '#ffffff' : '#000000') : '#fff3d6';
+        ring(1.13, r * 0.1, line);
+        ring(0.72, r * 0.07, line);
+      }
     } else if (t.kind === 'seat') {
       g.beginPath();
       g.roundRect(0, 0, t.w, t.h, 14);
@@ -161,12 +166,21 @@ export const art: TableArt<HexScene> = {
   look: (t: Thing) => (t.kind === 'cell' ? `cell:${t.w}:${t.offer}` : t.kind === 'stone' ? `stone:${t.w}:${t.owner}:${t.last}:${t.won}:${Boolean(t.selected)}` : `seat:${t.w}:${t.owner}:${t.active}`),
   height: (t) => (t.kind === 'stone' ? 1.8 : 0),
   cut: (t) => t.kind === 'stone',
+  edge(g, t) {
+    // A cell's box is as wide as its hex one way and three quarters of it the other.
+    const pointy = t.w > t.h;
+    const R = Math.max(t.w, t.h) / Math.sqrt(3);
+    for (let i = 0; i < 6; i++) {
+      const a = ((60 * i - (pointy ? 90 : 0)) * Math.PI) / 180;
+      g.lineTo(t.w / 2 + R * Math.cos(a), t.h / 2 + R * Math.sin(a));
+    }
+    g.closePath();
+  },
 
   moments(next, prev, fx) {
     const had = new Set(prev.items.filter((t) => t.kind === 'stone' && !t.selected).map((t) => t.id));
     for (const t of next.items) if (t.kind === 'stone' && !t.selected && !had.has(t.id)) fx.ring(t.id, { colour: lighter(COLOURS.table.stone[t.owner], 0.4), radius: next.radius * 1.5 });
     if (next.chain.length && !prev.chain.length) {
-      fx.trace(next.chain, { colour: '#ffd873', width: next.radius * 0.3 });
       for (const end of [next.chain[0], next.chain.at(-1)!]) fx.burst(end, { count: 26, reach: next.radius * 3.4 });
     }
   },

@@ -105,9 +105,14 @@ export function PixiStage<S extends Scene>({ scene, draw, tier, drag, contrast, 
     });
     l.scheduleTextureSync();
   };
+  const repainting = useRef(0);
+  // Pictures arrive in bursts; one new painting covers them all.
   const repaint = () => {
-    epoch.current++;
-    redraw();
+    repainting.current ||= requestAnimationFrame(() => {
+      repainting.current = 0;
+      epoch.current++;
+      redraw();
+    });
   };
 
   useEffect(() => {

@@ -31,7 +31,8 @@ export type GardenScene = Scene<Thing> & {
 
 const SIDES = [[0, -1, 1], [1, 0, 2], [0, 1, 4], [-1, 0, 8]] as const;
 const at = (b: View['board'], x: number, y: number) => (x < 0 || y < 0 || x >= b.w || y >= b.h ? null : b.cells[y * b.w + x]);
-const joinsOf = (b: View['board'], x: number, y: number, kind: TileKind) => SIDES.reduce((m, [dx, dy, bit]) => (at(b, x + dx, y + dy) === kind ? m | bit : m), 0);
+const CORNERS = [[-1, -1, 16], [1, -1, 32], [1, 1, 64], [-1, 1, 128]] as const;
+const joinsOf = (b: View['board'], x: number, y: number, kind: TileKind) => [...SIDES, ...CORNERS].reduce<number>((m, [dx, dy, bit]) => (at(b, x + dx, y + dy) === kind ? m | bit : m), 0);
 
 /** The squares of the same-kind bed that `kind` at (x, y) joins, itself included. A placement scores one point for each. */
 function bed(board: View['board'], x: number, y: number, kind: TileKind): string[] {
@@ -71,7 +72,9 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean, local: str
   const p = pending as { kind?: string; tile?: string; x?: number; y?: number } | null;
   const held = (t: string | null | undefined) => (t && v.hand.some((h) => h.tile === t) ? t : null);
   // The tile you tapped, else the one a pending placement uses, else your first.
-  const tile = held(local) ?? held(p?.kind === 'place' ? p.tile : null) ?? v.hand[0]?.tile ?? null;
+  // While you draw, the bag is the only thing to do, so no tile stands out.
+  const placingNow = v.phase === 'place';
+  const tile = placingNow ? (held(local) ?? held(p?.kind === 'place' ? p.tile : null) ?? v.hand[0]?.tile ?? null) : null;
   const chosen = v.hand.find((h) => h.tile === tile)?.kind ?? null;
 
   const wide = !narrow;
@@ -108,7 +111,8 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean, local: str
       const moveIndex = tile ? indexOf(f.legalMoves, move) : undefined;
       const selected = p?.kind === 'place' && p.x === x && p.y === y;
       const offer = !here && chosen && (moveIndex !== undefined || selected) ? chosen : null;
-      const points = offer ? bed(v.board, x, y, offer).length : 0;
+      const joined = offer ? bed(v.board, x, y, offer) : [];
+      const points = joined.length;
       const where = `Row ${y + 1}, Column ${x + 1}`;
       items.push({
         id: `cell:${x},${y}`,
@@ -127,6 +131,8 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean, local: str
         points,
         joins: offer ? joinsOf(v.board, x, y, offer) : 0,
         dropTarget: moveIndex !== undefined,
+        // The whole bed it would make, lit as one, and what that scores.
+        preview: offer ? { light: joined, value: `+${points}` } : undefined,
         data: { cell: `${x},${y}` },
       });
       // Only a placement that beats the usual single point is worth words on the board.

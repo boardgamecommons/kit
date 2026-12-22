@@ -31,7 +31,7 @@ export function outline(g: G, w: number, h: number, o: { radius?: number; state:
     g.stroke();
   } else {
     const c = o.colour ?? (chosen ? '#ffcf5c' : '#f4e3b2');
-    [g.shadowColor, g.shadowBlur] = [c, chosen ? 16 : 0];
+    [g.shadowColor, g.shadowBlur] = [c, chosen ? 7 * p.scale : 0];
     box(g, -2, -2, w + 4, h + 4, r + 2);
     [g.lineWidth, g.strokeStyle, g.globalAlpha] = [chosen ? 4 : 1.75, c, chosen ? 1 : 0.75];
     g.stroke();
@@ -390,9 +390,9 @@ export function playingCard(g: G, w: number, h: number, card: { rank: string; su
     g.fillStyle = ink;
     g.textAlign = 'center';
     g.textBaseline = 'alphabetic';
-    g.font = `700 ${w * 0.27}px ${INDEX_FONT}`;
-    g.fillText(rank, w * 0.155, h * 0.17, w * 0.23);
-    pip(g, suit, w * 0.155, h * 0.245, w * 0.155, ink);
+    g.font = `700 ${w * 0.255}px ${INDEX_FONT}`;
+    g.fillText(rank, w * 0.135, h * 0.158, w * 0.2);
+    pip(g, suit, w * 0.135, h * 0.225, w * 0.14, ink);
   };
   const upsideDown = (draw: () => void) => {
     g.save();
@@ -407,8 +407,8 @@ export function playingCard(g: G, w: number, h: number, card: { rank: string; su
     pip(g, suit, w / 2, h / 2, w * (suit === 'S' ? 0.62 : 0.48), ink);
     if (suit === 'S' && !p.contrast) pip(g, 'S', w / 2, h * 0.49, w * 0.2, '#dca73a');
   } else if (PIPS[rank]) {
-    const [x0, x1, y0, y1] = [w * 0.34, w * 0.66, h * 0.17, h * 0.83];
-    const size = w * (Number(rank) > 8 ? 0.185 : 0.21);
+    const [x0, x1, y0, y1] = [w * 0.385, w * 0.615, h * 0.16, h * 0.84];
+    const size = w * (Number(rank) > 8 ? 0.17 : 0.195);
     for (const [x, y] of PIPS[rank]) {
       const [px, py] = [x0 + (x1 - x0) * x, y0 + (y1 - y0) * y];
       if (y > 0.5) upsideDown(() => pip(g, suit, w - px, h - py, size, ink));
@@ -461,4 +461,53 @@ export function cardBack(g: G, w: number, h: number, o: { colour?: string; line?
   g.lineWidth = w * 0.016;
   g.stroke();
   g.restore();
+}
+
+/** A held hand seen from the other side: `n` backs in a fan. `back` paints one card's back; the default is `cardBack`. */
+export function cardFan(g: G, w: number, h: number, n: number, p: Paint, back: (g: G, w: number, h: number, p: Paint) => void = (g, w, h, p) => cardBack(g, w, h, {}, p)): void {
+  const ch = h * 0.8;
+  const cw = ch * 0.7;
+  const spread = Math.min(50, n * 5.4);
+  // A narrow box closes the fan up rather than letting it spill.
+  const slide = Math.min(w * 0.24, Math.max(0, w - cw * 1.7) * 0.42);
+  for (let i = 0; i < n; i++) {
+    const t = n > 1 ? i / (n - 1) - 0.5 : 0;
+    g.save();
+    g.translate(w / 2 + t * slide, h * 1.62);
+    g.rotate((t * spread * Math.PI) / 180);
+    g.translate(-cw / 2, -h * 1.58);
+    if (!p.contrast) {
+      g.save();
+      [g.shadowColor, g.shadowBlur, g.shadowOffsetX] = ['rgba(0, 0, 0, 0.45)', 5 * p.scale, -1.5 * p.scale];
+      g.fillStyle = '#000';
+      box(g, 1, 1, cw - 2, ch - 2, cw * 0.09);
+      g.fill();
+      g.restore();
+    }
+    back(g, cw, ch, p);
+    g.restore();
+  }
+}
+
+/** Printed words, centred on `cx` from `top` down: they wrap to `width` and shrink until they fit in `height`. Returns the height they took. */
+export function words(g: G, text: string, o: { cx: number; top: number; width: number; height: number; size: number; colour: string; font?: string; weight?: number }, p: Paint): number {
+  const lines: string[] = [];
+  let size = o.size * Math.min(p.textScale, 1.4);
+  for (;;) {
+    g.font = `${o.weight ?? 400} ${size}px ${o.font ?? 'system-ui, sans-serif'}`;
+    lines.length = 0;
+    let line = '';
+    for (const word of text.split(/\s+/).filter(Boolean)) {
+      const next = line ? `${line} ${word}` : word;
+      if (line && g.measureText(next).width > o.width) lines.push(line), (line = word);
+      else line = next;
+    }
+    if (line) lines.push(line);
+    const fits = lines.length * size * 1.22 <= o.height && lines.every((l) => g.measureText(l).width <= o.width);
+    if (fits || size < 5) break;
+    size *= 0.93;
+  }
+  [g.fillStyle, g.textAlign, g.textBaseline] = [o.colour, 'center', 'alphabetic'];
+  lines.forEach((l, i) => g.fillText(l, o.cx, o.top + size * (0.92 + i * 1.22), o.width));
+  return lines.length * size * 1.22;
 }

@@ -4,7 +4,7 @@
 import { image } from './images.ts';
 import { materialTile, surfaceColour, type Material, type Surface } from './materials.ts';
 import { pieceId, type Pose } from './motion.ts';
-import type { Item, Scene } from './scene.ts';
+import { HC_MARK, type Item, type Scene, type Spot } from './scene.ts';
 
 export type G = CanvasRenderingContext2D;
 
@@ -24,9 +24,7 @@ export interface Paint {
   image(src: string): HTMLImageElement | null;
 }
 
-export type Spot = string | { x: number; y: number };
-
-/** One-shot effects, in scene units. Decoration plays only with motion on, out of High Contrast and above the Low tier. */
+/** One-shot effects, in scene units: decoration, never a fact about the game (Scene.path and Item.preview are for those). They play only with motion on, out of High Contrast and above the Low tier. */
 export interface Fx {
   /** Sparks thrown out from a place. */
   burst(at: Spot, o?: { colour?: string; count?: number; reach?: number }): void;
@@ -34,8 +32,6 @@ export interface Fx {
   ring(at: Spot, o?: { colour?: string; radius?: number }): void;
   /** A few words that rise and fade, such as "+4". */
   rise(at: Spot, words: string, o?: { colour?: string; size?: number }): void;
-  /** A light that runs through places in order and stays lit, such as a winning chain. It shows on every renderer. */
-  trace(path: Spot[], o?: { colour?: string; width?: number }): void;
 }
 
 /** A game's look. The item passed to `piece`, `height` and `cut` is one of the Scene's own items. */
@@ -56,6 +52,8 @@ export interface TableArt<S extends Scene> {
   height?(item: S['items'][number]): number;
   /** True for a piece that is not a rounded box, such as a round stone or a figure: its shadow takes the outline of its painting. */
   cut?(item: S['items'][number]): boolean;
+  /** Traces an item's outline from (0, 0), for lighting it up in a preview. Default: its box, slightly rounded. */
+  edge?(g: G, item: S['items'][number]): void;
   /** Celebrate what changed between two frames. */
   moments?(next: S, prev: S, fx: Fx): void;
 }
@@ -65,9 +63,9 @@ export const SPILL = 10;
 /** Room round a cut piece's shadow for its blur. */
 export const HAZE = 26;
 
-const QUIET = new Set(['x', 'y', 'id', 'piece', 'from', 'to', 'raise', 'label', 'move', 'moveIndex', 'select', 'data', 'dropTarget', 'draggable']);
+const QUIET = new Set(['x', 'y', 'id', 'piece', 'from', 'to', 'raise', 'label', 'move', 'moveIndex', 'select', 'data', 'dropTarget', 'draggable', 'preview', 'short', 'tilt', 'tag']);
 /** Everything about an item that can change its painting. Pieces that look alike share one, so 60 stones cost two textures. */
-export const lookOf = (i: Item): string => JSON.stringify(i, (k, v) => (QUIET.has(k) ? undefined : v));
+export const lookOf = (i: Item): string => JSON.stringify(Object.entries(i).filter(([k]) => !QUIET.has(k)));
 
 export function makePaint(contrast: boolean, scale: number, repaint: () => void): Paint {
   let g: G | null = null;
@@ -90,6 +88,7 @@ export function makePaint(contrast: boolean, scale: number, repaint: () => void)
 export class Paintings<S extends Scene> {
   private kept = new Map<string, HTMLCanvasElement>();
   private casts = new Map<string, HTMLCanvasElement>();
+  private looks = new WeakMap<Item, string>();
   readonly art: TableArt<S>;
   readonly paint: Paint;
   readonly pixels: number;
@@ -126,11 +125,70 @@ export class Paintings<S extends Scene> {
   }
   /** The key of a pose's painting. */
   look(p: Pose): string {
-    const look = this.art.look?.(p.item as S['items'][number]) ?? lookOf(p.item);
+    let look = this.looks.get(p.item);
+    if (look === undefined) this.looks.set(p.item, (look = this.art.look?.(p.item as S['items'][number]) ?? lookOf(p.item)));
     return p.pointed && this.art.pointed ? `>${look}` : look;
   }
   board(scene: S): HTMLCanvasElement {
     return this.canvas(scene.width, scene.height, (g) => this.art.board?.(g, scene, this.paint));
+  }
+  /** An item's preview, painted: one light round everything it concerns, and its value. */
+  preview(scene: S, item: Item): Lit | null {
+    const { light = [], value } = item.preview ?? {};
+    const lit = scene.items.filter((i) => light.includes(i.id));
+    if (!lit.length && !value) return null;
+    const PAD = 14;
+    const all = [item, ...lit];
+    const x = Math.min(...all.map((i) => i.x)) - PAD;
+    const y = Math.min(...all.map((i) => i.y)) - PAD;
+    const w = Math.max(...all.map((i) => i.x + i.w)) + PAD - x;
+    const h = Math.max(...all.map((i) => i.y + i.h)) + PAD - y;
+    const each = (g: G, draw: () => void) => {
+      for (const i of lit) {
+        g.save();
+        g.translate(i.x - x, i.y - y);
+        g.beginPath();
+        if (this.art.edge) this.art.edge(g, i as S['items'][number]);
+        else g.roundRect(0, 0, i.w, i.h, 6);
+        draw();
+        g.restore();
+      }
+    };
+    // Stroke every outline, then cut every inside away: what is left is the outline of the whole group.
+    const ring = (width: number, colour: string) =>
+      this.canvas(w, h, (g) => {
+        [g.lineWidth, g.strokeStyle, g.lineJoin] = [width * 2, colour, 'round'];
+        each(g, () => g.stroke());
+        g.globalCompositeOperation = 'destination-out';
+        [g.lineWidth, g.strokeStyle] = [1, '#000'];
+        each(g, () => (g.fill(), g.stroke()));
+      });
+    const { contrast } = this.paint;
+    const canvas = this.canvas(w, h, (g) => {
+      if (contrast) g.drawImage(ring(7, HC_MARK.halo), 0, 0, w, h), g.drawImage(ring(4.5, HC_MARK.chosen), 0, 0, w, h);
+      else if (lit.length) {
+        g.fillStyle = 'rgba(255, 226, 150, 0.2)';
+        each(g, () => g.fill());
+        g.save();
+        [g.shadowColor, g.shadowBlur] = ['#ffb52e', 10 * this.pixels];
+        g.drawImage(ring(4, '#ffd873'), 0, 0, w, h);
+        g.restore();
+      }
+      if (!value) return;
+      const size = Math.max(15, Math.min(30, Math.min(item.w, item.h) * 0.3)) * Math.min(this.paint.textScale, 1.4);
+      g.font = `800 ${size}px system-ui, sans-serif`;
+      const pill = { w: Math.max(size * 1.7, g.measureText(value).width + size * 0.9), h: size * 1.55 };
+      const [px, py] = [Math.min(w - pill.w - 2, item.x - x + item.w - pill.w * 0.72), Math.max(2, item.y - y - pill.h * 0.3)];
+      g.beginPath();
+      g.roundRect(px, py, pill.w, pill.h, pill.h / 2);
+      g.fillStyle = contrast ? '#000000' : '#2a1c10';
+      g.fill();
+      [g.lineWidth, g.strokeStyle] = [contrast ? 3 : 1.75, contrast ? HC_MARK.chosen : '#ffd873'];
+      g.stroke();
+      [g.fillStyle, g.textAlign, g.textBaseline] = ['#fff8e6', 'center', 'middle'];
+      g.fillText(value, px + pill.w / 2, py + pill.h * 0.53);
+    });
+    return { canvas, x, y, w, h };
   }
   /** Lets go of looks no piece has any more. */
   keep(looks: Set<string>, dropped?: (look: string) => void): void {
@@ -146,6 +204,12 @@ export class Paintings<S extends Scene> {
     return c;
   }
 }
+
+export interface Lit { canvas: HTMLCanvasElement; x: number; y: number; w: number; h: number }
+
+/** The item whose preview shows: the one pointed at, else the one chosen. */
+export const explained = (scene: Scene, pointed: string | null): Item | null =>
+  scene.items.find((i) => i.preview && i.id === pointed) ?? scene.items.find((i) => i.preview && i.selected) ?? null;
 
 let blurred: HTMLCanvasElement | null = null;
 /** One soft square shadow, blurred once. Renderers stretch its middle, so a shadow costs a sprite and not a blur pass. */

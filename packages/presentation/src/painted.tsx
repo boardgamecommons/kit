@@ -1,9 +1,10 @@
 // painted(art): one painting, both renderers. Spread it into mount():
 //   mount({ model, ...painted(art), board: 'Hex board' })
 import { useEffect, useRef, type ReactNode } from 'react';
-import type { Drag } from './mirror.tsx';
-import { Motion } from './motion.ts';
-import { HAZE, makePaint, motionOff, motionSpeed, Paintings, SHADOW, softShadow, SPILL, spotIn, type TableArt } from './paint.ts';
+import type { Aim, Drag } from './mirror.tsx';
+import { surfaceColour } from './materials.ts';
+import { Motion, type Pose } from './motion.ts';
+import { explained, HAZE, makePaint, motionOff, motionSpeed, Paintings, SHADOW, softShadow, SPILL, spotIn, type Lit, type TableArt } from './paint.ts';
 import type { Pointer } from './pointer.ts';
 import type { Scene } from './scene.ts';
 import type { GameUi } from './table.tsx';
@@ -22,7 +23,7 @@ function PaintedCompat<S extends Scene>({ art, scene, drag, contrast, pointer }:
     let theme = '';
     let epoch = 0;
     let board: { key: string; canvas: HTMLCanvasElement } | null = null;
-    let trail: { path: { x: number; y: number }[]; colour: string; width: number } | null = null;
+    let lit: { key: string; at: Lit | null } = { key: '', at: null };
     let timer = 0;
     let last = 0;
 
@@ -61,10 +62,14 @@ function PaintedCompat<S extends Scene>({ art, scene, drag, contrast, pointer }:
       }
       g.globalAlpha = 1;
       paintings.keep(looks);
-      if (trail) {
+      const item = explained(scene, pointer?.id ?? null);
+      const key = item ? `${item.id}|${JSON.stringify(item.preview)}|${theme}` : '';
+      if (key !== lit.key) lit = { key, at: item && paintings.preview(now.scene, item) };
+      if (lit.at) g.drawImage(lit.at.canvas, lit.at.x, lit.at.y, lit.at.w, lit.at.h);
+      if (scene.path) {
         g.beginPath();
-        for (const p of trail.path) g.lineTo(p.x, p.y);
-        [g.lineCap, g.lineJoin, g.lineWidth, g.strokeStyle] = ['round', 'round', trail.width * 0.7, trail.colour];
+        for (const p of scene.path.through.map((s) => spotIn(scene, s))) if (p) g.lineTo(p.x, p.y);
+        [g.lineCap, g.lineJoin, g.lineWidth, g.strokeStyle] = ['round', 'round', (scene.path.width ?? 9) * 0.7, scene.path.colour ?? '#ffe2a0'];
         g.stroke();
       }
     };
@@ -87,7 +92,7 @@ function PaintedCompat<S extends Scene>({ art, scene, drag, contrast, pointer }:
       if (!box.width) return;
       const pixels = (box.width / scene.width) * Math.min(devicePixelRatio, 2);
       const paint = makePaint(contrast, pixels, repaint);
-      const t = `${epoch}|${contrast}|${paint.dark}|${paint.textScale}|${pixels.toFixed(3)}`;
+      const t = `${epoch}|${contrast}|${paint.dark}|${paint.textScale}|${pixels.toFixed(3)}|${scene.width}x${scene.height}`;
       if (t !== theme) {
         theme = t;
         paintings = new Paintings(art, paint, pixels);
@@ -100,22 +105,17 @@ function PaintedCompat<S extends Scene>({ art, scene, drag, contrast, pointer }:
       const before = prev;
       prev = scene;
       motion.sync(scene, before, { move: !motionOff(), drag, hover: pointer?.id ?? null, height });
-      if (before && (before.width !== scene.width || before.height !== scene.height)) trail = null;
-      if (before && before !== scene)
-        art.moments?.(scene, before, {
-          burst: () => {},
-          ring: () => {},
-          rise: () => {},
-          trace: (path, { colour = '#ffe2a0', width = 9 } = {}) => {
-            trail = { path: path.map((s) => spotIn(scene, s)).filter((p) => p !== null), colour, width };
-          },
-        });
       frame();
       wake();
     };
+    let repainting = 0;
+    // Pictures arrive in bursts; one new painting covers them all.
     const repaint = () => {
-      epoch++;
-      update();
+      repainting ||= requestAnimationFrame(() => {
+        repainting = 0;
+        epoch++;
+        update();
+      });
     };
     show.current = (scene, drag, contrast) => {
       now = { scene, drag, contrast };
@@ -133,10 +133,61 @@ function PaintedCompat<S extends Scene>({ art, scene, drag, contrast, pointer }:
       scheme.removeEventListener('change', update);
       window.removeEventListener('bgc:settings', update);
       cancelAnimationFrame(timer);
+      cancelAnimationFrame(repainting);
     };
   }, [art]);
   useEffect(() => show.current(scene, drag, contrast), [scene, drag, contrast]);
   return <canvas ref={ref} className="stage-svg stage-paint" aria-hidden="true" />;
+}
+
+const LENS = { size: 156, zoom: 2.5 };
+
+/** The aim lens: the part of the table under a finger, enlarged above it, with what lifting would choose. */
+function Lens<S extends Scene>({ art, scene, aim, contrast }: { art: TableArt<S>; scene: S; aim: Aim; contrast: boolean }): ReactNode {
+  const ref = useRef<HTMLCanvasElement>(null);
+  const kept = useRef<{ key: string; paintings: Paintings<S>; board: HTMLCanvasElement } | null>(null);
+  const item = scene.items.find((i) => i.id === aim.id);
+  useEffect(() => {
+    const canvas = ref.current!;
+    const unit = aim.width / scene.width;
+    const dpr = Math.min(devicePixelRatio, 2);
+    const paint = makePaint(contrast, unit * LENS.zoom * dpr, () => {});
+    const key = `${contrast}|${paint.dark}|${paint.scale.toFixed(3)}|${art.boardKey?.(scene) ?? ''}`;
+    if (kept.current?.key !== key) {
+      const paintings = new Paintings(art, paint, paint.scale);
+      kept.current = { key, paintings, board: paintings.board(scene) };
+    }
+    const { paintings, board } = kept.current;
+    canvas.width = canvas.height = LENS.size * dpr;
+    const g = canvas.getContext('2d')!;
+    g.fillStyle = art.surface && !contrast ? surfaceColour(art.surface) : paint.dark ? '#000000' : '#ffffff';
+    g.fillRect(0, 0, canvas.width, canvas.height);
+    if (!item) return;
+    const [cx, cy] = [item.x + item.w / 2, item.y + item.h / 2];
+    g.translate(canvas.width / 2, canvas.height / 2);
+    g.scale(paint.scale, paint.scale);
+    g.translate(-cx, -cy);
+    g.drawImage(board, 0, 0, scene.width, scene.height);
+    const reach = LENS.size / unit / LENS.zoom / 2 + SPILL;
+    for (const i of scene.items) {
+      const [x, y] = [i.x + i.w / 2, i.y + i.h / 2];
+      if (Math.abs(x - cx) > reach + i.w / 2 || Math.abs(y - cy) > reach + i.h / 2) continue;
+      const pose = { item: i, pointed: i.id === aim.id && i.moveIndex !== undefined } as Pose;
+      g.drawImage(paintings.piece(i, paintings.look(pose), pose.pointed), i.x - SPILL, i.y - SPILL, i.w + SPILL * 2, i.h + SPILL * 2);
+    }
+    const lit = item.preview && paintings.preview(scene, item);
+    if (lit) g.drawImage(lit.canvas, lit.x, lit.y, lit.w, lit.h);
+  }, [art, scene, aim, item, contrast]);
+  // Above the finger; beside it near the top edge, where above would leave the frame.
+  const above = aim.y > LENS.size * 0.75;
+  const half = LENS.size / 2;
+  const left = above ? Math.min(aim.width - half + 8, Math.max(half - 8, aim.x)) : aim.x < aim.width / 2 ? aim.x + LENS.size * 0.85 : aim.x - LENS.size * 0.85;
+  return (
+    <div className="lens" aria-hidden="true" style={{ left, top: above ? aim.y - LENS.size * 0.82 : Math.max(half - 40, aim.y), width: LENS.size, height: LENS.size }}>
+      <canvas ref={ref} />
+      {item?.short && <b>{item.short}</b>}
+    </div>
+  );
 }
 
 /** Draws `src` stretched to a box with its corners kept at `k` scale. */
@@ -150,10 +201,11 @@ function nine(g: CanvasRenderingContext2D, src: HTMLCanvasElement, x: number, y:
 }
 
 /** Both renderers and the table's surface, from one painting. */
-export function painted<S extends Scene>(art: TableArt<S>): Pick<GameUi<S>, 'stage' | 'Compat' | 'surface'> {
+export function painted<S extends Scene>(art: TableArt<S>): Pick<GameUi<S>, 'stage' | 'Compat' | 'Lens' | 'surface'> {
   return {
     surface: art.surface,
     stage: async () => ({ draw: (await import('./painted-stage.ts')).paintedDraw(art) }),
     Compat: (props) => <PaintedCompat art={art} {...props} />,
+    Lens: (props) => <Lens art={art} {...props} />,
   };
 }

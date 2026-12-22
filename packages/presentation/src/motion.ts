@@ -3,7 +3,7 @@
 // that left goes to Item.to, or is lifted away; one whose Item.side changed turns over. Pure logic with no drawing, so the
 // PixiJS stage and the Compatibility renderer show the same motion and node can test it.
 import type { Drag } from './mirror.tsx';
-import type { Item, Scene } from './scene.ts';
+import { LIFT, type Item, type Scene } from './scene.ts';
 
 /** What a renderer draws for one piece, now. Positions are piece centres, in scene units. */
 export interface Pose {
@@ -50,7 +50,6 @@ export interface SyncOptions {
 export const TRAVEL = 380;
 export const TURN = 320;
 const DEAL_GAP = 38;
-const LIFT = 14;
 
 const out = (t: number) => 1 - (1 - t) ** 3;
 const smooth = (t: number) => t * t * (3 - 2 * t);
@@ -78,6 +77,12 @@ export class Motion {
     if (this.size !== size) this.actors.clear();
     const first = this.actors.size === 0;
     this.size = size;
+    // Motion turned off part way: everything is where it was going.
+    if (!o.move)
+      for (const [id, a] of this.actors) {
+        if (a.leaving) this.actors.delete(id);
+        else if (a.journey) [a.x, a.y, a.tilt, a.scale, a.alpha, a.journey] = [a.toX, a.toY, a.toTilt, 1, 1, null];
+      }
     const at = (id: string | undefined) => {
       if (id === undefined) return null;
       const i = scene.items.find((i) => i.id === id) ?? prev?.items.find((i) => i.id === id);
@@ -138,7 +143,8 @@ export class Motion {
         a.turn = 1;
         a.item = item;
       }
-      a.z = held ? 1e6 : order + (a.journey ? 1e4 : 0);
+      // Held above moving, moving above chosen, chosen above its neighbours.
+      a.z = held ? 1e6 : order + (a.journey ? 1e4 : item.selected ? 5e3 : 0);
       a.up = a.lift;
     });
     for (const [id, a] of this.actors) {
@@ -168,7 +174,7 @@ export class Motion {
         a.x = j.x + (a.toX - j.x) * e;
         a.y = j.y + (a.toY - j.y) * e;
         a.tilt = j.tilt + (a.toTilt - j.tilt) * e;
-        a.scale = a.leaving ? j.scale + (0.7 - j.scale) * e : j.scale + (1 - j.scale) * settle(p);
+        a.scale = a.leaving ? j.scale + (0.45 - j.scale) * e : j.scale + (1 - j.scale) * settle(p);
         a.alpha = a.leaving ? j.alpha * (1 - clamp(p * 3 - 2)) : j.alpha + (1 - j.alpha) * clamp(p * 3);
         arc = Math.sin(Math.PI * p) * j.arc;
         if (p >= 1) {
@@ -177,7 +183,7 @@ export class Motion {
             continue;
           }
           a.journey = null;
-          if (a.z >= 1e4 && a.z < 1e6) a.z -= 1e4;
+          if (a.z >= 1e4 && a.z < 1e6) a.z -= a.next.selected ? 5e3 : 1e4;
           [a.scale, a.alpha] = [1, 1];
         } else this.busy = true;
       }

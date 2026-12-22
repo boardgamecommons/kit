@@ -2,11 +2,11 @@
 // where they are. Loaded on demand by painted(), so PixiJS stays out of the first download.
 import { Container, Graphics, NineSliceSprite, Sprite, Text, Texture } from 'pixi.js';
 import { settle, Motion } from './motion.ts';
-import { HAZE, makePaint, Paintings, SHADOW, softShadow, SPILL, spotIn, type Fx, type TableArt } from './paint.ts';
+import { explained, HAZE, makePaint, Paintings, SHADOW, softShadow, SPILL, spotIn, type Fx, type TableArt } from './paint.ts';
 import type { Draw, DrawContext } from './pixi-stage.tsx';
 import type { Item, Scene } from './scene.ts';
 
-interface Node { root: Container; shadow: NineSliceSprite | Sprite | null; art: Sprite; look: string; w: number; h: number }
+interface Node { root: Container; shadow: NineSliceSprite | Sprite | null; art: Sprite; look: string; w: number; h: number; cast: 'none' | 'box' | 'cut' }
 type Effect = (ms: number) => boolean;
 
 const out = (t: number) => 1 - (1 - t) ** 3;
@@ -30,6 +30,10 @@ class Table<S extends Scene> {
   /** Shadows of thick pieces at rest, under every piece, so tiles side by side never darken each other. */
   private low = new Container();
   private pieces = new Container({ sortableChildren: true });
+  private lit = new Sprite();
+  private litKey = '';
+  private line = new Graphics();
+  private lineKey = '';
   private top = new Container();
   private motion = new Motion();
   private nodes = new Map<string, Node>();
@@ -48,7 +52,7 @@ class Table<S extends Scene> {
 
   constructor(layer: Container, art: TableArt<S>, ctx: DrawContext) {
     this.art = art;
-    layer.addChild(this.board, this.low, this.pieces, this.top);
+    layer.addChild(this.board, this.low, this.pieces, this.lit, this.line, this.top);
     const beat = (t: { deltaMS: number }) => this.tick(Math.min(t.deltaMS, 50));
     ctx.ticker.add(beat);
     layer.once('destroyed', () => {
@@ -63,13 +67,14 @@ class Table<S extends Scene> {
     for (const t of [...this.textures.values(), ...this.casts.values()]) this.free(t);
     this.textures.clear();
     this.casts.clear();
-    this.setBoard(Texture.EMPTY);
-    this.boardKey = '';
+    this.setImage(this.board, Texture.EMPTY);
+    this.setImage(this.lit, Texture.EMPTY);
+    this.boardKey = this.litKey = '';
   }
 
-  private setBoard(t: Texture): void {
-    const old = this.board.texture;
-    this.board.texture = t;
+  private setImage(s: Sprite, t: Texture): void {
+    const old = s.texture;
+    s.texture = t;
     if (old !== Texture.EMPTY) this.free(old);
   }
 
@@ -94,7 +99,7 @@ class Table<S extends Scene> {
     }
     const boardKey = `${scene.width}x${scene.height}|${this.art.boardKey?.(scene) ?? ''}`;
     if (boardKey !== this.boardKey) {
-      this.setBoard(Texture.from(this.paintings!.board(scene), true));
+      this.setImage(this.board, Texture.from(this.paintings!.board(scene), true));
       this.board.setSize(scene.width, scene.height);
       this.boardKey = boardKey;
     }
@@ -112,7 +117,56 @@ class Table<S extends Scene> {
         from.delete(l);
       }
     });
+    this.explain(scene, ctx);
+    this.path(scene, prev !== null);
     if (prev && prev !== scene) this.art.moments?.(scene, prev, this.fx);
+  }
+
+  private explain(scene: S, ctx: DrawContext): void {
+    const item = explained(scene, ctx.hover);
+    const key = item ? `${item.id}|${JSON.stringify(item.preview)}|${scene.width}` : '';
+    if (key === this.litKey) return;
+    this.litKey = key;
+    const lit = item && this.paintings!.preview(scene, item);
+    this.setImage(this.lit, lit ? Texture.from(lit.canvas, true) : Texture.EMPTY);
+    if (!lit) return;
+    this.lit.position.set(lit.x, lit.y);
+    this.lit.setSize(lit.w, lit.h);
+  }
+
+  /** The Scene's lit line. It runs along its places when it first appears in front of the player. */
+  private path(scene: S, seen: boolean): void {
+    const key = scene.path ? `${JSON.stringify(scene.path)}|${scene.width}|${this.ctx.contrast}` : '';
+    if (key === this.lineKey) return;
+    const arrives = seen && !this.lineKey && this.ctx.motion;
+    this.lineKey = key;
+    const g = this.line.clear();
+    if (!scene.path) return;
+    const { through, colour = '#ffe2a0', width = 9 } = scene.path;
+    const pts = through.map((s) => spotIn(scene, s)).filter((p) => p !== null);
+    if (pts.length < 2) return;
+    const run = (q: number, w: number, alpha: number) => {
+      const end = q * (pts.length - 1);
+      const i = Math.floor(end);
+      g.moveTo(pts[0].x, pts[0].y);
+      for (let k = 1; k <= i; k++) g.lineTo(pts[k].x, pts[k].y);
+      if (i < pts.length - 1) g.lineTo(pts[i].x + (pts[i + 1].x - pts[i].x) * (end - i), pts[i].y + (pts[i + 1].y - pts[i].y) * (end - i));
+      g.stroke({ width: w, color: colour, alpha, cap: 'round', join: 'round' });
+    };
+    const draw = (q: number) => {
+      g.clear();
+      if (!this.ctx.contrast) run(q, width * 2.6, 0.2);
+      run(q, width * 0.6, 0.9);
+    };
+    if (!arrives) return draw(1);
+    let age = 0;
+    const ms = 220 + pts.length * 90;
+    this.effects.add((dt) => {
+      if (this.lineKey !== key) return true;
+      age += dt;
+      draw(Math.min(1, age / ms));
+      return age >= ms;
+    });
   }
 
   private texture(item: Item, look: string, pointed: boolean): Texture {
@@ -121,19 +175,24 @@ class Table<S extends Scene> {
     return t;
   }
 
-  private node(item: Item): Node {
-    const height = this.art.height?.(item as S['items'][number]) ?? 1;
+  private node(): Node {
     const root = new Container();
-    let shadow: Node['shadow'] = null;
-    if (height > 0 && !this.ctx.contrast) {
-      const s = SHADOW.slice;
-      shadow = this.art.cut?.(item as S['items'][number]) ? new Sprite() : new NineSliceSprite({ texture: this.shadow, leftWidth: s, rightWidth: s, topHeight: s, bottomHeight: s });
-      root.addChild(shadow);
-    }
     const art = new Sprite({ anchor: 0.5 });
     root.addChild(art);
     this.pieces.addChild(root);
-    return { root, shadow, art, look: '', w: 0, h: 0 };
+    return { root, shadow: null, art, look: '', w: 0, h: 0, cast: 'none' };
+  }
+
+  /** The shadow a piece's look calls for: a marker that becomes a stone gains one. */
+  private cast(n: Node, item: Item): void {
+    const height = this.art.height?.(item as S['items'][number]) ?? 1;
+    const cast = height <= 0 || this.ctx.contrast ? 'none' : this.art.cut?.(item as S['items'][number]) ? 'cut' : 'box';
+    if (cast === n.cast) return;
+    n.shadow?.destroy();
+    n.cast = cast;
+    const s = SHADOW.slice;
+    n.shadow = cast === 'none' ? null : cast === 'cut' ? new Sprite() : new NineSliceSprite({ texture: this.shadow, leftWidth: s, rightWidth: s, topHeight: s, bottomHeight: s });
+    if (n.shadow) n.root.addChildAt(n.shadow, 0);
   }
 
   private pose(): void {
@@ -141,9 +200,10 @@ class Table<S extends Scene> {
     for (const p of this.motion.poses()) {
       live.add(p.id);
       let n = this.nodes.get(p.id);
-      if (!n) this.nodes.set(p.id, (n = this.node(p.item)));
+      if (!n) this.nodes.set(p.id, (n = this.node()));
       const look = this.paintings!.look(p);
       if (n.look !== look) {
+        this.cast(n, p.item);
         n.art.texture = this.texture(p.item, look, p.pointed);
         if (n.shadow instanceof Sprite) {
           let t = this.casts.get(look);
@@ -201,7 +261,7 @@ class Table<S extends Scene> {
   }
 
   /** Runs `step` with progress 0..1, then removes what it drew. */
-  private play(node: Container, ms: number, step: (p: number) => void, keep = false): void {
+  private play(node: Container, ms: number, step: (p: number) => void): void {
     this.top.addChild(node);
     let age = 0;
     step(0);
@@ -210,7 +270,7 @@ class Table<S extends Scene> {
       age += dt;
       step(Math.min(1, age / ms));
       if (age < ms) return false;
-      if (!keep) node.destroy({ children: true });
+      node.destroy({ children: true });
       return true;
     });
   }
@@ -256,30 +316,6 @@ class Table<S extends Scene> {
         label.scale.set(0.6 + 0.4 * settle(Math.min(1, q * 4)));
         label.alpha = q < 0.6 ? 1 : 1 - (q - 0.6) / 0.4;
       });
-    },
-    trace: (path, { colour = '#ffe2a0', width = 9 } = {}) => {
-      const pts = path.map((s) => spotIn(this.scene!, s)).filter((p) => p !== null);
-      if (pts.length < 2) return;
-      const g = new Graphics({ blendMode: this.ctx.contrast ? 'normal' : 'add' });
-      const line = (q: number, w: number, alpha: number) => {
-        const end = q * (pts.length - 1);
-        const i = Math.floor(end);
-        g.moveTo(pts[0].x, pts[0].y);
-        for (let k = 1; k <= i; k++) g.lineTo(pts[k].x, pts[k].y);
-        if (i < pts.length - 1) g.lineTo(pts[i].x + (pts[i + 1].x - pts[i].x) * (end - i), pts[i].y + (pts[i + 1].y - pts[i].y) * (end - i));
-        g.stroke({ width: w, color: colour, alpha, cap: 'round', join: 'round' });
-      };
-      const draw = (q: number) => {
-        g.clear();
-        if (!this.ctx.contrast) line(q, width * 2.6, 0.2);
-        line(q, width * 0.6, 0.9);
-      };
-      // The line is a fact about the game, so it shows without motion too.
-      if (this.ctx.motion) this.play(g, 220 + pts.length * 90, draw, true);
-      else {
-        this.top.addChild(g);
-        draw(1);
-      }
     },
   };
 }
