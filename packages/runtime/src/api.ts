@@ -589,6 +589,19 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         const r = await ctx.room(t.table_id, parts[2]);
         return send(r.status, r.body);
       }
+      case 'GET tables/:id/replay/frame': {
+        const t = table(parts[1]);
+        const revoked = catalog.version(t.version_id)?.revoked;
+        if (revoked && !isAdmin) throw new HttpError(410, `This game version was withdrawn: ${revoked}`);
+        const qs = new URLSearchParams();
+        const move = url.searchParams.get('move');
+        if (move !== null) qs.set('move', move);
+        const seat = url.searchParams.get('seat');
+        if (seat !== null) qs.set('seat', seat);
+        const suffix = qs.toString();
+        const r = await ctx.room(t.table_id, suffix ? `replayframe?${suffix}` : 'replayframe');
+        return send(r.status, r.body);
+      }
       case 'POST tables/:id/feedback': {
         const t = table(parts[1]);
         const { token: seatToken, rating, comment } = await readJson(req, 10_000);

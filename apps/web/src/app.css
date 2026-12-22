@@ -966,11 +966,87 @@ html.immersive .side .invite .url, html.immersive .side .invite .invite-status {
 }
 .leave-btn:hover:not(:disabled) { background: var(--bgc-danger-bg); border-color: var(--bgc-danger); }
 .leave-confirm-title { margin: 0; font-size: var(--bgc-text-sm); font-weight: 600; color: var(--shell-ink, var(--bgc-ink)); }
-.log ol { margin: 0; padding: var(--bgc-space-2) var(--bgc-space-3); list-style: none; max-height: 16rem; overflow-y: auto; background: var(--bgc-surface); border: 1px solid var(--bgc-line); border-radius: var(--bgc-radius); }
+.log { display: flex; flex-direction: column; gap: var(--bgc-space-2); }
+.log-head { display: flex; align-items: center; justify-content: space-between; gap: var(--bgc-space-2); }
+.log-head h2 { margin: 0; font-size: var(--bgc-text); }
+.log-count { font-weight: 500; color: var(--shell-ink-soft, var(--bgc-ink-soft)); font-variant-numeric: tabular-nums; }
+.log-sort-btn {
+  flex: none; min-height: var(--bgc-target); padding: 0 var(--bgc-space-2);
+  font-size: var(--bgc-text-sm); border: 1px solid var(--shell-line, var(--bgc-line));
+}
+.log-controls { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: var(--bgc-space-2); }
+.log-search { min-width: 0; font-size: var(--bgc-text-sm); }
+.log-seat-filter { min-width: 7.5rem; max-width: 10rem; font-size: var(--bgc-text-sm); }
+.log ol {
+  margin: 0; padding: 0; list-style: none; max-height: 20rem; overflow-y: auto;
+  background: var(--bgc-surface); border: 1px solid var(--bgc-line); border-radius: var(--bgc-radius);
+}
 .log-empty { margin: 0; padding: var(--bgc-space-2) var(--bgc-space-3); color: var(--shell-ink-soft, var(--bgc-ink-soft)); font-size: var(--bgc-text-sm); background: var(--shell-surface, var(--bgc-surface)); border: 1px solid var(--shell-line, var(--bgc-line)); border-radius: var(--bgc-radius); }
 .side:focus { outline: none; }
-.log li { padding: var(--bgc-space-1) 0; border-bottom: 1px solid var(--bgc-line); overflow-wrap: anywhere; }
+.log li { padding: 0; border-bottom: 1px solid var(--bgc-line); overflow-wrap: anywhere; }
 .log li:last-child { border-bottom: 0; }
+.log-row-static {
+  display: flex; align-items: baseline; gap: var(--bgc-space-2);
+  padding: var(--bgc-space-2) var(--bgc-space-3); font-size: var(--bgc-text-sm);
+}
+.log-row-btn {
+  width: 100%; min-height: var(--bgc-target); justify-content: flex-start; text-align: left;
+  padding: var(--bgc-space-2) var(--bgc-space-3); border: 0; border-left: 4px solid transparent;
+  border-radius: 0; font-weight: 400; font-size: var(--bgc-text-sm);
+}
+.log-row-btn.active, .log-item.active .log-row-btn {
+  background: var(--shell-ready-bg, var(--bgc-legal-bg));
+  border-left-color: var(--shell-accent, var(--bgc-accent));
+  font-weight: 600;
+}
+.log-seq {
+  flex: none; min-width: 1.75rem; font-size: var(--bgc-text-sm); font-weight: 600;
+  color: var(--shell-ink-soft, var(--bgc-ink-soft)); font-variant-numeric: tabular-nums;
+}
+.log-row-btn.active .log-seq { color: var(--shell-accent, var(--bgc-accent)); }
+.log-body { flex: 1; min-width: 0; }
+.log-load-more { width: 100%; font-size: var(--bgc-text-sm); }
+
+/* Replay badge and compact bottom ReplayBar */
+.banner-badge.replay-badge {
+  background: var(--bgc-btn-primary-bg); color: var(--bgc-btn-primary-fg);
+  border-color: var(--bgc-btn-primary-border);
+}
+.replay-bar {
+  flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--bgc-space-2) var(--bgc-space-3);
+  padding: var(--bgc-space-2) max(var(--bgc-space-3), env(safe-area-inset-right)) max(var(--bgc-space-2), env(safe-area-inset-bottom)) max(var(--bgc-space-3), env(safe-area-inset-left));
+  background: var(--bgc-surface); border-top: 1px solid var(--bgc-line);
+  color: var(--bgc-ink);
+}
+.table.flow > .replay-bar { position: sticky; bottom: 0; z-index: 2; }
+.replay-transport { display: inline-flex; align-items: center; gap: 6px; flex: none; }
+.replay-icon-btn { min-width: var(--bgc-target); min-height: var(--bgc-target); padding: 0; flex: none; }
+.replay-play-btn { min-width: calc(var(--bgc-target) + 4px); }
+.replay-timeline {
+  flex: 1 1 12rem; min-width: 0; display: flex; align-items: center; gap: var(--bgc-space-3);
+}
+.replay-scrubber {
+  flex: 1 1 auto; min-width: 6rem; width: auto; min-height: var(--bgc-target);
+  padding: 0; border: 0; background: transparent; cursor: pointer; accent-color: var(--bgc-accent);
+}
+.replay-counter {
+  flex: none; font-size: var(--bgc-text-sm); font-weight: 600; font-variant-numeric: tabular-nums;
+  white-space: nowrap; color: var(--bgc-ink);
+}
+.replay-right { display: inline-flex; align-items: center; gap: var(--bgc-space-2); flex: none; }
+.replay-speeds {
+  display: inline-flex; align-items: center; gap: 2px; padding: 2px;
+  border: 1px solid var(--bgc-line); border-radius: var(--bgc-btn-radius); background: var(--bgc-bg);
+}
+.replay-speed-btn {
+  min-width: var(--bgc-target); min-height: var(--bgc-target); padding: 0 var(--bgc-space-2);
+  font-size: var(--bgc-text-sm); font-variant-numeric: tabular-nums; border-color: transparent;
+}
+.replay-speed-btn.active {
+  background: var(--bgc-surface); color: var(--bgc-accent); border-color: var(--bgc-accent); font-weight: 700;
+}
+.replay-exit-btn { flex: none; font-size: var(--bgc-text-sm); }
+.replay-status-banner { display: flex; align-items: center; justify-content: space-between; gap: var(--bgc-space-2); }
 
 /* Table drawer rulebook cards and mid-game bug report form */
 .rules-panel { display: flex; flex-direction: column; gap: var(--bgc-space-3); }
