@@ -141,6 +141,7 @@ function Table<S extends Scene>({
   msg: sent,
   propose,
   cancel,
+  confirm,
   keep,
   hud,
   saveGraphics,
@@ -153,6 +154,7 @@ function Table<S extends Scene>({
   msg: ToGame;
   propose: (m: Json) => void;
   cancel: () => void;
+  confirm: () => void;
   keep: (seq: number) => void;
   hud: (h: HudInfo) => void;
   saveGraphics: (g: GraphicsTier) => void;
@@ -274,7 +276,7 @@ function Table<S extends Scene>({
               </>
             )}
             {scene.labels && <Labels scene={scene} labels={scene.labels} pointer={pointer} textScale={textScale} />}
-            <Mirror scene={scene} label={ui.board} onPick={pick} onDrag={setDrag} onAim={setAim} pointer={pointer} />
+            <Mirror scene={scene} label={ui.board} onPick={pick} onConfirm={msg.pending === null ? undefined : confirm} onDrag={setDrag} onAim={setAim} pointer={pointer} />
             {aim && ui.Lens && <ui.Lens scene={scene} aim={aim} contrast={contrast} textScale={textScale} />}
           </div>
         </div>
@@ -295,6 +297,7 @@ export function mount<S extends Scene>(ui: GameUi<S>): void {
   let displayOpen = false;
   const propose = (m: Json) => shell?.propose(m);
   const cancel = () => shell?.cancel();
+  const confirm = () => shell?.confirm();
   const keep = (seq: number) => shell?.keep(seq);
   const hud = (h: HudInfo) => shell?.hud(h);
   const saveGraphics = (g: GraphicsTier) => shell?.saveGraphics(g);
@@ -309,6 +312,7 @@ export function mount<S extends Scene>(ui: GameUi<S>): void {
           msg={lastMsg!}
           propose={propose}
           cancel={cancel}
+          confirm={confirm}
           keep={keep}
           hud={hud}
           saveGraphics={saveGraphics}

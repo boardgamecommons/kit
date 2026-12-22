@@ -20,7 +20,7 @@ const place = (s: Scene, i: Item): CSSProperties => ({
   rotate: i.tilt ? `${i.tilt}deg` : undefined,
 });
 
-function Target({ scene, item, onPick, pointer }: { scene: Scene; item: Item; onPick: (i: Item) => void; pointer?: Pointer }) {
+function Target({ scene, item, onPick, onConfirm, pointer }: { scene: Scene; item: Item; onPick: (i: Item) => void; onConfirm?: () => void; pointer?: Pointer }) {
   const drag = useDraggable({ id: item.id, disabled: !item.draggable });
   const drop = useDroppable({ id: `drop:${item.id}`, disabled: !item.dropTarget });
   const data = Object.fromEntries(Object.entries(item.data ?? {}).map(([k, v]) => [`data-${k}`, v]));
@@ -45,6 +45,13 @@ function Target({ scene, item, onPick, pointer }: { scene: Scene; item: Item; on
       {...(item.draggable ? drag.listeners : {})}
       aria-describedby={item.draggable ? drag.attributes['aria-describedby'] : undefined}
       onClick={() => onPick(item)}
+      // Enter chooses and Enter again confirms, or Confirm is a Tab past every other move on the board. A screen reader's
+      // press is a click with no key, so it only ever chooses.
+      onKeyDown={(e) => {
+        if (e.key !== 'Enter' || e.repeat || e.metaKey || e.ctrlKey || e.altKey || !item.selected || !onConfirm) return;
+        e.preventDefault();
+        onConfirm();
+      }}
       onPointerEnter={(e) => e.pointerType === 'mouse' && pointer?.set(item.id)}
       onPointerLeave={() => pointer?.id === item.id && pointer.set(null)}
       onFocus={(e) => e.currentTarget.matches(':focus-visible') && pointer?.set(item.id)}
@@ -58,8 +65,8 @@ function Target({ scene, item, onPick, pointer }: { scene: Scene; item: Item; on
 /** A tap on it chooses something, and does not yet play it. */
 const onlyChoice = (i: Item) => i.select !== undefined && i.move === undefined;
 
-/** `onDrag` reports where a dragged item is, so the renderers can draw it under the pointer. */
-export function Mirror({ scene, label, onPick, onDrag, onAim, pointer }: { scene: Scene; label: string; onPick: (i: Item) => void; onDrag: (d: Drag) => void; onAim?: (a: Aim | null) => void; pointer?: Pointer }) {
+/** `onDrag` reports where a dragged item is, so the renderers can draw it under the pointer. `onConfirm` plays the chosen move; it is left out while none waits. */
+export function Mirror({ scene, label, onPick, onConfirm, onDrag, onAim, pointer }: { scene: Scene; label: string; onPick: (i: Item) => void; onConfirm?: () => void; onDrag: (d: Drag) => void; onAim?: (a: Aim | null) => void; pointer?: Pointer }) {
   // A short press is a tap; only a move of 8 px starts a drag.
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 8 } }));
   const unit = (e: DragMoveEvent) => {
@@ -135,7 +142,7 @@ export function Mirror({ scene, label, onPick, onDrag, onAim, pointer }: { scene
           {facts.map((i) => i.label).filter(Boolean).join('. ')}
         </p>
         {targets.map((item) => (
-          <Target key={item.id} scene={scene} item={item} onPick={onPick} pointer={pointer} />
+          <Target key={item.id} scene={scene} item={item} onPick={onPick} onConfirm={onConfirm} pointer={pointer} />
         ))}
       </div>
     </DndContext>

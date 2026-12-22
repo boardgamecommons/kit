@@ -119,10 +119,20 @@ test('a bgc init game draws PixiJS with assets/ textures, falls back to Compatib
 
       const none = await browser(['--disable-webgl', '--disable-3d-apis']);
       try {
-        const { frame } = await seat(none, stack, linkToken, 2);
+        const { page, frame } = await seat(none, stack, linkToken, 2);
         assert.equal(await frame.locator('.stage').getAttribute('data-renderer'), 'compat', 'no WebGL draws the Compatibility renderer');
         assert.equal(await frame.locator('.stage-canvas').count(), 0, 'no GPU stage');
         assert.equal(await frame.locator('.stage-paint').count(), 1, 'the painting is on a 2D canvas');
+        // A keyboard player never has to Tab past the rest of the board to confirm.
+        await frame.locator('[data-move-index]').first().focus();
+        await page.keyboard.press('Enter');
+        // The shell's Confirm wakes a message before the board shows the choice, and only a card shown as chosen confirms.
+        await frame.locator('[data-move-index][aria-pressed=true]').first().waitFor();
+        await page.keyboard.press('Enter');
+        const id = new URL(page.url()).pathname.split('/')[2];
+        const moves = async () => ((await (await fetch(`${stack.shellUrl}/api/v1/tables/${id}/log`)).json()) as { log: { seat: string }[] }).log.filter((m) => m.seat === 's0').length;
+        for (let i = 0; i < 50 && (await moves()) === 0; i++) await page.waitForTimeout(100);
+        assert.equal(await moves(), 1, 'Enter on the chosen card confirms it, once');
         // PixiJS is lazy: a Compatibility device never downloads the chunks that hold it.
         const { files } = await bundleGame(join(cwd, 'stage-game'));
         const pixi = Object.keys(files).filter((f) => f.endsWith('.js') && /WebGLRenderer|PixiJS/.test(new TextDecoder().decode(files[f])));
