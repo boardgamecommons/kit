@@ -4,6 +4,9 @@
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 export type SeatId = string;
 
+export const BOT_DIFFICULTIES = ['easy', 'normal', 'hard'] as const;
+export type BotDifficulty = (typeof BOT_DIFFICULTIES)[number];
+
 /** A structured log event. `type` is an i18n key; no HTML anywhere. */
 export interface GameEvent {
   type: string;
@@ -66,7 +69,7 @@ export interface Game<S extends Json = Json, M extends Json = Json, V extends Js
   applyMove(state: S, seat: SeatId, move: M, rng: Rng): MoveResult<S>;
   /** What `seat` may see; `null` is a spectator. Called on every outbound payload. */
   projectView(state: S, seat: SeatId | null): V;
-  computeBotMove(state: S, seat: SeatId, rng: Rng): M;
+  computeBotMove(state: S, seat: SeatId, rng: Rng, difficulty?: BotDifficulty): M;
   /** The state after `seat` leaves for good (a bot takes over or the seat is skipped). */
   handleAbandon(state: S, seat: SeatId): S;
   outcome(state: S): Outcome | null;
@@ -94,6 +97,7 @@ export interface MatchRecord {
   version: string; // gameId@semver+sha256
   seats: SeatId[];
   bots: SeatId[];
+  botDifficulty?: BotDifficulty;
   seed: string; // server secret, 256-bit hex
   options?: Json;
   seq: number;
@@ -110,6 +114,7 @@ export interface Frame {
   seat: SeatId | null;
   seats: SeatId[];
   bots: SeatId[];
+  botDifficulty?: BotDifficulty;
   /** Optional display names per seat (nicknames from the room). Never passed to game rules. */
   seatNames?: Record<SeatId, string>;
   activeSeats: SeatId[];

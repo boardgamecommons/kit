@@ -1,5 +1,5 @@
 // Hex (public domain), 11×11, with the swap rule. s0 joins top to bottom and moves first; s1 joins left to right.
-import { mcts, type Game, type Json, type MoveResult, type Rng, type SeatId } from '@boardgamecommons/core';
+import { mcts, mctsOptionsForDifficulty, type BotDifficulty, type Game, type Json, type MoveResult, type Rng, type SeatId } from '@boardgamecommons/core';
 import { hexGrid, type HexGrid } from '@boardgamecommons/tabletop';
 
 const N = 11;
@@ -66,7 +66,8 @@ const hex: Game<State, Move, State> = {
     };
   },
   projectView: (s) => s,
-  computeBotMove: (s, seat, rng) => mcts(hex, s, seat, rng, { iterations: ITERATIONS, rollout }),
+  computeBotMove: (s, seat, rng, difficulty?: BotDifficulty) =>
+    mcts(hex, s, seat, rng, mctsOptionsForDifficulty(difficulty, { baseIterations: ITERATIONS, maxIterations: 250, rollout })),
   handleAbandon: (s) => s,
   outcome: (s) => (s.winner ? { winners: [s.winner] } : null),
 };

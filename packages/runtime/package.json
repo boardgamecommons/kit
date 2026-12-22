@@ -12,6 +12,7 @@
   },
   "dependencies": {
     "@boardgamecommons/core": "*",
+    "@types/qrcode": "*",
     "qrcode": "*"
   },
   "optionalDependencies": {

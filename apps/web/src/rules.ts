@@ -64,31 +64,11 @@ export const HARBOUR_WATCH_RULES_SPEC = {
   ],
 } as const;
 
-const PHASE_COPY: Record<string, string> = {
-  nominate: 'Nominate an Inspector — Harbourmaster picks a free watcher who was not the last Inspector.',
-  vote: 'Simultaneous Vote (Aye or Nay) — every free seat votes secretly; strict majority passes.',
-  stamp: 'Stamp Crates face down — Harbourmaster and Inspector each stamp a crate; results are shown sorted and anonymous.',
-  search: 'Search — at 2 and 4 cleared inspections, view another free seat’s hand.',
-  detain: 'Detain — at 3 and 4 smuggled crates, detain a free seat and reveal their role.',
-};
-
-const ACTION_COPY: Record<string, string> = {
-  nominate: 'Nominate',
-  vote: 'Vote',
-  stamp: 'Stamp Crate',
-  search: 'Search',
-  detain: 'Detain',
-};
-
 function buildHarbourWatchRulebook(): GameRulebook {
-  const spec = HARBOUR_WATCH_RULES_SPEC;
-  const stateOf = (name: string) => spec.state.find((s) => s.name === name)?.initial;
-  const decisionOf = (id: string) => spec.decisions.find((d) => d.id === id)?.resolution;
-
   return {
     gameId: 'harbour-watch',
     title: 'Harbour Watch',
-    seats: `${spec.seats.min}–${spec.seats.max} players`,
+    seats: '5–8 players',
     sections: [
       {
         id: 'overview',
@@ -96,39 +76,47 @@ function buildHarbourWatchRulebook(): GameRulebook {
         badge: '5–8P',
         summary: 'Hidden-role night watch at the harbour. Wardens protect the docks while Smugglers know each other and slip contraband crates past inspection.',
         bullets: [
-          { term: 'Teams', text: decisionOf('teams')! },
-          { term: 'Vote pass', text: decisionOf('vote-pass')! },
-          { term: '3 failed votes', text: decisionOf('blind-landing')! },
+          { term: 'Teams', text: '2 Smugglers in 5–6 player games and 3 Smugglers in 7–8 player games; all other players are Wardens.' },
+          { term: 'Passing a vote', text: 'A strict majority of free players passes a nomination vote.' },
+          { term: 'Three failed votes', text: 'After 3 failed votes in a row, the top crate from the deck lands unexamined and scores with no power.' },
         ],
       },
       {
         id: 'roles-setup',
         label: 'Roles & Setup',
-        summary: `Played with ${spec.seats.min}–${spec.seats.max} seats and a 26-crate deck (16 clean, 10 contraband).`,
+        summary: 'Played with 5–8 players and a 26-crate deck (16 clean, 10 contraband).',
         bullets: [
-          { term: 'Roles', text: stateOf('roles')! },
-          { term: 'Deck', text: stateOf('deck')! },
-          { term: 'Hands', text: stateOf('hands')! },
-          { term: 'First Harbourmaster', text: stateOf('master')! },
-          { term: 'Discard', text: stateOf('discard')! },
+          { term: 'Roles', text: 'Roles are dealt secretly at the start: 2 Smugglers with 5–6 players or 3 with 7–8 players, and the rest Wardens. Smugglers know who the other Smugglers are.' },
+          { term: 'Deck', text: 'The 26-crate deck (16 clean, 10 contraband) is shuffled at the start of the match.' },
+          { term: 'Hands', text: 'Each player starts with 2 crates in hand.' },
+          { term: 'First Harbourmaster', text: 'One player is chosen at random to start as Harbourmaster.' },
+          { term: 'Discard', text: 'Used crates go to the discard pile, which is reshuffled into the deck whenever fewer than 5 crates remain.' },
         ],
       },
       {
         id: 'turn-phases',
         label: 'Turn Phases',
-        badge: 'Active',
-        summary: 'Each round follows nomination, simultaneous vote, anonymous crate stamping, and triggered inspection powers.',
-        steps: spec.phases.filter((p) => p.id !== 'over').map((p) => PHASE_COPY[p.id] ?? p.id),
-        footnote: decisionOf('powers'),
+        summary: 'Each round follows nomination, simultaneous secret voting, anonymous crate stamping, and triggered inspection powers.',
+        steps: [
+          'Nominate an Inspector — the Harbourmaster chooses a free player who was not the previous Inspector.',
+          'Simultaneous Vote (Aye or Nay) — every free player votes secretly; a strict majority passes.',
+          'Stamp Crates face down — the Harbourmaster and Inspector each stamp one crate from hand; results are revealed sorted and anonymous.',
+          'Search — at 2 and 4 cleared inspections, view another free player’s hand.',
+          'Detain — at 3 and 4 smuggled crates, detain a free player and reveal their role.',
+        ],
+        footnote: 'Search triggers at 2 and 4 cleared inspections; Detain triggers at 3 and 4 smuggled crates, revealing the detained player’s role.',
       },
       {
         id: 'actions',
         label: 'Actions',
-        summary: 'Actions available during each phase for free (non-detained) seats:',
-        bullets: spec.actions.map((a) => ({
-          term: `${ACTION_COPY[a.kind] ?? a.kind} (${a.phases.join(', ')})`,
-          text: Object.entries(a.params).map(([k, v]) => `${k}: ${v}`).join(' · '),
-        })),
+        summary: 'Actions available during each phase for free (non-detained) players:',
+        bullets: [
+          { term: 'Nominate', text: 'During nomination, the Harbourmaster selects a free player other than themselves and the previous Inspector.' },
+          { term: 'Vote', text: 'During voting, every free player secretly votes Aye or Nay on the nominated Inspector.' },
+          { term: 'Stamp Crate', text: 'During stamping, the Harbourmaster and Inspector each secretly choose one crate from their hand to stamp.' },
+          { term: 'Search', text: 'When Search triggers, the active player inspects another free player’s hand.' },
+          { term: 'Detain', text: 'When Detain triggers, the active player detains another free player and reveals their role.' },
+        ],
       },
       {
         id: 'win-conditions',
@@ -136,8 +124,11 @@ function buildHarbourWatchRulebook(): GameRulebook {
         badge: 'Core',
         summary: 'Wardens win with 5 cleared inspections or by detaining all Smugglers. Smugglers win with 5 smuggled crates.',
         bullets: [
-          { term: 'Wardens', text: decisionOf('all-detained')! },
-          ...spec.invariants.map((inv) => ({ term: inv.id.replace(/-/g, ' '), text: inv.rule })),
+          { term: 'Detaining all Smugglers', text: 'Wardens win immediately if every Smuggler is detained.' },
+          { term: 'Hidden roles', text: 'Wardens never see another player’s role until that player is detained or the match ends; Smugglers see only their fellow Smugglers.' },
+          { term: 'Anonymous stamps', text: 'Pending votes and stamps stay secret until everyone locks in, and revealed inspection crates are always shown sorted rather than by player.' },
+          { term: 'Crate conservation', text: 'All 26 crates remain in play across the deck, hands, pending stamps, and discard pile.' },
+          { term: 'Guaranteed progress', text: 'At least every third round advances a track, and reaching 5 on either track ends the match.' },
         ],
       },
     ],
@@ -161,7 +152,6 @@ export const SHELL_RULEBOOKS: Record<string, GameRulebook> = {
       {
         id: 'turn-phases',
         label: 'Turn Phases',
-        badge: 'Active',
         summary: 'Pass 3 cards, play 13 tricks following suit, then score penalty cards.',
         steps: ['Pass 3 cards simultaneously (except hold hands).', 'Follow suit when able; Hearts cannot lead until broken.', 'Score Hearts (+1) and Queen of Spades (+13).'],
       },
@@ -184,7 +174,6 @@ export const SHELL_RULEBOOKS: Record<string, GameRulebook> = {
       {
         id: 'turn-phases',
         label: 'Turn Phases',
-        badge: 'Active',
         summary: 'Alternate placing one stone per turn.',
         steps: ['Seat 1 places the opening stone.', 'Seat 2 may invoke Swap on turn 2 or place a stone.', 'Alternate placements until one side bridges its two borders.'],
       },
@@ -197,20 +186,67 @@ export const SHELL_RULEBOOKS: Record<string, GameRulebook> = {
     title: 'Terraces',
     seats: '2–4 players',
     sections: [
-      { id: 'overview', label: 'Overview', badge: '2–4P', summary: 'Draft stepped valley tiles and channel mountain spring water downhill to irrigate crops.' },
-      { id: 'roles-setup', label: 'Roles & Setup', summary: 'Start around the central spring ridge with an open tile market.' },
+      {
+        id: 'overview',
+        label: 'Overview',
+        badge: '2–4P',
+        summary: 'Build connected garden beds on a 6×6 terrace grid using a 40-tile bag of herb, bloom, vine, and pond tiles.',
+      },
+      {
+        id: 'roles-setup',
+        label: 'Roles & Setup',
+        summary: 'Played with 2–4 players on an empty 6×6 grid and a shuffled 40-tile bag (10 each of herb, bloom, vine, and pond).',
+        bullets: [
+          { term: 'Starting hand', text: 'Each player draws 2 tiles and keeps them hidden from everyone else.' },
+          { term: 'Tile bag', text: 'Remaining tiles stay hidden in the bag and are drawn one at a time at the end of each turn.' },
+        ],
+      },
       {
         id: 'turn-phases',
         label: 'Turn Phases',
-        badge: 'Active',
-        summary: 'Draft, orient, and place one terrace tile each turn.',
-        steps: ['Pick a tile from the market.', 'Place it adjacent to existing tiles respecting elevation contours.', 'Score irrigated crop channels.'],
+        summary: 'Each turn has two steps: place a tile, then draw a replacement.',
+        steps: [
+          'Place one hidden tile on an empty square. The first tile of the game can go anywhere; after that, it must touch an existing tile along a side (corners do not count). Score 1 point for every tile in the connected same-kind bed you joined, including the tile you placed.',
+          'Draw 1 tile from the bag to end your turn. If the bag is empty, your turn still ends without drawing a new tile.',
+        ],
+        footnote: 'You may undo a placement until you draw, but not the draw itself once a new hidden tile is revealed.',
       },
-      { id: 'actions', label: 'Actions', summary: 'Draft a valley tile and confirm its board placement.' },
-      { id: 'win-conditions', label: 'Win Conditions', badge: 'Core', summary: 'Highest total irrigation and terrace score when the final tile is placed wins.' },
+      {
+        id: 'actions',
+        label: 'Actions',
+        summary: 'On your turn, place one tile from your hand, then draw a replacement tile.',
+        bullets: [
+          { term: 'Place', text: 'Choose one of your 2 hidden tiles and place it on a legal empty square to score its connected same-kind bed.' },
+          { term: 'Draw', text: 'Take the top tile from the bag into your hand (or end your turn when the bag is empty).' },
+          { term: 'Undo', text: 'Take back your placement at any point before drawing a new tile.' },
+        ],
+      },
+      {
+        id: 'win-conditions',
+        label: 'Win Conditions',
+        badge: 'Core',
+        summary: 'Ends when the board is full or no player holds a tile. Highest score wins; ties share the win.',
+      },
     ],
   },
 };
+
+/** Derives a live Turn Phases badge when a match is in progress, or undefined outside/after a match. */
+export function liveTurnPhaseBadge(frame: { outcome?: unknown; view?: unknown } | null | undefined): string | undefined {
+  if (!frame || frame.outcome) return undefined;
+  const rawPhase =
+    frame.view && typeof frame.view === 'object' && 'phase' in frame.view
+      ? (frame.view as { phase?: unknown }).phase
+      : undefined;
+  if (typeof rawPhase === 'string') {
+    const trimmed = rawPhase.trim();
+    if (trimmed && trimmed.toLowerCase() !== 'over') {
+      const label = trimmed.replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
+      return `In play · ${label}`;
+    }
+  }
+  return 'In play';
+}
 
 export function rulebookFor(gameId: string): GameRulebook {
   if (SHELL_RULEBOOKS[gameId]) return SHELL_RULEBOOKS[gameId];
