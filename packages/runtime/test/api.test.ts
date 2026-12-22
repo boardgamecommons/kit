@@ -380,6 +380,7 @@ test('distinct tester accounting, atomic 403 pre-check, structured cap errors, a
 
     // Fill the remaining 45 tester slots to reach 50 distinct testers, leaving 1 open table.
     let openTableId = '';
+    let rematchSeatToken = '';
     for (let i = 6; i <= 50; i++) {
       if ((i - 6) % 5 === 0) {
         const t = await call('POST', 'tables', { linkToken: 'link1', seats: 5, bots: [], testerId: `tester-${i}` });
@@ -388,6 +389,7 @@ test('distinct tester accounting, atomic 403 pre-check, structured cap errors, a
       }
       const j = await call('POST', `tables/${openTableId}/join`, { nickname: `p${i}`, testerId: `tester-${i}` });
       assert.equal(j.status, 200);
+      rematchSeatToken = (await j.json()).token;
     }
     assert.equal(catalog.testers('link1'), 50);
 
@@ -407,14 +409,17 @@ test('distinct tester accounting, atomic 403 pre-check, structured cap errors, a
     assert.equal(blockedStart.status, 403);
     const blockedBody = await blockedStart.json();
     assert.equal(blockedBody.code, 'TESTER_CAP_REACHED');
+    assert.doesNotMatch(blockedBody.error, /Phase 1/i);
     assert.match(blockedBody.resetsAt, /^\d{4}-\d{2}-01T00:00:00\.000Z$/);
     assert.equal(blockedBody.openTableId, returningTableId);
     assert.equal(catalog.tablesSince(monthStart), tablesBefore403, 'failed 403 start never increments monthly table counter');
 
-    // Joining as a 51st tester also returns 403 TESTER_CAP_REACHED.
+    // Joining as a 51st tester also returns 403 TESTER_CAP_REACHED without internal Phase 1 wording.
     const blockedJoin = await call('POST', `tables/${returningTableId}/join`, { nickname: 'newbie', testerId: 'tester-51' });
     assert.equal(blockedJoin.status, 403);
-    assert.equal((await blockedJoin.json()).code, 'TESTER_CAP_REACHED');
+    const blockedJoinBody = await blockedJoin.json();
+    assert.equal(blockedJoinBody.code, 'TESTER_CAP_REACHED');
+    assert.doesNotMatch(blockedJoinBody.error, /Phase 1/i);
 
     // Joining a full table as a returning tester returns 409 TABLE_FULL with openTableId pointing at another open table.
     const fullTableJoin = await call('POST', `tables/${openTableId}/join`, { nickname: 'back', testerId: returningIds[0] });
@@ -423,7 +428,18 @@ test('distinct tester accounting, atomic 403 pre-check, structured cap errors, a
     assert.equal(fullBody.code, 'TABLE_FULL');
     assert.equal(fullBody.openTableId, returningTableId);
 
-    // Monthly table cap returns 429 MONTHLY_TABLE_CAP_REACHED with resetsAt and openTableId.
+    // Rematch non-quota errors (403 unseated, 409 unfinished) omit quota codes; rematch 429 includes MONTHLY_TABLE_CAP_REACHED, resetsAt, openTableId.
+    const rematchUnseated = await call('POST', `tables/${openTableId}/rematch`, { token: 'not-a-seat' });
+    assert.equal(rematchUnseated.status, 403);
+    assert.equal((await rematchUnseated.json()).code, undefined);
+
+    const rematchUnfinished = await call('POST', `tables/${openTableId}/rematch`, { token: rematchSeatToken });
+    assert.equal(rematchUnfinished.status, 409);
+    assert.equal((await rematchUnfinished.json()).code, undefined);
+
+    catalog.recordMoves(openTableId, 1, ['s0'], Date.now());
+
+    // Monthly table cap returns 429 MONTHLY_TABLE_CAP_REACHED with resetsAt and openTableId on both POST tables and POST tables/:id/rematch.
     const setLimit = await call('POST', 'limits', { monthlyTables: tablesBefore403 }, { authorization: 'Bearer secret' });
     assert.equal(setLimit.status, 200);
     const cappedStart = await call('POST', 'tables', { linkToken: 'link1', seats: 2, bots: [], testerId: returningIds[0] });
@@ -432,6 +448,28 @@ test('distinct tester accounting, atomic 403 pre-check, structured cap errors, a
     assert.equal(cappedBody.code, 'MONTHLY_TABLE_CAP_REACHED');
     assert.match(cappedBody.resetsAt, /^\d{4}-\d{2}-01T00:00:00\.000Z$/);
     assert.equal(cappedBody.openTableId, returningTableId);
+
+    const cappedRematch = await call('POST', `tables/${openTableId}/rematch`, { token: rematchSeatToken });
+    assert.equal(cappedRematch.status, 429);
+    const cappedRematchBody = await cappedRematch.json();
+    assert.equal(cappedRematchBody.code, 'MONTHLY_TABLE_CAP_REACHED');
+    assert.match(cappedRematchBody.resetsAt, /^\d{4}-\d{2}-01T00:00:00\.000Z$/);
+    assert.equal(cappedRematchBody.openTableId, returningTableId);
+
+    // Local budget guard 429 on rematch also returns MONTHLY_TABLE_CAP_REACHED, resetsAt, and openTableId.
+    const budgetRematch = await handleApi(
+      new Request(`https://api.example/api/v1/tables/${openTableId}/rematch`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ token: rematchSeatToken }),
+      }),
+      { ...ctx, hosted: undefined, budget: { maxRooms: 1, maxBundleBytes: 100 } },
+    );
+    assert.equal(budgetRematch.status, 429);
+    const budgetRematchBody = await budgetRematch.json();
+    assert.equal(budgetRematchBody.code, 'MONTHLY_TABLE_CAP_REACHED');
+    assert.match(budgetRematchBody.resetsAt, /^\d{4}-\d{2}-01T00:00:00\.000Z$/);
+    assert.equal(budgetRematchBody.openTableId, returningTableId);
 
     // Analytics exposes quota headroom fields; GET /status stays admin-gated.
     assert.equal((await call('GET', 'status')).status, 403);

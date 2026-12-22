@@ -6,7 +6,7 @@ import { SEAT_SHAPES, applySettings, type Frame, type Platform, type ServerMessa
 import { api, apiUrl, clearHotSeats, lastNickname, loadHotSeats, removeSeat, saveHotSeats, saveSeat, saveSettings, seats, setApiBase, settings, startTable, testerId, updateSeatMeta, wsUrl, type ApiError, type LocalSeat } from './store.ts';
 import { TURN_TIMER_PRESETS, computeSkewMs, formatCountdown, isLowTime, remainingTurnMs } from './turn-clock.ts';
 import { Dashboard } from './dashboard.tsx';
-import { RecoveryPanel } from './recovery.tsx';
+import { isCapError, RecoveryPanel } from './recovery.tsx';
 import { SHELL_RULEBOOKS, rulebookFor, type RuleSectionId } from './rules.ts';
 import { clampBotCount, landingSeatSummary, normalizeBotSeats, resizeBotSeats, seatPreviewEntries, toggleBotSeat, trailingBotIndices } from './seats.ts';
 import { SharedBallot } from './shared-ballot.tsx';
@@ -243,6 +243,7 @@ function Join({ tableId, onSeated, onWatch, shared = false, initialError = '' }:
   const [code, setCode] = useState('');
   const [recoverBusy, setRecoverBusy] = useState(false);
   const [full, setFull] = useState(false);
+  const [linkToken, setLinkToken] = useState('');
   useEffect(() => {
     let stopped = false;
     void api('GET', `/tables/${tableId}`).then((r) => {
@@ -250,6 +251,7 @@ function Join({ tableId, onSeated, onWatch, shared = false, initialError = '' }:
       if (r.error) setError(r.error);
       else if (r.revoked) setError(`This game version was withdrawn: ${r.revoked}`);
       else {
+        setLinkToken(typeof r.linkToken === 'string' ? r.linkToken : '');
         const open = (r.seats ?? []).filter((x: { bot: boolean; nickname: string | null }) => !x.bot && x.nickname === null).length;
         setFull(open === 0);
       }
@@ -266,7 +268,6 @@ function Join({ tableId, onSeated, onWatch, shared = false, initialError = '' }:
     if (r.error) {
       setError(r.error);
       setJoinError(r);
-      if (r.status === 409) setFull(true);
     } else {
       onSeated(shared ? { token: r.token, nickname: nickname.trim(), id: r.seat } : saveSeat(tableId, r.token, nickname.trim(), r.gameName));
     }
@@ -282,19 +283,35 @@ function Join({ tableId, onSeated, onWatch, shared = false, initialError = '' }:
     if (r.error) setError(r.error);
     else onSeated(shared ? { token: r.token, nickname: r.nickname, id: r.seat } : saveSeat(tableId, r.token, r.nickname));
   };
+  const isFullError = joinError?.code === 'TABLE_FULL';
+  const hasCapError = isCapError(joinError);
+  const showFullView = full || isFullError;
   return (
     <div className="join">
       <section className="card">
-        <h1>{full ? 'This table is full' : 'Join this table'}</h1>
-        {full ? (
+        <h1>{showFullView ? 'This table is full' : 'Join this table'}</h1>
+        {showFullView ? (
           <>
-            <p data-testid="table-full">Every seat at this table is taken. You can still watch the match live.</p>
-            {onWatch && (
-              <div className="join-actions">
-                <button type="button" className="primary" data-testid="watch-live" onClick={onWatch}>Watch live</button>
-              </div>
+            <p data-testid="table-full">Every seat at this table is taken. You can still watch the match live or jump into another open table.</p>
+            {isFullError && joinError ? (
+              <RecoveryPanel error={joinError} linkToken={linkToken || undefined} onWatch={onWatch} audience="player" />
+            ) : (
+              (onWatch || linkToken) && (
+                <div className="join-actions">
+                  {onWatch && (
+                    <button type="button" className="primary" data-testid="watch-live" onClick={onWatch}>Watch live</button>
+                  )}
+                  {linkToken && (
+                    <a className="btn secondary" data-testid="start-new-table" href={`/g/${linkToken}`}>
+                      Start a new table
+                    </a>
+                  )}
+                </div>
+              )
             )}
           </>
+        ) : hasCapError && joinError ? (
+          <RecoveryPanel error={joinError} linkToken={linkToken || undefined} onWatch={onWatch} audience="player" />
         ) : (
           <>
             <p>Pick a nickname. No account needed.</p>
@@ -338,7 +355,7 @@ function Join({ tableId, onSeated, onWatch, shared = false, initialError = '' }:
             )}
           </div>
         )}
-        {joinError ? <RecoveryPanel error={joinError} /> : error && <p className="msg" data-testid="message" role="alert">{error}</p>}
+        {!hasCapError && error && <p className="msg" data-testid="message" role="alert">{error}</p>}
       </section>
       {!shared && <Invite tableId={tableId} />}
     </div>
@@ -684,7 +701,7 @@ function Landing({ linkToken }: { linkToken: string }) {
           {busy ? 'Starting table…' : 'Start table'}
         </button>
       </form>
-      {error && <RecoveryPanel error={error} linkToken={linkToken} />}
+      {error && <RecoveryPanel error={error} linkToken={linkToken} audience="host" />}
     </section>
   );
 }
