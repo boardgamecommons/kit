@@ -2,9 +2,10 @@
 // threads, caching one isolated runtime per bundle digest with LRU recycling. A hung or crashed slot respawns alone.
 import { createHash } from 'node:crypto';
 import { Worker } from 'node:worker_threads';
+import { limitMessage, type FaultCode } from './limits.ts';
 import type { Call, Reply } from './worker.ts';
 
-export type SandboxErrorCode = 'cpu' | 'memory' | 'stack' | 'crash' | 'error';
+export type SandboxErrorCode = FaultCode | 'crash';
 
 export class SandboxError extends Error {
   code: SandboxErrorCode;
@@ -63,11 +64,7 @@ export function createSandboxPool(opts: { size?: number; cpuMs?: number; memoryB
     return digest;
   }
 
-  const limitMessage = (code: SandboxErrorCode, ms: number) =>
-    code === 'cpu' ? `The game's rules ran past their ${ms} ms time limit and were stopped.`
-    : code === 'memory' ? `The game's rules used more than their ${Math.round(memoryBytes / MiB)} MiB memory limit and were stopped.`
-    : code === 'stack' ? `The game's rules nested calls past their ${Math.round(stackBytes / 1024)} KiB stack limit and were stopped.`
-    : `The game's rules crashed their sandbox and were stopped.`;
+  const limits = { memoryBytes, stackBytes };
 
   function finish(slot: Slot, outcome: { value: string } | { error: SandboxError }) {
     const job = slot.job;
@@ -80,27 +77,27 @@ export function createSandboxPool(opts: { size?: number; cpuMs?: number; memoryB
   function spawn(): Slot {
     const worker = new Worker(new URL(import.meta.url.endsWith('.ts') ? './worker.ts' : './worker.js', import.meta.url), // .js once compiled for npm
       {
-      workerData: { memoryBytes, stackBytes },
+      workerData: limits,
       resourceLimits: { maxOldGenerationSizeMb: 64, maxYoungGenerationSizeMb: 16 },
     });
     const slot: Slot = { worker, ready: false, job: null, timer: null, digests: new Set() };
     worker.on('message', (m: 'ready' | Reply) => {
       if (m === 'ready') slot.ready = true;
       else {
-        if (m.digests) slot.digests = new Set(m.digests);
+        slot.digests = new Set(m.digests);
         if (slot.job?.id === m.id) {
-          finish(slot, m.ok ? { value: m.value } : { error: new SandboxError(m.code, m.code === 'error' ? m.message : limitMessage(m.code, slot.job.cpuMs)) });
+          finish(slot, m.ok ? { value: m.value } : { error: new SandboxError(m.code, m.code === 'error' ? m.message : limitMessage(m.code, slot.job.cpuMs, limits)) });
         }
       }
       pump();
     });
     worker.on('error', (e: Error & { code?: string }) => {
       const code = e.code === 'ERR_WORKER_OUT_OF_MEMORY' ? 'memory' : 'crash';
-      finish(slot, { error: new SandboxError(code, limitMessage(code, slot.job?.cpuMs ?? cpuMs)) });
+      finish(slot, { error: new SandboxError(code, limitMessage(code, slot.job?.cpuMs ?? cpuMs, limits)) });
     });
     worker.on('exit', () => {
       // Covers terminate() by the watchdog, a V8 out-of-memory, a WASM abort and a slot that failed to free.
-      finish(slot, { error: new SandboxError('crash', limitMessage('crash', cpuMs)) });
+      finish(slot, { error: new SandboxError('crash', limitMessage('crash', cpuMs, limits)) });
       if (closed) return;
       slots[slots.indexOf(slot)] = spawn();
       pump();
@@ -131,7 +128,7 @@ export function createSandboxPool(opts: { size?: number; cpuMs?: number; memoryB
       const kill = () => {
         if (slot.job !== job) return;
         slot.ready = false; // no new job may land on a slot that is being terminated
-        finish(slot, { error: new SandboxError('cpu', limitMessage('cpu', job.cpuMs)) });
+        finish(slot, { error: new SandboxError('cpu', limitMessage('cpu', job.cpuMs, limits)) });
         void slot.worker.terminate();
       };
       const budget = job.cpuMs + WATCHDOG_GRACE_MS;
