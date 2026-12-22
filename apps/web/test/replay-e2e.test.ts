@@ -1,0 +1,222 @@
+// End-to-end browser verification for post-match visual replay (Web Worker + ReplayBar),
+// searchable/paginated full move log (>50 moves), keyboard navigation, and publicReplay: false handling.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { browser, createTable, push, root, withStack } from '../../../checks/lib.ts';
+
+const axeSource = readFileSync(join(root, 'node_modules/axe-core/axe.min.js'), 'utf8');
+
+const PRIVATE_REPLAY_RULES = `
+globalThis.__bgc = (op, argsJson) => {
+  const a = JSON.parse(argsJson);
+  const done = (s) => s.turn >= 2;
+  const status = (s) => ({
+    activeSeats: done(s) ? [] : [s.seats[s.turn % s.seats.length]],
+    outcome: done(s) ? { winners: [s.seats[0]] } : null,
+    publicReplay: false,
+  });
+  switch (op) {
+    case 'setup': return JSON.stringify({ seats: a.seats, turn: 0 });
+    case 'status': return JSON.stringify(status(a.state));
+    case 'view': {
+      const st = status(a.state);
+      return JSON.stringify({
+        ...st,
+        view: { turn: a.state.turn, outcome: st.outcome },
+        legalMoves: a.seat && st.activeSeats.includes(a.seat) ? [{ kind: 'step' }] : [],
+      });
+    }
+    case 'apply': {
+      const next = { ...a.state, turn: a.state.turn + 1 };
+      return JSON.stringify({ ok: true, legal: true, state: next, events: [{ type: 'step', summary: 'took a secret step #' + next.turn }] });
+    }
+    case 'bot': return JSON.stringify({ kind: 'step' });
+    case 'abandon': return JSON.stringify({ ...a.state, turn: 2 });
+    case 'secrets': return JSON.stringify([]);
+    case 'secretAudiences': return JSON.stringify({});
+  }
+  throw new Error('unknown op ' + op);
+};
+`;
+
+test('finished Hearts match supports visual replay in Web Worker, ReplayBar keyboard controls, and searchable paginated full move log', async () => {
+  await withStack(async (stack) => {
+    const { linkToken } = await push(stack, `${root}/packages/games/hearts`);
+    // 4 bots finish a full Hearts match (>50 moves) automatically on table creation.
+    const { tableId, joinUrl } = await createTable(stack, linkToken, 4, [0, 1, 2, 3]);
+
+    // Confirm server log has >50 moves and replay endpoint is ready.
+    const logRes = await fetch(`${stack.apiUrl}/api/v1/tables/${tableId}/log`);
+    assert.equal(logRes.status, 200);
+    const { log } = (await logRes.json()) as { log: { seq: number }[] };
+    assert.ok(log.length > 50, `expected >50 moves in Hearts match, got ${log.length}`);
+
+    const b = await browser();
+    try {
+      const ctx = await b.newContext({ viewport: { width: 1280, height: 860 }, bypassCSP: true });
+      const page = await ctx.newPage();
+      const pageErrors: string[] = [];
+      page.on('pageerror', (err) => pageErrors.push(err.message));
+
+      await page.goto(`${joinUrl}?watch=1`);
+      await page.locator('[data-testid=seat-view]').waitFor();
+      await page.locator('iframe[data-testid=game-frame]').waitFor();
+      await page.locator('[data-testid=watch-replay]').waitFor({ state: 'visible' });
+
+      // Full move log in Table drawer: pagination beyond 50 moves, search, seat filter, sort toggle.
+      await page.locator('[data-testid=move-log-list]').waitFor({ state: 'visible' });
+      const initialRows = await page.locator('[data-testid=move-log-list] > li').count();
+      assert.equal(initialRows, 50, 'first page should show 50 moves');
+
+      const loadMore = page.locator('[data-testid=log-load-more]');
+      await loadMore.waitFor({ state: 'visible' });
+      await loadMore.click();
+      const expandedRows = await page.locator('[data-testid=move-log-list] > li').count();
+      assert.ok(expandedRows > 50, `expected >50 rows after Load older moves, got ${expandedRows}`);
+
+      // Sort toggle.
+      const sortBtn = page.locator('[data-testid=log-sort-toggle]');
+      await sortBtn.click();
+      assert.equal(await sortBtn.getAttribute('aria-pressed'), 'true');
+      const firstSeqOldest = await page.locator('[data-testid=move-log-list] > li').first().getAttribute('data-seq');
+      assert.equal(firstSeqOldest, '1');
+
+      // Seat filter.
+      await page.locator('[data-testid=log-seat-filter]').selectOption('s1');
+      const filteredCount = await page.locator('[data-testid=move-log-list] > li').count();
+      assert.ok(filteredCount > 0 && filteredCount < log.length);
+      await page.locator('[data-testid=log-seat-filter]').selectOption('all');
+
+      // Keyword search.
+      await page.locator('[data-testid=log-search]').fill('#12');
+      assert.equal(await page.locator('[data-testid=move-log-list] > li').count(), 1);
+      assert.equal(await page.locator('[data-testid=move-log-list] > li').first().getAttribute('data-seq'), '12');
+      await page.locator('[data-testid=log-search]').fill('');
+
+      // Launch visual replay.
+      const iframeHandleBefore = await page.evaluateHandle(() => document.querySelector('iframe[data-testid=game-frame]'));
+      await page.locator('[data-testid=watch-replay]').click();
+      await page.locator('[data-testid=replay-bar]').waitFor({ state: 'visible', timeout: 15_000 });
+      await page.locator('[data-testid=replay-badge]').waitFor({ state: 'visible' });
+      assert.equal(await page.locator('[data-testid=replay-counter]').textContent(), `Move 0 of ${log.length}`);
+
+      // Step forward via button and keyboard.
+      await page.locator('[data-testid=replay-next]').click();
+      await page.waitForFunction(
+        (expected) => document.querySelector('[data-testid=replay-counter]')?.textContent === expected,
+        `Move 1 of ${log.length}`,
+      );
+      await page.keyboard.press('ArrowRight');
+      await page.waitForFunction(
+        (expected) => document.querySelector('[data-testid=replay-counter]')?.textContent === expected,
+        `Move 2 of ${log.length}`,
+      );
+
+      // Jump to move 20 by clicking the drawer log row and verify active highlight sync.
+      await page.locator('[data-testid=move-row-20]').click();
+      await page.waitForFunction(
+        (expected) => document.querySelector('[data-testid=replay-counter]')?.textContent === expected,
+        `Move 20 of ${log.length}`,
+      );
+      assert.equal(await page.locator('[data-testid=move-row-20]').getAttribute('aria-current'), 'step');
+
+      // Verify speed toggle.
+      await page.locator('[data-testid=replay-speed-2]').click();
+      assert.equal(await page.locator('[data-testid=replay-speed-2]').getAttribute('aria-pressed'), 'true');
+
+      if (process.env.CAPTURE_REPLAY_SCREENSHOT) {
+        await page.screenshot({ path: '/tmp/replay-hearts-desktop.png', fullPage: false });
+      }
+
+      // Run axe-core accessibility check on the replay view.
+      await page.addScriptTag({ content: axeSource });
+      const violations = await page.evaluate(async () => {
+        const res = await (window as any).axe.run(document, {
+          exclude: [['iframe']],
+        });
+        return res.violations.map((v: any) => `${v.id}: ${v.nodes.map((n: any) => n.target.join(' ')).join(', ')}`);
+      });
+      assert.deepEqual(violations, [], `axe violations in replay view: ${violations.join('\n')}`);
+
+      // Test Home / End keyboard shortcuts.
+      await page.keyboard.press('End');
+      await page.waitForFunction(
+        (expected) => document.querySelector('[data-testid=replay-counter]')?.textContent === expected,
+        `Move ${log.length} of ${log.length}`,
+      );
+      await page.keyboard.press('Home');
+      await page.waitForFunction(
+        (expected) => document.querySelector('[data-testid=replay-counter]')?.textContent === expected,
+        `Move 0 of ${log.length}`,
+      );
+
+      // Exit replay and confirm live iframe was NOT reloaded and Watch replay returns.
+      await page.locator('[data-testid=replay-exit]').click();
+      await page.locator('[data-testid=replay-bar]').waitFor({ state: 'hidden' });
+      await page.locator('[data-testid=watch-replay]').waitFor({ state: 'visible' });
+      const sameIframe = await page.evaluate(
+        (prev) => document.querySelector('iframe[data-testid=game-frame]') === prev,
+        iframeHandleBefore,
+      );
+      assert.equal(sameIframe, true, 'exiting replay must preserve the existing game iframe without reloading');
+      assert.deepEqual(pageErrors, [], `unexpected page errors: ${pageErrors.join('; ')}`);
+      await ctx.close();
+    } finally {
+      await b.close();
+    }
+  });
+});
+
+test('finished table with publicReplay: false shows clear private-replay state while keeping full public log available', async () => {
+  await withStack(async (stack) => {
+    const pub = await fetch(`${stack.apiUrl}/api/v1/publish`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        manifest: {
+          id: 'secret-test',
+          name: 'Secret Test',
+          version: '0.1.0',
+          rules: 'src/index.ts',
+          minSeats: 2,
+          maxSeats: 2,
+          ai: { art: 'none', audio: 'none', text: 'none', code: 'none' },
+        },
+        files: {
+          'rules.js': Buffer.from(PRIVATE_REPLAY_RULES).toString('base64'),
+        },
+      }),
+    });
+    assert.equal(pub.status, 200);
+    const { linkToken } = (await pub.json()) as { linkToken: string };
+    const { joinUrl } = await createTable(stack, linkToken, 2, [0, 1]);
+
+    const b = await browser();
+    try {
+      const ctx = await b.newContext({ viewport: { width: 1280, height: 860 } });
+      const page = await ctx.newPage();
+      await page.goto(`${joinUrl}?watch=1`);
+      await page.locator('[data-testid=seat-view]').waitFor();
+      await page.locator('[data-testid=watch-replay]').waitFor({ state: 'visible' });
+
+      await page.locator('[data-testid=watch-replay]').click();
+      const statusBanner = page.locator('[data-testid=replay-status]');
+      await statusBanner.waitFor({ state: 'visible' });
+      assert.match((await statusBanner.textContent()) ?? '', /keeps its raw replay private/i);
+      assert.equal(await page.locator('[data-testid=watch-replay]').isDisabled(), true);
+
+      // Public move log remains browsable.
+      await page.locator('[data-testid=move-log-list]').waitFor({ state: 'visible' });
+      assert.equal(await page.locator('[data-testid=move-log-list] > li').count(), 2);
+
+      if (process.env.CAPTURE_REPLAY_SCREENSHOT) {
+        await page.screenshot({ path: '/tmp/replay-private-desktop.png', fullPage: false });
+      }
+      await ctx.close();
+    } finally {
+      await b.close();
+    }
+  });
+});

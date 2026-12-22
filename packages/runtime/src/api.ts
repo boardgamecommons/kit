@@ -216,6 +216,21 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         const v = catalog.version(parts[1]) ?? (() => { throw new HttpError(404, 'No such game version.'); })();
         return send(200, { versionId: v.version_id, gameId: v.game_id, version: v.semver, name: v.name, ui: v.ui, ai: v.ai && JSON.parse(v.ai), frameUrl: frameUrl(v.version_id), revoked: v.revoked, created: v.created });
       }
+      case 'GET versions/:id/rules.js': {
+        const v = catalog.version(parts[1]) ?? (() => { throw new HttpError(404, 'No such game version.'); })();
+        if (v.revoked && !isAdmin) throw new HttpError(410, `This game version was withdrawn: ${v.revoked}`);
+        const reader = (ctx.bucket as { get?: (key: string) => Promise<{ arrayBuffer(): Promise<ArrayBuffer> } | null> }).get;
+        const obj = typeof reader === 'function' ? await reader.call(ctx.bucket, `bundle/${v.version_id}/rules.js`) : null;
+        if (!obj) throw new HttpError(404, 'No rules bundle found for this game version.');
+        return new Response(await obj.arrayBuffer(), {
+          status: 200,
+          headers: {
+            'content-type': 'text/javascript; charset=utf-8',
+            'x-content-type-options': 'nosniff',
+            'cache-control': 'public, max-age=31536000, immutable',
+          },
+        });
+      }
       case 'POST versions/:id/revoke': {
         const v = catalog.version(parts[1]) ?? (() => { throw new HttpError(404, 'No such game version.'); })();
         if (hosted && !isAdmin && catalog.game(v.game_id)?.owner !== designer().designer_id) throw new HttpError(403, 'Only the Designer who published this game can withdraw it.');

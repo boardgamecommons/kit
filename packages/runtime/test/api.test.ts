@@ -458,6 +458,67 @@ test('handleApi blocks non-admin reads on a revoked table log while allowing adm
   }
 });
 
+test('GET versions/:id/rules.js serves read-only rules bundle for live versions and blocks revoked versions for non-admins', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bgc-api-rules-'));
+  const db = nodeDb(join(dir, 'catalog.sqlite'));
+  try {
+    const catalog = catalogOn(db);
+    const versionId = 'hearts@1.0.0+abc';
+    const adminSecret = 'test-admin-secret';
+    catalog.addVersion({ version_id: versionId, game_id: 'hearts', semver: '1.0.0', name: 'Hearts', digest: 'abc', ui: null, min_seats: 4, max_seats: 4, ai: null }, 'link1');
+    const stored = new Map<string, Uint8Array>([
+      [`bundle/${versionId}/rules.js`, new TextEncoder().encode('globalThis.__bgc = () => "{}";')],
+    ]);
+    const bucket = {
+      put: async (k: string, v: Uint8Array) => void stored.set(k, v),
+      get: async (k: string) => {
+        const bytes = stored.get(k);
+        return bytes ? { arrayBuffer: async () => bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) } : null;
+      },
+    };
+    const ctx: ApiCtx = {
+      catalog,
+      bucket,
+      room: async () => ({ status: 200, body: {} }),
+      admit: async () => ({ problems: [], moves: 0, matches: 0 }),
+      shellUrl: 'https://shell.example',
+      sandboxUrl: 'https://frames.example',
+      budget: { maxRooms: 2, maxBundleBytes: 100 },
+      analyticsStaleMs: 1,
+      hosted: { adminSecret },
+    };
+    const call = (method: string, path: string, body?: unknown, headers?: Record<string, string>) =>
+      handleApi(
+        new Request(`https://shell.example/api/v1/${path}`, {
+          method,
+          headers: body === undefined ? headers : { 'content-type': 'application/json', ...headers },
+          body: body === undefined ? undefined : JSON.stringify(body),
+        }),
+        ctx,
+      );
+
+    const okRes = await call('GET', `versions/${encodeURIComponent(versionId)}/rules.js`);
+    assert.equal(okRes.status, 200);
+    assert.match(okRes.headers.get('content-type') ?? '', /^text\/javascript/);
+    assert.equal(await okRes.text(), 'globalThis.__bgc = () => "{}";');
+
+    const missingRes = await call('GET', `versions/${encodeURIComponent('nope@1.0.0+0')}/rules.js`);
+    assert.equal(missingRes.status, 404);
+
+    const revokeRes = await call('POST', `versions/${encodeURIComponent(versionId)}/revoke`, { reason: 'withdrawn' }, { authorization: `Bearer ${adminSecret}` });
+    assert.equal(revokeRes.status, 200);
+
+    const revokedRes = await call('GET', `versions/${encodeURIComponent(versionId)}/rules.js`);
+    assert.equal(revokedRes.status, 410);
+
+    const adminRes = await call('GET', `versions/${encodeURIComponent(versionId)}/rules.js`, undefined, { authorization: `Bearer ${adminSecret}` });
+    assert.equal(adminRes.status, 200);
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('GET games/:id/analytics matches versionAnalytics across versions, empty versions, and feedback ordering', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'bgc-analytics-'));
   const db = nodeDb(join(dir, 'catalog.sqlite'));

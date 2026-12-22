@@ -1,7 +1,7 @@
 // A seated table: one WebSocket per seat, the game frame in a sandboxed iframe, and the platform's
 // TurnPhaseBanner, seats, ActionBar (confirm, UndoConfirmGuard, rematch), ActionLog and invite (PRD §9).
 // The table fills the viewport and never scrolls (ADR 0005 (b)5); seats, moves and invite live in a drawer.
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode, type SyntheticEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { CHAT_HISTORY_LIMIT, CHAT_MAX_LENGTH, HOST_PROTOCOL_VERSIONS, INIT, SEAT_SHAPES, agreeProtocol, legalIndex, type ChatMessage, type ClientMessage, type Frame, type GameEvent, type HudInfo, type HudTool, type Init, type Json, type Platform, type ReactionEvent, type ReactionId, type ServerMessage, type ToFrame, type ToGame, type ToShell } from '@boardgamecommons/core';
 import { api, apiUrl, isStorageFailed, joinTable, removeSeat, saveSettings, settings, updateSeatMeta, wsUrl, type ApiError } from './store.ts';
@@ -12,6 +12,10 @@ import { onFrame, onKeep, posted, type Picked } from './pick.ts';
 import { mergeFrameMessage, mergeSpectatorFrame, shouldAckMove } from './frame-sync.ts';
 import { describe } from './log.ts';
 import { rulebookFor, type RuleSectionId } from './rules.ts';
+import { createReplayClient, type ReplayClient } from './replay-client.ts';
+import type { ReplayPayload } from './replay-engine.ts';
+import { ReplayBar, type ReplaySpeed } from './replay-bar.tsx';
+import { MOVE_LOG_PAGE_SIZE, queryMoveLog, type LogSortOrder, type PublicLogEntry } from './move-log.ts';
 
 const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 const REACTION_TOAST_MS = 3000;
@@ -351,6 +355,36 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
   const [expelling, setExpelling] = useState<string | null>(null);
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [timeoutNotice, setTimeoutNotice] = useState('');
+  // Full public move log (GET /api/v1/tables/:id/log) + search, seat filter, sort, and pagination.
+  const [fullLog, setFullLog] = useState<PublicLogEntry[] | null>(null);
+  const [logLoading, setLogLoading] = useState(false);
+  const [logError, setLogError] = useState('');
+  const [logQuery, setLogQuery] = useState('');
+  const [logSeat, setLogSeat] = useState<string>('all');
+  const [logOrder, setLogOrder] = useState<LogSortOrder>('newest');
+  const [logVisibleCount, setLogVisibleCount] = useState(MOVE_LOG_PAGE_SIZE);
+  const lastFetchedLogSeqRef = useRef<number>(-1);
+  const activeMoveRowRef = useRef<HTMLButtonElement | null>(null);
+
+  // Post-match visual replay state (Web Worker + ReplayBar).
+  const [replayMode, setReplayMode] = useState(false);
+  const [replayLoading, setReplayLoading] = useState(false);
+  const [replaySeeking, setReplaySeeking] = useState(false);
+  const [replayStatus, setReplayStatus] = useState('');
+  const [replayUnavailable, setReplayUnavailable] = useState<string | null>(null);
+  const [replayPayload, setReplayPayload] = useState<ReplayPayload | null>(null);
+  const [replayFrame, setReplayFrame] = useState<Frame | null>(null);
+  const [replayIndex, setReplayIndex] = useState(0);
+  const [replayTotal, setReplayTotal] = useState(0);
+  const [replayPlaying, setReplayPlaying] = useState(false);
+  const [replaySpeed, setReplaySpeed] = useState<ReplaySpeed>(1);
+  const replayClientRef = useRef<ReplayClient | null>(null);
+  const replaySeekReqRef = useRef(0);
+  const replayIndexRef = useRef(0);
+  replayIndexRef.current = replayIndex;
+  const replayModeRef = useRef(false);
+  replayModeRef.current = replayMode;
+
   const prevYourTurnRef = useRef<boolean | null>(null);
   const lowWarnedDeadlineRef = useRef<number | null>(null);
   const lastLogSeqRef = useRef<number | null>(null);
@@ -364,7 +398,11 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
       return () => { delete (window as any).__bgcToken; };
     }
   }, [token]);
-  useEffect(() => () => port.current?.close(), []);
+  useEffect(() => () => {
+    port.current?.close();
+    replayClientRef.current?.terminate();
+    replayClientRef.current = null;
+  }, []);
   useEffect(() => {
     const syncPanel = () => setSettingsOpen(Boolean(document.querySelector('details.settings[open], dialog[open]')));
     syncPanel();
@@ -486,10 +524,13 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
     setReactionToast(null);
   };
   const shellPanelOpen = drawerOpen || settingsOpen || toolsOpen;
-  const latest = useRef({ frame, pending, lapsed, busy, shellPanelOpen });
-  latest.current = { frame, pending, lapsed, busy, shellPanelOpen };
+  const activeFrame = replayMode && replayFrame ? replayFrame : frame;
+  const activePending = replayMode ? null : pending;
+  const activeLapsed = replayMode ? undefined : lapsed;
+  const latest = useRef({ frame: activeFrame, pending: activePending, lapsed: activeLapsed, busy, shellPanelOpen, replayMode });
+  latest.current = { frame: activeFrame, pending: activePending, lapsed: activeLapsed, busy, shellPanelOpen, replayMode };
   const post = () => latest.current.frame && port.current?.postMessage({ t: 'frame', frame: latest.current.frame, pending: latest.current.pending, lapsed: latest.current.lapsed } satisfies ToGame);
-  useEffect(() => void post(), [frame, pending, lapsed]);
+  useEffect(() => void post(), [activeFrame, activePending, activeLapsed]);
   // The frame applies the player's settings and platform tokens itself (sdk.ts connectToShell); changes reach an open table live.
   const postSettings = () => {
     const s = settings();
@@ -560,6 +601,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
         }
         return;
       }
+      if (latest.current.replayMode) return;
       if (msg?.t === 'cancel') return setPicked(null);
       if (msg?.t === 'keep') return setPicked((was) => onKeep(was, msg.seq));
       if (msg?.t === 'confirm') {
@@ -682,7 +724,8 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
   };
   const revokedReason = revoked || info?.revoked || '';
   const spectating = token === null && !shared;
-  const banner = leftTable ? 'You left this table · Bot took over'
+  const banner = replayMode ? `Replay · Move ${replayIndex} of ${replayTotal}`
+    : leftTable ? 'You left this table · Bot took over'
     : revokedReason ? `Withdrawn: ${revokedReason}`
     : outdated ? 'This game needs an update to play on this table.'
     : loadError && !info ? 'Could not load table'
@@ -691,6 +734,232 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
     : hudInfo?.status ? hudInfo.status
     : yourTurn ? (pending ? 'Your turn · confirm move' : 'Your turn')
     : `Waiting for ${waitingLabel()}`;
+
+  // Fetch full public move log when the Table drawer is open (and refresh as new moves arrive).
+  useEffect(() => {
+    if (!drawerOpen || drawerTab !== 'table' || revokedReason) return;
+    const currentSeq = frame?.seq ?? 0;
+    if (lastFetchedLogSeqRef.current >= currentSeq && fullLog !== null) return;
+    let cancelled = false;
+    setLogLoading(true);
+    setLogError('');
+    api('GET', `/tables/${tableId}/log`).then((r: any) => {
+      if (cancelled) return;
+      setLogLoading(false);
+      if (r.error) {
+        setLogError(r.error);
+        return;
+      }
+      if (Array.isArray(r.log)) {
+        lastFetchedLogSeqRef.current = currentSeq;
+        setFullLog(r.log as PublicLogEntry[]);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [drawerOpen, drawerTab, tableId, frame?.seq, revokedReason, fullLog]);
+
+  // Reset pagination count when filter or sort changes.
+  useEffect(() => {
+    setLogVisibleCount(MOVE_LOG_PAGE_SIZE);
+  }, [logQuery, logSeat, logOrder]);
+
+  const exitReplay = useCallback(() => {
+    setReplayPlaying(false);
+    setReplaySeeking(false);
+    setReplayMode(false);
+    setReplayFrame(null);
+    setReplayPayload(null);
+    setReplayIndex(0);
+    setReplayTotal(0);
+    replayClientRef.current?.terminate();
+    replayClientRef.current = null;
+  }, []);
+
+  const seekReplay = useCallback(async (targetIndex: number) => {
+    const client = replayClientRef.current;
+    if (!client) return;
+    const clamped = Math.max(0, Math.min(replayTotal, Math.floor(targetIndex)));
+    setReplayIndex(clamped);
+    setReplaySeeking(true);
+    const reqId = ++replaySeekReqRef.current;
+    try {
+      const res = await client.seek(clamped);
+      if (reqId !== replaySeekReqRef.current || !replayModeRef.current) return;
+      setReplayIndex(res.moveIndex);
+      setReplayFrame(res.frame);
+      setReplaySeeking(false);
+    } catch (e) {
+      if (reqId !== replaySeekReqRef.current) return;
+      setReplaySeeking(false);
+      setReplayPlaying(false);
+      setReplayStatus(e instanceof Error ? e.message : 'Could not reconstruct that move.');
+    }
+  }, [replayTotal]);
+
+  const startReplay = useCallback(async () => {
+    if (!frame?.outcome || revokedReason || replayLoading || replayUnavailable) return;
+    setReplayLoading(true);
+    setReplayStatus('');
+    try {
+      const res = await api('GET', `/tables/${tableId}/replay`);
+      if (res.error) {
+        const status = (res as ApiError).status;
+        if (status === 403) {
+          const msg = 'This game keeps its raw replay private. You can still browse the full public move log in the Table drawer.';
+          setReplayUnavailable(msg);
+          setReplayStatus(msg);
+        } else if (status === 409) {
+          setReplayStatus('This match is still in play, so its replay is not available yet.');
+        } else if (status === 410) {
+          const msg = res.error || 'This game version was withdrawn, so its replay is no longer available.';
+          setReplayUnavailable(msg);
+          setReplayStatus(msg);
+        } else {
+          setReplayStatus(res.error);
+        }
+        setReplayLoading(false);
+        return;
+      }
+
+      const payload = res as ReplayPayload;
+      replayClientRef.current?.terminate();
+      const client = createReplayClient();
+      replayClientRef.current = client;
+
+      const rulesUrl = apiUrl(`/versions/${encodeURIComponent(payload.version)}/rules.js`);
+      const seatNames = frame.seatNames;
+      const initial = await client.init({
+        rulesUrl,
+        payload,
+        seat: frame.seat,
+        seatNames,
+        initialMove: 0,
+      });
+
+      setReplayPayload(payload);
+      setReplayTotal(initial.totalMoves);
+      setReplayIndex(initial.moveIndex);
+      setReplayFrame(initial.frame);
+      setReplayPlaying(false);
+      setReplayMode(true);
+      setLogOrder('oldest');
+      setReplayLoading(false);
+    } catch (e) {
+      replayClientRef.current?.terminate();
+      replayClientRef.current = null;
+      setReplayLoading(false);
+      setReplayStatus(e instanceof Error ? e.message : 'Could not start replay for this match.');
+    }
+  }, [frame, revokedReason, replayLoading, replayUnavailable, tableId]);
+
+  const toggleReplayPlay = useCallback(() => {
+    if (replayTotal <= 0) return;
+    setReplayPlaying((was) => {
+      if (!was && replayIndexRef.current >= replayTotal) {
+        void seekReplay(0);
+      }
+      return !was;
+    });
+  }, [replayTotal, seekReplay]);
+
+  // Auto-play timer while replayPlaying is true.
+  useEffect(() => {
+    if (!replayMode || !replayPlaying || replayTotal <= 0) return;
+    const intervalMs = Math.round(1000 / replaySpeed);
+    const id = setInterval(() => {
+      if (replayIndexRef.current >= replayTotal) {
+        setReplayPlaying(false);
+        return;
+      }
+      void seekReplay(replayIndexRef.current + 1);
+    }, intervalMs);
+    return () => clearInterval(id);
+  }, [replayMode, replayPlaying, replaySpeed, replayTotal, seekReplay]);
+
+  // Keyboard shortcuts for ReplayBar (Space, Left/Right arrows, Home/End, Escape).
+  useEffect(() => {
+    if (!replayMode) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (document.querySelector('details.settings[open], dialog[open]')) return;
+      const target = e.target as HTMLElement | null;
+      if (target && target.matches('input:not([type="range"]), textarea, select, [contenteditable=""], [contenteditable="true"]')) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      const isRange = Boolean(target?.matches('input[type="range"]'));
+      if (e.key === ' ' || e.code === 'Space') {
+        if (target && target.closest('button, a, summary')) return;
+        e.preventDefault();
+        toggleReplayPlay();
+        return;
+      }
+      if (isRange) return;
+      if (e.key === 'ArrowLeft') {
+        e.preventDefault();
+        setReplayPlaying(false);
+        void seekReplay(replayIndexRef.current - 1);
+      } else if (e.key === 'ArrowRight') {
+        e.preventDefault();
+        setReplayPlaying(false);
+        void seekReplay(replayIndexRef.current + 1);
+      } else if (e.key === 'Home') {
+        e.preventDefault();
+        setReplayPlaying(false);
+        void seekReplay(0);
+      } else if (e.key === 'End') {
+        e.preventDefault();
+        setReplayPlaying(false);
+        void seekReplay(replayTotal);
+      } else if (e.key === 'Escape' && !overlayDrawer && !toolsOpen && !settingsOpen) {
+        e.preventDefault();
+        exitReplay();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [replayMode, replayTotal, overlayDrawer, toolsOpen, settingsOpen, toggleReplayPlay, seekReplay, exitReplay]);
+
+  // Map replay seq -> 1-based move index so clicking any log entry jumps straight to that move.
+  const replaySeqToIndex = useMemo(() => {
+    const map = new Map<number, number>();
+    if (!replayPayload) return map;
+    replayPayload.log.forEach((entry, idx) => map.set(entry.seq, idx + 1));
+    return map;
+  }, [replayPayload]);
+
+  const activeReplaySeq = replayMode && replayIndex > 0 && replayPayload ? (replayPayload.log[replayIndex - 1]?.seq ?? null) : null;
+
+  // Keep the highlighted log entry in view as the player steps or plays through replay.
+  useEffect(() => {
+    if (!replayMode || activeReplaySeq === null) return;
+    if (logVisibleCount < replayIndex && logOrder === 'oldest') {
+      setLogVisibleCount(Math.ceil(replayIndex / MOVE_LOG_PAGE_SIZE) * MOVE_LOG_PAGE_SIZE);
+    }
+    requestAnimationFrame(() => {
+      activeMoveRowRef.current?.scrollIntoView({ block: 'nearest' });
+    });
+  }, [replayMode, activeReplaySeq, replayIndex, logOrder, logVisibleCount]);
+
+  // Source entries for the Moves drawer: prefer full /log response, falling back to live frame.log.
+  const logEntries: readonly PublicLogEntry[] = fullLog ?? frame?.log ?? [];
+  const moveLogPage = useMemo(
+    () =>
+      queryMoveLog(logEntries, {
+        query: logQuery,
+        seat: logSeat,
+        order: logOrder,
+        visibleCount: logVisibleCount,
+        seatName: name,
+        formatEntry: (entry) =>
+          entry.events
+            .map((ev, idx) => {
+              const custom = hudInfo?.logSummaries?.[entry.seq]?.[idx];
+              return typeof custom === 'string' && custom.trim() ? custom : describe(ev, entry.seat, name, frame?.seats);
+            })
+            .join('; ') || 'acted',
+      }),
+    [logEntries, logQuery, logSeat, logOrder, logVisibleCount, hudInfo, frame?.seats, frame?.seat, frame?.seatNames, info?.seats, effectiveBots],
+  );
 
   const confirmLeave = async () => {
     if (!token || leaving) return;
@@ -840,7 +1109,8 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
   }, [drawerOpen, drawer, overlayDrawer]);
   const canRate = !!frame?.outcome && !revokedReason && token !== null;
   const canRematch = !!frame?.outcome && (token !== null || Boolean(shared));
-  const showTurnControls = token !== null || canRematch;
+  const canReplay = !!frame?.outcome && !revokedReason;
+  const showTurnControls = token !== null || canRematch || canReplay;
   const visibleUnread = !chatMuted ? unreadCount : 0;
   const drawerLabel = drawerOpen
     ? 'Close table menu'
@@ -859,7 +1129,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
     target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
   const sharedBar = sharedAction?.(shown);
-  const showBottomBar = (!actionsUp && showTurnControls) || Boolean(sharedBar);
+  const showBottomBar = replayMode || (!actionsUp && showTurnControls) || Boolean(sharedBar);
 
   const confirmReady = pending !== null && !busy && yourTurn;
   const isMac = document.documentElement.dataset.platform === 'macos';
@@ -890,16 +1160,36 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
   const turnButtons = showTurnControls && (
     <>
       {frame?.outcome ? (
-        <button
-          type="button"
-          className="primary"
-          data-testid="rematch"
-          aria-busy={rematchBusy || undefined}
-          disabled={rematchBusy}
-          onClick={rematch}
-        >
-          {rematchBusy ? 'Starting rematch…' : rematchTableId ? 'Join rematch' : 'Rematch'}
-        </button>
+        <>
+          {canRematch && (
+            <button
+              type="button"
+              className="primary"
+              data-testid="rematch"
+              aria-busy={rematchBusy || undefined}
+              disabled={rematchBusy}
+              onClick={rematch}
+            >
+              {rematchBusy ? 'Starting rematch…' : rematchTableId ? 'Join rematch' : 'Rematch'}
+            </button>
+          )}
+          {canReplay && !replayMode && (
+            <button
+              type="button"
+              className="secondary watch-replay-btn"
+              data-testid="watch-replay"
+              aria-busy={replayLoading || undefined}
+              disabled={replayLoading || Boolean(replayUnavailable)}
+              title={replayUnavailable ?? 'Watch a move-by-move visual replay of this match'}
+              onClick={startReplay}
+            >
+              <svg className="btn-icon" viewBox="0 0 20 20" width="16" height="16" fill="currentColor" aria-hidden="true">
+                <path d="M6.5 4.5l9 5.5-9 5.5V4.5z" />
+              </svg>
+              <span>{replayLoading ? 'Loading replay…' : replayUnavailable ? 'Replay private' : 'Watch replay'}</span>
+            </button>
+          )}
+        </>
       ) : !frameConfirm && (
         <button
           type="button"
@@ -982,7 +1272,12 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
         aria-live="polite"
       >
         <span className="banner-dot" aria-hidden="true" />
-        {spectating && (
+        {replayMode && (
+          <span className="banner-badge replay-badge" data-testid="replay-badge">
+            Replay
+          </span>
+        )}
+        {!replayMode && spectating && (
           <span className="banner-badge spectator-badge" data-testid="spectating-badge">
             Watching{online && !revokedReason && <span className="live"> · Live</span>}
           </span>
@@ -1400,21 +1695,102 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
                   )}
                 </section>
               ) : null}
-              <section className="log" aria-label="Moves so far">
-                <h2>Moves</h2>
-                {(frame?.log?.length ?? 0) === 0 ? (
-                  <p className="log-empty">No moves yet.</p>
+              <section className="log" aria-label="Moves so far" data-testid="moves-section">
+                <div className="log-head">
+                  <h2>Moves{moveLogPage.totalEntries > 0 ? <span className="log-count"> ({moveLogPage.totalEntries})</span> : null}</h2>
+                  <button
+                    type="button"
+                    className="quiet log-sort-btn"
+                    data-testid="log-sort-toggle"
+                    aria-pressed={logOrder === 'oldest'}
+                    title={logOrder === 'oldest' ? 'Showing oldest first — click to show newest first' : 'Showing newest first — click to show oldest first'}
+                    onClick={() => setLogOrder((prev) => (prev === 'oldest' ? 'newest' : 'oldest'))}
+                  >
+                    <svg className="btn-icon" viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M7 4v12M4.5 6.5L7 4l2.5 2.5M13 16V4M10.5 13.5L13 16l2.5-2.5" />
+                    </svg>
+                    <span>{logOrder === 'oldest' ? 'Oldest first' : 'Newest first'}</span>
+                  </button>
+                </div>
+                {moveLogPage.totalEntries > 0 && (
+                  <div className="log-controls">
+                    <input
+                      type="search"
+                      className="log-search"
+                      data-testid="log-search"
+                      aria-label="Search moves"
+                      placeholder="Search moves..."
+                      value={logQuery}
+                      onChange={(e) => setLogQuery(e.target.value)}
+                    />
+                    <select
+                      className="log-seat-filter"
+                      data-testid="log-seat-filter"
+                      aria-label="Filter by seat"
+                      value={logSeat}
+                      onChange={(e) => setLogSeat(e.target.value)}
+                    >
+                      <option value="all">All seats</option>
+                      {(frame?.seats ?? []).map((seat) => (
+                        <option key={seat} value={seat}>{name(seat)}</option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+                {logError && <p className="msg" role="alert">{logError}</p>}
+                {moveLogPage.totalEntries === 0 ? (
+                  <p className="log-empty">{logLoading ? 'Loading moves…' : 'No moves yet.'}</p>
+                ) : moveLogPage.items.length === 0 ? (
+                  <p className="log-empty" data-testid="log-no-matches">No moves match your filter.</p>
                 ) : (
-                  <ol tabIndex={0} aria-label="Move log, newest first">
-                    {[...(frame?.log ?? [])].reverse().slice(0, 50).map((e) => (
-                      <li key={e.seq}>
-                        <b>{name(e.seat)}</b> {e.events.map((ev, idx) => {
-                          const custom = hudInfo?.logSummaries?.[e.seq]?.[idx];
-                          return typeof custom === 'string' && custom.trim() ? custom : describe(ev, e.seat, name, frame?.seats);
-                        }).join('; ') || 'acted'}
-                      </li>
-                    ))}
-                  </ol>
+                  <>
+                    <ol
+                      className="log-list"
+                      data-testid="move-log-list"
+                      tabIndex={0}
+                      aria-label={logOrder === 'oldest' ? 'Move log, oldest first' : 'Move log, newest first'}
+                    >
+                      {moveLogPage.items.map((item) => {
+                        const targetMoveIndex = replaySeqToIndex.get(item.entry.seq) ?? item.moveIndex;
+                        const isActive = replayMode && activeReplaySeq === item.entry.seq;
+                        return (
+                          <li key={item.entry.seq} className={`log-item${isActive ? ' active' : ''}`} data-seq={item.entry.seq} data-active={isActive || undefined}>
+                            {replayMode ? (
+                              <button
+                                ref={isActive ? activeMoveRowRef : undefined}
+                                type="button"
+                                className={`quiet log-row-btn${isActive ? ' active' : ''}`}
+                                data-testid={`move-row-${item.entry.seq}`}
+                                aria-current={isActive ? 'step' : undefined}
+                                onClick={() => {
+                                  setReplayPlaying(false);
+                                  void seekReplay(targetMoveIndex);
+                                }}
+                              >
+                                <span className="log-seq">{item.entry.seq}</span>
+                                <span className="log-body"><b>{item.seatName}</b> {item.text}</span>
+                              </button>
+                            ) : (
+                              <div className="log-row-static" data-testid={`move-row-${item.entry.seq}`}>
+                                <span className="log-seq">{item.entry.seq}</span>
+                                <span className="log-body"><b>{item.seatName}</b> {item.text}</span>
+                              </div>
+                            )}
+                          </li>
+                        );
+                      })}
+                    </ol>
+                    {moveLogPage.hasMore && (
+                      <button
+                        type="button"
+                        className="secondary log-load-more"
+                        data-testid="log-load-more"
+                        onClick={() => setLogVisibleCount((c) => c + MOVE_LOG_PAGE_SIZE)}
+                      >
+                        {logOrder === 'newest' ? 'Load older moves' : 'Load more moves'} ({moveLogPage.remaining} remaining)
+                      </button>
+                    )}
+                  </>
                 )}
               </section>
               <Invite tableId={tableId} info={info} />
@@ -1602,6 +1978,14 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
               </button>
             </div>
           )}
+          {replayStatus && !rematchError && (
+            <div className="msg notice replay-status-banner" data-testid="replay-status" role="status">
+              <span>{replayStatus}</span>
+              <button type="button" className="quiet msg-dismiss" aria-label="Dismiss replay notice" onClick={() => setReplayStatus('')}>
+                Dismiss
+              </button>
+            </div>
+          )}
           {!rematchError && !message && timeoutNotice && <p className="msg notice" data-testid="timeout-notice" role="alert">{timeoutNotice}</p>}
           {storageRestricted && token !== null && !shared && (
             <div className="storage-warn" data-testid="storage-warning" role="alert">
@@ -1631,10 +2015,29 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
         )}
       </div>
       {showBottomBar && (
-        <div className="actionbar" role="toolbar" aria-label="Turn actions" inert={overlayDrawer}>
-          {sharedBar}
-          {!actionsUp && turnButtons}
-        </div>
+        replayMode ? (
+          <ReplayBar
+            moveIndex={replayIndex}
+            totalMoves={replayTotal}
+            playing={replayPlaying}
+            seeking={replaySeeking}
+            speed={replaySpeed}
+            inert={overlayDrawer}
+            onFirst={() => { setReplayPlaying(false); void seekReplay(0); }}
+            onPrev={() => { setReplayPlaying(false); void seekReplay(replayIndex - 1); }}
+            onTogglePlay={toggleReplayPlay}
+            onNext={() => { setReplayPlaying(false); void seekReplay(replayIndex + 1); }}
+            onLast={() => { setReplayPlaying(false); void seekReplay(replayTotal); }}
+            onSeek={(idx) => { setReplayPlaying(false); void seekReplay(idx); }}
+            onSpeedChange={setReplaySpeed}
+            onExit={exitReplay}
+          />
+        ) : (
+          <div className="actionbar" role="toolbar" aria-label="Turn actions" inert={overlayDrawer}>
+            {sharedBar}
+            {!actionsUp && turnButtons}
+          </div>
+        )
       )}
     </div>
   );
