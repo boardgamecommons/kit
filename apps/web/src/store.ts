@@ -55,6 +55,9 @@ export function saveSeat(tableId: string, token: string, nickname: string, game?
   } catch {
     markStorageFailed();
   }
+  try {
+    dispatchEvent(new CustomEvent('bgc:seat-saved', { detail: { tableId, token } }));
+  } catch {}
   return entry;
 }
 
@@ -127,12 +130,18 @@ export function updateSeatMeta(
 
 export function removeSeat(tableId: string) {
   const all = { ...seats() };
+  const removed = all[tableId];
   delete memorySeats[tableId];
   if (!(tableId in all)) return;
   delete all[tableId];
   try {
     localStorage.setItem('bgc:seats', JSON.stringify(all));
   } catch {}
+  if (removed?.token) {
+    try {
+      dispatchEvent(new CustomEvent('bgc:seat-removed', { detail: { tableId, token: removed.token } }));
+    } catch {}
+  }
 }
 
 export const lastNickname = () => {
@@ -201,6 +210,26 @@ export function saveSettings(s: Settings) {
   dispatchEvent(new Event('bgc:settings'));
 }
 
+const PUSH_WARN_KEY = 'bgc:push-warn-low-time';
+
+/** Whether pre-timeout warning pushes (at 25% remaining time) are enabled on this device; defaults to true. */
+export function pushWarnLowTime(): boolean {
+  try {
+    return localStorage.getItem(PUSH_WARN_KEY) !== '0';
+  } catch {
+    return true;
+  }
+}
+
+export function setPushWarnLowTime(enabled: boolean) {
+  try {
+    localStorage.setItem(PUSH_WARN_KEY, enabled ? '1' : '0');
+  } catch {}
+  try {
+    dispatchEvent(new Event('bgc:push-prefs'));
+  } catch {}
+}
+
 /** JSON from the runtime API, or `{error, status, code?, resetsAt?, openTableId?}` with a sentence a player can read. */
 export async function api(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<any> {
   try {
@@ -255,10 +284,27 @@ export async function joinTable(tableId: string, nickname: string) {
   return { token: j.token as string };
 }
 
+export type TableVisibility = 'private' | 'public';
+
+export type OpenTableListing = {
+  tableId: string;
+  gameId: string;
+  gameName: string;
+  seats: number;
+  humanSeatsTaken: number;
+  botCount: number;
+  openHumanSeats: number;
+  hostNickname: string | null;
+  turnSeconds: number | null;
+  created: number;
+  joinUrl: string;
+  visibility?: TableVisibility;
+};
+
 /** Starts a table on a private link with bots in `bots`, seats this browser, and returns the table id. */
-export async function startTable(linkToken: string, seatCount: number, bots: number[], nickname: string, turnSeconds?: number, botDifficulty?: BotDifficulty) {
+export async function startTable(linkToken: string, seatCount: number, bots: number[], nickname: string, turnSeconds?: number, botDifficulty?: BotDifficulty, visibility: TableVisibility = 'private') {
   const id = testerId();
-  const t = await api('POST', '/tables', { linkToken, seats: seatCount, bots, ...(botDifficulty ? { botDifficulty } : {}), turnSeconds, testerId: id });
+  const t = await api('POST', '/tables', { linkToken, seats: seatCount, bots, ...(botDifficulty ? { botDifficulty } : {}), turnSeconds, testerId: id, visibility });
   if (t.error) return t as ApiError;
   const j = await joinTable(t.tableId, nickname);
   if ('error' in j) return j;

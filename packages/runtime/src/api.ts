@@ -5,7 +5,8 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { BOT_DIFFICULTIES, HOST_PROTOCOL_VERSIONS, licenceProblem, manifestProblem, type BotDifficulty } from '@boardgamecommons/core';
 import QRCode from 'qrcode';
 import { gameAnalytics } from './analytics.ts';
-import type { Catalog, Table } from './catalog.ts';
+import type { Catalog, Table, TableVisibility } from './catalog.ts';
+import { MAX_PUSH_SUBSCRIPTIONS_PER_SEAT, dispatchPushForTable, ensureVapidKeys, validatePushSubscription, type PushRuntime } from './push.ts';
 
 /** An admission problem; the seed and move are missing when the sandbox itself failed. */
 type Problem = { kind: string; message: string; seed?: number; seq?: number };
@@ -25,6 +26,8 @@ export type ApiCtx = {
   /** Set on the hosted host (ticket 63): publish and revoke need a Designer's token, publish needs licences inside
    * ADR 0006 (c), and the admin secret issues tokens and revokes anything. The Reference host leaves it unset. */
   hosted?: { adminSecret: string };
+  /** Optional Web Push VAPID keys and transport override. */
+  push?: PushRuntime;
 };
 
 type ErrorMeta = { code?: string; resetsAt?: string; openTableId?: string | null };
@@ -124,7 +127,9 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
     }
     const route = parts[0] === 'tables' && parts.length === 5 && parts[2] === 'seats' && parts[4] === 'reissue'
       ? `${req.method} tables/:id/seats/:seat/reissue`
-      : `${req.method} ${parts[0]}${parts.length > 1 ? '/:id' : ''}${parts.slice(2).map((p) => `/${p}`).join('')}`;
+      : parts[0] === 'push' && parts.length === 2
+        ? `${req.method} push/${parts[1]}`
+        : `${req.method} ${parts[0]}${parts.length > 1 ? '/:id' : ''}${parts.slice(2).map((p) => `/${p}`).join('')}`;
     const { catalog } = ctx;
     const linkOf = (t: string) => `${ctx.shellUrl}/g/${t}`;
     const frameUrl = (versionId: string) => `${ctx.sandboxUrl}/bundle/${encodeURIComponent(versionId)}/${catalog.version(versionId)?.ui ?? 'ui/index.html'}`;
@@ -187,6 +192,36 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
       }
       return null;
     };
+    /** A table with room, for the player who found `t` full: from a public table, only one that is listed too. */
+    const openTableLike = (t: Table): string | null => {
+      if (t.visibility === 'private') return findOpenTable(t.link_token, t.table_id);
+      return publicTables(catalog.version(t.version_id)?.game_id).find((o) => o.tableId !== t.table_id)?.tableId ?? null;
+    };
+    const publicTables = (gameId?: string) => catalog.openPublicTables(gameId ?? null).flatMap((row) => buildOpenTableListing(row, row.game_id, row.game_name) ?? []);
+    /** Null until the host has sat down: whoever holds the first seat no bot has runs the table, and that must be the player who made it. */
+    const buildOpenTableListing = (t: Table, gameId: string, gameName: string) => {
+      const bots = JSON.parse(t.bots) as number[];
+      const seated = catalog.seatsAt(t.table_id).filter((s) => !bots.includes(Number(s.seat.slice(1)))); // a player who left keeps their row, but a bot has the seat
+      const humanSeatsTaken = seated.length;
+      const botCount = bots.length;
+      const openHumanSeats = t.seats - humanSeatsTaken - botCount;
+      const hostSeat = Array.from({ length: t.seats }, (_, i) => i).find((i) => !bots.includes(i));
+      const hostNickname = seated.find((s) => s.seat === `s${hostSeat}`)?.nickname;
+      if (openHumanSeats <= 0 || hostNickname === undefined) return null;
+      return {
+        tableId: t.table_id,
+        gameId,
+        gameName,
+        seats: t.seats,
+        humanSeatsTaken,
+        botCount,
+        openHumanSeats,
+        hostNickname,
+        turnSeconds: t.turn_seconds,
+        created: t.created,
+        joinUrl: `${ctx.shellUrl}/t/${t.table_id}`,
+      };
+    };
     const quotaFor = (linkToken: string) => {
       const limit = hosted ? monthlyTableLimit() : Math.min(monthlyTableLimit(), ctx.budget.maxRooms);
       const started = catalog.tablesSince(monthStart());
@@ -228,8 +263,9 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         const protocol = manifest.hostProtocol ?? 1;
         if (!HOST_PROTOCOL_VERSIONS.includes(protocol))
           throw new HttpError(400, `bgc.json: "hostProtocol" is ${JSON.stringify(protocol)}, and this host speaks ${HOST_PROTOCOL_VERSIONS.join(', ')}. Update the Kit the game is built with.`);
-        const held = catalog.game(manifest.id)?.owner;
-        if (hosted && held && held !== owner) throw new HttpError(403, `The game id "${manifest.id}" belongs to another Designer.`);
+        // A game with no owner is the host's own: a Designer who could push to it would take over its link and its public listing.
+        const held = catalog.game(manifest.id);
+        if (hosted && held && held.owner !== owner) throw new HttpError(403, `The game id "${manifest.id}" is already taken.`);
         for (const p of Object.keys(files)) if (!PATH.test(p) || p.split('/').includes('..')) throw new HttpError(400, `${p} is not a path a game version may hold.`);
         if (!files['rules.js']) throw new HttpError(400, 'A game version needs rules.js.');
         const digest = digestOf(files);
@@ -267,11 +303,35 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         await Promise.all(tables.map((t) => ctx.room(t.table_id, 'revoke', { reason: catalog.version(v.version_id)!.revoked })));
         return send(200, { versionId: v.version_id, revoked: true, tables: tables.length });
       }
+      case 'POST games/:id/listing': {
+        // Clearing a name for the public directory is a legal call, so it is the host admin's, one name at a time.
+        if (!isAdmin) throw new HttpError(403, 'Only the host admin can do that.');
+        const game = catalog.game(parts[1]);
+        if (!game) throw new HttpError(404, 'No such game.');
+        const { listed } = await readJson(req, 10_000);
+        if (typeof listed !== 'boolean') throw new HttpError(400, 'Send {"listed": true} or {"listed": false}.');
+        const name = listed ? catalog.version(game.latest)!.name : null;
+        catalog.setListedName(game.game_id, name);
+        return send(200, { gameId: game.game_id, listedName: name });
+      }
+      case 'GET tables': {
+        if (url.searchParams.get('visibility') !== 'public') throw new HttpError(404, 'No such API route.');
+        const tables = publicTables(url.searchParams.get('gameId')?.trim() || undefined);
+        return send(200, { tables });
+      }
       case 'POST tables': {
-        const { linkToken, seats, bots = [], botDifficulty, turnSeconds, testerId: rawTesterId } = await readJson(req, 10_000);
+        const { linkToken, seats, bots = [], botDifficulty, turnSeconds, testerId: rawTesterId, visibility: rawVisibility = 'private' } = await readJson(req, 10_000);
         const game = typeof linkToken === 'string' ? catalog.gameByLink(linkToken) : undefined;
         if (!game) throw new HttpError(404, 'That private link does not exist.');
         const v = liveVersion(game.latest);
+        if (rawVisibility !== 'private' && rawVisibility !== 'public')
+          throw new HttpError(400, 'visibility must be "private" or "public".');
+        const visibility: TableVisibility = rawVisibility;
+        if (visibility === 'public' && game.listed_name !== v.name) {
+          throw new HttpError(403, 'Only cleared public games can open a public table.', {
+            code: 'PUBLIC_LISTING_NOT_ALLOWED',
+          });
+        }
         if (!Number.isInteger(seats) || seats < v.min_seats || seats > v.max_seats)
           throw new HttpError(400, v.min_seats === v.max_seats ? `${v.name} is for exactly ${v.min_seats} players.` : `${v.name} is for ${v.min_seats} to ${v.max_seats} players.`);
         if (!Array.isArray(bots) || bots.some((b) => !Number.isInteger(b) || b < 0 || b >= seats) || new Set(bots).size !== bots.length)
@@ -310,20 +370,30 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         }
         const tableId = token();
         const seatIds = Array.from({ length: seats }, (_, i) => `s${i}`);
-        catalog.addTable({ table_id: tableId, version_id: v.version_id, link_token: linkToken, seats, bots: JSON.stringify(bots), bot_difficulty: difficulty ?? null, turn_seconds: turnSeconds ?? null });
+        catalog.addTable({ table_id: tableId, version_id: v.version_id, link_token: linkToken, seats, bots: JSON.stringify(bots), bot_difficulty: difficulty ?? null, turn_seconds: turnSeconds ?? null, visibility });
         const r = await roomOrUndo(tableId, 'init', { version: v.version_id, seats: seatIds, bots: bots.map((b: number) => seatIds[b]), ...(difficulty ? { botDifficulty: difficulty } : {}), seed: randomBytes(32).toString('hex'), turnSeconds }, () => catalog.dropTable(tableId));
         if (r.status !== 200) {
           catalog.dropTable(tableId);
           throw new HttpError(r.status === 409 || r.status === 503 ? r.status : 422, r.body?.error ?? 'The table could not start.');
         }
-        return send(200, { tableId, joinUrl: `${ctx.shellUrl}/t/${tableId}`, botDifficulty: difficulty ?? 'normal' });
+        return send(200, { tableId, joinUrl: `${ctx.shellUrl}/t/${tableId}`, visibility, botDifficulty: difficulty ?? 'normal' });
       }
       case 'GET links/:id': {
-        // What the game landing page needs to offer a table: the private link's current game, seat range, and non-sensitive quota headroom.
+        // What the game landing page needs to offer a table: the private link's current game, seat range, open tables, and non-sensitive quota headroom.
         const game = catalog.gameByLink(parts[1]);
         if (!game) throw new HttpError(404, 'That private link does not exist.');
         const v = liveVersion(game.latest);
-        return send(200, { gameId: game.game_id, name: v.name, versionId: v.version_id, minSeats: v.min_seats, maxSeats: v.max_seats, botDifficulty: v.bot_difficulty === 1, ...quotaFor(parts[1]) });
+        return send(200, {
+          gameId: game.game_id,
+          name: v.name,
+          versionId: v.version_id,
+          minSeats: v.min_seats,
+          maxSeats: v.max_seats,
+          botDifficulty: v.bot_difficulty === 1,
+          publicListed: game.listed_name === v.name,
+          openTables: publicTables(game.game_id), // a private table is only for whoever has its own link
+          ...quotaFor(parts[1]),
+        });
       }
       case 'GET tables/:id': {
         const t = table(parts[1]);
@@ -343,7 +413,10 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
           : {};
         // A caller who sends a seat token also learns which seat it still holds, if any.
         const held = bearer ? { seat: catalog.seatFor(t.table_id, bearer) ?? null } : {};
-        return send(200, { ...held, tableId: t.table_id, versionId: t.version_id, gameName: v?.name ?? null, phase, ended: t.ended !== null, ...matchStats, ranked: false, seats, botDifficulty: (t.bot_difficulty as BotDifficulty | null) ?? 'normal', linkToken: t.link_token, turnSeconds: t.turn_seconds, rematchTableId: t.rematch_table_id ?? null, frameUrl: frameUrl(t.version_id), revoked: v?.revoked ?? null });
+        // The link token also opens the creator's dashboard, so a table strangers can find, or its rematch, does not carry it.
+        // Its rematch is private to the players, so only they are told where it is.
+        const closed = t.visibility === 'private';
+        return send(200, { ...held, tableId: t.table_id, versionId: t.version_id, gameName: v?.name ?? null, phase, ended: t.ended !== null, ...matchStats, ranked: false, visibility: t.visibility === 'public' ? 'public' : 'private', seats, botDifficulty: (t.bot_difficulty as BotDifficulty | null) ?? 'normal', ...(closed ? { linkToken: t.link_token } : {}), turnSeconds: t.turn_seconds, rematchTableId: closed || held.seat ? t.rematch_table_id ?? null : null, openTableId: seats.some((s) => !s.bot && s.nickname === null) ? null : openTableLike(t), frameUrl: frameUrl(t.version_id), revoked: v?.revoked ?? null });
       }
       case 'POST tables/:id/rematch': {
         const t = table(parts[1]);
@@ -355,7 +428,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
           if (catalog.tableCount() >= ctx.budget.maxRooms)
             throw new HttpError(429, `The local budget guard caps this runtime at ${ctx.budget.maxRooms} rooms, so no new table can start.`, {
               code: 'TABLE_CEILING_REACHED',
-              openTableId: findOpenTable(t.link_token, t.table_id),
+              openTableId: openTableLike(t),
             });
           if (hosted) {
             const limit = monthlyTableLimit();
@@ -363,7 +436,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
               throw new HttpError(429, `This host has started its ${limit} tables for the month, so no new table can start until the 1st.`, {
                 code: 'MONTHLY_TABLE_CAP_REACHED',
                 resetsAt: nextMonthStart(),
-                openTableId: findOpenTable(t.link_token, t.table_id),
+                openTableId: openTableLike(t),
               });
           }
         });
@@ -391,7 +464,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
               throw new HttpError(r.status === 409 || r.status === 503 ? r.status : 422, r.body?.error ?? 'The rematch table could not start.');
             }
             // The rematch exists now, whether or not the old table hears of it: its players also find it by reloading.
-            await ctx.room(t.table_id, 'rematch', { tableId: nextTableId, initiatedBy: seat.nickname })
+            await ctx.room(t.table_id, 'rematch', { tableId: nextTableId, initiatedBy: seat.nickname, playersOnly: t.visibility !== 'private' })
               .catch((e) => console.error(`rematch not announced: ${(e as Error).message}`));
           })();
           pendingRematches.set(t.table_id, work);
@@ -414,7 +487,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
           throw new HttpError(403, 'This private link has reached its 50-tester invite limit.', {
             code: 'TESTER_CAP_REACHED',
             resetsAt: nextMonthStart(),
-            openTableId: findOpenTable(t.link_token),
+            openTableId: openTableLike(t),
           });
         }
         const bots = new Set<number>(JSON.parse(table(t.table_id).bots)); // read again: it may have changed while the body arrived
@@ -423,7 +496,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         if (free === undefined) {
           throw new HttpError(409, 'Every seat at this table is taken.', {
             code: 'TABLE_FULL',
-            openTableId: findOpenTable(t.link_token, t.table_id),
+            openTableId: openTableLike(t),
           });
         }
         const seatToken = token();
@@ -511,6 +584,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
           if (!rawToken) catalog.recordReclaimAttempt(t.table_id, now, RECLAIM_WINDOW_MS);
           throw new HttpError(403, 'That seat recovery link or code is invalid, already used, or expired.');
         }
+        catalog.deletePushSubscriptionsForSeat(t.table_id, redeemed.seat);
         await ctx.room(t.table_id, 'disconnect', { seat: redeemed.seat });
         return send(200, { seat: redeemed.seat, token: redeemed.token, nickname: redeemed.nickname });
       }
@@ -544,6 +618,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
           expires: expiresAt,
           now,
         }, token());
+        catalog.deletePushSubscriptionsForSeat(t.table_id, targetSeat);
         await ctx.room(t.table_id, 'disconnect', { seat: targetSeat });
         const reclaimUrl = `${ctx.shellUrl}/t/${encodeURIComponent(t.table_id)}?seat=${encodeURIComponent(reclaimToken)}`;
         return send(200, { seat: targetSeat, nickname: info.nickname, reclaimToken, code, reclaimUrl, expiresAt });
@@ -572,6 +647,61 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         if (r.status === 200) convertSeatToBot(t.table_id, seat);
         return send(r.status, r.body);
       }
+      case 'GET push/vapid-public-key': {
+        const vapid = await ensureVapidKeys(catalog, ctx.push);
+        return send(200, { publicKey: vapid.publicKey });
+      }
+      case 'PUT tables/:id/push-subscription':
+      case 'POST tables/:id/push-subscription': {
+        const t = table(parts[1]);
+        liveVersion(t.version_id);
+        const body = await readJson(req, 10_000);
+        const seatToken = typeof body.token === 'string' ? body.token : bearer;
+        const seat = typeof seatToken === 'string' ? catalog.seatFor(t.table_id, seatToken) : undefined;
+        if (!seat) throw new HttpError(403, 'Only a player seated at this table can subscribe to push alerts.');
+        const validated = validatePushSubscription(body.subscription);
+        if (!validated.ok) throw new HttpError(400, validated.error);
+        const warnLowTime = body.warnLowTime !== false;
+        const saved = catalog.upsertPushSubscription({
+          table_id: t.table_id,
+          seat,
+          endpoint: validated.value.endpoint,
+          p256dh: validated.value.keys.p256dh,
+          auth: validated.value.keys.auth,
+          warn_low_time: warnLowTime,
+        }, MAX_PUSH_SUBSCRIPTIONS_PER_SEAT);
+        if (!saved) {
+          throw new HttpError(429, `Each seat can have at most ${MAX_PUSH_SUBSCRIPTIONS_PER_SEAT} push subscriptions at a table. Remove an older device before adding another.`);
+        }
+        return send(200, { ok: true, tableId: t.table_id, seat, warnLowTime });
+      }
+      case 'DELETE tables/:id/push-subscription': {
+        const t = table(parts[1]);
+        const body = await readJson(req, 10_000);
+        const seatToken = typeof body.token === 'string' ? body.token : bearer;
+        const seat = typeof seatToken === 'string' ? catalog.seatFor(t.table_id, seatToken) : undefined;
+        if (!seat) throw new HttpError(403, 'Only a player seated at this table can remove push alerts.');
+        const endpoint = typeof body.endpoint === 'string' && body.endpoint.trim() ? body.endpoint.trim() : undefined;
+        const deleted = catalog.deletePushSubscription(t.table_id, seat, endpoint);
+        return send(200, { ok: true, deleted });
+      }
+      case 'POST tables/:id/push-test': {
+        const t = table(parts[1]);
+        liveVersion(t.version_id);
+        const body = await readJson(req, 10_000);
+        const seatToken = typeof body.token === 'string' ? body.token : bearer;
+        const seat = typeof seatToken === 'string' ? catalog.seatFor(t.table_id, seatToken) : undefined;
+        if (!seat) throw new HttpError(403, 'Only a player seated at this table can send a test alert.');
+        const endpoint = typeof body.endpoint === 'string' && body.endpoint.trim() ? body.endpoint.trim() : undefined;
+        const result = await dispatchPushForTable(catalog, {
+          tableId: t.table_id,
+          seats: [seat],
+          kind: 'test',
+          endpointFilter: endpoint,
+          runtime: ctx.push,
+        });
+        return send(200, { ok: true, ...result });
+      }
       case 'GET tables/:id/public-frame': {
         const t = table(parts[1]);
         liveVersion(t.version_id);
@@ -587,6 +717,19 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         const revoked = catalog.version(t.version_id)?.revoked;
         if (revoked && !isAdmin) throw new HttpError(410, `This game version was withdrawn: ${revoked}`);
         const r = await ctx.room(t.table_id, parts[2]);
+        return send(r.status, r.body);
+      }
+      case 'GET tables/:id/replay/frame': {
+        const t = table(parts[1]);
+        const revoked = catalog.version(t.version_id)?.revoked;
+        if (revoked && !isAdmin) throw new HttpError(410, `This game version was withdrawn: ${revoked}`);
+        const qs = new URLSearchParams();
+        const move = url.searchParams.get('move');
+        if (move !== null) qs.set('move', move);
+        const seat = url.searchParams.get('seat');
+        if (seat !== null) qs.set('seat', seat);
+        const suffix = qs.toString();
+        const r = await ctx.room(t.table_id, suffix ? `replayframe?${suffix}` : 'replayframe');
         return send(r.status, r.body);
       }
       case 'POST tables/:id/feedback': {

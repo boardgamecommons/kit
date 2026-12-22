@@ -13,6 +13,7 @@ declare module 'cloudflare:workers' {
     };
     acceptWebSocket(ws: WebSocket): void;
     getWebSockets(): WebSocket[];
+    waitUntil(promise: Promise<unknown>): void;
   }
   export class DurableObject<Env = unknown> {
     ctx: DurableObjectState;

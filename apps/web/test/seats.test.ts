@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { clampBotCount, inviteAvailability, landingSeatSummary, normalizeBotSeats, resizeBotSeats, seatPreviewEntries, toggleBotSeat, trailingBotIndices } from '../src/seats.ts';
-import { api, browser, push, root, withStack } from '../../../checks/lib.ts';
+import { api, browser, openDrawer, push, root, withStack } from '../../../checks/lib.ts';
 
 test('seat helpers clamp bot count, compute trailing indices, and format summaries', () => {
   assert.equal(clampBotCount(4, 0), 0);
@@ -198,7 +198,7 @@ test('friend table defaults to 0 bots, lets a friend join s1 with 200, and suppo
       await solo.locator('[data-testid=seated]').waitFor();
 
       // Open table menu drawer (closed by default when 0 open seats).
-      await solo.locator('.drawer-toggle').click();
+      await openDrawer(solo);
       await solo.locator('[data-testid=invite-status]').waitFor();
       assert.match(await solo.locator('[data-testid=invite-status]').innerText(), /bots/i);
       assert.equal(await solo.locator('[data-testid=invite-qr]').count(), 0, 'QR hidden when all other seats are bots');

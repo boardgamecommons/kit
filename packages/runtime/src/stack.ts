@@ -14,6 +14,7 @@ import type { SandboxPool } from '@boardgamecommons/sandbox';
 import { handleApi, type Budget } from './api.ts';
 import type { Catalog } from './catalog.ts';
 import { openCatalog } from './catalog-node.ts';
+import { dispatchPushForTable, type PushRuntime } from './push.ts';
 import { shellSecurityHeaders } from './security.ts';
 
 export { shellSecurityHeaders };
@@ -89,6 +90,10 @@ export interface StackOptions {
   budget?: Partial<Budget>;
   /** Quiet time after which an unfinished table counts as abandoned in the analytics (R-6); default 7 days. */
   analyticsStaleMs?: number;
+  /** Optional Web Push VAPID config or test transport. */
+  push?: PushRuntime;
+  /** Minimum turnSeconds before scheduling a 25% pre-timeout warning alarm (default 3600 s). */
+  pushWarningMinSeconds?: number;
 }
 
 export async function startStack(opts: StackOptions) {
@@ -127,7 +132,10 @@ export async function startStack(opts: StackOptions) {
       durableObjectsPersist: join(dataDir, 'do'),
       r2Buckets: ['BUNDLES'],
       r2Persist: join(dataDir, 'r2'),
-      bindings: { INTERNAL_KEY: key },
+      bindings: {
+        INTERNAL_KEY: key,
+        ...(opts.pushWarningMinSeconds !== undefined ? { PUSH_WARNING_MIN_SECONDS: String(opts.pushWarningMinSeconds) } : {}),
+      },
       serviceBindings: {
         // The room's GameHost lands here: run one kernel operation on the version's rules in the sandbox.
         async SANDBOX(req: any) {
@@ -148,8 +156,16 @@ export async function startStack(opts: StackOptions) {
             return new MfResponse(JSON.stringify({ error: message }), { status: 422 });
           }
         },
-        // The room reports each commit here (R-6): log length, bot seats, and the winners and optional scores once the match has an outcome.
+        // The room reports each commit here (R-6): log length, bot seats, and the winners and optional scores once the match has an outcome. Push alerts come on /push.
         async TELEMETRY(req: any) {
+          const pathname = new URL(req.url).pathname;
+          if (pathname === '/push') {
+            const { tableId, kind, seats, remainingMs } = await req.json();
+            if (typeof tableId === 'string' && (kind === 'turn' || kind === 'low-time') && Array.isArray(seats)) {
+              await dispatchPushForTable(catalog, { tableId, kind, seats, remainingMs, runtime: opts.push });
+            }
+            return new MfResponse('{}');
+          }
           const { tableId, moves, winners, bots, scores } = await req.json();
           if (moves !== undefined) catalog.recordMoves(tableId, moves, winners, Date.now(), scores ?? null); // absent: the match has not started
           if (Array.isArray(bots)) catalog.seatsToBots(tableId, bots);
@@ -198,7 +214,7 @@ export async function startStack(opts: StackOptions) {
             if (e instanceof TypeError) return void res.writeHead(400, { 'content-type': 'text/plain' }).end('Bad request');
             throw e;
           }
-          return void handleApi(request, { catalog, bucket, room, admit: admitRules, budget, analyticsStaleMs, ...urls })
+          return void handleApi(request, { catalog, bucket, room, admit: admitRules, budget, analyticsStaleMs, push: opts.push, ...urls })
             .then((r) => writeResponse(res, r))
             .catch((e) => (console.error(e), res.destroy()));
         }

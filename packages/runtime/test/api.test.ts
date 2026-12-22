@@ -2,6 +2,7 @@
 // share them (ticket 58).
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -583,6 +584,64 @@ test('handleApi blocks non-admin reads on a revoked table log while allowing adm
   }
 });
 
+test('GET versions/:id/rules.js is not served and GET tables/:id/replay/frame forwards move/seat and enforces revocation', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bgc-api-replay-frame-'));
+  const db = nodeDb(join(dir, 'catalog.sqlite'));
+  try {
+    const catalog = catalogOn(db);
+    const versionId = 'hearts@1.0.0+abc';
+    const tableId = '0123456789abcdef0123456789abcdef';
+    const adminSecret = 'test-admin-secret';
+    catalog.addVersion({ version_id: versionId, game_id: 'hearts', semver: '1.0.0', name: 'Hearts', digest: 'abc', ui: null, min_seats: 4, max_seats: 4, ai: null }, 'link1');
+    catalog.addTable({ table_id: tableId, version_id: versionId, link_token: 'link1', seats: 4, bots: '[0,1,2,3]', bot_difficulty: null, turn_seconds: null });
+    const roomCalls: string[] = [];
+    const ctx: ApiCtx = {
+      catalog,
+      bucket: { put: async () => {} },
+      room: async (_tid, op) => {
+        roomCalls.push(op);
+        return { status: 200, body: { moveIndex: 5, totalMoves: 20, frame: { seq: 5 } } };
+      },
+      admit: async () => ({ problems: [], moves: 0, matches: 0 }),
+      shellUrl: 'https://shell.example',
+      sandboxUrl: 'https://frames.example',
+      budget: { maxRooms: 2, maxBundleBytes: 100 },
+      analyticsStaleMs: 1,
+      hosted: { adminSecret },
+    };
+    const call = (method: string, path: string, body?: unknown, headers?: Record<string, string>) =>
+      handleApi(
+        new Request(`https://shell.example/api/v1/${path}`, {
+          method,
+          headers: body === undefined ? headers : { 'content-type': 'application/json', ...headers },
+          body: body === undefined ? undefined : JSON.stringify(body),
+        }),
+        ctx,
+      );
+
+    // Designer rules must never be served to browsers on the shell origin.
+    const rulesRes = await call('GET', `versions/${encodeURIComponent(versionId)}/rules.js`);
+    assert.equal(rulesRes.status, 404);
+
+    // Sandboxed replay frame route forwards move and seat to the room.
+    const okRes = await call('GET', `tables/${tableId}/replay/frame?move=5&seat=s0`);
+    assert.equal(okRes.status, 200);
+    assert.equal(roomCalls.at(-1), 'replayframe?move=5&seat=s0');
+
+    const revokeRes = await call('POST', `versions/${encodeURIComponent(versionId)}/revoke`, { reason: 'withdrawn' }, { authorization: `Bearer ${adminSecret}` });
+    assert.equal(revokeRes.status, 200);
+
+    const revokedRes = await call('GET', `tables/${tableId}/replay/frame?move=0`);
+    assert.equal(revokedRes.status, 410);
+
+    const adminRes = await call('GET', `tables/${tableId}/replay/frame?move=0`, undefined, { authorization: `Bearer ${adminSecret}` });
+    assert.equal(adminRes.status, 200);
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('GET games/:id/analytics matches versionAnalytics across versions, empty versions, and feedback ordering', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'bgc-analytics-'));
   const db = nodeDb(join(dir, 'catalog.sqlite'));
@@ -825,6 +884,181 @@ test('catalog read queries use secondary indexes without full table scans', () =
   }
 });
 
+test('public table directory lists only games cleared by name, filters closed/private/full/revoked tables, and never leaks tokens', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bgc-public-dir-'));
+  const db = nodeDb(join(dir, 'catalog.sqlite'));
+  try {
+    const catalog = catalogOn(db);
+    // Our own games are cleared under their own names; third-party prototypes stay unlisted.
+    catalog.addVersion({ version_id: 'hearts@1.0.0+h1', game_id: 'hearts', semver: '1.0.0', name: 'Hearts', digest: 'h1', ui: null, min_seats: 4, max_seats: 4, ai: null }, 'link-hearts');
+    catalog.addVersion({ version_id: 'hex@1.0.0+x1', game_id: 'hex', semver: '1.0.0', name: 'Hex', digest: 'x1', ui: null, min_seats: 2, max_seats: 2, ai: null }, 'link-hex');
+    catalog.addVersion({ version_id: 'terraces@1.0.0+t1', game_id: 'terraces', semver: '1.0.0', name: 'Terraces', digest: 't1', ui: null, min_seats: 2, max_seats: 4, ai: null }, 'link-terraces');
+    catalog.addVersion({ version_id: 'secret-proto@1.0.0+p1', game_id: 'secret-proto', semver: '1.0.0', name: 'Secret Proto', digest: 'p1', ui: null, min_seats: 2, max_seats: 4, ai: null }, 'link-proto');
+
+    const ctx = makeCtx(catalog);
+    ctx.budget.maxRooms = 20;
+    const call = (method: string, path: string, body?: unknown) =>
+      handleApi(new Request(`https://shell.example/api/v1/${path}`, {
+        method,
+        headers: body === undefined ? {} : { 'content-type': 'application/json' },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      }), ctx);
+
+    // 1. Unlisted third-party game is rejected with HTTP 403 when requesting visibility: "public" and leaves no orphaned table.
+    const forbidden = await call('POST', 'tables', { linkToken: 'link-proto', seats: 2, bots: [], visibility: 'public' });
+    assert.equal(forbidden.status, 403);
+    const forbiddenBody = await forbidden.json();
+    assert.equal(forbiddenBody.code, 'PUBLIC_LISTING_NOT_ALLOWED');
+    assert.equal(catalog.tableCount(), 0);
+
+    // Invalid visibility is rejected with HTTP 400.
+    const badVis = await call('POST', 'tables', { linkToken: 'link-hearts', seats: 4, bots: [], visibility: 'unlisted' });
+    assert.equal(badVis.status, 400);
+
+    // Non-public GET /tables remains 404.
+    assert.equal((await call('GET', 'tables')).status, 404);
+    assert.equal((await call('GET', 'tables?visibility=private')).status, 404);
+
+    // 2. Create public and private tables for cleared games.
+    const heartsOpen = await (await call('POST', 'tables', { linkToken: 'link-hearts', seats: 4, bots: [3], turnSeconds: 60, visibility: 'public' })).json();
+    assert.equal(heartsOpen.visibility, 'public');
+    const heartsHost = await (await call('POST', `tables/${heartsOpen.tableId}/join`, { nickname: 'Maya', testerId: 'tester-maya' })).json();
+
+    const heartsPrivate = await (await call('POST', 'tables', { linkToken: 'link-hearts', seats: 4, bots: [], visibility: 'private' })).json();
+    await call('POST', `tables/${heartsPrivate.tableId}/join`, { nickname: 'PrivateHost' });
+
+    const hexFull = await (await call('POST', 'tables', { linkToken: 'link-hex', seats: 2, bots: [], visibility: 'public' })).json();
+    await call('POST', `tables/${hexFull.tableId}/join`, { nickname: 'P1' });
+    await call('POST', `tables/${hexFull.tableId}/join`, { nickname: 'P2' });
+
+    const hexOpen = await (await call('POST', 'tables', { linkToken: 'link-hex', seats: 2, bots: [], turnSeconds: 30, visibility: 'public' })).json();
+    await call('POST', `tables/${hexOpen.tableId}/join`, { nickname: 'Priya' });
+
+    const terracesEnded = await (await call('POST', 'tables', { linkToken: 'link-terraces', seats: 4, bots: [], visibility: 'public' })).json();
+    await call('POST', `tables/${terracesEnded.tableId}/join`, { nickname: 'Liam' });
+    catalog.recordMoves(terracesEnded.tableId, 12, ['s0'], Date.now());
+
+    // 3. GET /api/v1/tables?visibility=public returns only open, unfinished, unrevoked public tables newest first.
+    const listRes = await call('GET', 'tables?visibility=public');
+    assert.equal(listRes.status, 200);
+    const listBody = await listRes.json();
+    assert.deepEqual(listBody.tables.map((t: any) => t.tableId), [hexOpen.tableId, heartsOpen.tableId]);
+
+    const heartsItem = listBody.tables.find((t: any) => t.tableId === heartsOpen.tableId);
+    assert.equal(heartsItem.gameId, 'hearts');
+    assert.equal(heartsItem.gameName, 'Hearts');
+    assert.equal(heartsItem.seats, 4);
+    assert.equal(heartsItem.humanSeatsTaken, 1);
+    assert.equal(heartsItem.botCount, 1);
+    assert.equal(heartsItem.openHumanSeats, 2);
+    assert.equal(heartsItem.hostNickname, 'Maya');
+    assert.equal(heartsItem.turnSeconds, 60);
+    assert.equal(typeof heartsItem.created, 'number');
+    assert.equal(heartsItem.joinUrl, `https://shell.example/t/${heartsOpen.tableId}`);
+    // Guardrail: never expose seat tokens, linkToken, or testerId.
+    const serialized = JSON.stringify(listBody);
+    assert.equal(serialized.includes(heartsHost.token), false);
+    assert.equal(serialized.includes('link-hearts'), false);
+    assert.equal(serialized.includes('tester-maya'), false);
+
+    // Optional gameId filter works.
+    const filtered = await (await call('GET', 'tables?visibility=public&gameId=hearts')).json();
+    assert.deepEqual(filtered.tables.map((t: any) => t.tableId), [heartsOpen.tableId]);
+
+    // 4. GET /api/v1/links/:id returns publicListed and openTables with accurate open seat counts.
+    const heartsLink = await (await call('GET', 'links/link-hearts')).json();
+    assert.equal(heartsLink.publicListed, true);
+    assert.deepEqual(heartsLink.openTables.map((t: any) => t.tableId), [heartsOpen.tableId], 'a private table is not offered to everyone with the game link');
+    assert.equal(heartsLink.openTables.find((t: any) => t.tableId === heartsOpen.tableId).openHumanSeats, 2);
+
+    const protoLink = await (await call('GET', 'links/link-proto')).json();
+    assert.equal(protoLink.publicListed, false);
+    assert.deepEqual(protoLink.openTables, []);
+
+    // 5. Full table recovery: 409 TABLE_FULL and GET /tables/:id both point to an open table on the same link.
+    const fullJoin = await call('POST', `tables/${hexFull.tableId}/join`, { nickname: 'Latecomer' });
+    assert.equal(fullJoin.status, 409);
+    const fullJoinBody = await fullJoin.json();
+    assert.equal(fullJoinBody.code, 'TABLE_FULL');
+    assert.equal(fullJoinBody.openTableId, hexOpen.tableId);
+
+    const fullMeta = await (await call('GET', `tables/${hexFull.tableId}`)).json();
+    assert.equal(fullMeta.openTableId, hexOpen.tableId);
+
+    // 6. Revoking a version immediately removes its tables from GET /tables?visibility=public.
+    catalog.revoke('hex@1.0.0+x1', 'maintenance');
+    const afterRevoke = await (await call('GET', 'tables?visibility=public')).json();
+    assert.deepEqual(afterRevoke.tables.map((t: any) => t.tableId), [heartsOpen.tableId]);
+
+    // 7. A public table keeps the creator's link token to itself; a private one still gives it to whoever was invited.
+    const publicMeta = await (await call('GET', `tables/${heartsOpen.tableId}`)).json();
+    assert.equal(publicMeta.visibility, 'public');
+    assert.equal('linkToken' in publicMeta, false);
+    assert.equal((await (await call('GET', `tables/${heartsPrivate.tableId}`)).json()).linkToken, 'link-hearts');
+
+    // 8. A table appears once its host is seated, so no stranger can take the host's seat.
+    const listed = async () => (await (await call('GET', 'tables?visibility=public')).json()).tables.map((t: any) => t.tableId);
+    const unhosted = await (await call('POST', 'tables', { linkToken: 'link-hearts', seats: 4, bots: [0], visibility: 'public' })).json();
+    assert.equal((await listed()).includes(unhosted.tableId), false);
+    const host = await (await call('POST', `tables/${unhosted.tableId}/join`, { nickname: 'Host' })).json();
+    assert.equal(host.seat, 's1', 'the first seat no bot has');
+    assert.equal((await listed()).includes(unhosted.tableId), true);
+
+    // 9. A rematch belongs to the players of the match before it.
+    catalog.recordMoves(heartsOpen.tableId, 52, ['s0'], Date.now());
+    const rematch = await (await call('POST', `tables/${heartsOpen.tableId}/rematch`, { token: heartsHost.token })).json();
+    assert.equal((await (await call('GET', `tables/${rematch.tableId}`)).json()).visibility, 'private');
+
+    // 10. The host admin clears one name. A version under another name drops off, and its open tables with it.
+    const hosted: ApiCtx = { ...ctx, hosted: { adminSecret: 'admin-secret' } };
+    const clear = (body: unknown, secret = 'admin-secret') =>
+      handleApi(new Request('https://shell.example/api/v1/games/secret-proto/listing', {
+        method: 'POST', headers: { 'content-type': 'application/json', authorization: `Bearer ${secret}` }, body: JSON.stringify(body),
+      }), hosted);
+    assert.equal((await clear({ listed: true }, 'someone-else')).status, 403);
+    assert.equal((await call('POST', 'games/secret-proto/listing', { listed: true })).status, 403, 'the Reference host has no admin');
+    assert.equal((await clear({ listed: 'yes' })).status, 400);
+    assert.deepEqual(await (await clear({ listed: true })).json(), { gameId: 'secret-proto', listedName: 'Secret Proto' });
+    const cleared = await (await call('POST', 'tables', { linkToken: 'link-proto', seats: 2, bots: [], visibility: 'public' })).json();
+    await call('POST', `tables/${cleared.tableId}/join`, { nickname: 'Noor' });
+    assert.equal((await listed()).includes(cleared.tableId), true);
+    catalog.addVersion({ version_id: 'secret-proto@1.1.0+p2', game_id: 'secret-proto', semver: '1.1.0', name: 'Someone Else\'s Trademark', digest: 'p2', ui: null, min_seats: 2, max_seats: 4, ai: null }, 'unused');
+    assert.equal((await call('POST', 'tables', { linkToken: 'link-proto', seats: 2, bots: [], visibility: 'public' })).status, 403);
+    assert.equal((await (await call('GET', 'links/link-proto')).json()).publicListed, false);
+    await clear({ listed: false });
+    assert.equal((await listed()).includes(cleared.tableId), false);
+
+    // 11. Strangers are not offered a table nobody filled in a day.
+    assert.equal(catalog.openPublicTables(null, Date.now() + 25 * 60 * 60 * 1000).length, 0);
+
+    // A player who leaves the lobby keeps a row for their nickname, but a bot has the seat: it counts once.
+    const left = await (await call('POST', 'tables', { linkToken: 'link-hearts', seats: 4, bots: [], visibility: 'public' })).json();
+    for (const nickname of ['Ines', 'Omar']) await call('POST', `tables/${left.tableId}/join`, { nickname });
+    catalog.seatsToBots(left.tableId, ['s1']);
+    const leftItem = (await (await call('GET', 'tables?visibility=public')).json()).tables.find((t: any) => t.tableId === left.tableId);
+    assert.deepEqual([leftItem.humanSeatsTaken, leftItem.botCount, leftItem.openHumanSeats], [1, 1, 2]);
+
+    // A game with no owner is the host's own. A Designer who pushed to it would take its link and its listing.
+    catalog.addDesigner('designer-1', 'Dee', createHash('sha256').update('dee-token').digest('hex'));
+    const takeover = await handleApi(new Request('https://shell.example/api/v1/publish', {
+      method: 'POST', headers: { 'content-type': 'application/json', authorization: 'Bearer dee-token' },
+      body: JSON.stringify({ manifest: { id: 'hearts', name: 'Hearts', version: '9.0.0', minSeats: 4, maxSeats: 4, licence: 'MIT', assetLicences: ['CC0-1.0'], ai: { art: 'none', audio: 'none', text: 'none', code: 'none' } }, files: { 'rules.js': btoa('x') } }),
+    }), hosted);
+    assert.equal(takeover.status, 403, await takeover.clone().text());
+    assert.match((await takeover.json()).error, /already taken/);
+
+    // 12. A Designer who takes one of our game ids first is not cleared with it.
+    const other = nodeDb(join(dir, 'other.sqlite'));
+    const theirs = catalogOn(other);
+    theirs.addVersion({ version_id: 'hearts@1.0.0+z1', game_id: 'hearts', semver: '1.0.0', name: 'Hearts', digest: 'z1', ui: null, min_seats: 4, max_seats: 4, ai: null }, 'link-theirs', 'designer-1');
+    assert.equal(theirs.game('hearts')!.listed_name, null);
+    other.close();
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test('leave, expel, and abandon revoke seat tokens and reclaim tokens, reject departed REST calls, and preserve tester accounting', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'bgc-revoke-seat-'));
   const db = nodeDb(join(dir, 'catalog.sqlite'));
@@ -923,8 +1157,6 @@ test('leave, expel, and abandon revoke seat tokens and reclaim tokens, reject de
     rmSync(dir, { recursive: true, force: true });
   }
 });
-
-
 test('POST /tables validates and persists botDifficulty, exposes it on GET /tables/:id, and copies it on rematch', async () => {
   const dir = mkdtempSync(join(tmpdir(), 'bgc-diff-'));
   const db = nodeDb(join(dir, 'catalog.sqlite'));

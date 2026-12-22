@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os';
 import type { AddressInfo } from 'node:net';
 import type { Duplex } from 'node:stream';
 import { join } from 'node:path';
-import { browser } from '../../../checks/lib.ts';
+import { browser, openDrawer } from '../../../checks/lib.ts';
 
 // A build of its own: apps/web/dist belongs to the tests that need the shell's test hooks.
 const distDir = mkdtempSync(join(tmpdir(), 'bgc-shell-'));
@@ -355,7 +355,7 @@ test('floating .live .msg alerts dismiss on click or Escape, Rematch guards doub
         // 3. Invite clipboard fallback when clipboard.writeText rejects.
         await page.locator('[data-testid=summary-inspect]').click();
         if (!(await drawer.isVisible())) {
-          await page.locator('.drawer-toggle').click();
+          await openDrawer(page);
         }
         await page.evaluate(() => {
           Object.defineProperty(navigator, 'clipboard', {
@@ -933,7 +933,7 @@ test('spectator rematch banner avoids 400 join errors, hides unread chat badges,
         await page.waitForTimeout(150);
         assert.equal(await page.locator('[data-testid=chat-unread-badge]').count(), 0, 'no unread badge on Table menu for spectator');
         if (!(await page.locator('#table-drawer').isVisible())) {
-          await page.locator('.drawer-toggle').click();
+          await openDrawer(page);
         }
         assert.equal(await page.locator('[data-testid=tab-unread-badge]').count(), 0, 'no unread badge on Chat tab for spectator');
         await page.locator('[data-testid=tab-chat]').click();
