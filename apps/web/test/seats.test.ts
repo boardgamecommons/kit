@@ -31,6 +31,15 @@ test('seat helpers clamp bot count, compute trailing indices, and format summari
     ['Seat 1: Alex (Host)', 'Seat 2: Open for friend', 'Seat 3: Bot', 'Seat 4: Bot'],
   );
 
+  assert.deepEqual(
+    seatPreviewEntries(4, 3, 'Maya', 'easy').map((p) => p.label),
+    ['Seat 1: Maya (Host)', 'Seat 2: Bot (Easy)', 'Seat 3: Bot (Easy)', 'Seat 4: Bot (Easy)'],
+  );
+  assert.deepEqual(
+    seatPreviewEntries(4, 2, 'Maya', 'hard').map((p) => p.label),
+    ['Seat 1: Maya (Host)', 'Seat 2: Open for friend', 'Seat 3: Bot (Hard)', 'Seat 4: Bot (Hard)'],
+  );
+
   assert.deepEqual(normalizeBotSeats(4, [3, 1, 0, 4, 1, -1, 2.5]), [1, 3]);
   assert.deepEqual(toggleBotSeat(4, [], 1, true), [1]);
   assert.deepEqual(toggleBotSeat(4, [1], 3, true), [1, 3]);
@@ -45,6 +54,10 @@ test('seat helpers clamp bot count, compute trailing indices, and format summari
   assert.deepEqual(
     customPreview.map((p) => p.label),
     ['Seat 1: Alex (Host)', 'Seat 2: Bot', 'Seat 3: Open for friend', 'Seat 4: Bot'],
+  );
+  assert.deepEqual(
+    seatPreviewEntries(4, [1, 3], 'Alex', 'hard').map((p) => p.label),
+    ['Seat 1: Alex (Host)', 'Seat 2: Bot (Hard)', 'Seat 3: Open for friend', 'Seat 4: Bot (Hard)'],
   );
 
   assert.deepEqual(inviteAvailability(null), {
@@ -263,6 +276,43 @@ test('friend table defaults to 0 bots, lets a friend join s1 with 200, and suppo
       await clampPage.locator('select#players').selectOption('1');
       assert.equal(await clampPage.locator('[data-testid=mode-bots]').count(), 0);
       await clampCtx.close();
+
+      // 6. Bot difficulty selector: defaults to Normal, is one tab stop, supports keyboard arrows, and sends botDifficulty.
+      const diffCtx = await b.newContext({ viewport: { width: 1280, height: 800 } });
+      const diffPage = await diffCtx.newPage();
+      await diffPage.goto(link);
+      await diffPage.getByRole('heading', { name: /Hearts/ }).waitFor();
+      await diffPage.locator('input[name=nickname]').fill('Maya');
+      await diffPage.locator('[data-testid=mode-bots]').click();
+
+      assert.equal(await diffPage.locator('[data-testid=difficulty-normal]').getAttribute('aria-checked'), 'true');
+
+      // Keyboard arrow navigation cycles Normal -> Hard -> Easy
+      await diffPage.locator('[data-testid=difficulty-normal]').focus();
+      await diffPage.keyboard.press('ArrowRight');
+      assert.equal(await diffPage.locator('[data-testid=difficulty-hard]').getAttribute('aria-checked'), 'true');
+      assert.equal(await diffPage.locator('[data-testid^=difficulty-][tabindex="0"]').count(), 1);
+
+      await diffPage.keyboard.press('ArrowRight');
+      assert.equal(await diffPage.locator('[data-testid=difficulty-easy]').getAttribute('aria-checked'), 'true');
+
+      // Axe check with Bot difficulty visible
+      await diffPage.evaluate(axeSource);
+      const diffAxe = await diffPage.evaluate(async () => (window as any).axe.run(document, { resultTypes: ['violations'] }));
+      const diffBad = diffAxe.violations.filter((v: any) => v.impact === 'critical' || v.impact === 'serious' || v.id === 'color-contrast');
+      assert.deepEqual(diffBad.map((v: any) => v.id), [], 'landing page with bot difficulty passes axe');
+
+      const [diffCreateRes] = await Promise.all([
+        diffPage.waitForResponse((r) => r.url().endsWith('/api/v1/tables') && r.request().method() === 'POST'),
+        diffPage.getByRole('button', { name: 'Start table' }).click(),
+      ]);
+      const diffPayload = diffCreateRes.request().postDataJSON();
+      assert.equal(diffPayload.botDifficulty, 'easy');
+      const diffCreateBody = await diffCreateRes.json();
+      assert.equal(diffCreateBody.botDifficulty, 'easy');
+      const diffInfo = await api(stack, 'GET', `/api/v1/tables/${diffCreateBody.tableId}`);
+      assert.equal(diffInfo.body.botDifficulty, 'easy');
+      await diffCtx.close();
     } finally {
       await b.close();
     }

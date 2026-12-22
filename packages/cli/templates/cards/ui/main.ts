@@ -3,7 +3,7 @@
 import { mount, painted, play } from '@boardgamecommons/presentation';
 import { CARDS } from '../src/cards.ts';
 import { art } from './art.ts';
-import { model } from './model.ts';
+import { describeEvent, model } from './model.ts';
 
 const suit = (id: string) => CARDS.find((c) => c.id === id)?.fields.suit;
 let streak = 0;
@@ -12,6 +12,7 @@ mount({
   model,
   ...painted(art),
   board: 'Suit Streak table',
+  describeEvent,
   onFrame(next, prev) {
     const last = (next.frame.view as { last: string | null }).last;
     const before = prev && (prev.frame.view as { last: string | null }).last;

@@ -5,6 +5,7 @@ import { image } from './images.ts';
 import { materialTile, surfaceColour, type Material, type Surface } from './materials.ts';
 import { pieceId, type Pose } from './motion.ts';
 import { HC_MARK, type Item, type Scene, type Spot } from './scene.ts';
+import { readTextScale, scaleFontSize } from './text-scale.ts';
 
 export type G = CanvasRenderingContext2D;
 
@@ -67,13 +68,13 @@ const QUIET = new Set(['x', 'y', 'id', 'piece', 'from', 'to', 'raise', 'label', 
 /** Everything about an item that can change its painting. Pieces that look alike share one, so 60 stones cost two textures. */
 export const lookOf = (i: Item): string => JSON.stringify(Object.entries(i).filter(([k]) => !QUIET.has(k)));
 
-export function makePaint(contrast: boolean, scale: number, repaint: () => void): Paint {
+export function makePaint(contrast: boolean, scale: number, repaint: () => void, textScale: number = readTextScale()): Paint {
   let g: G | null = null;
   return {
     contrast,
     scale,
     dark: matchMedia('(prefers-color-scheme: dark)').matches,
-    textScale: parseFloat(getComputedStyle(document.documentElement).fontSize) / 16,
+    textScale,
     material(material, tint) {
       const s = { material, tint };
       if (contrast) return surfaceColour(s);
@@ -139,10 +140,28 @@ export class Paintings<S extends Scene> {
     if (!lit.length && !value) return null;
     const PAD = 14;
     const all = [item, ...lit];
-    const x = Math.min(...all.map((i) => i.x)) - PAD;
-    const y = Math.min(...all.map((i) => i.y)) - PAD;
-    const w = Math.max(...all.map((i) => i.x + i.w)) + PAD - x;
-    const h = Math.max(...all.map((i) => i.y + i.h)) + PAD - y;
+    let x = Math.min(...all.map((i) => i.x)) - PAD;
+    let y = Math.min(...all.map((i) => i.y)) - PAD;
+    let right = Math.max(...all.map((i) => i.x + i.w)) + PAD;
+    let bottom = Math.max(...all.map((i) => i.y + i.h)) + PAD;
+    let pill: { size: number; x: number; y: number; w: number; h: number } | null = null;
+    if (value) {
+      const size = scaleFontSize(Math.max(15, Math.min(30, Math.min(item.w, item.h) * 0.3)), this.paint.textScale);
+      const measure = document.createElement('canvas').getContext('2d')!;
+      measure.font = `800 ${size}px system-ui, sans-serif`;
+      const pw = Math.max(size * 1.7, measure.measureText(value).width + size * 0.9);
+      const ph = size * 1.55;
+      const px = Math.max(0, Math.min(scene.width - pw, item.x + item.w - pw * 0.72));
+      const py = Math.max(0, Math.min(scene.height - ph, item.y - ph * 0.3));
+      pill = { size, x: px, y: py, w: pw, h: ph };
+      const margin = 4;
+      x = Math.min(x, px - margin);
+      y = Math.min(y, py - margin);
+      right = Math.max(right, px + pw + margin);
+      bottom = Math.max(bottom, py + ph + margin);
+    }
+    const w = right - x;
+    const h = bottom - y;
     const each = (g: G, draw: () => void) => {
       for (const i of lit) {
         g.save();
@@ -174,11 +193,9 @@ export class Paintings<S extends Scene> {
         g.drawImage(ring(4, '#ffd873'), 0, 0, w, h);
         g.restore();
       }
-      if (!value) return;
-      const size = Math.max(15, Math.min(30, Math.min(item.w, item.h) * 0.3)) * Math.min(this.paint.textScale, 1.4);
-      g.font = `800 ${size}px system-ui, sans-serif`;
-      const pill = { w: Math.max(size * 1.7, g.measureText(value).width + size * 0.9), h: size * 1.55 };
-      const [px, py] = [Math.min(w - pill.w - 2, item.x - x + item.w - pill.w * 0.72), Math.max(2, item.y - y - pill.h * 0.3)];
+      if (!pill || !value) return;
+      const [px, py] = [pill.x - x, pill.y - y];
+      g.font = `800 ${pill.size}px system-ui, sans-serif`;
       g.beginPath();
       g.roundRect(px, py, pill.w, pill.h, pill.h / 2);
       g.fillStyle = contrast ? '#000000' : '#2a1c10';

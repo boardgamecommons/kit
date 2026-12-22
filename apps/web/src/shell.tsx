@@ -2,13 +2,13 @@
 // the only client state worth keeping across them is the seat tokens in store.ts. Published as
 // @boardgamecommons/shell (ticket 62): a host mounts <Shell />; the Reference host's own page is main.tsx.
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
-import { SEAT_SHAPES, applySettings, type Frame, type Platform, type ServerMessage, type Settings } from '@boardgamecommons/core';
+import { BOT_DIFFICULTIES, SEAT_SHAPES, applySettings, type BotDifficulty, type Frame, type Platform, type ServerMessage, type Settings } from '@boardgamecommons/core';
 import { api, apiUrl, clearHotSeats, lastNickname, loadHotSeats, removeSeat, saveHotSeats, saveSeat, saveSettings, seats, setApiBase, settings, startTable, testerId, updateSeatMeta, wsUrl, type ApiError, type LocalSeat, type OpenTableListing, type TableVisibility } from './store.ts';
 import { TURN_TIMER_PRESETS, computeSkewMs, formatCountdown, isLowTime, remainingTurnMs } from './turn-clock.ts';
 import { Dashboard } from './dashboard.tsx';
-import { RecoveryPanel } from './recovery.tsx';
+import { isCapError, RecoveryPanel } from './recovery.tsx';
 import { SHELL_RULEBOOKS, rulebookFor, type RuleSectionId } from './rules.ts';
-import { clampBotCount, landingSeatSummary, normalizeBotSeats, resizeBotSeats, seatPreviewEntries, toggleBotSeat, trailingBotIndices } from './seats.ts';
+import { clampBotCount, formatBotDifficulty, landingSeatSummary, normalizeBotSeats, resizeBotSeats, seatPreviewEntries, toggleBotSeat, trailingBotIndices } from './seats.ts';
 import { SharedBallot } from './shared-ballot.tsx';
 import { Invite, Table } from './table.tsx';
 
@@ -307,6 +307,7 @@ function Join({ tableId, onSeated, onWatch, shared = false, initialError = '' }:
   const [recoverBusy, setRecoverBusy] = useState(false);
   const [full, setFull] = useState(false);
   const [openTableId, setOpenTableId] = useState<string | null>(null);
+  const [linkToken, setLinkToken] = useState('');
   useEffect(() => {
     let stopped = false;
     void api('GET', `/tables/${tableId}`).then((r) => {
@@ -314,6 +315,7 @@ function Join({ tableId, onSeated, onWatch, shared = false, initialError = '' }:
       if (r.error) setError(r.error);
       else if (r.revoked) setError(`This game version was withdrawn: ${r.revoked}`);
       else {
+        setLinkToken(typeof r.linkToken === 'string' ? r.linkToken : '');
         const open = (r.seats ?? []).filter((x: { bot: boolean; nickname: string | null }) => !x.bot && x.nickname === null).length;
         setFull(open === 0);
         setOpenTableId(typeof r.openTableId === 'string' ? r.openTableId : null);
@@ -350,24 +352,40 @@ function Join({ tableId, onSeated, onWatch, shared = false, initialError = '' }:
     if (r.error) setError(r.error);
     else onSeated(shared ? { token: r.token, nickname: r.nickname, id: r.seat } : saveSeat(tableId, r.token, r.nickname));
   };
+  const isFullError = joinError?.code === 'TABLE_FULL';
+  const hasCapError = isCapError(joinError);
+  const showFullView = full || isFullError;
   return (
     <div className="join">
       <section className="card">
-        <h1>{full ? 'This table is full' : 'Join this table'}</h1>
-        {full ? (
+        <h1>{showFullView ? 'This table is full' : 'Join this table'}</h1>
+        {showFullView ? (
           <>
-            <p data-testid="table-full">Every seat at this table is taken. You can watch the match live{openTableId ? ' or join another open table' : ''}.</p>
-            <div className="join-actions">
-              {onWatch && (
-                <button type="button" className="primary" data-testid="watch-live" onClick={onWatch}>Watch live</button>
-              )}
-              {openTableId && !joinError && (
-                <a className="btn secondary" data-testid="join-open-table" href={`/t/${encodeURIComponent(openTableId)}`}>
-                  Join another open table
-                </a>
-              )}
-            </div>
+            <p data-testid="table-full">Every seat at this table is taken. You can watch the match live{openTableId ? ' or join another open table' : ' or jump into another open table'}.</p>
+            {isFullError && joinError ? (
+              <RecoveryPanel error={joinError} linkToken={linkToken || undefined} onWatch={onWatch} audience="player" />
+            ) : (
+              (onWatch || openTableId || linkToken) && (
+                <div className="join-actions">
+                  {onWatch && (
+                    <button type="button" className="primary" data-testid="watch-live" onClick={onWatch}>Watch live</button>
+                  )}
+                  {openTableId && (
+                    <a className="btn secondary" data-testid="join-open-table" href={`/t/${encodeURIComponent(openTableId)}`}>
+                      Join another open table
+                    </a>
+                  )}
+                  {linkToken && (
+                    <a className="btn secondary" data-testid="start-new-table" href={`/g/${linkToken}`}>
+                      Start a new table
+                    </a>
+                  )}
+                </div>
+              )
+            )}
           </>
+        ) : hasCapError && joinError ? (
+          <RecoveryPanel error={joinError} linkToken={linkToken || undefined} onWatch={onWatch} audience="player" />
         ) : (
           <>
             <p>Pick a nickname. No account needed.</p>
@@ -411,7 +429,7 @@ function Join({ tableId, onSeated, onWatch, shared = false, initialError = '' }:
             )}
           </div>
         )}
-        {joinError ? <RecoveryPanel error={joinError} /> : error && <p className="msg" data-testid="message" role="alert">{error}</p>}
+        {!hasCapError && error && <p className="msg" data-testid="message" role="alert">{error}</p>}
       </section>
       {!shared && <Invite tableId={tableId} />}
     </div>
@@ -552,15 +570,21 @@ const EXTENDED_SHAPES = [...SEAT_SHAPES, '★', '✚', '⬟', '⬢'];
 
 function Landing({ linkToken }: { linkToken: string }) {
   const [nickname, setNickname] = useState(lastNickname);
-  const [game, setGame] = useState<{ name: string; minSeats: number; maxSeats: number; publicListed?: boolean; openTables?: OpenTableListing[] } | null>(null);
+  const [game, setGame] = useState<{ name: string; minSeats: number; maxSeats: number; botDifficulty?: boolean; publicListed?: boolean; openTables?: OpenTableListing[] } | null>(null);
   const [players, setPlayers] = useState(0);
   const [botSeats, setBotSeats] = useState<number[]>([]);
+  const [botDifficulty, setBotDifficulty] = useState<BotDifficulty>('normal');
   const [turnTimer, setTurnTimer] = useState('');
   const [visibility, setVisibility] = useState<TableVisibility>('private');
   const [error, setError] = useState<ApiError | null>(null);
   const [busy, setBusy] = useState(false);
   const friendsBtnRef = useRef<HTMLButtonElement>(null);
   const botsBtnRef = useRef<HTMLButtonElement>(null);
+  const difficultyBtnRefs = useRef<Record<BotDifficulty, HTMLButtonElement | null>>({
+    easy: null,
+    normal: null,
+    hard: null,
+  });
 
   useDocumentTitle(formatShellTitle(game ? `Start a Table of ${game.name}` : 'Start a Table'));
   useEffect(() => {
@@ -570,6 +594,7 @@ function Landing({ linkToken }: { linkToken: string }) {
         setPlayers(r.minSeats);
         setBotSeats([]);
         setVisibility('private');
+        setBotDifficulty('normal');
       } else {
         setError(r?.error ? r : { error: 'That private link does not exist.', status: 404 });
       }
@@ -581,7 +606,8 @@ function Landing({ linkToken }: { linkToken: string }) {
   const effectiveBotSeats = showSeatSetup ? normalizeBotSeats(players, botSeats) : [];
   const effectiveBotCount = effectiveBotSeats.length;
   const mode: 'friends' | 'bots' = effectiveBotCount > 0 ? 'bots' : 'friends';
-  const preview = game && players > 0 ? seatPreviewEntries(players, effectiveBotSeats, nickname) : [];
+  const activeDifficulty = effectiveBotCount > 0 && game?.botDifficulty ? botDifficulty : undefined;
+  const preview = game && players > 0 ? seatPreviewEntries(players, effectiveBotSeats, nickname, activeDifficulty) : [];
   const openTables = Array.isArray(game?.openTables) ? game.openTables : [];
 
   const selectPlayers = (nextPlayers: number) => {
@@ -627,13 +653,28 @@ function Landing({ linkToken }: { linkToken: string }) {
     }
   };
 
+  const onDifficultyKeyDown = (e: ReactKeyboardEvent<HTMLButtonElement>) => {
+    const idx = BOT_DIFFICULTIES.indexOf(botDifficulty);
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      const next = BOT_DIFFICULTIES[(idx + 1) % BOT_DIFFICULTIES.length];
+      setBotDifficulty(next);
+      difficultyBtnRefs.current[next]?.focus();
+    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      const prev = BOT_DIFFICULTIES[(idx - 1 + BOT_DIFFICULTIES.length) % BOT_DIFFICULTIES.length];
+      setBotDifficulty(prev);
+      difficultyBtnRefs.current[prev]?.focus();
+    }
+  };
+
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setBusy(true);
     setError(null);
     const turnSeconds = turnTimer ? Number(turnTimer) : undefined;
     const effectiveVisibility: TableVisibility = game?.publicListed ? visibility : 'private';
-    const r = await startTable(linkToken, players, effectiveBotSeats, nickname.trim(), turnSeconds, effectiveVisibility);
+    const r = await startTable(linkToken, players, effectiveBotSeats, nickname.trim(), turnSeconds, activeDifficulty, effectiveVisibility);
     if ('tableId' in r) return location.assign(`/t/${r.tableId}`);
     setBusy(false);
     setError(r);
@@ -750,6 +791,28 @@ function Landing({ linkToken }: { linkToken: string }) {
                   </select>
                 </div>
               )}
+              {activeDifficulty && (
+                <div className="bot-difficulty-field">
+                  <span className="field-label" id="bot-difficulty-label">Bot difficulty</span>
+                  <div className="bot-difficulty" role="radiogroup" aria-labelledby="bot-difficulty-label">
+                    {BOT_DIFFICULTIES.map((tier) => (
+                      <button
+                        key={tier}
+                        ref={(el) => { difficultyBtnRefs.current[tier] = el; }}
+                        type="button"
+                        role="radio"
+                        aria-checked={botDifficulty === tier}
+                        tabIndex={botDifficulty === tier ? 0 : -1}
+                        data-testid={`difficulty-${tier}`}
+                        onClick={() => setBotDifficulty(tier)}
+                        onKeyDown={onDifficultyKeyDown}
+                      >
+                        {formatBotDifficulty(tier)}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
             </div>
           )}
           {preview.length > 0 && (
@@ -812,7 +875,7 @@ function Landing({ linkToken }: { linkToken: string }) {
             {busy ? 'Starting table…' : 'Start table'}
           </button>
         </form>
-        {error && <RecoveryPanel error={error} linkToken={linkToken} />}
+        {error && <RecoveryPanel error={error} linkToken={linkToken} audience="host" />}
       </section>
     </div>
   );
