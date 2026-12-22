@@ -69,7 +69,7 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean): TableScen
     const tx = x + plate.w * (fan && !narrow ? 0.52 : 0.5);
     const align = fan ? 'start' : 'middle';
     labels.push(
-      { id: `name:${seat}`, x: tx, y: y + plate.h * 0.3, text: say(seat), size: narrow ? 13 : 19, align },
+      { id: `name:${seat}`, x: tx, y: y + plate.h * 0.3, text: say(seat), size: narrow ? 13 : 19, align, fit: plate.w * (fan ? 0.5 : 0.94) - 4 },
       { id: `score:${seat}`, x: tx, y: y + plate.h * 0.68, text: String(v.scores[seat] ?? 0), size: narrow ? 22 : 34, align, look: 'strong' },
     );
   }
@@ -110,7 +110,7 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean): TableScen
 
   // Your hand and your score.
   if (f.seat !== null) {
-    const you = narrow ? { x: W / 2 - 75, y: H - card.h - 72, w: 150, h: 36 } : { x: 34, y: H - 116, w: 156, h: 90 };
+    const you = narrow ? { x: W / 2 - 75, y: H - card.h - 86, w: 150, h: 36 } : { x: 34, y: H - 116, w: 156, h: 90 };
     items.push({ id: `seat:${f.seat}`, kind: 'you', ...you, active: mine, label: `You: ${v.scores[f.seat]} points` });
     const score = String(v.scores[f.seat] ?? 0);
     if (narrow) labels.push({ id: 'you', x: W / 2, y: you.y + 18, text: `${say(f.seat)}  ${score}`, size: 17, look: 'strong' });

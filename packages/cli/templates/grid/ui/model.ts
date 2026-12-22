@@ -152,7 +152,7 @@ export function model(msg: ToGame, narrow: boolean, local: string | null): Harbo
       data: { lamp: l.id },
     });
     // In the corner of its square, clear of the shutter whichever way it faces.
-    if (lit[l.id]) items.push({ id: `pips:${l.id}`, kind: 'pips', x: board.x + (l.x + 0.56) * size, y: board.y + (l.y + 0.03) * size, w: size * 0.41, h: size * 0.23, label: '', owner: 1 - s.seats.indexOf(l.seat), lit: Math.min(2, lit[l.id]) });
+    if (lit[l.id]) items.push({ id: `pips:${l.id}`, kind: 'pips', x: board.x + (l.x + (narrow ? 0.36 : 0.52)) * size, y: board.y + (l.y + (narrow ? -0.06 : 0.02)) * size, w: size * (narrow ? 0.68 : 0.46), h: size * (narrow ? 0.36 : 0.26), label: '', owner: 1 - s.seats.indexOf(l.seat), lit: Math.min(2, lit[l.id]) });
   }
 
   // Last, the way it faces: a tap on the square next to it turns it.

@@ -8,7 +8,7 @@ import { GAME_ID, GAME_NAME } from './id.ts';
 export const ROUNDS = 6;
 /** `haul` names the treasure, so the table can carry it to whoever wins it. */
 export type Wreck = { haul: string; coins: number };
-export type Play = { seat: SeatId; card: string; wreck: number; won: number };
+export type Play = { seat: SeatId; card: string; wreck: number; won: number; haul: string | null };
 export type Move = { card: string; wreck: number };
 export type State = {
   seats: SeatId[];
@@ -33,7 +33,7 @@ export function winner(plays: { seat: SeatId; card: string }[]): SeatId | null {
 }
 
 function resolve(s: State): { state: State; events: GameEvent[] } {
-  const plays = s.seats.map((seat) => ({ seat, ...s.chosen[seat]!, won: 0 }));
+  const plays = s.seats.map((seat) => ({ seat, ...s.chosen[seat]!, won: 0, haul: null as string | null }));
   const coins = { ...s.coins };
   const deck = [...s.deck];
   const wrecks = s.wrecks.map((w, i) => {
@@ -41,7 +41,7 @@ function resolve(s: State): { state: State; events: GameEvent[] } {
     if (!here.length) return { ...w, coins: w.coins + 1 };
     const seat = winner(here);
     if (!seat) return w;
-    here.find((p) => p.seat === seat)!.won = w.coins;
+    Object.assign(here.find((p) => p.seat === seat)!, { won: w.coins, haul: w.haul });
     coins[seat] += w.coins;
     return deck.shift()!;
   });

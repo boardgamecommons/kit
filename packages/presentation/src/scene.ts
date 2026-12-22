@@ -2,7 +2,7 @@
 // the Compatibility (2D canvas) renderer and the accessibility mirror all read it, so the Compatibility renderer is
 // never a second game. Positions are in the scene's own units; renderers scale them to the screen.
 // Part of @boardgamecommons/presentation, which every Kit game's frame imports.
-import type { Json } from '@boardgamecommons/core';
+import { canonicalJson, type Json } from '@boardgamecommons/core';
 
 /** Explains a move on the board itself. The model works it out from the view; the Kit lights it up on every renderer. Say the same in the
  * item's `label`, for players who hear the table. */
@@ -73,6 +73,8 @@ export interface Label {
   size?: number;
   /** Which point of the text sits at (x, y). Default 'middle'. */
   align?: 'start' | 'middle' | 'end';
+  /** Widest it may be, in scene units: a name that is longer, or enlarged, ends in an ellipsis. Default: as wide as its words. */
+  fit?: number;
   /** `strong` for the number or name that matters, `badge` for text on a pill. */
   look?: 'plain' | 'strong' | 'badge';
   colour?: string;
@@ -98,6 +100,9 @@ export interface Scene<I extends Item = Item> {
   badge?: string;
   items: I[];
   labels?: Label[];
+  /** Where pieces that have left the table went, by piece: the seat that won the coins. For what only the new frame knows; it overrides
+   * the `to` a piece had while it was here. */
+  gone?: Record<string, string>;
   /** A lit line through places in order, such as a winning chain. It draws itself when it first appears and stays while the Scene has it. */
   path?: { through: Spot[]; colour?: string; width?: number };
   /** For a board of many small cells. A finger on it opens a lens over the nearest one; sliding aims and lifting chooses, so the whole board
@@ -125,8 +130,8 @@ export function minWidthFine(scene: Scene): number | undefined {
 
 /** Legal index of a move, or undefined, for building items. */
 export const indexOf = (legal: Json[], move: Json): number | undefined => {
-  const key = JSON.stringify(move);
-  const i = legal.findIndex((m) => JSON.stringify(m) === key);
+  const key = canonicalJson(move);
+  const i = legal.findIndex((m) => canonicalJson(m) === key);
   return i < 0 ? undefined : i;
 };
 

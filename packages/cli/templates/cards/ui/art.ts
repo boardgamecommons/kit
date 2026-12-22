@@ -1,7 +1,7 @@
 // Suit Streak's look, painted with ordinary 2D canvas calls. Paint each thing once, from (0, 0) to (w, h): the Kit draws it on the GPU stage and
 // on the Compatibility renderer, moves it between places, lifts it, and casts its shadow. Change anything here and see it at once in `bgc dev`.
 import { cardFan, cardStock, darker, lighter, outline, words, type G, type Paint, type TableArt } from '@boardgamecommons/presentation';
-import { suitOf, type CardData, type TableScene } from './model.ts';
+import { SUITS, suitOf, type CardData, type TableScene } from './model.ts';
 
 const GOLD = '#d9b26a';
 const NIGHT = '#1d2740';
@@ -155,7 +155,13 @@ export const art: TableArt<TableScene> = {
         g.beginPath();
         g.roundRect(3, 3, t.w - 6, t.h - 6, t.w * 0.07);
         [g.lineWidth, g.strokeStyle, g.globalAlpha] = [1.75, p.contrast ? (p.dark ? '#ffffff' : '#000000') : GOLD, p.contrast ? 1 : 0.55];
-        return g.stroke();
+        g.stroke();
+        // The three suits, stamped into the cloth.
+        Object.values(SUITS).forEach(({ mark }, i) => {
+          [g.fillStyle, g.textAlign, g.textBaseline, g.font] = [g.strokeStyle, 'center', 'middle', `${t.w * 0.2}px system-ui, sans-serif`];
+          g.fillText(mark, t.w * (0.26 + i * 0.24), t.h / 2);
+        });
+        return;
       }
       // As many cards deep as there are cards left, up to eight.
       for (let i = Math.min(8, t.count) - 1; i >= 0; i--) {

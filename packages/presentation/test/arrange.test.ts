@@ -1,0 +1,27 @@
+// Players who enlarge their text get the same table with room made for the words.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { arrange } from '../src/arrange.ts';
+import type { Label } from '../src/scene.ts';
+
+const scene = { width: 400, height: 300 };
+const name: Label = { id: 'name', x: 200, y: 100, text: 'Greta', size: 20 };
+const score: Label = { id: 'score', x: 200, y: 128, text: '12', size: 30, look: 'strong' };
+const measure = (l: Label) => l.text.length * 0.6;
+
+test('ordinary text stays exactly where the model put it', () => {
+  assert.deepEqual(arrange(scene, [name, score], 1, measure), [name, score]);
+});
+
+test('enlarged words part instead of lying over each other', () => {
+  const [a, b] = arrange(scene, [name, score], 2, measure);
+  assert.deepEqual([a.size, b.size], [40, 60]);
+  assert.ok(b.y - a.y >= (a.size + b.size) * 0.47, `${b.y - a.y} apart`);
+  assert.equal(a.y + b.y, name.y + score.y, 'about the middle they shared');
+});
+
+test('labels side by side keep their line, and none leaves the table', () => {
+  const [left, right] = arrange(scene, [{ ...name, x: 60 }, { ...name, id: 'far', x: 390, align: 'start' }], 2, measure);
+  assert.equal(left.y, right.y);
+  assert.ok(right.x + measure(name) * 40 <= scene.width);
+});

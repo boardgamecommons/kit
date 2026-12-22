@@ -367,11 +367,11 @@ test('floating .live .msg alerts dismiss on click or Escape, Rematch guards doub
         await fallbackInput.waitFor();
         assert.equal(await fallbackInput.inputValue(), `${baseUrl}/t/fin1`);
         await page.getByText(/Clipboard unavailable/i).waitFor();
-        const selected = await page.evaluate(() => {
+        // The address is selected just after the field appears, ready to copy by hand.
+        await page.waitForFunction((want: string) => {
           const el = document.querySelector<HTMLInputElement>('input.invite-url-input');
-          return el ? el.value.slice(el.selectionStart ?? 0, el.selectionEnd ?? 0) : '';
-        });
-        assert.equal(selected, `${baseUrl}/t/fin1`, 'fallback input text is selected');
+          return el?.value.slice(el.selectionStart ?? 0, el.selectionEnd ?? 0) === want;
+        }, `${baseUrl}/t/fin1`, { timeout: 5000 });
 
         // 4. Open a second tab as co-player on fin1, then double-click Rematch on tab 1.
         const coPlayer = await ctx.newPage();

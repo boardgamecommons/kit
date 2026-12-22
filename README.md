@@ -5,11 +5,11 @@ bots for the empty seats.
 
 ![Two players' tables side by side. Each sees only the back of the other's card until everyone has chosen, then the cards turn over and the coins go to the winner.](docs/images/two-players.webp)
 
-That is Salvage, one of the starters: 119 lines of rules, and a table described in two files. On the left is Ada's screen,
-on the right Ben's. Ben's browser is never sent Ada's card, so there is nothing to peek at.
+That is Salvage, one of the starters: about 120 lines of rules, and a table described in two files. On the left is Ada's screen,
+on the right Ben's. Until the reveal, Ben's browser is never sent Ada's card, so there is nothing to peek at.
 
 ```sh
-npm install @boardgamecommons/cli
+npm install @boardgamecommons/cli@next
 npx bgc init my-game --template bluff
 cd my-game && npm install
 npx bgc dev .
@@ -32,7 +32,7 @@ Crosslight is a starter. Hex, Hearts and Terraces are in [`packages/games`](pack
 
 ## What the Kit does for you
 
-- **Rules are a pure function.** You write `setup`, `legalMoves`, `applyMove`, and `projectView`: what each seat may see. The Kit adds undo,
+- **Rules are a pure function.** You write `setup`, `getLegalMoves`, `applyMove`, and `projectView`: what each seat may see. The Kit adds undo,
   replay, reconnection, turn clocks and bots.
 - **Draw a piece once.** Say where things are, and paint each kind of thing in one function. Cards deal, turn over, slide
   and cast shadows on their own, on a GPU stage or a plain canvas.

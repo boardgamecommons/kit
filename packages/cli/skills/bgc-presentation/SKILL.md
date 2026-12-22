@@ -38,7 +38,8 @@ animation code and no PixiJS code.
 ## Make the table feel physical
 
 - **A thing is one piece wherever it lies.** Give the card in the hand and the same card on the table one `piece`. Say
-  where it comes `from` (a deck, a seat) and where it goes `to`. Change `side` to turn it over, `tilt` to lay it askew.
+  where it comes `from` (a deck, a seat) and where it goes `to`; when only the new frame knows, such as who won it, use the
+  Scene's `gone`. Change `side` to turn it over, `tilt` to lay it askew.
 - **Never leak through motion.** A face-down card's `piece` and `id` must not name the card. `bluff` uses the seat and round.
 - **Paint from the pieces the Kit has** before drawing your own: `cardStock`, `playingCard`, `cardBack`, `cardFan`, `stone`,
   `socket`, `frame`, `outline`, and `p.material('felt' | 'walnut' | 'slate' | ...)`.
@@ -52,7 +53,8 @@ animation code and no PixiJS code.
   `2×2 = 4`. Work it out in the model from the view, and say the same in the item's `label`.
 - **`choose(msg, local, ['card', 'wreck'])`** makes a move in several taps. It narrows `legalMoves` a field at a time, so
   the table never offers a step that leads nowhere. Spread `c.tap(field, value)` into the item. `settle` proposes one of the
-  moves left, so the last field is optional.
+  moves left, so the last field is optional. Where players choose at once, pass the round as `turn`, or a rival's move
+  empties your hand.
 - **`path`** is a lit line for a fact that stays, such as a winning chain. `fx` in `moments()` is decoration and may not play.
 - **`aim: true`** on a board of many small cells opens a lens under a finger, so the whole board fits a phone. Give each cell
   a `short` name.

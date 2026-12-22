@@ -113,3 +113,13 @@ test('a dragged piece is under the pointer, above everything, and goes home when
   rest(m);
   assert.deepEqual([pose(m, 'a').x, pose(m, 'a').y], [5, 5]);
 });
+
+test('a piece that leaves goes where the new scene says, not where the old one guessed', () => {
+  const m = new Motion();
+  const seats = [item('ada', 0), item('ben', 90)];
+  const before = scene(...seats, item('coins', 50, { to: 'ada' }));
+  m.sync(before, null, opts());
+  m.sync({ ...scene(...seats), gone: { coins: 'ben' } }, before, opts());
+  m.tick(300);
+  assert.ok(pose(m, 'coins').x > 55, 'towards Ben');
+});

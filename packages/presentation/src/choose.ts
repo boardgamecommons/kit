@@ -1,6 +1,6 @@
 // Moves made in several taps: a piece, then a square, then a facing. The rules still list whole moves; this narrows that list one field at a
 // time, so nothing on the table can offer a step that leads to no legal move. Pure logic over frame.legalMoves, so node can test it.
-import type { Json } from '@boardgamecommons/core';
+import { canonicalJson, type Json } from '@boardgamecommons/core';
 import type { Item } from './scene.ts';
 
 /** What `model` is given: this much of ToGame. */
@@ -21,10 +21,13 @@ export interface Choice<M> {
   tap<K extends keyof M & string>(field: K, value: M[K], settle?: (left: M[]) => M | undefined): Pick<Item, 'select' | 'move' | 'moveIndex' | 'selected'>;
 }
 
-const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
+/** A move is its fields and values, in whatever order they were written, as the kernel compares them. */
+const same = (a: unknown, b: unknown) => a === b || (a !== undefined && b !== undefined && canonicalJson(a as Json) === canonicalJson(b as Json));
 
-/** `fields` are the move's fields in the order a player chooses them. `local` is the model's third argument. */
-export function choose<M extends { [key: string]: Json }>({ frame, pending }: Choosing, local: string | null, fields: (keyof M & string)[]): Choice<M> {
+/** `fields` are the move's fields in the order a player chooses them. `local` is the model's third argument. A choice lasts until anything
+ * happens at the table; where players choose at the same time, pass `turn`, such as the round, so a rival's move does not take the piece out
+ * of your hand. */
+export function choose<M extends { [key: string]: Json }>({ frame, pending }: Choosing, local: string | null, fields: (keyof M & string)[], turn: string | number = frame.seq): Choice<M> {
   const legal = frame.legalMoves as M[];
   const fits = (picks: Partial<M>) => legal.filter((m) => fields.every((f) => !(f in picks) || same(m[f], picks[f])));
   let picked: Partial<M> = {};
@@ -32,8 +35,8 @@ export function choose<M extends { [key: string]: Json }>({ frame, pending }: Ch
   if (waiting) picked = Object.fromEntries(fields.map((f) => [f, waiting[f]])) as Partial<M>;
   else if (local?.startsWith('{')) {
     // A choice belongs to the turn it was made in: the same piece is not still in hand on your next one.
-    const was = JSON.parse(local) as { seq: number; picks: Partial<M>; proposed?: boolean };
-    if (was.seq === frame.seq)
+    const was = JSON.parse(local) as { turn: string | number; picks: Partial<M>; proposed?: boolean };
+    if (was.turn === turn)
       // A choice that proposed a move, with no move waiting now, was taken back.
       for (const f of was.proposed ? fields.slice(0, -1).slice(0, 1) : fields) {
         if (!(f in was.picks) || !fits({ ...picked, [f]: was.picks[f] }).length) break;
@@ -55,7 +58,7 @@ export function choose<M extends { [key: string]: Json }>({ frame, pending }: Ch
       const pick = fields.indexOf(field) === fields.length - 1 ? left[0] : settle?.(left);
       const move = pick && left.find((m) => same(m, pick));
       return {
-        select: JSON.stringify({ seq: frame.seq, picks, ...(move ? { proposed: true } : {}) }),
+        select: JSON.stringify({ turn, picks, ...(move ? { proposed: true } : {}) }),
         selected: field in picked && same(picked[field], value),
         ...(move ? { move, moveIndex: legal.indexOf(move) } : {}),
       };

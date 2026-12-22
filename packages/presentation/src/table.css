@@ -15,9 +15,9 @@ body { font-family: var(--bgc-font); background: var(--bgc-surface); color: var(
 .table[data-surface=dark] :is(.hud-strip, .tray, .labels) { --bgc-ink: #f8f1e3; --bgc-ink-soft: #ded5c3; --bgc-surface: #1b1510; --bgc-line: #8d8471; --bgc-legal: #f0c060; --bgc-legal-bg: #1b1510; }
 .table[data-surface=light] :is(.hud-strip, .tray, .labels) { --bgc-ink: #1d1712; --bgc-ink-soft: #40362b; --bgc-surface: #fffaf0; --bgc-line: #7a6d5b; --bgc-legal: #245a31; --bgc-legal-bg: #fffaf0; }
 
-/* Words on the stage, placed in scene units and never under 12 px. */
+/* Words on the stage, placed in scene units, never under 12 px, and as many times larger as the player's text setting says. */
 .labels { position: absolute; inset: 0; pointer-events: none; container-type: inline-size; color: var(--bgc-ink); }
-.label { position: absolute; transform: translate(var(--pull), -50%); font-size: max(calc(var(--size) * 100cqw), 0.75rem); line-height: 1.2; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.label { position: absolute; transform: translate(var(--pull), -50%); font-size: max(calc(var(--size) * 100cqw), 0.75rem); line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
 .label[data-look=strong] { font-weight: 750; }
 .label[data-look=badge] { font-weight: 700; padding: 0.1em 0.6em; border-radius: 999px; background: var(--bgc-surface); }
 .hud-strip { display: flex; flex-wrap: wrap; align-items: center; gap: var(--bgc-space-2); flex: none; min-width: 0; max-width: 100%; }

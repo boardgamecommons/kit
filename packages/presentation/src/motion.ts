@@ -158,7 +158,7 @@ export class Motion {
         this.actors.delete(id);
         continue;
       }
-      const to = at(a.next.to);
+      const to = at(scene.gone?.[id] ?? a.next.to);
       a.leaving = true;
       a.liftTo = 0;
       [a.toX, a.toY] = to ? [to.x, to.y] : [a.x, a.y];

@@ -168,8 +168,10 @@ test('the grid and bluff starters draw on both renderers, pass axe in High Contr
       const soft = await browser();
       try {
         // What a player taps, in order: a piece, then where it goes.
+        let bluff = '';
         for (const [template, piece, target] of [['grid', '[data-lamp]', '[data-cell][data-legal=true]'], ['bluff', '[aria-label^="Card"]', '[data-wreck][data-legal=true]']]) {
           const { linkToken } = await push(stack, join(cwd, template));
+          if (template === 'bluff') bluff = linkToken;
           const { ctx, page, frame, errors } = await seat(soft, stack, linkToken, 2, true);
           assert.equal(await frame.locator('.stage').getAttribute('data-renderer'), 'compat', `${template}: software WebGL starts on Compatibility`);
           await frame.evaluate(axeSource);
@@ -190,6 +192,34 @@ test('the grid and bluff starters draw on both renderers, pass axe in High Contr
           assert.deepEqual(errors, [], `${template}: no errors`);
           await ctx.close();
         }
+
+        // Everyone chooses at once: a rival's move takes neither the card in your hand nor the bid you have yet to confirm.
+        const { joinUrl } = await createTable(stack, bluff, 3, []);
+        const [ada, ben, cat] = await Promise.all(
+          ['Ada', 'Ben', 'Cat'].map(async (name) => {
+            const page = await (await soft.newContext({ viewport: { width: 1024, height: 900 } })).newPage();
+            await page.goto(joinUrl);
+            await page.locator('input[name=nickname]').fill(name);
+            await page.locator('[data-testid=join]').click();
+            await page.locator('[data-testid=seat-view][data-your-turn=true]').waitFor();
+            const frame = page.frames().find((f: any) => f !== page.mainFrame())!;
+            await frame.locator('.stage').waitFor();
+            const confirm = page.locator('[data-testid=confirm-move]:enabled');
+            const pick = async (selector: string) => frame.locator(selector).first().press('Enter');
+            return { frame, confirm, pick, bid: async () => (await pick('[aria-label^="Card"]'), await pick('[data-wreck][data-legal=true]'), await confirm.click()) };
+          }),
+        );
+        assert.match((await ada.frame.locator('#board-facts').textContent()) ?? '', /Wreck 1, \d coins/, 'the wrecks can be heard before a card is chosen');
+        const ready = (n: number) => ada.frame.waitForFunction((n: number) => [...document.querySelectorAll('#board-facts')].some((e) => (e.textContent!.match(/, ready/g) ?? []).length === n), n);
+        await ada.pick('[aria-label^="Card"]');
+        await ben.bid();
+        await ready(1);
+        await ada.pick('[data-wreck][data-legal=true]');
+        await ada.confirm.waitFor();
+        await cat.bid();
+        await ready(2);
+        await ada.confirm.click();
+        await ada.frame.locator('[aria-label*=" sent "], #board-facts').filter({ hasText: / sent / }).first().waitFor({ state: 'attached' });
       } finally {
         await soft.close();
       }

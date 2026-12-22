@@ -83,7 +83,7 @@ export function Mirror({ scene, label, onPick, onDrag, onAim, pointer }: { scene
   const targets = scene.items.filter((i) => pressable(i) || i.dropTarget);
   // Aiming goes by whose centre is nearest, never by which 44 px button happens to lie on top.
   const aiming = useRef<{ item: Item | null; finger: number } | null>(null);
-  const lifted = useRef(0);
+  const lifted = useRef(-Infinity);
   const nearest = (e: PointerEvent<HTMLElement>): Aim & { item: Item | null } => {
     const box = e.currentTarget.getBoundingClientRect();
     const [x, y] = [e.clientX - box.left, e.clientY - box.top];
@@ -127,7 +127,7 @@ export function Mirror({ scene, label, onPick, onDrag, onAim, pointer }: { scene
     // The browser's own click follows a lift; the lens has already chosen. Enter and a screen reader's press have no click count.
     onClickCapture: (e: MouseEvent<HTMLElement>) => e.detail > 0 && performance.now() - lifted.current < 500 && e.stopPropagation(),
   };
-  const facts = scene.items.filter((i) => !pressable(i) && !i.dropTarget);
+  const facts = scene.items.filter((i) => !pressable(i));
   return (
     <DndContext sensors={sensors} onDragStart={start} onDragMove={(e) => (onDrag(unit(e)), pointer?.set(e.over ? String(e.over.id).slice('drop:'.length) : null))} onDragEnd={end} onDragCancel={() => (onDrag(null), pointer?.set(null))} accessibility={{ restoreFocus: true, screenReaderInstructions: { draggable: 'Press to choose it, or drag it onto the table.' } }}>
       <div className="mirror" role="group" data-aim={scene.aim || undefined} {...aim} aria-label={label} aria-describedby="board-facts">

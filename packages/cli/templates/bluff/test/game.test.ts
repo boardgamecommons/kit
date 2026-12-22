@@ -1,7 +1,7 @@
 // Example rules tests: run them with `npm test`. The kernel here is the one the host runs, so a match played here plays the same way at a table.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { act, admit, describeProblem, hostOf, startMatch } from '@boardgamecommons/core';
+import { act, admit, describeProblem, hostOf, startMatch, type Json } from '@boardgamecommons/core';
 import game, { winner } from '../src/index.ts';
 
 const host = hostOf(game);
@@ -25,9 +25,13 @@ test('a choice stays secret until everyone has made one', async () => {
   const first = await act(host, rec, 's0', { kind: 'move', move: { card: 's0-4', wreck: 1 } });
   assert.ok(first.ok, first.ok ? '' : first.error);
   rec = first.rec;
-  const { view } = await host.view(rec.state, 's1');
-  assert.deepEqual((view as { ready: string[] }).ready, ['s0']);
-  assert.ok(!JSON.stringify(view).includes('s0-4'));
+  assert.deepEqual(((await host.view(rec.state, 's1')).view as { ready: string[] }).ready, ['s0']);
+  // Neither the card nor where it went: a rival and someone watching see the same table whatever was chosen.
+  const start = await startMatch(host, { version: 'test', seats: ['s0', 's1'], bots: [], seed: 'any seed' });
+  const other = await act(host, start, 's0', { kind: 'move', move: { card: 's0-6', wreck: 2 } });
+  assert.ok(other.ok);
+  for (const viewer of ['s1', null]) assert.deepEqual(await host.view(rec.state, viewer), await host.view(other.rec.state as Json, viewer));
+  assert.deepEqual(rec.log.at(-1)?.events, other.rec.log.at(-1)?.events, 'and the public log says the same');
   const second = await act(host, rec, 's1', { kind: 'move', move: { card: 's1-2', wreck: 1 } });
   assert.ok(second.ok, second.ok ? '' : second.error);
   const after = second.rec.state as { round: number; last: { seat: string; won: number }[] };

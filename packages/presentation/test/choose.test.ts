@@ -53,3 +53,16 @@ test('a choice does not outlive its turn, and other local values are left alone'
   assert.deepEqual(pick(at(2), select!).picked, {});
   assert.deepEqual(pick(at(1), 'some other choice').picked, {});
 });
+
+test('a choice survives a rival choosing at the same time when the game names the turn', () => {
+  const round = (seq: number, turn: number, local: string | null) => choose<Move>(at(seq), local, ['lamp', 'to', 'face'], turn);
+  const held = round(1, 0, null).tap('lamp', 'a').select!;
+  assert.deepEqual(round(2, 0, held).picked, { lamp: 'a' }, 'the table moved on, the round did not');
+  assert.deepEqual(round(3, 1, held).picked, {}, 'a new round starts empty-handed');
+  assert.deepEqual(pick(at(2), pick(at(1), null).tap('lamp', 'a').select!).picked, {}, 'without a turn, any move at the table clears it');
+});
+
+test('a settled move may name its fields in any order', () => {
+  const c = pick(at(1), pick(at(1), null).tap('lamp', 'a').select!);
+  assert.equal(c.tap('to', '1', () => ({ face: 1, to: '1', lamp: 'a' })).moveIndex, 1);
+});

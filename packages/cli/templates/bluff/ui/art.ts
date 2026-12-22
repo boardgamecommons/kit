@@ -214,11 +214,25 @@ export const art: TableArt<SeaScene> = {
         mark(g, t.crew, t.w / 2, t.h * 0.81, t.w * 0.075);
         g.fill();
       }
+      if (t.tied) {
+        // Matched, so neither counts: dulled, and its number struck through.
+        if (!p.contrast) {
+          g.beginPath();
+          g.roundRect(0, 0, t.w, t.h, t.w * 0.09);
+          g.fillStyle = 'rgba(40, 34, 28, 0.5)';
+          g.fill();
+        }
+        g.beginPath();
+        g.moveTo(t.w * 0.14, t.h * 0.47);
+        g.lineTo(t.w * 0.86, t.h * 0.47);
+        [g.strokeStyle, g.lineWidth] = [p.contrast ? '#000000' : '#fff4d6', t.w * 0.07];
+        g.stroke();
+      }
       if (t.selected || t.won) outline(g, t.w, t.h, { radius: t.w * 0.09, state: 'chosen', colour: '#ffcf5c' }, p);
       else if (t.select !== undefined) outline(g, t.w, t.h, { radius: t.w * 0.09, state: 'legal', colour: '#6b4a22' }, p);
     }
   },
-  look: (t) => JSON.stringify([t.kind, t.w, t.h, t.selected, t.moveIndex !== undefined, t.select !== undefined, 'crew' in t && t.crew, 'value' in t && t.value, 'won' in t && t.won, 'hull' in t && t.hull % 2, 'coins' in t && t.coins, 'active' in t && t.active]),
+  look: (t) => JSON.stringify([t.kind, t.w, t.h, t.selected, t.moveIndex !== undefined, t.select !== undefined, 'crew' in t && t.crew, 'value' in t && t.value, 'won' in t && t.won, 'tied' in t && t.tied, 'hull' in t && t.hull % 2, 'coins' in t && t.coins, 'active' in t && t.active]),
   height: (t) => ({ card: 1, coins: 3, wreck: 0, crew: 1 })[t.kind],
   cut: (t) => t.kind === 'coins',
 

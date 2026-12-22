@@ -3,7 +3,7 @@
 // The table fills the viewport and never scrolls (ADR 0005 (b)5); seats, moves and invite live in a drawer.
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { CHAT_HISTORY_LIMIT, CHAT_MAX_LENGTH, HOST_PROTOCOL_VERSIONS, INIT, SEAT_SHAPES, agreeProtocol, legalIndex, type ChatMessage, type ClientMessage, type Frame, type GameEvent, type HudInfo, type HudTool, type Init, type Json, type Platform, type ReactionEvent, type ReactionId, type ServerMessage, type ToFrame, type ToShell } from '@boardgamecommons/core';
+import { CHAT_HISTORY_LIMIT, CHAT_MAX_LENGTH, HOST_PROTOCOL_VERSIONS, INIT, SEAT_SHAPES, agreeProtocol, canonicalJson, legalIndex, type ChatMessage, type ClientMessage, type Frame, type GameEvent, type HudInfo, type HudTool, type Init, type Json, type Platform, type ReactionEvent, type ReactionId, type ServerMessage, type ToFrame, type ToShell } from '@boardgamecommons/core';
 import { api, apiUrl, isStorageFailed, joinTable, removeSeat, saveSettings, settings, updateSeatMeta, wsUrl, type ApiError } from './store.ts';
 import { isCapError, RecoveryPanel } from './recovery.tsx';
 import { computeSkewMs, formatCountdown, isLowTime, notifyTurn, playTurnChime, remainingTurnMs } from './turn-clock.ts';
@@ -289,7 +289,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
     if (!gameTitle || !onGameName) return;
     onGameName(gameTitle);
   }, [gameTitle, onGameName]);
-  const [picked, setPicked] = useState<{ seq: number; move: Json } | null>(null);
+  const [picked, setPicked] = useState<{ legal: string; move: Json } | null>(null);
   const [shownSeq, setShownSeq] = useState<number | null>(null); // the seq the game frame last drew
   const [outdated, setOutdated] = useState(false); // the game speaks no Host protocol version this shell does
   const [drawer, setDrawer] = useState<boolean | null>(null); // null: open while seats are empty or the game is over
@@ -430,7 +430,11 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   useEffect(() => setSlot(document.getElementById('top-slot')), []);
 
-  const pending = picked && frame && picked.seq === frame.seq ? picked.move : null;
+  // A chosen move waits for Confirm while other players act, as they do when everyone chooses at once. It lapses, for good, when what you may
+  // do changes.
+  const legalNow = frame ? canonicalJson(frame.legalMoves) : '';
+  const pending = picked && picked.legal === legalNow ? picked.move : null;
+  useEffect(() => setPicked((p) => (p && p.legal !== legalNow ? null : p)), [legalNow]);
   const openSeats = info?.seats.filter((x) => !x.bot && x.nickname === null).length ?? 0;
   // At the end the game shows its own result: open the drawer only where it leaves the table in view.
   const drawerOpen = drawer ?? (!shared && (openSeats > 0 || (!!frame?.outcome && roomy)));
@@ -568,7 +572,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
       if (msg?.t !== 'propose' || !f || token === null) return;
       setMessage('');
       // A legal move waits for the player's confirm; anything else goes to the server, whose refusal explains it.
-      if (legalIndex(f, msg.move) >= 0) setPicked({ seq: f.seq, move: msg.move });
+      if (legalIndex(f, msg.move) >= 0) setPicked({ legal: canonicalJson(f.legalMoves), move: msg.move });
       else send({ t: 'move', move: msg.move, clientMoveId: newId() });
     };
     // The sandboxed frame's origin is opaque, so '*' is the only target that reaches it; the port is private.
@@ -978,7 +982,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
         <span className="banner-dot" aria-hidden="true" />
         {spectating && (
           <span className="banner-badge spectator-badge" data-testid="spectating-badge">
-            {online && !revokedReason ? 'Spectating · Live' : 'Spectating'}
+            Watching{online && !revokedReason && <span className="live"> · Live</span>}
           </span>
         )}
         {hudInfo?.badge && !revokedReason && frame && !frame.outcome && (
