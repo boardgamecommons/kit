@@ -688,3 +688,59 @@ test('catalog read queries use secondary indexes without full table scans', () =
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('GET /api/v1/tables/:id returns winners, scores, moves, endedAt, and durationMs once ended', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bgc-table-stats-'));
+  const db = nodeDb(join(dir, 'catalog.sqlite'));
+  try {
+    const catalog = catalogOn(db);
+    catalog.addVersion({ version_id: 'hearts@1.0.0+d', game_id: 'hearts', semver: '1.0.0', name: 'Hearts', digest: 'd', ui: null, min_seats: 4, max_seats: 4, ai: null }, 'link-hearts');
+    const ctx = makeCtx(catalog);
+    ctx.budget.maxRooms = 5;
+    const call = (method: string, path: string, body?: unknown) =>
+      handleApi(new Request(`https://shell.example/api/v1/${path}`, {
+        method,
+        headers: body === undefined ? {} : { 'content-type': 'application/json' },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      }), ctx);
+
+    const created = await (await call('POST', 'tables', { linkToken: 'link-hearts', seats: 4, bots: [1, 2, 3] })).json() as { tableId: string };
+    const before = await (await call('GET', `tables/${created.tableId}`)).json() as Record<string, unknown>;
+    assert.equal(before.ended, false);
+    assert.equal('winners' in before, false);
+    assert.equal('scores' in before, false);
+    assert.equal('moves' in before, false);
+    assert.equal('endedAt' in before, false);
+    assert.equal('durationMs' in before, false);
+
+    const row = catalog.table(created.tableId)!;
+    const endedAt = row.created + 684_000;
+    const scores = { s0: 28, s1: 54, s2: 67, s3: 104 };
+    catalog.recordMoves(created.tableId, 42, ['s0'], endedAt, scores);
+
+    const after = await (await call('GET', `tables/${created.tableId}`)).json() as Record<string, unknown>;
+    assert.equal(after.ended, true);
+    assert.deepEqual(after.winners, ['s0']);
+    assert.deepEqual(after.scores, scores);
+    assert.equal(after.moves, 42);
+    assert.equal(after.endedAt, endedAt);
+    assert.equal(after.durationMs, 684_000);
+
+    // Games that omit Outcome.scores return scores: null while still returning winners, moves, endedAt, durationMs.
+    const noScoresTable = await (await call('POST', 'tables', { linkToken: 'link-hearts', seats: 4, bots: [1, 2, 3] })).json() as { tableId: string };
+    const noScoresRow = catalog.table(noScoresTable.tableId)!;
+    const endedAt2 = noScoresRow.created + 12_500;
+    catalog.recordMoves(noScoresTable.tableId, 9, ['s1'], endedAt2);
+    const afterNoScores = await (await call('GET', `tables/${noScoresTable.tableId}`)).json() as Record<string, unknown>;
+    assert.equal(afterNoScores.ended, true);
+    assert.deepEqual(afterNoScores.winners, ['s1']);
+    assert.equal(afterNoScores.scores, null);
+    assert.equal(afterNoScores.moves, 9);
+    assert.equal(afterNoScores.endedAt, endedAt2);
+    assert.equal(afterNoScores.durationMs, 12_500);
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+

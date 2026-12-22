@@ -16,8 +16,8 @@ export type Db = {
 
 export type Version = { version_id: string; game_id: string; semver: string; name: string; digest: string; ui: string | null; min_seats: number; max_seats: number; ai: string | null; host_protocol: number; revoked: string | null; created: number };
 export type Table = { table_id: string; version_id: string; link_token: string; seats: number; bots: string; turn_seconds: number | null; created: number;
-  /** Playtest results (R-6, ADR 0003): the room reports each commit; `ended` and `winners` (JSON) once it has an outcome. */
-  moves: number; last_move: number | null; ended: number | null; winners: string | null;
+  /** Playtest results (R-6, ADR 0003): the room reports each commit; `ended`, `winners` (JSON), and optional `scores` (JSON) once it has an outcome. */
+  moves: number; last_move: number | null; ended: number | null; winners: string | null; scores: string | null;
   /** Server-linked successor table once a seated player starts a rematch. */
   rematch_table_id: string | null };
 export type IssueReport = { id: number; table_id: string; seat: string; category: string; note: string; seq: number; submitted: number };
@@ -64,6 +64,8 @@ export function catalogOn(db: Db) {
     db.exec('ALTER TABLE seats ADD COLUMN tester_id TEXT;');
   if (!db.all<{ name: string }>('PRAGMA table_info(tables)').some((c) => c.name === 'rematch_table_id'))
     db.exec('ALTER TABLE tables ADD COLUMN rematch_table_id TEXT;');
+  if (!db.all<{ name: string }>('PRAGMA table_info(tables)').some((c) => c.name === 'scores'))
+    db.exec('ALTER TABLE tables ADD COLUMN scores TEXT;');
   const { one, all, run } = db;
 
   return {
@@ -89,7 +91,7 @@ export function catalogOn(db: Db) {
     liveProtocols: () => all<{ p: number }>('SELECT DISTINCT host_protocol AS p FROM versions WHERE revoked IS NULL ORDER BY p').map((r) => r.p),
     setting: (k: string) => one<{ v: string }>('SELECT v FROM settings WHERE k = ?', k)?.v,
     setSetting: (k: string, v: string) => run('INSERT INTO settings (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v', k, v),
-    addTable: (t: Omit<Table, 'created' | 'moves' | 'last_move' | 'ended' | 'winners' | 'rematch_table_id'>) =>
+    addTable: (t: Omit<Table, 'created' | 'moves' | 'last_move' | 'ended' | 'winners' | 'scores' | 'rematch_table_id'>) =>
       run('INSERT INTO tables (table_id, version_id, link_token, seats, bots, turn_seconds, created) VALUES (?, ?, ?, ?, ?, ?, ?)', t.table_id, t.version_id, t.link_token, t.seats, t.bots, t.turn_seconds, Date.now()),
     dropTable: (id: string) => run('DELETE FROM tables WHERE table_id = ?', id),
     /** Atomically returns the existing rematch table id or creates and links one successor table copying original settings. */
@@ -121,9 +123,9 @@ export function catalogOn(db: Db) {
         run('UPDATE tables SET bots = ? WHERE table_id = ?', JSON.stringify(bots), id);
       }
     },
-    /** A room committed: its log length now, and the winners once the match has an outcome. */
-    recordMoves: (id: string, moves: number, winners: string[] | null, now: number) =>
-      run('UPDATE tables SET moves = ?, last_move = ?, ended = ?, winners = ? WHERE table_id = ?', moves, now, winners ? now : null, winners && JSON.stringify(winners), id),
+    /** A room committed: its log length now, and the winners and optional scores once the match has an outcome. */
+    recordMoves: (id: string, moves: number, winners: string[] | null, now: number, scores?: Record<string, number> | null) =>
+      run('UPDATE tables SET moves = ?, last_move = ?, ended = ?, winners = ?, scores = ? WHERE table_id = ?', moves, now, winners ? now : null, winners && JSON.stringify(winners), winners && scores ? JSON.stringify(scores) : null, id),
     /** One rating per seat per table; false when that seat already rated. */
     addFeedback: (f: { table_id: string; seat: string; rating: number; comment: string | null }) =>
       run('INSERT OR IGNORE INTO feedback (table_id, seat, rating, comment, submitted) VALUES (?, ?, ?, ?, ?)', f.table_id, f.seat, f.rating, f.comment, Date.now()).changes === 1,

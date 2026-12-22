@@ -167,7 +167,7 @@ export class MatchRoom extends DurableObject<Env> {
       }
     }
     try {
-      const body = JSON.stringify({ tableId: this.meta!.tableId, moves: next.log.length, winners: outcome?.winners ?? null });
+      const body = JSON.stringify({ tableId: this.meta!.tableId, moves: next.log.length, winners: outcome?.winners ?? null, scores: outcome?.scores ?? null });
       await this.env.TELEMETRY.fetch('http://telemetry/commit', { method: 'POST', body });
     } catch (e) {
       console.error(`analytics report failed: ${(e as Error).message}`); // the move is committed; only its statistic is lost

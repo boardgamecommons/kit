@@ -1,7 +1,16 @@
 // The shell's only persistent state, in localStorage: this browser's seat tokens, one per table, and its settings.
 import type { Settings } from '@boardgamecommons/core';
+import type { MatchOutcomeResult } from './match-summary.ts';
 
-export type SeatEntry = { token: string; nickname: string; game?: string; status?: string };
+export type SeatEntry = {
+  token: string;
+  nickname: string;
+  game?: string;
+  status?: string;
+  result?: MatchOutcomeResult;
+  score?: number | null;
+  endedAt?: number;
+};
 type Seats = Record<string, SeatEntry>;
 export type LocalSeat = { token: string; nickname: string; id?: string };
 
@@ -95,7 +104,10 @@ export function clearHotSeats(tableId: string) {
   try { sessionStorage.removeItem(key); } catch {}
 }
 
-export function updateSeatMeta(tableId: string, patch: { game?: string; status?: string }) {
+export function updateSeatMeta(
+  tableId: string,
+  patch: { game?: string; status?: string; result?: MatchOutcomeResult; score?: number | null; endedAt?: number },
+) {
   const prev = seats();
   const existing = prev[tableId];
   if (!existing) return;
@@ -103,6 +115,9 @@ export function updateSeatMeta(tableId: string, patch: { game?: string; status?:
     ...existing,
     ...(patch.game ? { game: patch.game } : {}),
     ...(patch.status ? { status: patch.status } : {}),
+    ...(patch.result !== undefined ? { result: patch.result } : {}),
+    ...(patch.score !== undefined ? { score: patch.score } : {}),
+    ...(patch.endedAt !== undefined ? { endedAt: patch.endedAt } : {}),
   };
   if (tableId in memorySeats) memorySeats[tableId] = next;
   try {
