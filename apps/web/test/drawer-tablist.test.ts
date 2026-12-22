@@ -13,7 +13,6 @@ async function joinInPage(page: any, joinUrl: string, nickname: string) {
   await page.locator('input[name=nickname]').fill(nickname);
   await page.locator('[data-testid=join]').click();
   await page.locator('[data-testid=seat-view]').waitFor();
-  await page.locator('iframe[data-testid=game-frame]').waitFor();
 }
 
 async function assertNoDrawerAxeViolations(page: any, label: string) {
@@ -40,12 +39,11 @@ test('drawer Tablist supports roving tabIndex, arrow/Home/End keys, direct Tab i
       const ctx = await b.newContext({ viewport: { width: 1280, height: 800 }, colorScheme: 'dark', bypassCSP: true });
       const page = await ctx.newPage();
       await joinInPage(page, joinUrl, 'Alice');
-      await page.locator('#table-drawer[data-open="true"]').waitFor();
-      // Pin drawer explicitly open (drawer === true) so it stays open when the second seat joins for chat testing.
-      await page.locator('button.drawer-toggle').click();
-      await page.locator('#table-drawer[data-open="false"]').waitFor({ state: 'hidden' });
+      // Opened by hand, the drawer stays open when the second player starts the match.
       await page.locator('button.drawer-toggle').click();
       await page.locator('#table-drawer[data-open="true"]').waitFor();
+      const bob = await apiJoin(stack, tableId, 'Bob');
+      await page.locator('iframe[data-testid=game-frame]').waitFor();
 
       // 1. All four tabs render in one row with >= 44px height & width and no overlap.
       const layout = await page.evaluate(() => {
@@ -142,7 +140,6 @@ test('drawer Tablist supports roving tabIndex, arrow/Home/End keys, direct Tab i
       assert.notEqual(afterTab.role, 'tab', 'Tab did not step to an inactive tab');
 
       // 4. Unread chat count exposed in tab-chat accessible name while badge remains aria-hidden="true".
-      const bob = await apiJoin(stack, tableId, 'Bob');
       const bobSeat = new Seat(stack, tableId, bob.token);
       await bobSeat.connect();
       bobSeat.send({ t: 'chat', text: 'Hello from Bob!', clientMessageId: 'msg-1' });
