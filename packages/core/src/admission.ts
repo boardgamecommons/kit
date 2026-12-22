@@ -24,7 +24,9 @@ const visible = (events: GameEvent[], seat: SeatId | null) => events.filter((e) 
  * Leak rules, checked for every seat and a spectator after every move:
  * 1. The seed never reaches a frame, and no token the game's secretsFor lists for a viewer reaches its view,
  *    legal moves or new log entries (a log entry is checked against secrets hidden before the move or newly
- *    created on it, skipping only tokens already visible to that viewer in the prior frame).
+ *    created on it, skipping only tokens already visible to that viewer in the prior frame); on non-reveal moves
+ *    (reveal: false), tokens hidden from both the viewer and the mover before the move cannot appear in the
+ *    viewer's visible state or new log entries without reveal: true.
  * 2. A raw-state token that another seat's view shows, and that neither this viewer's view nor the spectator view
  *    shows, is private to that seat and must be in secretsFor(viewer), so a game cannot pass by under-declaring;
  *    and a token hidden from anyone may only be shared within its declared audience.
@@ -48,6 +50,7 @@ async function leaksAfterMove(host: GameHost, rec: MatchRecord, alt: GameEvent[]
   }
   const hiddenFromSomeone = new Set([...declared.values()].flatMap((s) => [...s]));
   const last = rec.log.at(-1);
+  const moverPrior = last ? before.get(last.seat) : undefined;
   for (const viewer of viewers) {
     const who = viewer ?? 'a spectator';
     const frame = frames.get(viewer)!;
@@ -65,6 +68,14 @@ async function leaksAfterMove(host: GameHost, rec: MatchRecord, alt: GameEvent[]
       const token = JSON.stringify(secret);
       if (current.includes(token)) found.push(`${token} reached ${who}'s view at move ${rec.seq}`);
       else if ((prior.has(secret) || !seen.has(secret)) && fresh.some((e) => e.events.includes(token) && (audiences.has(secret) || !e.exempt.includes(token)))) found.push(`${token} reached ${who}'s log at move ${rec.seq}`);
+    }
+    if (last && !last.reveal && moverPrior) {
+      for (const secret of prior) {
+        if (secrets.has(secret) || !moverPrior.has(secret) || seen.has(secret)) continue;
+        const token = JSON.stringify(secret);
+        if (current.includes(token)) found.push(`${token} was hidden before move ${rec.seq} and reached ${who}'s view without reveal: true`);
+        else if (fresh.some((e) => e.events.includes(token))) found.push(`${token} was hidden before move ${rec.seq} and reached ${who}'s log without reveal: true`);
+      }
     }
     before.set(viewer, secrets);
     visibleBefore.set(viewer, strings(visibleState));
