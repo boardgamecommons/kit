@@ -4,7 +4,7 @@
 import { DndContext, PointerSensor, useDraggable, useDroppable, useSensor, useSensors, type DragEndEvent, type DragMoveEvent, type DragStartEvent } from '@dnd-kit/core';
 import { useRef, type CSSProperties, type MouseEvent, type PointerEvent } from 'react';
 import type { Pointer } from './pointer.ts';
-import { LIFT, type Item, type Scene } from './scene.ts';
+import { LIFT, targetAriaLabel, type Item, type Scene } from './scene.ts';
 
 /** A finger aiming at an item on a board with `Scene.aim`: where it is on the stage, in CSS px, and how wide the stage is. */
 export interface Aim { id: string; x: number; y: number; width: number }
@@ -36,8 +36,8 @@ function Target({ scene, item, onPick, pointer }: { scene: Scene; item: Item; on
       type="button"
       className="mirror-target"
       style={place(scene, item)}
-      aria-label={item.label}
-      aria-pressed={Boolean(item.selected)}
+      aria-label={targetAriaLabel(item.label, item.tag)}
+      aria-pressed={Boolean(item.selected || item.pressed)}
       data-move-index={item.moveIndex}
       data-legal={item.moveIndex !== undefined}
       data-over={drop.isOver || undefined}

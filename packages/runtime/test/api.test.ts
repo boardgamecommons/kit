@@ -1118,3 +1118,155 @@ test('POST /waitlist deduplicates normalised emails, migrates legacy duplicates,
     }
   }
 });
+
+test('GET /api/v1/tables/:id returns winners, scores, moves, endedAt, and durationMs once ended', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bgc-table-stats-'));
+  const db = nodeDb(join(dir, 'catalog.sqlite'));
+  try {
+    const catalog = catalogOn(db);
+    catalog.addVersion({ version_id: 'hearts@1.0.0+d', game_id: 'hearts', semver: '1.0.0', name: 'Hearts', digest: 'd', ui: null, min_seats: 4, max_seats: 4, ai: null }, 'link-hearts');
+    const ctx = makeCtx(catalog);
+    ctx.budget.maxRooms = 5;
+    const call = (method: string, path: string, body?: unknown) =>
+      handleApi(new Request(`https://shell.example/api/v1/${path}`, {
+        method,
+        headers: body === undefined ? {} : { 'content-type': 'application/json' },
+        body: body === undefined ? undefined : JSON.stringify(body),
+      }), ctx);
+
+    const created = await (await call('POST', 'tables', { linkToken: 'link-hearts', seats: 4, bots: [1, 2, 3] })).json() as { tableId: string };
+    const before = await (await call('GET', `tables/${created.tableId}`)).json() as Record<string, unknown>;
+    assert.equal(before.ended, false);
+    assert.equal('winners' in before, false);
+    assert.equal('scores' in before, false);
+    assert.equal('moves' in before, false);
+    assert.equal('endedAt' in before, false);
+    assert.equal('durationMs' in before, false);
+
+    const row = catalog.table(created.tableId)!;
+    const endedAt = row.created + 684_000;
+    const scores = { s0: 28, s1: 54, s2: 67, s3: 104 };
+    catalog.recordMoves(created.tableId, 42, ['s0'], endedAt, scores);
+
+    const after = await (await call('GET', `tables/${created.tableId}`)).json() as Record<string, unknown>;
+    assert.equal(after.ended, true);
+    assert.deepEqual(after.winners, ['s0']);
+    assert.deepEqual(after.scores, scores);
+    assert.equal(after.moves, 42);
+    assert.equal(after.endedAt, endedAt);
+    assert.equal(after.durationMs, 684_000);
+
+    // Games that omit Outcome.scores return scores: null while still returning winners, moves, endedAt, durationMs.
+    const noScoresTable = await (await call('POST', 'tables', { linkToken: 'link-hearts', seats: 4, bots: [1, 2, 3] })).json() as { tableId: string };
+    const noScoresRow = catalog.table(noScoresTable.tableId)!;
+    const endedAt2 = noScoresRow.created + 12_500;
+    catalog.recordMoves(noScoresTable.tableId, 9, ['s1'], endedAt2);
+    const afterNoScores = await (await call('GET', `tables/${noScoresTable.tableId}`)).json() as Record<string, unknown>;
+    assert.equal(afterNoScores.ended, true);
+    assert.deepEqual(afterNoScores.winners, ['s1']);
+    assert.equal(afterNoScores.scores, null);
+    assert.equal(afterNoScores.moves, 9);
+    assert.equal(afterNoScores.endedAt, endedAt2);
+    assert.equal(afterNoScores.durationMs, 12_500);
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a seat the room will not confirm is given back, and tables from before lobbies count as started', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bgc-lobby-'));
+  const db = nodeDb(join(dir, 'catalog.sqlite'));
+  try {
+    const catalog = catalogOn(db);
+    catalog.addVersion({ version_id: 'g@1.0.0+d', game_id: 'g', semver: '1.0.0', name: 'G', digest: 'd', ui: null, min_seats: 2, max_seats: 3, ai: null }, 'link1');
+    let refuse = true;
+    const ctx: ApiCtx = {
+      ...makeCtx(catalog),
+      room: async (_id, op) => op === 'seatname' && refuse ? { status: 422, body: { error: 'It could not start.' } } : { status: 200, body: {} },
+    };
+    const call = async (method: string, path: string, body?: unknown) => {
+      const r = await handleApi(new Request(`https://shell.example/api/v1/${path}`, { method, body: body === undefined ? undefined : JSON.stringify(body) }), ctx);
+      return { status: r.status, body: (await r.json()) as any };
+    };
+    const { tableId } = (await call('POST', 'tables', { linkToken: 'link1', seats: 2, bots: [] })).body;
+    assert.deepEqual((await call('POST', `tables/${tableId}/join`, { nickname: 'Ann' })).body.error, 'It could not start.');
+    assert.equal(catalog.seatsAt(tableId).length, 0);
+    refuse = false;
+    assert.equal((await call('POST', `tables/${tableId}/join`, { nickname: 'Ann' })).body.seat, 's0');
+    assert.equal((await call('GET', `tables/${tableId}`)).body.phase, 'waiting');
+
+    db.exec('ALTER TABLE tables DROP COLUMN started;');
+    catalogOn(db);
+    assert.equal((await call('GET', `tables/${tableId}`)).body.phase, 'live');
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a room that cannot be reached leaves no half-made table, seat or rematch behind', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'bgc-unreachable-'));
+  const db = nodeDb(join(dir, 'catalog.sqlite'));
+  try {
+    const catalog = catalogOn(db);
+    catalog.addVersion({ version_id: 'g@1.0.0+d', game_id: 'g', semver: '1.0.0', name: 'G', digest: 'd', ui: null, min_seats: 2, max_seats: 2, ai: null }, 'link1');
+    let down = '';
+    let inits = 0;
+    const rooms = new Set<string>();
+    const ctx: ApiCtx = {
+      ...makeCtx(catalog),
+      budget: { maxRooms: 10, maxBundleBytes: 100 },
+      room: async (id, op) => {
+        if (op === down) throw new Error('Network connection lost.');
+        if (op === 'init') {
+          rooms.add(id);
+          inits++;
+        }
+        return rooms.has(id) ? { status: 200, body: { bots: [] } } : { status: 404, body: { error: 'No such table.' } };
+      },
+    };
+    const call = async (path: string, body: unknown) => {
+      const r = await handleApi(new Request(`https://shell.example/api/v1/${path}`, { method: 'POST', body: JSON.stringify(body) }), ctx);
+      return { status: r.status, body: (await r.json()) as any };
+    };
+    const newTable = { linkToken: 'link1', seats: 2, bots: [] };
+
+    down = 'init';
+    assert.equal((await call('tables', newTable)).status, 503);
+    assert.equal(catalog.tableCount(), 0);
+    down = '';
+    const { tableId } = (await call('tables', newTable)).body;
+
+    down = 'seatname';
+    assert.equal((await call(`tables/${tableId}/join`, { nickname: 'Ann' })).status, 503);
+    assert.equal(catalog.seatsAt(tableId).length, 0);
+    down = '';
+    const { token, seat } = (await call(`tables/${tableId}/join`, { nickname: 'Ann' })).body;
+    assert.equal(seat, 's0');
+
+    // A recovery link made for a seat that is then given back must not open the seat for whoever takes it next.
+    catalog.addSeat({ token: 'bo', table_id: tableId, seat: 's1', nickname: 'Bo', link_token: 'link1' });
+    catalog.addReclaimToken({ token_hash: 'th', code_hash: 'ch', table_id: tableId, seat: 's1', expires: Date.now() + 60_000 });
+    catalog.dropSeat(tableId, 's1');
+    assert.equal(db.one<{ n: number }>('SELECT COUNT(*) AS n FROM reclaim_tokens')!.n, 0);
+
+    catalog.recordMoves(tableId, 5, ['s0'], Date.now());
+    down = 'init';
+    assert.equal((await call(`tables/${tableId}/rematch`, { token })).status, 503);
+    assert.equal(catalog.table(tableId)!.rematch_table_id, null);
+    down = 'rematch'; // the rematch stands even if the old table can't announce it
+    const next = await call(`tables/${tableId}/rematch`, { token });
+    assert.equal(next.status, 200);
+    down = '';
+    rooms.delete(next.body.tableId); // as if the host stopped before the room started
+    inits = 0;
+    const repaired = await Promise.all([1, 2].map(() => call(`tables/${tableId}/rematch`, { token })));
+    assert.deepEqual(repaired.map((r) => r.body.tableId), [next.body.tableId, next.body.tableId]);
+    assert.ok(rooms.has(next.body.tableId));
+    assert.equal(inits, 1, 'two requests share one repair');
+  } finally {
+    db.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

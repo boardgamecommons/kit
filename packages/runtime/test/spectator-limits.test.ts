@@ -96,26 +96,21 @@ async function startRoomHarness() {
   await mf.ready;
 
   async function initTable(tableId: string, seats: string[], extra: Record<string, unknown> = {}) {
-    const bots = Array.isArray(extra.bots) ? (extra.bots as string[]) : [];
     const res = await mf.dispatchFetch(`http://room/room/${tableId}/init`, {
       method: 'POST',
       headers: { 'x-bgc-key': KEY, 'content-type': 'application/json' },
-      body: JSON.stringify({ version: 'stub@1.0.0', seats, bots, seed: 'seed-1', ...extra }),
+      body: JSON.stringify({ version: 'stub@1.0.0', seats, bots: [], seed: 'seed-1', ...extra }),
     });
     assert.equal(res.status, 200);
-    const body = (await res.json()) as any;
-    const humans = seats.filter((s) => !bots.includes(s));
-    if (humans.length >= 2) {
-      for (const seat of humans) {
-        const joinRes = await mf.dispatchFetch(`http://room/room/${tableId}/seatname`, {
-          method: 'POST',
-          headers: { 'x-bgc-key': KEY, 'content-type': 'application/json' },
-          body: JSON.stringify({ seat, nickname: `Player ${seat}` }),
-        });
-        assert.equal(joinRes.status, 200);
-      }
+    // A table for two or more people starts once they have all joined.
+    for (const seat of seats) {
+      const named = await mf.dispatchFetch(`http://room/room/${tableId}/seatname`, {
+        method: 'POST',
+        headers: { 'x-bgc-key': KEY, 'content-type': 'application/json' },
+        body: JSON.stringify({ seat, nickname: seat }),
+      });
+      assert.equal(named.status, 200);
     }
-    return body;
   }
 
   async function rawConnect(tableId: string, seat: string | null) {
