@@ -150,7 +150,7 @@ test('a game laid out for the viewport gets the whole play area and the page nev
         };
         await seat(full, 2, [1]);
         const fit = await page.evaluate(() => {
-          const f = document.querySelector('iframe[data-testid=game-frame]')!.getBoundingClientRect();
+          const f = document.querySelector('[data-testid=game-holder]')!.getBoundingClientRect();
           const used = [...document.querySelectorAll('.top, .table > .actionbar')].reduce((n, e) => n + e.getBoundingClientRect().height, 0);
           return { immersive: document.documentElement.classList.contains('immersive'), scroll: document.documentElement.scrollHeight - innerHeight, frame: Math.round(f.height), room: Math.round(innerHeight - used) };
         });
@@ -194,7 +194,7 @@ test('initial JS+CSS for a seated table is measured, and interactions stay under
       // its own script and no script in the long animation frame. Settled first, the same click measures under 16 ms
       // and is still counted below (docs/decisions.tsv, A-1 flake).
       await page.waitForLoadState('load');
-      await page.locator('iframe[data-testid=game-frame]:not([data-loading])').waitFor();
+      await page.locator('[data-testid=game-holder]:not([data-loading])').waitFor();
       await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
       await page.locator('input[name=nickname]').fill('perf');
       await page.evaluate(() => ((window as any).__step = 'join'));

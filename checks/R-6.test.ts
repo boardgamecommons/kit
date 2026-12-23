@@ -215,7 +215,7 @@ test('per-version win rate by seat, match length, abandonment and feedback, on t
       assert.equal(await page.locator('[data-testid=feedback-form]').count(), 0, 'no feedback form mid-match');
       await playOut(stack, tableId, await page.evaluate(() => (window as any).__bgcToken));
       // With the summary closed, the game's own result has the phone's screen and the rating is one tap away.
-      await page.locator('[data-testid=summary-inspect]').click();
+      await page.locator('[data-testid=summary-close]').click();
       await page.getByRole('button', { name: 'Rate this game' }).click();
       await page.locator('[data-testid=feedback-form]').waitFor();
       await audit(page, true, 'finished table with feedback form');

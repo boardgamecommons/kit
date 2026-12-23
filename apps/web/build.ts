@@ -1,7 +1,7 @@
 // Builds the platform shell into apps/web/dist (served by packages/runtime at the shell origin) and the
 // generic game UI into dist/generic-game (served at the sandbox origin for games without a UI of their own).
 // Usage: node apps/web/build.ts
-import { build, transform, type BuildOptions } from 'esbuild';
+import { build, transform, type BuildOptions, type Plugin } from 'esbuild';
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { TOKENS_CSS } from '@boardgamecommons/core';
@@ -31,7 +31,13 @@ async function bundle(options: BuildOptions) {
   for (const f of (await build({ ...common, ...options, write: false })).outputFiles) put(f.path, f.contents);
 }
 
-await bundle({ entryPoints: { app: join(src, 'main.tsx') }, outdir: dist, format: 'esm', jsx: 'automatic' });
+// What only a finished game needs is a file of its own, which the page asks for by name. Splitting the bundle would put React in a third file.
+const later: Plugin = {
+  name: 'later',
+  setup: (b) => b.onResolve({ filter: /^\.\/story-kit\.ts$/ }, () => ({ path: '/story-kit.js', external: true })),
+};
+await bundle({ entryPoints: { app: join(src, 'main.tsx') }, outdir: dist, format: 'esm', jsx: 'automatic', plugins: [later] });
+await bundle({ entryPoints: { 'story-kit': join(src, 'story-kit.ts') }, outdir: dist, format: 'esm' });
 const css = await transform(TOKENS_CSS + readFileSync(join(src, 'app.css'), 'utf8'), { loader: 'css', minify: true });
 put(join(dist, 'app.css'), css.code);
 put(

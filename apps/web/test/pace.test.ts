@@ -14,10 +14,11 @@ const ROUND = [at(1, 'you', 'a'), at(2, 'a', 'b'), at(3, 'b', 'c'), at(4, 'c', '
 
 function table(opts: { watching?: boolean; speed?: Settings['motion'] } = {}) {
   const shown: (Frame | null)[] = [];
+  const more: boolean[] = [];
   const state = { watching: opts.watching ?? true, speed: opts.speed ?? '1x' };
-  const pace = createPace({ show: (f) => shown.push(f), watching: () => state.watching, speed: () => state.speed, skewMs: () => 0 });
+  const pace = createPace({ show: (f, m) => (shown.push(f), more.push(m)), watching: () => state.watching, speed: () => state.speed, skewMs: () => 0 });
   pace.replace(at(0, '', 'you'));
-  return { pace, state, shown, seq: () => shown.at(-1)?.seq };
+  return { pace, state, shown, more: () => more.at(-1), seq: () => shown.at(-1)?.seq };
 }
 
 let clock: { tick(ms: number): void };
@@ -88,6 +89,25 @@ test('a short turn clock keeps the pause to a twentieth of it', () => {
   assert.equal(seq(), 1);
   clock.tick(1);
   assert.equal(seq(), 2);
+});
+
+test("a bot's last move is seen before the result, and a press shows the result at once", () => {
+  const end = { outcome: { winners: ['a'] }, activeSeats: [] } as Partial<Frame>;
+  for (const press of [false, true]) {
+    const { pace, seq, more } = table();
+    pace.add(ROUND[0]);
+    pace.add(at(2, 'a', '', end));
+    clock.tick(500);
+    assert.equal(seq(), 2);
+    assert.equal(more(), true);
+    if (press) pace.catchUp();
+    else clock.tick(500);
+    assert.equal(more(), false);
+  }
+  const { pace, seq, more } = table();
+  pace.add(at(1, 'you', '', end));
+  assert.equal(seq(), 1);
+  assert.equal(more(), false, "a player's own last move needs no pause");
 });
 
 test('a whole new table replaces what was waiting, and a leaving page stops it', () => {

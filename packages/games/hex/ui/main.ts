@@ -12,7 +12,7 @@ mount({
   ...painted(art),
   board: 'Hex board',
   describeEvent,
-  story: async (frame) => (await import('./story.ts')).story(frame), // only at the end of a game
+  story: async (frame) => (await import('./story.ts')).story(frame),
   onFrame(next, prev) {
     if (prev && stones(next.frame.view) > stones(prev.frame.view)) play(stones(next.frame.view) % 5);
   },

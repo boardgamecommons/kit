@@ -202,3 +202,33 @@ test('on the device, a click alone while a bot still thinks is refused, not play
     }
   });
 });
+
+for (const where of ['device', 'host'] as const) {
+  test(`on the ${where}, the end screen opens after every bot's last move has been seen`, async () => {
+    await withStack(async (stack) => {
+      const linkToken = await publish(stack, { rules: RULES.replaceAll('< 40', '< 4') });
+      const b = await browser();
+      try {
+        const page = await b.newPage();
+        await (where === 'device' ? onDevice(page, stack, linkToken) : onHost(page, stack, linkToken, 4));
+        await waitYourTurn(page);
+        await note(page);
+        await page.evaluate(() => {
+          new MutationObserver((_, o) => {
+            if (!document.querySelector('[data-testid=post-game-summary]')) return;
+            (window as any).__end = performance.now();
+            o.disconnect();
+          }).observe(document.body, { subtree: true, childList: true });
+        });
+        await play(page);
+        await page.getByTestId('post-game-summary').waitFor();
+        const moves = await seen(page);
+        assert.deepEqual(moves.map(([seq]) => seq), [0, 1, 2, 3, 4], 'every move was on the board');
+        const after = (await page.evaluate(() => (window as any).__end as number)) - moves.at(-1)![1];
+        assert.ok(after > 300, `the end screen came ${after} ms after the last move`);
+      } finally {
+        await b.close();
+      }
+    });
+  });
+}

@@ -63,7 +63,7 @@ mount({
     return v.phase === 'pass' ? `pass ${v.handNo}` : undefined;
   },
   describeEvent,
-  story: async (frame) => (await import('./story.ts')).story(frame), // only at the end of a game
+  story: async (frame) => (await import('./story.ts')).story(frame),
   onFrame(next, prev) {
     // Each card that lands on the trick ticks a little higher.
     if (prev && played(next.frame.view) > played(prev.frame.view)) play(played(next.frame.view));

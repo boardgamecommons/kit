@@ -22,7 +22,9 @@ export type Pace = {
 };
 
 export type PaceOptions = {
-  show(frame: Frame | null): void;
+  /** `more` while something is still waiting. The last frame of a game a bot ends shows twice, first with `more`, so that its move is
+   * seen before the result covers the board. */
+  show(frame: Frame | null, more: boolean): void;
   /** False when moves should appear as they come. */
   watching(): boolean;
   speed(): Settings['motion'];
@@ -39,7 +41,7 @@ export function createPace({ show, watching, speed, skewMs }: PaceOptions): Pace
 
   const put = (frame: Frame | null) => {
     shown = frame;
-    show(frame);
+    show(frame, waiting.length > 0);
   };
   const catchUp = () => {
     clearTimeout(timer);
@@ -88,6 +90,7 @@ export function createPace({ show, watching, speed, skewMs }: PaceOptions): Pace
         return;
       }
       waiting.push(frame);
+      if (frame.outcome && frame.bots.includes(frame.log.at(-1)?.seat ?? '')) waiting.push(frame);
       if (timer === undefined) next();
     },
     replace(frame) {

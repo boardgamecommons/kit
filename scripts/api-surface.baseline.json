@@ -399,7 +399,8 @@
     },
     "symbols": {
       ".": {
-        "Shell": "({ apiBase, gameArt, table, localPlay }: { apiBase?: string | undefined; localPlay?: boolean | undefined; gameArt?: ((gameId: string) => ReactNode) | undefined; table?: TableInfo | null | undefined; }) => Element",
+        "MoreGames": "type MoreGames = (last: { gameId: string; players: number; durationMs: number | null; }) => string;",
+        "Shell": "({ apiBase, gameArt, table, localPlay, moreGames }: { apiBase?: string | undefined; localPlay?: boolean | undefined; moreGames?: MoreGames | undefined; gameArt?: ((gameId: string) => ReactNode) | undefined; table?: TableInfo | null | undefined; }) => Element",
         "TableInfo": "type TableInfo = { tableId: string; versionId: string; gameName?: string | null; phase?: 'waiting' | 'live' | 'ended'; linkToken?: string; frameUrl: string; page?: string; turnSeconds: number | null; changedOptions?: ChangedOption[]; blocked?: Record<string, string>; rematchTableId?: string | null; openTableId?: string | null; revoked?: string | null; seats: TableSeatInfo[]; ended?: boolean; winners?: string[]; scores?: Record<string, number> | null; moves?: number; endedAt?: number; durationMs?: number; };"
       },
       "./local": {

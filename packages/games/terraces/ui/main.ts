@@ -12,7 +12,7 @@ mount({
   ...painted(art),
   board: 'Garden terrace board',
   describeEvent,
-  story: async (frame) => (await import('./story.ts')).story(frame), // only at the end of a game
+  story: async (frame) => (await import('./story.ts')).story(frame),
   onFrame(next, prev) {
     if (!prev) return;
     const gained = score(next.frame.view, next.frame.seat) - score(prev.frame.view, prev.frame.seat);
