@@ -6,7 +6,7 @@
 import { act, frameFor, playBotsWithStatus, startMatch, stateHash } from '@boardgamecommons/core';
 import type { BotDifficulty, ClientMessage, GameEvent, Json, MatchRecord, SeatId, ServerMessage, Status } from '@boardgamecommons/core';
 import { createRoomReplay, type RoomReplay } from '@boardgamecommons/core/room';
-import { api, markStorageFailed, saveSeat, seats as savedSeats, type ApiError } from '../store.ts';
+import { api, markStorageFailed, removeSeat, saveSeat, seats as savedSeats, type ApiError } from '../store.ts';
 import type { TableInfo } from '../table.tsx';
 import { mustRead, readAll, remove, write } from './db.ts';
 import { dropOldGames, gameFor, gameOf, keepFiles, type LocalGame } from './games.ts';
@@ -282,6 +282,7 @@ export async function startLocalTable({ linkToken, seats: count, bots: taken, ni
 export async function deleteLocalTable(tableId: string): Promise<void> {
   await job(tableId, async () => {
     await remove('tables', tableId);
+    removeSeat(tableId); // again, in case another tab's tidy listed it while this waited
     await tell(tableId);
   });
   channel?.postMessage(tableId);
