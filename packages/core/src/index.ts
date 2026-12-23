@@ -8,7 +8,7 @@ import type { Action, BotDifficulty, Frame, Game, GameEvent, Json, LogEntry, Mat
 export * from './types.ts';
 export { canonicalJson, createRng, sha256Hex, stateHash } from './rng.ts';
 export { mcts, mctsOptionsForDifficulty, type MctsDifficultyConfig, type MctsOptions } from './mcts.ts';
-export { changedOptions, describeOptions, optionAllowed, optionChoices, optionRuns, optionsProblem, resolveOptions, type OptionRun } from './options.ts';
+export { changedOptions, describeOptions, knownOptions, optionAllowed, optionChoices, optionRuns, optionsProblem, resolveOptions, type OptionRun } from './options.ts';
 export * from './sdk.ts';
 export * from './frame-kit.ts';
 export { admit, describeProblem, type Problem } from './admission.ts';

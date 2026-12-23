@@ -53,6 +53,7 @@
         "Init": "type Init = { t: typeof INIT; versions?: number[]; };",
         "INIT": "\"bgc-init\"",
         "Json": "type Json = null | boolean | number | string | Json[] | { [key: string]: Json; };",
+        "knownOptions": "(options: readonly GameOption[]) => GameOption[]",
         "legalIndex": "(frame: Frame, move: Json) => number",
         "licenceAllowed": "(spdx: unknown) => boolean",
         "licenceProblem": "(m: any) => string | null",

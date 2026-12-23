@@ -68,6 +68,7 @@ test('a table keeps every option it was set up with, and says only what it chang
     const pub = await call('POST', 'publish', publish());
     assert.equal(pub.status, 200, JSON.stringify(pub.body));
     assert.ok(admitted[0].some((r) => r.options?.size === 13) && admitted[0].some((r) => r.options?.swap === false), 'admission plays every value of every option');
+    assert.ok(admitted[0].some((r) => r.options?.size === 9));
     const { linkToken } = pub.body;
     assert.deepEqual((await call('GET', `links/${linkToken}`)).body.options, options);
 
@@ -104,6 +105,13 @@ test('an unknown or out-of-range option is refused with a sentence that names it
     assert.equal(await refused({ swap: false }, 3), 'Swap rule (swap) can only be changed with 2 players, not 3.');
     assert.equal(inits.length, 0);
     assert.equal(catalog.tableCount(), 0);
+  });
+});
+
+test('a field the Kit does not know is neither stored nor served', async () => {
+  await withHost(async ({ call }) => {
+    const { linkToken } = (await call('POST', 'publish', publish({ options: options.map((o) => ({ ...o, note: 'x' })) }))).body;
+    assert.deepEqual((await call('GET', `links/${linkToken}`)).body.options, options);
   });
 });
 

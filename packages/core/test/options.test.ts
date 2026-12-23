@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { admit, changedOptions, describeOptions, describeProblem, hostOf, optionRuns, optionsProblem, replay, resolveOptions, startMatch, act, type Game, type GameOption, type OptionValues } from '../src/index.ts';
+import { admit, changedOptions, describeOptions, describeProblem, hostOf, knownOptions, optionRuns, optionsProblem, replay, resolveOptions, startMatch, act, type Game, type GameOption, type OptionValues } from '../src/index.ts';
 
 const options: GameOption[] = [
   { id: 'size', label: 'Board size', kind: 'range', min: 7, max: 13, step: 2, default: 11 },
@@ -43,6 +43,7 @@ test('only what differs from the defaults is said, in the words a player chose f
     { id: 'passing', label: 'Passing', value: false, text: 'Off' },
   ]);
   assert.equal(describeOptions(options, values), 'Board size 13, Passing Off');
+  assert.deepEqual(changedOptions([{ ...options[1], id: 'constructor' } as GameOption], {}), [], 'a name every object inherits is not a choice');
   for (const nothing of [null, undefined, {}]) assert.deepEqual(changedOptions(options, nothing), []);
   assert.deepEqual(changedOptions(null, values), []);
 });
@@ -60,7 +61,20 @@ test('a badly declared option is refused before anyone can publish it', () => {
   assert.match(problem({ id: 'a', label: 'A', kind: 'range', min: 1, max: 4, default: 9 })!, /default 9/);
   assert.match(problem({ id: 'a', label: 'A', kind: 'choice', choices: [{ value: 'x', label: 'X' }], default: 'x' })!, /2 to 8/);
   assert.match(problem({ id: 'a', label: 'A', kind: 'switch', default: true, seats: [6] })!, /outside the game's 2 to 5/);
+  assert.match(problem({ id: 'a', label: 'A', kind: 'switch', default: true, seats: Array(300_000).fill(5) })!, /"a" lists a number of "seats" twice/);
   assert.match(optionsProblem([options[1], options[1]], 2, 5)!, /declared twice/);
+});
+
+test('what a host keeps of an option is only what the Kit knows', () => {
+  assert.deepEqual(knownOptions(options), options);
+  const extra = options.map((o) => ({ ...o, later: 'x', ...('choices' in o ? { choices: o.choices.map((c) => ({ ...c, later: 'x' })) } : {}) }));
+  assert.deepEqual(knownOptions(extra as GameOption[]), options);
+});
+
+test('a long range is played at its default and its two ends', () => {
+  const played = (max: number) => new Set(optionRuns({ minSeats: 2, maxSeats: 2, options: [{ id: 'n', label: 'N', kind: 'range', min: 1, max, default: 3 }] }).runs.map((r) => r.options!.n));
+  assert.deepEqual([...played(8)].sort(), [1, 2, 3, 4, 5, 6, 7, 8]);
+  assert.deepEqual([...played(9)], [3, 1, 9]);
 });
 
 test('the setups to test hold every pair, each at the largest seat count that allows it, and far fewer than every combination', () => {
@@ -74,11 +88,11 @@ test('the setups to test hold every pair, each at the largest seat count that al
     values.push(res.values);
     if (run.options!.crew) assert.equal(run.seats, 5);
   }
-  const play: Record<string, unknown[]> = { size: [7, 11, 13], passing: [true, false], moon: ['add', 'drop', 'off'], crew: [true, false] };
+  const play: Record<string, unknown[]> = { size: [7, 9, 11, 13], passing: [true, false], moon: ['add', 'drop', 'off'], crew: [true, false] };
   const ids = Object.keys(play);
   for (const a of ids) for (const b of ids) if (a !== b) for (const v of play[a]) for (const w of play[b]) assert.ok(values.some((x) => x[a] === v && x[b] === w), `${a}=${v} with ${b}=${w}`);
   for (const a of ids) for (const v of play[a]) assert.ok(values.slice(0, singles).some((x) => x[a] === v), `${a}=${v} among the first ${singles}`);
-  assert.ok(runs.length <= 14, `${runs.length} setups for 36 combinations`);
+  assert.ok(runs.length <= 18, `${runs.length} setups for 48 combinations`);
   assert.deepEqual(optionRuns({ minSeats: 2, maxSeats: 4 }), { runs: [{ seats: 4 }, { seats: 4 }], singles: 2 });
 });
 

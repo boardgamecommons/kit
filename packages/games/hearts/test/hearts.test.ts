@@ -267,6 +267,12 @@ test('with passing off, every hand is kept as dealt and starts with the two of c
   }
 });
 
+test('every seat and spectator can read how the table plays', () => {
+  const st = hearts.setup({ seats: SEATS, rng, options: { passing: false, moon: 'shooter' } });
+  for (const seat of ['s0', null]) assert.deepEqual(view(st, seat).house, { passing: false, moonDrops: true });
+  assert.deepEqual(view(hearts.setup({ seats: SEATS, rng }), null).house, { passing: true, moonDrops: false });
+});
+
 test('shooting the moon can take 26 off the shooter instead, even below zero', () => {
   const won = { s0: ['QS', ...['2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'].map((r) => `${r}H`), '3C', '4C', '5C'] };
   const last = (moon: 'others' | 'shooter') => {

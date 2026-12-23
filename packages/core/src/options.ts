@@ -54,9 +54,20 @@ export function optionsProblem(options: unknown, minSeats: number, maxSeats: num
     if (!valid(o, o.default)) return `${where} has the default ${quote(o.default)}, which is not one of its values.`;
     if (o.seats !== undefined && (!Array.isArray(o.seats) || !o.seats.length || o.seats.some((n: unknown) => !Number.isInteger(n) || (n as number) < minSeats || (n as number) > maxSeats)))
       return `${where} lists "seats" outside the game's ${minSeats} to ${maxSeats}.`;
+    if (o.seats && new Set(o.seats).size !== o.seats.length) return `${where} lists a number of "seats" twice.`;
   }
   return null;
 }
+
+/** Sound options with only the fields the Kit knows, so a host never stores or serves anything else a game put there. */
+export const knownOptions = (options: readonly GameOption[]): GameOption[] =>
+  options.map((o) => {
+    const { id, label, seats } = o;
+    const base = { id, label, ...(seats ? { seats: [...seats] } : {}) };
+    if (o.kind === 'switch') return { ...base, kind: o.kind, default: o.default };
+    if (o.kind === 'choice') return { ...base, kind: o.kind, choices: o.choices.map((c) => ({ value: c.value, label: c.label })), default: o.default };
+    return { ...base, kind: o.kind, min: o.min, max: o.max, ...(o.step === undefined ? {} : { step: o.step }), default: o.default };
+  });
 
 /** Every option's value at a table of `seats`: what was `given`, and the default for the rest. Refuses anything else by name. */
 export function resolveOptions(options: readonly GameOption[], given: unknown, seats: number): { ok: true; values: OptionValues } | { ok: false; error: string } {
@@ -82,7 +93,7 @@ export function resolveOptions(options: readonly GameOption[], given: unknown, s
 /** What a table changed from the game's defaults, in words. Empty for a game or a table with no options. */
 export function changedOptions(options: readonly GameOption[] | null | undefined, values: OptionValues | null | undefined): ChangedOption[] {
   return (options ?? []).flatMap((o) => {
-    const value = values?.[o.id];
+    const value = values && Object.hasOwn(values, o.id) ? values[o.id] : undefined;
     if (value === undefined || value === o.default) return [];
     return [{ id: o.id, label: o.label, value, text: optionChoices(o).find((c) => c.value === value)?.label ?? String(value) }];
   });
@@ -91,9 +102,10 @@ export function changedOptions(options: readonly GameOption[] | null | undefined
 /** One way to set a table up: how many seats, and every option's value when the game has options. */
 export type OptionRun = { seats: number; options?: OptionValues; /** What it changes, in words: "7 seats, Crew Off". */ changes?: string };
 
-/** The values worth playing: all of a switch or a choice, and a range's default and its two ends. Default first. */
+/** The values worth playing, default first: all of them, or a range's default and two ends when it has more values than a choice may. */
 function worthPlaying(o: GameOption): OptionValue[] {
-  const all = o.kind === 'range' ? [o.min, o.max] : optionChoices(o).map((c) => c.value);
+  const every = optionChoices(o).map((c) => c.value);
+  const all = every.length > MAX_CHOICES ? [every[0], every.at(-1)!] : every;
   return [...new Set([o.default, ...all])];
 }
 

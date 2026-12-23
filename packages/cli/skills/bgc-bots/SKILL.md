@@ -38,8 +38,8 @@ Output: `{"matches","completed","deadlocks","ms"}`. Exit 1 when any match deadlo
 stderr. A deadlock means a seat was active with no legal move, or the game never ended: check `activeSeats`,
 `getLegalMoves` and the `termination` invariant in `rules.json`.
 
-A game with options plays at least one match for every pair of option values, each at the largest table that allows it, and a
-problem names the options it was played with. `--option <name>=<value>` plays one setup only: use it to judge how even the sides
+A game with options plays at least one match for every pair of option values, each at the largest table that allows it (a range
+of more than 8 values counts only its default and its two ends), and a problem names the options it was played with. `--option <name>=<value>` plays one setup only: use it to judge how even the sides
 are when that option changes. The bot must read an option from its view, not assume the default.
 
 To compare seats, run `bgc sim <game folder> --seed <n> --json` over a range of seeds and count

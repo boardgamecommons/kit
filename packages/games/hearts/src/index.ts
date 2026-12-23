@@ -56,6 +56,7 @@ type State = {
 };
 type View = {
   seats: string[];
+  house: House;
   phase: Phase;
   handNo: number;
   passDir: Dir;
@@ -245,7 +246,7 @@ function botMove(st: State, seat: SeatId, rng: Rng, difficulty: BotDifficulty = 
   const v = hearts.projectView(st, seat);
   const legal = v.phase === 'play' ? legalMoves(st, seat).flatMap((m) => (m.kind === 'play' ? [m.card] : [])) : [];
   const { seats, phase, hand: cards, myPicks, trick, handSizes, broken } = v;
-  const seen = { seats, phase, passTo: OFFSET[v.passDir], hand: cards, myPicks, trick, tricks: finishedTricks(st), handSizes, broken, moonDrops: st.house.moonDrops };
+  const seen = { seats, phase, passTo: OFFSET[v.passDir], hand: cards, myPicks, trick, tricks: finishedTricks(st), handSizes, broken };
   return chooseMove(seen, seat, legal, rng, difficulty);
 }
 
@@ -294,6 +295,7 @@ const hearts: Game<State, Move, View> = {
     const mine = seat !== null && st.seats.includes(seat);
     return {
       seats: st.seats,
+      house: st.house,
       phase: st.phase,
       handNo: st.handNo,
       passDir: passDir(st),

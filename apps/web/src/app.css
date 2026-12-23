@@ -251,6 +251,7 @@ main { max-width: 1200px; margin: 0 auto; padding: var(--bgc-space-4); }
 .options-fold[open] .options-changed { display: none; }
 .options-list { display: grid; gap: var(--bgc-space-2); }
 .options-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: var(--bgc-space-3); }
+.options-row label { overflow-wrap: anywhere; }
 .table-options { margin: 0; color: var(--bgc-ink-soft); font-size: var(--bgc-text-sm); overflow-wrap: anywhere; }
 .side .table-options { color: var(--shell-ink-soft, var(--bgc-ink-soft)); }
 .seat-preview { display: flex; flex-wrap: wrap; gap: var(--bgc-space-1) var(--bgc-space-2); }

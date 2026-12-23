@@ -2,7 +2,7 @@
 // bundle bytes through `bucket`; everything else is the catalog. The handlers take a fetch `Request` and return a
 // `Response`, so the Reference host (Node) and the hosted host (Workers) share them (ticket 58).
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { BOT_DIFFICULTIES, HOST_PROTOCOL_VERSIONS, changedOptions, describeProblem, licenceProblem, manifestProblem, optionRuns, optionsProblem, resolveOptions, type BotDifficulty, type GameOption, type OptionRun, type OptionValues } from '@boardgamecommons/core';
+import { BOT_DIFFICULTIES, HOST_PROTOCOL_VERSIONS, changedOptions, describeProblem, knownOptions, licenceProblem, manifestProblem, optionRuns, optionsProblem, resolveOptions, type BotDifficulty, type GameOption, type OptionRun, type OptionValues } from '@boardgamecommons/core';
 import QRCode from 'qrcode';
 import { gameAnalytics } from './analytics.ts';
 import type { Catalog, Table, TableVisibility } from './catalog.ts';
@@ -307,7 +307,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         // Bytes first: a catalog row never points at a bundle that is not in R2.
         for (const [p, b] of Object.entries(files)) await ctx.bucket.put(`bundle/${versionId}/${p}`, b);
         const ui = typeof manifest.ui === 'string' ? `ui/${manifest.ui.split('/').at(-1)}` : null;
-        catalog.addVersion({ version_id: versionId, game_id: manifest.id, semver: manifest.version, name: manifest.name, digest, ui: ui && files[ui] ? ui : null, min_seats: manifest.minSeats, max_seats: manifest.maxSeats, ai: JSON.stringify(manifest.ai), host_protocol: protocol, bot_difficulty: manifest.botDifficulty ? 1 : 0, options: manifest.options?.length ? JSON.stringify(manifest.options) : null }, token(), owner);
+        catalog.addVersion({ version_id: versionId, game_id: manifest.id, semver: manifest.version, name: manifest.name, digest, ui: ui && files[ui] ? ui : null, min_seats: manifest.minSeats, max_seats: manifest.maxSeats, ai: JSON.stringify(manifest.ai), host_protocol: protocol, bot_difficulty: manifest.botDifficulty ? 1 : 0, options: manifest.options?.length ? JSON.stringify(knownOptions(manifest.options)) : null }, token(), owner);
         const linkToken = catalog.game(manifest.id)!.link_token;
         return send(200, { versionId, link: linkOf(linkToken), linkToken, admission: { matches: admission.matches, moves: admission.moves } });
       }

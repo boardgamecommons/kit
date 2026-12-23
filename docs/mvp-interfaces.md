@@ -50,7 +50,8 @@ Options: `Game.options` lists what a table may change, each a `switch`, a `range
 `default` and, when only some tables may change it, the `seats` counts that may. `bgc push` sends the list with the version.
 A table keeps the value of every option, so a replay is set up the same way even if a later version changes a default; the
 rules get them all as `setup`'s `options`. Tables, links and replays name only what differs from the defaults
-(`changedOptions`: `[{id, label, value, text}]`). A version published without options has none, and its tables play as before.
+(`changedOptions`: `[{id, label, value, text}]`). Tests play every value, except that a range of more than 8 is played at its
+default and its two ends; "every pair of values" below means those. A version published without options has none, and its tables play as before.
 
 AI disclosure (C-7): `bgc.json` must carry `"ai": {"art", "audio", "text", "code"}`, each `none`, `assisted` or `generated`. `bgc push` refuses a missing or bad field before upload, and `POST /api/v1/publish` answers 400 with the same `bgc.json: …` message; `GET /api/v1/versions/:id` returns `ai`.
 

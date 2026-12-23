@@ -36,7 +36,7 @@ export function OptionsFold({ options, values, seats, onChange }: {
               <select
                 id={`option-${o.id}`}
                 data-testid={`option-${o.id}`}
-                value={String(values[o.id] ?? o.default)}
+                value={String(Object.hasOwn(values, o.id) ? values[o.id] : o.default)}
                 onChange={(e) => onChange(o.id, choices.find((c) => String(c.value) === e.target.value)!.value)}
               >
                 {choices.map((c) => <option key={String(c.value)} value={String(c.value)}>{c.label}</option>)}

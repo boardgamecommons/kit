@@ -163,7 +163,7 @@ const USAGE = `Usage: bgc <command> <game folder> [options]
   dev <folder> [--seats n]                       start a local host, push the game, seat bots, print a table link
   push <folder> --registry <url>                 publish to a host (BGC_TOKEN: a hosted host's Designer token)
 
-A game with options: bots and fuzz play every pair of values, at least one match each. --option <name>=<value> (repeatable)
+A game with options: bots and fuzz play every pair of values, at least one match each (a range of more than 8 values: its default and ends). --option <name>=<value> (repeatable)
 fixes one setup instead, and works with sim, bots, fuzz and dev.`;
 if (command === 'help' || command === '--help' || command === '-h') {
   console.log(USAGE);
