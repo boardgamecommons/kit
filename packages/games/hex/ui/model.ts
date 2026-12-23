@@ -128,8 +128,8 @@ export function model({ frame: f, pending }: ToGame, narrow = false): HexScene {
 
   // Wide, the rhombus leans right and leaves two corners free; upright it leans down and leaves the same two. The seats sit there.
   const [W, H] = narrow ? [420, 690] : [1200, 700];
-  // The board fills the same space at every size: a rhombus is (3n - 1) / 2 cells wide.
-  const radius = ((narrow ? 21.6 : 35) * 32) / (3 * n - 1);
+  // The board, its frame and its letters fill the same space at every size.
+  const radius = ((narrow ? 21.6 : 35) * 13) / (n + 2);
   const half = (Math.sqrt(3) * radius) / 2;
   const span = 1.5 * (n - 1);
   const layout = hexLayout({ radius, top: narrow ? 'flat' : 'pointy', x: narrow ? (W - span * radius) / 2 : W / 2 - span * half, y: narrow ? H / 2 - span * half : H / 2 + 8 - (span / 2) * radius });

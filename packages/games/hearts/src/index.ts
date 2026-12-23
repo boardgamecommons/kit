@@ -20,7 +20,7 @@ const OPTIONS: GameOption[] = [
     id: 'moon',
     label: 'Shooting the moon',
     kind: 'choice',
-    choices: [{ value: 'others', label: 'Others take 26' }, { value: 'shooter', label: 'Shooter loses 26' }],
+    choices: [{ value: 'others', label: 'Others +26' }, { value: 'shooter', label: 'Shooter −26' }],
     default: 'others',
   },
 ];

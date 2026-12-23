@@ -165,7 +165,7 @@ export const SHELL_RULEBOOKS: Record<string, GameRulebook> = {
         summary: 'Select cards to pass or play one legal card on your turn.',
         bullets: [{ term: 'Pass / Play', text: 'Confirm your selection in the turn bar to lock it in.' }],
       },
-      { id: 'win-conditions', label: 'Win Conditions', badge: 'Core', summary: 'Lowest score wins once any player reaches 100 points. Taking all 26 penalty points shoots the moon.', bullets: [{ term: 'Shooting the moon', text: 'Opponents take 26 each. At a table set to “Shooter loses 26”, you lose 26 instead.' }] },
+      { id: 'win-conditions', label: 'Win Conditions', badge: 'Core', summary: 'Lowest score wins once any player reaches 100 points. Taking all 26 penalty points shoots the moon.', bullets: [{ term: 'Shooting the moon', text: 'Opponents take 26 each. At a table set to “Shooter −26”, you lose 26 instead.' }] },
     ],
   },
   hex: {

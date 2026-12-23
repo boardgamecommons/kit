@@ -248,6 +248,7 @@ main { max-width: 1200px; margin: 0 auto; padding: var(--bgc-space-4); }
 }
 .options-fold[open] summary::before { transform: rotate(45deg); }
 .options-changed { color: var(--bgc-ink-soft); font-size: var(--bgc-text-sm); font-weight: 400; }
+.options-fold[open] .options-changed { display: none; }
 .options-list { display: grid; gap: var(--bgc-space-2); }
 .options-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: var(--bgc-space-3); }
 .table-options { margin: 0; color: var(--bgc-ink-soft); font-size: var(--bgc-text-sm); overflow-wrap: anywhere; }
