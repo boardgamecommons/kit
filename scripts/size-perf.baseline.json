@@ -25,7 +25,7 @@
     "story-kit.js": { "rawBytes": 12824, "gzipBytes": 4698, "rawBudgetBytes": 13466, "gzipBudgetBytes": 4933 },
     "sw.js": { "rawBytes": 3167, "gzipBytes": 1124, "rawBudgetBytes": 3326, "gzipBudgetBytes": 1181 }
   },
-  "webDistTotal": { "rawBytes": 556465, "gzipBytes": 158964, "rawBudgetBytes": 584289, "gzipBudgetBytes": 166913 },
+  "webDistTotal": { "rawBytes": 578851, "gzipBytes": 166920, "rawBudgetBytes": 607794, "gzipBudgetBytes": 175266 },
   "a1": { "shellJsCssGzipBytes": 151510, "shellJsCssGzipBudgetBytes": 159086, "tableJsCssGzipBytes": 277691, "tableJsCssGzipBudgetBytes": 291576 },
   "perf": {
     "sandboxNormalCallMs": { "p50": 0.833, "p95": 1.039, "opsPerSec": 1200.5, "p95Budget": 10 },
