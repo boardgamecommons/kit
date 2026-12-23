@@ -39,8 +39,16 @@ test('the filter refuses listed words however they are dressed up', () => {
   assert.deepEqual(REFUSED.filter((s) => !isRefused(s)), []);
 });
 
-test('the filter answers quickly on the longest message built to slow it down', () => {
-  const started = performance.now();
-  for (const s of ['s', 'f*', 'sh', 'i1!|', 'n1g', 's ', 'kill ', '*']) isRefused(s.repeat(280).slice(0, 280));
-  assert.ok(performance.now() - started < 200);
+test('no message can make the filter slow', () => {
+  // Stars and bars fit every letter and are gaps too; Korean letters and ﷺ grow when folded; the rest almost match, over and over.
+  const parts = ['*|', '|*', '*', '|', '1|', '!*', 's', 'f*', 'c*', 'sh', 'i1!|', 'n1g', 's ', 'kill ', 'k*l| ', '* ', '| ', 'k1|!*', 'shit*', 'my*', 'ㄱㅐㅅㅐ', '한', 'ﷺ', 'f u ', 'cock a '];
+  for (const part of parts)
+    for (const text of [part.repeat(280).slice(0, 280), `k${part.repeat(280).slice(0, 278)}z`]) {
+      const times = [1, 2, 3, 4, 5].map(() => {
+        const started = performance.now();
+        isRefused(text);
+        return performance.now() - started;
+      });
+      assert.ok(Math.min(...times) < 20, `${part}: ${Math.min(...times).toFixed(1)} ms`);
+    }
 });
