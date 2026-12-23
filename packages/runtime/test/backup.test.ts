@@ -2,7 +2,8 @@
 // exactly as they would have on the first, and a file that can't be trusted to do that is refused.
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { spawn } from 'node:child_process';
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
@@ -59,7 +60,7 @@ function edited(name: string, edit: (lines: any[]) => any[]) {
 
 const refuses = async (file: string, dir: string, why: RegExp) => {
   await assert.rejects(importHost(file, dir), why);
-  assert.deepEqual(readdirSync(dir), [], 'a refused import leaves nothing behind');
+  assert.deepEqual(readdirSync(dir), ['host.lock'], 'a refused import leaves nothing of the backup behind');
 };
 
 before(async () => {
@@ -127,6 +128,44 @@ test('the file is for its owner alone, and the command never prints what is in i
   await assert.rejects(exportHost(oldHost, backup), /already exists/);
 });
 
+test('an import closes its folder to other accounts, even one that was there already', { skip: process.platform === 'win32' }, async () => {
+  const dir = join(tmp, 'open');
+  mkdirSync(dir);
+  chmodSync(dir, 0o755);
+  await importHost(backup, dir);
+  assert.equal(statSync(dir).mode & 0o777, 0o700);
+});
+
+test('a folder whose import was cut off is refused by hosts, exports and imports', async () => {
+  const dir = join(tmp, 'cut-off');
+  const child = spawn(process.execPath, [`${root}/packages/cli/src/main.ts`, 'host', 'import', backup, dir], { stdio: 'ignore', detached: true });
+  const ended = new Promise((done) => child.on('exit', (code, signal) => done(signal)));
+  while (!existsSync(join(dir, 'catalog.sqlite')) && child.exitCode === null) await new Promise((r) => setTimeout(r, 2));
+  // The whole group on POSIX: Miniflare's own process would otherwise outlive the command.
+  if (process.platform === 'win32') child.kill('SIGKILL');
+  else process.kill(-child.pid!, 'SIGKILL');
+  assert.equal(await ended, 'SIGKILL', 'the import was still running');
+  await assert.rejects(startStack({ dataDir: dir }), /import that did not finish/);
+  await assert.rejects(exportHost(dir, join(tmp, 'half')), /import that did not finish/);
+  await assert.rejects(importHost(backup, dir), /not empty/);
+});
+
+test('two imports into one folder: one wins, and the other leaves its games alone', async () => {
+  const dir = join(tmp, 'raced');
+  const results = await Promise.allSettled([importHost(backup, dir), importHost(backup, dir)]);
+  assert.deepEqual(results.map((r) => r.status).sort(), ['fulfilled', 'rejected']);
+  assert.equal((await exportHost(dir, join(tmp, 'raced.bgcbackup'))).rooms, 3);
+});
+
+test('a host that fails to start lets go of its folder', async () => {
+  const dir = join(tmp, 'corrupt');
+  mkdirSync(dir);
+  writeFileSync(join(dir, 'catalog.sqlite'), 'this is not a database, and it is long enough to be read as one'.repeat(20));
+  await assert.rejects(startStack({ dataDir: dir }), /not a database/);
+  await assert.rejects(startStack({ dataDir: dir }), /not a database/);
+  await assert.rejects(exportHost(dir, join(tmp, 'corrupt.bgcbackup')), /not a database/);
+});
+
 test('a turn clock stops at the export and runs on from the import', async () => {
   const dir = join(tmp, 'later');
   // The same file, as if it had been made yesterday.
@@ -175,7 +214,12 @@ test('a file from a newer Kit, a damaged file and a folder in use are refused', 
   await refuses(edited('newer-column', ([h, ...rest]) => [{ ...h, catalog: h.catalog.map(newer('tables', 'seats INTEGER', 'tomorrow TEXT, seats INTEGER')) }, ...rest]), dir, /newer Kit \(.+\).*"tables\.tomorrow"/);
   await refuses(edited('newer-table', ([h, ...rest]) => [{ ...h, catalog: [...h.catalog, { name: 'guilds', create: 'CREATE TABLE guilds (id TEXT)' }] }, ...rest]), dir, /newer Kit/);
   await refuses(edited('newer-format', ([h, ...rest]) => [{ ...h, version: h.version + 1 }, ...rest]), dir, /newer Kit/);
-  await refuses(edited('newer-room', (lines) => lines.map((l) => (l.room ? { room: { ...l.room, tables: l.room.tables.map((t: any) => ({ ...t, rows: t.rows.map((r: any) => ({ ...r, tomorrow: 1 })) })) } } : l))), dir, /newer Kit/);
+  await refuses(edited('newer-room', (lines) => lines.map((l) => (l.room ? { room: { ...l.room, tables: l.room.tables.map((t: any) => ({ ...t, create: t.create.replace('(', '(tomorrow TEXT, ') })) } } : l))), dir, /newer Kit/);
+
+  const mislabelled = (t: any) => ({ ...t, create: t.create.replace(/^CREATE TABLE "?\w+"?/, 'CREATE TABLE other') });
+  await refuses(edited('mislabelled', ([h, ...rest]) => [{ ...h, catalog: h.catalog.map((t: any) => (t.name === 'tables' ? mislabelled(t) : t)) }, ...rest]), dir, /not a whole backup/);
+  await refuses(edited('mislabelled-room', (lines) => lines.map((l) => (l.room ? { room: { ...l.room, tables: l.room.tables.map(mislabelled) } } : l))), dir, /damaged/);
+  await refuses(edited('odd-column', (lines) => lines.map((l) => (l.of === 'tables' ? { ...l, row: { ...l.row, 'x") VALUES (1); --': 1 } } : l))), dir, /not a whole backup/);
 
   await refuses(edited('no-end', (lines) => lines.slice(0, -1)), dir, /not a whole backup/);
   await refuses(edited('one-short', (lines) => lines.filter((l) => l !== lines.find((x) => x.room))), dir, /not a whole backup/);

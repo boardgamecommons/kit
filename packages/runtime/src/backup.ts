@@ -3,13 +3,13 @@
 // and a last line with the counts. It holds seeds, seat tokens and hidden state, so it is written for its owner alone and
 // no message quotes it. Tables are read from the databases by name, so a new table or column needs no change here.
 import { randomBytes } from 'node:crypto';
-import { createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, rmSync } from 'node:fs';
+import { chmodSync, createReadStream, createWriteStream, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { pipeline } from 'node:stream/promises';
 import { createGunzip, createGzip } from 'node:zlib';
 import { catalogOn } from './catalog.ts';
-import { holdDataDir, nodeDb, openCatalog } from './catalog-node.ts';
+import { IMPORTING, holdDataDir, isEmptyDataDir, nodeDb, openCatalog } from './catalog-node.ts';
 import { COMPATIBILITY_DATE, bundleStorage, bundleWorker, catalogFile, loadLocalDep, roomStorage, roomsDir } from './miniflare.ts';
 
 const FORMAT = 'bgc-host-backup';
@@ -156,34 +156,52 @@ async function* linesOf(file: string, source: AsyncIterable<Buffer>): AsyncGener
   }
 }
 
-/** Refuses a catalogue with tables or columns this Kit does not know: dropping them would lose what a newer one relies on. */
-function checkSchema(header: Header, file: string) {
+/** Each catalogue table's columns. Refuses tables or columns this Kit does not know: dropping them would lose what a newer
+ * one relies on. */
+function checkSchema(header: Header, file: string): Map<string, Set<string>> {
   const now = nodeDb(':memory:');
   const then = new DatabaseSync(':memory:');
   try {
     catalogOn(now);
+    const tables = new Map<string, Set<string>>();
     for (const { name, create } of header.catalog) {
       if (!/^\w+$/.test(name) || !/^CREATE TABLE /.test(create)) throw damaged(file);
       then.prepare(create).run(); // prepare() reads one statement and no more
       const known = now.all<{ name: string }>(`PRAGMA table_info("${name}")`).map((c) => c.name);
-      const unknown = then.prepare(`PRAGMA table_info("${name}")`).all().find((c) => !known.includes(c.name as string));
-      if (unknown) throw new Error(`${file} was made by a newer Kit (${header.kit}): this one has no "${name}.${unknown.name}". Import it with that version or a later one.`);
+      const columns = then.prepare(`PRAGMA table_info("${name}")`).all().map((c) => c.name as string);
+      if (!columns.length) throw damaged(file); // the statement made some other table
+      const unknown = columns.find((c) => !known.includes(c));
+      if (unknown) throw new Error(`${file} was made by a newer Kit (${header.kit}): this one has no "${name}.${unknown}". Import it with that version or a later one.`);
+      tables.set(name, new Set(columns));
     }
+    return tables;
   } finally {
     now.close();
     then.close();
   }
 }
 
-/** Fills a new or empty folder from a backup. A failed import leaves the folder empty. */
+/** Fills a new or empty folder from a backup. A failed import leaves nothing of it there, and one that was cut off leaves a
+ * folder no host will start on. */
 export async function importHost(file: string, dataDir: string): Promise<HostBackup> {
   const dir = resolve(dataDir);
   if (!existsSync(file)) throw new Error(`There is no file at ${file}.`);
-  if (existsSync(dir) && readdirSync(dir).length) throw new Error(`${dir} is not empty. Import into a new folder.`);
+  const mustBeEmpty = () => {
+    if (!isEmptyDataDir(dir)) throw new Error(`${dir} is not empty. Import into a new folder.`);
+  };
+  if (existsSync(dir)) mustBeEmpty();
   const { build } = await loadLocalDep('esbuild', () => import('esbuild'));
   const script = await bundleWorker(build, 'restore.ts');
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const release = holdDataDir(dir);
+  try {
+    mustBeEmpty(); // again, now that no other import can fill it
+    chmodSync(dir, 0o700); // the folder may have been there already, open to everyone
+    writeFileSync(join(dir, IMPORTING), '');
+  } catch (e) {
+    release();
+    throw e;
+  }
   const seen: Counts = { tables: 0, bundles: 0, rooms: 0, rows: 0 };
   let done = false;
   const key = randomBytes(16).toString('hex');
@@ -195,7 +213,7 @@ export async function importHost(file: string, dataDir: string): Promise<HostBac
       const header = (await lines.next()).value as Header | undefined;
       if (header?.format !== FORMAT) throw damaged(file);
       if (header.version > FORMAT_VERSION) throw new Error(`${file} was made by a newer Kit (${header.kit}). Import it with that version or a later one.`);
-      checkSchema(header, file);
+      const columnsOf = checkSchema(header, file);
       const pausedMs = Date.now() - header.exportedAt;
 
       mf = await miniflare({ script, bindings: { INTERNAL_KEY: key }, ...roomStorage(dir), ...bundleStorage(dir) });
@@ -204,13 +222,12 @@ export async function importHost(file: string, dataDir: string): Promise<HostBac
       db = new DatabaseSync(catalogFile(dir));
       db.exec('BEGIN');
       for (const { create } of header.catalog) db.prepare(create).run();
-      const known = new Set(header.catalog.map((t) => t.name));
 
       for await (const line of lines as AsyncGenerator<Line>) {
         if (done) throw damaged(file);
         if ('row' in line) {
-          if (!known.has(line.of)) throw damaged(file);
           const columns = Object.keys(line.row);
+          if (!columns.length || !columns.every((c) => columnsOf.get(line.of)?.has(c))) throw damaged(file);
           db.prepare(`INSERT INTO "${line.of}" (${columns.map((c) => `"${c}"`).join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`).run(...(Object.values(line.row) as SQLInputValue[]));
           seen.rows++;
           if (line.of === 'tables') seen.tables++;
@@ -238,9 +255,10 @@ export async function importHost(file: string, dataDir: string): Promise<HostBac
   } finally {
     db?.close();
     await mf?.dispose();
+    // The folder was empty, so all of it came from this import. The mark goes last.
+    if (!done) for (const f of ['catalog.sqlite', 'catalog.sqlite-journal', 'do', 'r2']) rmSync(join(dir, f), { recursive: true, force: true, maxRetries: 5 });
+    rmSync(join(dir, IMPORTING));
     release();
-    // The folder was empty, so all of it came from this import.
-    if (!done) for (const f of readdirSync(dir)) rmSync(join(dir, f), { recursive: true, force: true, maxRetries: 5 });
   }
   return { tables: seen.tables, bundles: seen.bundles, rooms: seen.rooms };
 }

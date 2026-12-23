@@ -10,14 +10,16 @@ Never paste a seat token, a game link token, a seed or a line of a backup into a
 Everything a Reference host knows is in its data folder, the `dataDir` given to `startStack`. `bgc dev` uses a temporary
 folder and deletes it when it stops, so there is nothing to back up there.
 
-1. Stop the host. The export refuses a folder in use.
+1. Stop the host. The export refuses a folder in use, but a host from a Kit without these commands doesn't mark its folder,
+   so make sure yourself that an older one has stopped.
 2. `bgc host export <data folder> <backup file>`
 3. Start the host again.
 4. Copy the file somewhere private, on another machine.
 
 To restore:
 
-1. `bgc host import <backup file> <new data folder>`. The folder must be empty or not exist yet.
+1. `bgc host import <backup file> <new data folder>`. The folder must be empty or not exist yet, and becomes
+   private to the account that runs the import.
 2. Start the host on the new folder: `startStack({ dataDir: '<new data folder>' })`.
 3. Open one table with a seat link from before, and make sure it shows the hand it did then.
 
@@ -34,7 +36,8 @@ What to expect:
 - Moves made after the export are lost. Tell the players which move their table went back to.
 - The counts behind the visitor limits are left out, and start again from zero.
 - A backup goes into the Kit version that made it or a later one. An import with an older Kit is refused when the backup has
-  tables or columns that Kit doesn't know. A failed import leaves the folder empty.
+  tables or columns that Kit doesn't know. A failed import leaves no games in the folder.
+- An import that was cut off, by a power cut or Ctrl-C, leaves a folder no host will start on. Delete it and import again.
 
 **Try it before you need it.** Import the newest backup into a spare folder and open a table. A backup nobody has restored is a guess.
 

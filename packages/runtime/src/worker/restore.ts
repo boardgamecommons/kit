@@ -21,14 +21,19 @@ export class MatchRoom extends Room {
       this.ctx.storage.transactionSync(() => {
         for (const { name, create, rows } of room.tables) {
           const known = sql.exec(`PRAGMA table_info(${quoted(name)})`).toArray().map((c) => c.name);
-          const columns = Object.keys(rows[0] ?? {});
-          if (!known.length || columns.some((c) => !known.includes(c))) throw new Error('The backup was made by a newer Kit. Import it with that version or a later one.');
-          if (!/^CREATE TABLE [^;]+$/.test(create)) throw new Error(`The backup's table "${name}" is damaged.`);
+          const damaged = () => new Error(`The backup's table "${name}" is damaged.`);
+          if (!/^CREATE TABLE [^;]+$/.test(create)) throw damaged();
           // As the export had it, so that a room from an older Kit goes through the same upgrade as any other when it wakes.
-          sql.exec(`DROP TABLE ${quoted(name)}`);
+          sql.exec(`DROP TABLE IF EXISTS ${quoted(name)}`);
           sql.exec(create);
+          const columns = sql.exec(`PRAGMA table_info(${quoted(name)})`).toArray().map((c) => c.name as string);
+          if (!columns.length) throw damaged(); // the statement made some other table
+          if (columns.some((c) => !known.includes(c))) throw new Error('The backup was made by a newer Kit. Import it with that version or a later one.');
           const insert = `INSERT INTO ${quoted(name)} (${columns.map(quoted).join(', ')}) VALUES (${columns.map(() => '?').join(', ')})`;
-          for (const row of rows) sql.exec(insert, ...columns.map((c) => row[c]));
+          for (const row of rows) {
+            if (Object.keys(row).length !== columns.length || columns.some((c) => !(c in row))) throw damaged();
+            sql.exec(insert, ...columns.map((c) => row[c]));
+          }
         }
         if (room.alarm === null) return;
         const meta = this.get('meta');

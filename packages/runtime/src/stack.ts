@@ -91,10 +91,25 @@ export async function startStack(opts: StackOptions) {
   let running: { stop(): Promise<void> } | null = null;
 
   async function boot() {
-    const release = holdDataDir(dataDir);
+    // What is open so far, so that a host that can't start lets go of its folder.
+    const open: (() => unknown)[] = [holdDataDir(dataDir)];
+    const shut = async () => {
+      while (open.length) await open.pop()!();
+    };
+    try {
+      await start(open, shut);
+    } catch (e) {
+      await shut();
+      throw e;
+    }
+  }
+
+  async function start(open: (() => unknown)[], shut: () => Promise<void>) {
     const key = randomBytes(16).toString('hex');
     const catalog = openCatalog(catalogFile(dataDir));
+    open.push(() => catalog.close());
     const pool: SandboxPool = createSandboxPool({ size: POOL_SIZE });
+    open.push(() => pool.close());
     // A slot's first call runs on cold WASM (about 30 ms measured against the 25 ms move cap), so warm them all.
     const warm = 'var s=0;for(var i=0;i<20000;i++)s+=JSON.stringify([i]).length;globalThis.__bgc=function(){return String(s)}';
     await Promise.all(Array.from({ length: POOL_SIZE * 2 }, () => pool.run(warm, 'warm', '{}', { cpuMs: 2000 })));
@@ -149,6 +164,7 @@ export async function startStack(opts: StackOptions) {
         },
       },
     });
+    open.push(() => mf.dispose());
     const mfUrl = await mf.ready;
     bucket = await mf.getR2Bucket('BUNDLES');
 
@@ -251,23 +267,18 @@ export async function startStack(opts: StackOptions) {
         else res.destroy();
       })
     );
+    open.push(async () => {
+      for (const s of sockets) s.destroy();
+      for (const server of [shell, frames]) {
+        server.closeAllConnections();
+        if (server.listening) await new Promise((done) => server.close(done));
+      }
+    });
     ports.api = await listen(shell, ports.api);
     ports.sandbox = await listen(frames, ports.sandbox);
     urls = { shellUrl: `http://localhost:${ports.api}`, sandboxUrl: `http://${HOST}:${ports.sandbox}` };
 
-    running = {
-      async stop() {
-        for (const s of sockets) s.destroy();
-        for (const server of [shell, frames]) {
-          server.closeAllConnections();
-          await new Promise((done) => server.close(done));
-        }
-        await mf.dispose();
-        await pool.close();
-        catalog.close();
-        release();
-      },
-    };
+    running = { stop: shut };
   }
 
   await boot();
@@ -279,6 +290,7 @@ export async function startStack(opts: StackOptions) {
     /** Stops everything and starts it again on the same ports and storage: every room wakes from SQLite. */
     async restart() {
       await running?.stop();
+      running = null;
       await boot();
     },
     async stop() {
