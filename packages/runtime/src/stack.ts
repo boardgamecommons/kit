@@ -71,6 +71,8 @@ export interface StackOptions {
   budget?: Partial<Budget>;
   /** Quiet time after which an unfinished table counts as abandoned in the analytics (R-6); default 7 days. */
   analyticsStaleMs?: number;
+  /** Reads chat in context, through a service outside this host (chat-check.ts). Off unless given: it sends messages there. */
+  chatCheck?: { key: string; url?: string };
   /** Optional Web Push VAPID config or test transport. */
   push?: PushRuntime;
   /** Minimum turnSeconds before scheduling a 25% pre-timeout warning alarm (default 3600 s). */
@@ -134,6 +136,7 @@ export async function startStack(opts: StackOptions) {
       ...bundleStorage(dataDir),
       bindings: {
         INTERNAL_KEY: key,
+        ...(opts.chatCheck ? { CHAT_CHECK_KEY: opts.chatCheck.key, ...(opts.chatCheck.url ? { CHAT_CHECK_URL: opts.chatCheck.url } : {}) } : {}),
         ...(opts.pushWarningMinSeconds !== undefined ? { PUSH_WARNING_MIN_SECONDS: String(opts.pushWarningMinSeconds) } : {}),
       },
       serviceBindings: {

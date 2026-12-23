@@ -1,6 +1,6 @@
 // Whether a nickname or chat message holds a refused word (boardgamecommons#98). The words are in filter-words.ts.
 // It refuses the text rather than starring words out, so what a table shows is always what its writer sent.
-import { ALLOWED, ANYWHERE, DISGUISED, JOINED, PHRASES, SPLIT, WHOLE } from './filter-words.ts';
+import { ALLOWED, ANYWHERE, DISGUISED, JOINED, OTHER_LANGUAGES, PHRASES, SPLIT, WHOLE } from './filter-words.ts';
 
 /** Characters people type in place of a letter. Several letters may share one: 1 is an i or an l. */
 const SWAPS: Record<string, string> = { a: '4@', b: '8', e: '3', g: '9', i: '1!|', l: '1|', o: '0', s: '5$', t: '7+', u: 'v' };
@@ -11,12 +11,20 @@ const LOOKALIKES: Record<string, string> = {
 };
 const ODD_LETTERS: Record<string, string> = { ß: 'ss', æ: 'ae', œ: 'oe', ø: 'o', ł: 'l', đ: 'd', ð: 'd', ı: 'i', ƒ: 'f' };
 
+/** Lower case, without accents, invisible characters, or letters borrowed from other alphabets to dodge the list. */
+function fold(text: string): string {
+  const plain = text.normalize('NFKD').replace(/[\p{M}\p{Cf}]/gu, '').toLowerCase().replace(/[ßæœøłđðıƒ]/g, (c) => ODD_LETTERS[c]);
+  // A word written wholly in Cyrillic or Greek is a word in that language, not a disguise.
+  return plain.replace(/\p{L}+/gu, (w) => (/[a-z]/.test(w) ? [...w].map((c) => LOOKALIKES[c] ?? c).join('') : w));
+}
+
 /** One word as a pattern: each letter may be swapped, starred or stretched. */
-const letters = (word: string) => [...word].map((c) => `[${c}${SWAPS[c] ?? ''}*]+`).join('');
+// Entries are folded as messages are, which also takes accents off й and splits 한 into its parts.
+const letters = (word: string) => [...fold(word)].map((c) => `[${c}${SWAPS[c] ?? ''}*]+`).join('');
 const anywhere = new RegExp(ANYWHERE.map(letters).join('|'), 'g');
 const any = (words: string[]) => `(?:${words.map(letters).join('|')})`;
 const joined = JOINED.map(({ word, before, after }) => `${any(before)}?${letters(word)}${any(after)}?`);
-const whole = new RegExp(`^(?:${[...[...ANYWHERE, ...WHOLE].map(letters), ...joined].join('|')})[s5$]?$`);
+const whole = new RegExp(`^(?:${[...[...ANYWHERE, ...WHOLE, ...OTHER_LANGUAGES].map(letters), ...joined].join('|')})[s5$]?$`);
 const disguised = new RegExp(`^${any(DISGUISED)}[s5$]?$`);
 const split = new RegExp(`^${any(SPLIT)}[s5$]?$`);
 /** f***, with the rest of the word starred out. */
@@ -28,13 +36,6 @@ const allowed = new RegExp(`(?<![\\p{L}\\p{N}])(?:${ALLOWED.map((p) => p.split('
 
 const WORD = /[\p{L}\p{N}@$!|+*]+/gu;
 const letterCount = (s: string) => s.match(/\p{L}/gu)?.length ?? 0;
-
-/** Lower case, without accents, invisible characters, or letters borrowed from other alphabets to dodge the list. */
-function fold(text: string): string {
-  const plain = text.normalize('NFKD').replace(/[\p{M}\p{Cf}]/gu, '').toLowerCase().replace(/[ßæœøłđðıƒ]/g, (c) => ODD_LETTERS[c]);
-  // A word written wholly in Cyrillic or Greek is a word in that language, not a disguise.
-  return plain.replace(/\p{L}+/gu, (w) => (/[a-z]/.test(w) ? [...w].map((c) => LOOKALIKES[c] ?? c).join('') : w));
-}
 
 const unstarred = (word: string) => word.replace(/^\*+|\*+$/g, ''); // *it* is emphasis
 const badWhole = (word: string) => letterCount(word) >= 2 && whole.test(unstarred(word));

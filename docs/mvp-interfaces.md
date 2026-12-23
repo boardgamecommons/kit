@@ -142,7 +142,13 @@ the `x-bgc-tester` header, never in the address. With it and the token of a seat
 No answer carries another player's id. Muting is not the host's business: the shell keeps it in the browser, for that table.
 
 **Word filter.** Names and chat holding a word in `packages/runtime/src/filter-words.ts` are refused, not starred out. It is on at every
-table; only the host of a private one can turn it off.
+table; only the host of a private one can turn it off. It knows strong words in about 20 languages.
+
+**Chat checker.** Off unless the hosted host has a `CHAT_CHECK_KEY` secret (or `startStack` is given `chatCheck`). It then sends each chat
+message that passed the word filter, with the four before it and nothing about who wrote them, to TypeSafe, and refuses what that finds
+hateful, threatening, cruel, sexual or obscene. It follows the word filter's switch. If it fails, or takes more than 1.5 seconds, the
+message goes out. It never holds up a move. Names are checked by the word filter only. `packages/runtime/src/chat-check.ts` holds the
+questions and how sure it must be; `node scripts/compare-chat-checkers.ts jev` measures them.
 
 **Visitor limits (hosted host only).** Each action counts by browser, by address and by game link, in a window of `seconds`
 that opens at the first call. A call past any of the three gets 429 with `Retry-After`, `code: 'RATE_LIMITED'`, `resetsAt` and a

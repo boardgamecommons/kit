@@ -15,6 +15,10 @@ const ALLOWED = [
   'a chink in your armour', 'grape cocktail anyone?', 'the queen of spades again', 'shitake mushrooms', 'cumin and peacocks', 'snigger', 'great title', 'I passed the bass',
   'bloody hell, damn', 'that was a crap hand', '1455 to 5417', '2*3*4', '*it* *sigh* ***', 'K4 5+ A1', 'I C U', 'therapist', 'magna cum laude', 'got 8008 points', 'cooooool', 'wash it',
   'mishit it', 'shh it is secret', 'five hit points', '5 hit points', 'it\'s hit or miss', 'my wet back', 'bit choosy', 'A***', '***', 'f** kings', 'a retardant', 'spicy', 'rapping on the table', 'he rapped', 'niggardly', 'sniggeringly', 'raccoon', 'tycoon', 'japan', 'faggio', 'wander', '',
+  // other languages: ordinary words that hold, or look like, a refused one
+  'désolé, je suis en retard', 'ich habe ein Abo', 'Pute mit Kartoffeln', 'un putto dorato', 'Abbos', 'Coon Rapids', 'disputa', 'reputación', 'computadora', 'una caña', 'el cono azul', 'Troia', 'la guerra di Troia',
+  'nebbia fitta', 'Pula', 'Randi', 'Lund', 'Suka Suka', 'dispute', 'député', 'chute', 'Kurve', 'Anjing', 'курва́тура', 'хорошо', 'сухая', 'застрахуй меня', 'рубль', 'シネマ', '死ねない', '死ねば負け', 'なまこ', '시발점', '보지 마세요',
+  '병', '体操', '操作你的棋子', '我死了', 'كسر', 'امك طيبة', 'זה טוב', 'maa ki roti', 'अच्छा खेल', 'tôi đi mây', 'ibn e Sina',
 ];
 
 const REFUSED = [
@@ -27,6 +31,10 @@ const REFUSED = [
   // joined, split or starred to the end
   'killyourself', 'KillYourself', 'rapeyou', 'BitchBoy', 'mybitch', 'sonofa bitch', 'phuk', 'fuk this', 'fuking', 'd1ck', 'd!ck', 'd*ck', 'ni gger', 'fu ck', 'cu nt', 'heil hitler', 'f***', 'what the f*** ', 'f***ing', 's***',
   'horseshit', 'shithead', 'sh1thead', 'shitty', 'shits', 'shitshow', 'eatshit', 'shitposting', 'dipsh1t', 'shite', 'shit99', '99shit', 'shitface7',
+  // other languages, as written and disguised
+  'puta', 'PUTO', 'hijo de puta', 'maricón', 'm4ricon', 'cabrón', 'mierda', 'chinga tu madre', 'vai tomar no cu', 'caralho', 'filho da puta', 'foda-se', 'sale pute', 'connard', 'enculé', 'nique ta mère', 'stronzo', 'vaffanculo', 'c4zzo',
+  'Hurensohn', 'du Arschloch', 'fick dich', 'Fotze', 'kankerlijer', 'klootzak', 'kurwa', 'kurrrwa', 'spierdalaj', 'wypierdalaj' , 'хуй', 'иди на хуй', 'пиздец', 'сука', 'х у й', 'cyka blyat', 'orospu çocuğu', 'siktir', 'كس أمك', 'شرموطة', 'בן זונה',
+  'madarchod', 'teri maa ki chut', 'मादरचोद', 'putang ina mo', 'putangina', 'kontol', 'ngentot', 'địt mẹ mày', '死ね', '死ねよブス', '씨발', '씨이발', '야 개새끼야', '병신', '操你妈', '你是傻逼吗',
 ];
 
 test('the filter lets ordinary names, places and table talk through', () => {
