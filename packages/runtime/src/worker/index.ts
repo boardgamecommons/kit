@@ -674,14 +674,14 @@ export class MatchRoom extends DurableObject<Env> {
   }
 
   /** One frame for each step from `prev`, so a table can show the bots' moves one at a time. The last step is the match as it
-   * is saved. A step whose rules fail is left out, and the frames after it carry its moves. */
+   * is saved. A seat whose view of a step fails misses that frame, sees that the next does not follow on, and syncs. */
   async broadcastSteps(host: GameHost, prev: MatchRecord, steps: MatchRecord[]) {
     let from = prev;
     for (const step of steps.slice(0, -1)) {
       try {
         await this.broadcast(host, from, step, true);
-        from = step;
       } catch {}
+      from = step;
     }
     await this.broadcast(host, from, steps.at(-1)!);
   }

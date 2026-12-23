@@ -568,3 +568,22 @@ test('a table on the device plays with the options it was given, as a host does,
     }
   });
 });
+
+test("a view that fails after the player's move leaves the bots to move, and the table catches up", async () => {
+  await withStack(async (stack) => {
+    // Only in a browser, as above: the host's own checks let the game in.
+    const { linkToken } = await publish(stack, 'blink', { 'rules.js': rules({ view: `(() => { if (a.state.turn === 1 && typeof new Error().stack !== 'string') throw new Error('no view'); return null; })()` }) });
+    const b = await browser();
+    try {
+      const page = await (await b.newContext()).newPage();
+      const tableId = await start(page, stack, linkToken);
+      await page.frameLocator('iframe[data-testid=game-frame]').getByRole('button').first().click();
+      await confirmMove(page);
+      await waitSeq(page, 2);
+      await waitYourTurn(page);
+      assert.equal(((await stored(page, tableId)).rec as MatchRecord).seq, 2);
+    } finally {
+      await b.close();
+    }
+  });
+});

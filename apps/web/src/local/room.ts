@@ -99,14 +99,19 @@ async function tellTable(tableId: string) {
   }
 }
 
-/** Tells this tab's sockets of the moves since `from`, a step at a time, so the page can show each in turn. */
+/** Tells this tab's sockets of the moves since `from`, a step at a time, so the page can show each in turn. A step whose view
+ * fails is left out: the page sees that the next does not follow on, and syncs. */
 async function tellMoves(game: LocalGame, t: LocalTable, from: number, steps: MatchRecord[]) {
   for (const rec of steps) {
     const open = sockets.get(t.tableId);
     if (!open?.size) return;
-    const made = await frameFor(rulesHost(game), rec, you(rec), { seatNames: seatNames(t), logAfterSeq: from });
-    const frame = made.activeSeats.some((s) => rec.bots.includes(s)) ? passedFrame(made) : made;
-    for (const s of [...open]) s.hear({ t: 'frame', frame, logFromSeq: from });
+    try {
+      const made = await frameFor(rulesHost(game), rec, you(rec), { seatNames: seatNames(t), logAfterSeq: from });
+      const frame = made.activeSeats.some((s) => rec.bots.includes(s)) ? passedFrame(made) : made;
+      for (const s of [...open]) s.hear({ t: 'frame', frame, logFromSeq: from });
+    } catch (e) {
+      if (rec === steps.at(-1)) throw e;
+    }
     from = rec.seq;
   }
 }
@@ -151,7 +156,7 @@ async function handle(tableId: string, msg: ClientMessage): Promise<ServerMessag
     if (!res.duplicate) {
       const next = { ...t, rec: res.rec };
       await save(next); // the move is safe before the bots think about it
-      if (msg.t === 'move') await tellMoves(game, t, t.rec.seq, [res.rec]);
+      if (msg.t === 'move') await tellMoves(game, t, t.rec.seq, [res.rec]).catch(() => {}); // the bots still move
       const steps = await bots(game, next);
       channel?.postMessage(tableId);
       if (msg.t === 'move' && steps.length) {

@@ -90,6 +90,7 @@ test('MatchRoom makes zero same-state duplicate status and view RPCs across move
     logLevel: 'silent',
   });
   const records: RpcRecord[] = [];
+  let failView: { seat: SeatId; turn: number } | null = null;
   const key = 'room-rpc-test-key';
   const mf = new Miniflare({
     modules: true,
@@ -102,6 +103,7 @@ test('MatchRoom makes zero same-state duplicate status and view RPCs across move
         const { op, args } = await req.json();
         const parsed = JSON.parse(args);
         if (parsed.state !== undefined) records.push({ op, hash: stateHash(parsed.state as Json), seat: parsed.seat });
+        if (op === 'view' && parsed.seat === failView?.seat && parsed.state.turn === failView?.turn) return new MfResponse(JSON.stringify({ error: 'no view' }), { status: 422 });
         const value = JSON.stringify(callGame(fixture as unknown as Game, op, parsed));
         return new MfResponse(JSON.stringify({ value }));
       },
@@ -160,6 +162,28 @@ test('MatchRoom makes zero same-state duplicate status and view RPCs across move
     assert.equal((await roomFetch('empty', 'abandon', { seat: 's0' })).status, 200);
     assert.ok(records.some((r) => r.op === 'bot'), 'a bot moved');
     assert.deepEqual(records.filter((r) => r.op === 'view'), []);
+
+    // A view that fails for one seat costs that seat one frame, and the other none.
+    await roomFetch('partial', 'init', { version: 'rpc@0.1.0', seats: seats4, bots: ['s2', 's3'], seed: 'seed-partial' });
+    for (const seat of ['s0', 's1']) await roomFetch('partial', 'seatname', { seat, nickname: seat });
+    const [p0, p1] = [await openWs('partial', 's0'), await openWs('partial', 's1')];
+    const steps = async (conn: typeof p0) => {
+      const seen: number[][] = [];
+      for (;;) {
+        const m = await conn.next();
+        if (m.logFromSeq !== undefined) seen.push([m.logFromSeq, m.frame.seq]);
+        if (m.frame.seq === 4) return seen;
+      }
+    };
+    failView = { seat: 's0', turn: 3 };
+    p0.ws.send(JSON.stringify({ t: 'move', move: { kind: 'step' }, clientMoveId: 'p1' }));
+    while ((await p1.next()).frame.seq < 1);
+    p1.ws.send(JSON.stringify({ t: 'move', move: { kind: 'step' }, clientMoveId: 'p2' }));
+    assert.deepEqual(await steps(p1), [[1, 2], [2, 3], [3, 4]]);
+    assert.deepEqual(await steps(p0), [[0, 1], [1, 2], [3, 4]], 's0 sees the gap and syncs');
+    failView = null;
+    p0.ws.close();
+    p1.ws.close();
 
     // 2. Tabletop ballot with 4 human seats
     await roomFetch('ballot', 'init', { version: 'rpc@0.1.0', seats: seats4, bots: [], seed: 'seed-ballot' });

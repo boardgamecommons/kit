@@ -95,7 +95,11 @@ function useSeat(
     speed: () => settings().motion,
     skewMs: () => s.current.skewMs,
   });
-  const catchUp = useCallback(() => pace.current!.catchUp(), []);
+  /** Shows the newest frame now, and returns it. */
+  const catchUp = useCallback(() => {
+    pace.current!.catchUp();
+    return s.current.frame;
+  }, []);
   /** A game from an older Kit can't say that the player wants to act, so its moves never wait. */
   const setCanCatchUp = useCallback((can: boolean) => {
     s.current.canCatchUp = can;
@@ -730,7 +734,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
         return speaks && (postPlatform(), postSettings(), postPanelOpen(latest.current.shellPanelOpen), post(), postPoint());
       }
       if (msg?.t === 'shown') return setShownSeq(msg.seq);
-      if (msg?.t === 'catch-up') return catchUp();
+      if (msg?.t === 'catch-up') return void catchUp();
       if (msg?.t === 'hud') return setHudInfo(msg.hud ?? null);
       if (msg?.t === 'tool-closed') {
         const btn = inlineToolRefs.current[msg.id];
@@ -770,13 +774,17 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
         return send({ t: 'move', move: p, clientMoveId: newId() });
       }
       if (msg?.t === 'undo') {
-        if (!f?.canUndo || b || token === null) return;
+        if (!(isBehind(f) ? catchUp() : f)?.canUndo || b || token === null) return;
         return send({ t: 'undo' });
       }
       if (msg?.t !== 'propose' || !f || token === null) return;
       setMessage('');
+      // A screen reader or a switch clicks with no press before it, so the table may still be behind: the move is judged on the newest.
+      const now = (isBehind(f) && catchUp()) || f;
+      // While a bot thinks, a move sent to the room would wait for it and then be played, with no confirm.
+      if (!lesson && !now.outcome && !now.legalMoves.length && now.activeSeats.some((seat) => now.bots.includes(seat))) return setMessage('It is not your turn yet.');
       // A legal move waits for the player's confirm; anything else goes to the server, whose refusal explains it.
-      if (legalIndex(f, msg.move) >= 0) setPicked({ seq: f.seq, move: msg.move, lapsed: false });
+      if (legalIndex(now, msg.move) >= 0) setPicked({ seq: now.seq, move: msg.move, lapsed: false });
       else {
         const id = newId();
         tried.current = typeof msg.about === 'string' && msg.about ? { id, about: msg.about.slice(0, ABOUT_MAX) } : null;

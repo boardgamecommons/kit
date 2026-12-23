@@ -20,13 +20,26 @@ const RULES = `globalThis.__bgc = (op, json) => {
   return JSON.stringify(run());
 };`;
 
-async function publish(stack: Stack): Promise<string> {
+/** A page with one button that always offers the same move, whoever is to move, as a cell on a board does. */
+const BUTTON = `addEventListener('message', (e) => {
+  if (e.data?.t !== 'bgc-init') return;
+  const [port] = e.ports;
+  const button = document.querySelector('button');
+  button.onclick = () => port.postMessage({ t: 'propose', move: { go: 1 } });
+  port.onmessage = ({ data }) => data.t === 'frame' && port.postMessage({ t: 'shown', seq: data.frame.seq });
+  port.postMessage({ t: 'ready', v: 1, catchUp: true });
+});`;
+
+async function publish(stack: Stack, { rules = RULES, button = false } = {}): Promise<string> {
   const res = await fetch(`${stack.apiUrl}/api/v1/publish`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
-      manifest: { id: 'round', name: 'Round', version: '1.0.0', licence: 'MIT', assetLicences: ['CC0-1.0'], ai: { art: 'none', audio: 'none', text: 'none', code: 'none' }, minSeats: 4, maxSeats: 4 },
-      files: { 'rules.js': Buffer.from(RULES).toString('base64') },
+      manifest: { id: 'round', name: 'Round', version: '1.0.0', licence: 'MIT', assetLicences: ['CC0-1.0'], ai: { art: 'none', audio: 'none', text: 'none', code: 'none' }, minSeats: 4, maxSeats: 4, ...(button ? { ui: 'ui/index.html' } : {}) },
+      files: Object.fromEntries(Object.entries({
+        'rules.js': rules,
+        ...(button ? { 'ui/index.html': '<!doctype html><html><head><script src="main.js" defer></script></head><body><button>Go</button></body></html>', 'ui/main.js': BUTTON } : {}),
+      }).map(([path, text]) => [path, Buffer.from(text).toString('base64')])),
     }),
   });
   const body = (await res.json()) as { linkToken: string; error?: string };
@@ -131,6 +144,59 @@ test("a press on the board while a bot's move waits lands on the player's own tu
       await page.mouse.up();
       await confirmMove(page);
       await waitSeq(page, 3, 4);
+    } finally {
+      await b.close();
+    }
+  });
+});
+
+// A screen reader, voice control or a switch clicks with no press or key before it, so the shell gets no warning.
+for (const where of ['device', 'host'] as const) {
+  test(`on the ${where}, a click alone during the bots' moves is never played without Confirm`, async () => {
+    await withStack(async (stack) => {
+      const linkToken = await publish(stack, { button: true });
+      const b = await browser();
+      try {
+        const page = await b.newPage();
+        await (where === 'device' ? onDevice(page, stack, linkToken) : onHost(page, stack, linkToken, 4));
+        await waitYourTurn(page);
+        const click = () => board(page).getByRole('button').evaluate((el) => (el as HTMLElement).click());
+        await click();
+        await confirmMove(page);
+        await waitSeq(page, 2);
+        await click();
+        await waitSeq(page, 4);
+        await page.locator('[data-testid=confirm-move]:enabled').waitFor();
+        await page.waitForTimeout(500);
+        await waitSeq(page, 4);
+        await confirmMove(page);
+        await waitSeq(page, 8);
+      } finally {
+        await b.close();
+      }
+    });
+  });
+}
+
+test('on the device, a click alone while a bot still thinks is refused, not played when it has finished', async () => {
+  await withStack(async (stack) => {
+    // Slow only in a browser, so that the host's own checks let the game in: the realm there has no stacks.
+    const linkToken = await publish(stack, { button: true, rules: RULES.replace("if (op === 'bot')", "if (op === 'bot' && typeof new Error().stack !== 'string') for (let i = 0; i < 1e9; i++);\n    if (op === 'bot')") });
+    const b = await browser();
+    try {
+      const page = await b.newPage();
+      await onDevice(page, stack, linkToken);
+      await waitYourTurn(page);
+      const click = () => board(page).getByRole('button').evaluate((el) => (el as HTMLElement).click());
+      await click();
+      await confirmMove(page);
+      await waitSeq(page, 1);
+      await click();
+      await page.getByTestId('message').getByText('It is not your turn yet.').waitFor();
+      assert.equal(await page.getByTestId('seat-view').getAttribute('data-seq'), '1', 'the bots were still thinking');
+      await waitSeq(page, 4);
+      await page.waitForTimeout(1000);
+      await waitSeq(page, 4);
     } finally {
       await b.close();
     }
