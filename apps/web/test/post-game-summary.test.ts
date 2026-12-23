@@ -70,7 +70,7 @@ test('finished Hearts and Hex matches persist scores, open post-game summary mod
       assert.equal(focusedTestId, 'view-summary', 'focus returns to View summary button');
       await page.locator('[data-testid=view-summary]').click();
       await modal.waitFor();
-      await page.locator('[data-testid=summary-inspect]').click();
+      await page.locator('[data-testid=summary-close]').click();
       await modal.waitFor({ state: 'hidden' });
 
       // 4. Join Hex (no Outcome.scores) and play it to completion; verify clean summary without Score column.
