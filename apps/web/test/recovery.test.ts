@@ -116,6 +116,8 @@ async function withMockShellServer(
   server.on('upgrade', (req, socket) => {
     sockets.add(socket);
     socket.on('close', () => sockets.delete(socket));
+    // A browser that hangs up mid-write resets the connection. Node throws that error if nothing listens, failing the run.
+    socket.on('error', () => socket.destroy());
     const url = new URL(req.url ?? '/', 'http://127.0.0.1');
     const ws = upgradeWs(req, socket);
     if (ws && handlers.ws) handlers.ws(url, ws, socket);
