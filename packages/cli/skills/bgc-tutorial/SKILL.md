@@ -1,6 +1,6 @@
 ---
 name: bgc-tutorial
-description: Write a Board Game Commons game's lesson (tutorial.json), which teaches the game by playing it, and check it with bgc tutorial check. Use once the rules are locked and the table UI works, or when a rules change breaks the lesson.
+description: Write a game's lesson (tutorial.json), which teaches it by playing it, and check it with bgc tutorial check. Use once the rules are locked and the table works, or when a rules change breaks a lesson.
 ---
 
 # Board Game Commons tutorial
