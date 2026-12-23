@@ -1,6 +1,7 @@
 // What an invited guest meets at /t/:tableId: the game, who is at the table and one question, beside the table itself.
 // The table is already loading behind it (table.tsx), so taking a seat never waits for a download.
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { ChangedOptions } from './options.tsx';
 import { RecoveryPanel, isCapError } from './recovery.tsx';
 import { api, lastNickname, saveSeat, testerId, type ApiError, type LocalSeat } from './store.ts';
 import type { TableInfo } from './table.tsx';
@@ -55,6 +56,7 @@ export function Arrival({ tableId, info, onSeated, onWatch, initialError = '' }:
     <section className="dock" data-testid="arrival" aria-labelledby="arrive-title">
       <h1 id="arrive-title" className="dock-title">{arrivalTitle(info)}</h1>
       <p className="dock-status" data-testid={full ? 'table-full' : 'open-seats'}>{status}</p>
+      <ChangedOptions changed={info?.changedOptions} />
       {info?.revoked ? (
         <p className="msg" data-testid="message" role="alert">This game version was withdrawn: {info.revoked}</p>
       ) : capped && error ? (

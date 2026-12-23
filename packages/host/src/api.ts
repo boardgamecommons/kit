@@ -2,7 +2,7 @@
 // host, on Cloudflare. A singleton Catalog Durable Object holds the catalogue and answers /api/v1; each table is a
 // MatchRoom, reached directly for its WebSocket; bundles live in R2. The shell is this Worker's static assets.
 import { DurableObject, WorkerEntrypoint, type DurableObjectState } from 'cloudflare:workers';
-import { admit, type GameHost, type Problem, type SeatId } from '@boardgamecommons/core';
+import { admit, type GameHost, type OptionRun, type Problem, type SeatId } from '@boardgamecommons/core';
 import { HttpError, handleApi } from '@boardgamecommons/runtime/api';
 import { catalogOn, type Db } from '@boardgamecommons/runtime/catalog';
 import { addressHash, isRateAction, seatVisitor, takeTurn } from '@boardgamecommons/runtime/limits';
@@ -183,8 +183,8 @@ export class Catalog extends DurableObject<Env> {
         return { status: res.status, body: await res.json() };
       },
       // Sent as bytes: a string with one character outside Latin-1 doubles in size, past what a call may carry.
-      admit: (rules, seats) =>
-        (this.ctx as unknown as { exports: { Admission: Admission } }).exports.Admission.admit(new TextEncoder().encode(rules), seats).catch((e: Error) => {
+      admit: (rules, seats, runs) =>
+        (this.ctx as unknown as { exports: { Admission: Admission } }).exports.Admission.admit(new TextEncoder().encode(rules), seats, runs).catch((e: Error) => {
           console.error(`admission did not run: ${e.message}`);
           throw new HttpError(503, 'The host could not check this version. Try again.');
         }),
@@ -224,7 +224,7 @@ export function sqlDb(ctx: Catalog['ctx']): Db {
  * Every call starts clean and gets the 1 s setup budget, as on the Reference host. A version's own faults come back
  * as problems; a call that throws means the host failed. */
 export class Admission extends WorkerEntrypoint<Env> {
-  async admit(rules: Uint8Array, seats: SeatId[]): Promise<{ problems: Problem[]; moves: number; matches: number }> {
+  async admit(rules: Uint8Array, seats: SeatId[], runs: OptionRun[]): Promise<{ problems: Problem[]; moves: number; matches: number }> {
     const run = freshRules(new TextDecoder().decode(rules));
     let left = INVOCATION_MS;
     let hostFault: Error | undefined;
@@ -247,7 +247,7 @@ export class Admission extends WorkerEntrypoint<Env> {
       secretAudiences: (state) => call('secretAudiences', { state }),
       secrets: (state, seat) => call('secrets', { state, seat }),
     };
-    const result = await admit(host, seats).catch((e: Error) => ({ problems: [{ kind: 'stuck', message: e.message }] as Problem[], moves: 0, matches: 0 }));
+    const result = await admit(host, seats, { matches: runs.length, runs }).catch((e: Error) => ({ problems: [{ kind: 'stuck', message: e.message }] as Problem[], moves: 0, matches: 0 }));
     if (hostFault) throw hostFault;
     return result;
   }

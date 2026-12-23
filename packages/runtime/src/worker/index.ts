@@ -4,7 +4,7 @@
 // rules through env.SANDBOX (a Node function in the control plane). No timers: the turn clock is an alarm.
 import { DurableObject } from 'cloudflare:workers';
 import { CHAT_HISTORY_LIMIT, CHAT_MAX_LENGTH, REACTION_IDS, act, botMove, frameFor, frameFromView, playBotsWithStatus, startMatch, stateHash } from '@boardgamecommons/core';
-import type { Action, BotDifficulty, ChatMessage, ClientMessage, Frame, GameEvent, GameHost, Json, LobbyState, MatchRecord, ReactionId, SeatId, ServerMessage, Status } from '@boardgamecommons/core';
+import type { Action, BotDifficulty, ChatMessage, ClientMessage, Frame, GameEvent, GameHost, Json, LobbyState, MatchRecord, OptionValues, ReactionId, SeatId, ServerMessage, Status } from '@boardgamecommons/core';
 import { createRoomReplay, type RoomReplay } from './replay.ts';
 import { PRE_TIMEOUT_MIN_SECONDS, computeAlarmSchedule } from '../push.ts';
 
@@ -36,7 +36,7 @@ type Meta = {
   unreported?: string;
 };
 /** A table still waiting for players: what its match will start from. */
-type PendingLobby = { version: string; seats: SeatId[]; bots: SeatId[]; botDifficulty?: BotDifficulty; seed: string; turnSeconds?: number };
+type PendingLobby = { version: string; seats: SeatId[]; bots: SeatId[]; botDifficulty?: BotDifficulty; options?: OptionValues; seed: string; turnSeconds?: number };
 
 const BOT_CPU_MS = 1000;
 const BOT_HOLDS_SEAT = 'The match started without you, and a bot has that seat.';
@@ -897,7 +897,7 @@ export class MatchRoom extends DurableObject<Env> {
         const status = await host.status(rec.state);
         if (status.publicReplay === false) return Response.json({ error: 'This game keeps its raw replay private.' }, { status: 403 });
         if (!status.outcome) return Response.json({ error: 'This match is still in play, so its replay is not public yet.' }, { status: 409 });
-        return Response.json({ version: rec.version, seats: rec.seats, bots: rec.bots, seed: rec.seed, log: rec.log, finalHash: stateHash(rec.state) });
+        return Response.json({ version: rec.version, seats: rec.seats, bots: rec.bots, seed: rec.seed, ...(rec.options ? { options: rec.options } : {}), log: rec.log, finalHash: stateHash(rec.state) });
       }
       if (op === 'replayframe') {
         const status = await host.status(rec.state);
