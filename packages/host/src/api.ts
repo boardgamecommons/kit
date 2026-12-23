@@ -5,6 +5,7 @@ import { DurableObject, WorkerEntrypoint, type DurableObjectState } from 'cloudf
 import { admit, type GameHost, type Problem, type SeatId } from '@boardgamecommons/core';
 import { HttpError, handleApi } from '@boardgamecommons/runtime/api';
 import { catalogOn, type Db } from '@boardgamecommons/runtime/catalog';
+import { addressHash, isRateAction, seatVisitor, takeTurn } from '@boardgamecommons/runtime/limits';
 import { dispatchPushForTable, type PushRuntime } from '@boardgamecommons/runtime/push';
 import { MatchRoom as Room } from '@boardgamecommons/runtime/room';
 import { shellSecurityHeaders } from '@boardgamecommons/runtime/security';
@@ -70,6 +71,9 @@ export class MatchRoom extends Room {
   }
 }
 
+/** Cloudflare sets this header itself and overwrites one a client sends. */
+const clientAddress = (req: Request) => req.headers.get('cf-connecting-ip');
+
 const catalogOf = (env: Env) => env.CATALOG.get(env.CATALOG.idFromName('catalog'));
 
 export class Catalog extends DurableObject<Env> {
@@ -86,7 +90,7 @@ export class Catalog extends DurableObject<Env> {
       const table = catalog.table(tableId);
       const token = url.searchParams.get('token') ?? '';
       const seat = table && token ? catalog.seatFor(tableId, token) : null;
-      return Response.json({ exists: Boolean(table), seat: seat ?? null, revoked: table ? catalog.version(table.version_id)?.revoked ?? null : null });
+      return Response.json({ exists: Boolean(table), seat: seat ?? null, visitor: seat ? addressHash(catalog, clientAddress(req)) : null, revoked: table ? catalog.version(table.version_id)?.revoked ?? null : null });
     }
     if (url.pathname === '/internal/version') {
       const v = catalog.version(url.searchParams.get('id') ?? '');
@@ -124,6 +128,14 @@ export class Catalog extends DurableObject<Env> {
       if (!waiting) catalog.recordMoves(tableId, moves as number, winners as string[] | null, Date.now(), (scores as Record<string, number> | null | undefined) ?? null);
       if (Array.isArray(bots)) catalog.seatsToBots(tableId, bots);
       return Response.json({});
+    }
+    // A chat message or reaction, from the room it was sent in.
+    if (url.pathname === '/internal/visit') {
+      if (req.method !== 'POST') return Response.json({ error: 'Method not allowed.' }, { status: 405 });
+      const { action, tableId, seat, address } = (await req.json().catch(() => null) ?? {}) as Record<string, unknown>;
+      if (!isRateAction(action) || typeof tableId !== 'string' || typeof seat !== 'string' || typeof address !== 'string')
+        return Response.json({ error: 'Invalid visit payload.' }, { status: 400 });
+      return Response.json(takeTurn(catalog, action, { ...seatVisitor(catalog, tableId, seat), address }) ?? {});
     }
     const pushRuntime: PushRuntime = {
       vapid: env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY_JWK
@@ -183,6 +195,7 @@ export class Catalog extends DurableObject<Env> {
       // With no ADMIN_SECRET set, nobody is admin: the checks still hold.
       hosted: { adminSecret: env.ADMIN_SECRET ?? '' },
       push: pushRuntime,
+      address: clientAddress(req),
     });
     const res = await (url.pathname === '/api/v1/publish' ? this.publishing(handle) : handle());
     // A refusal can answer before the body is read. workerd then closes the connection, and the client's next request
@@ -240,13 +253,14 @@ export class Admission extends WorkerEntrypoint<Env> {
   }
 }
 
-/** Dedicated service-binding entrypoint for MatchRoom commit telemetry; unreachable via the public fetch handler. */
+/** Dedicated service-binding entrypoint for what a MatchRoom tells or asks the Catalog; unreachable via the public fetch handler. */
 export class TelemetryEntrypoint extends WorkerEntrypoint<Env> {
   async fetch(req: Request): Promise<Response> {
     const url = new URL(req.url);
     if (req.method !== 'POST') return new Response('Method not allowed', { status: 405 });
     if (url.pathname === '/commit') return catalogOf(this.env).fetch(new Request('http://catalog/internal/commit', { method: 'POST', body: req.body }));
     if (url.pathname === '/push') return catalogOf(this.env).fetch(new Request('http://catalog/internal/push', { method: 'POST', body: req.body }));
+    if (url.pathname === '/visit') return catalogOf(this.env).fetch(new Request('http://catalog/internal/visit', { method: 'POST', body: req.body }));
     return new Response('Not found', { status: 404 });
   }
 }
@@ -260,13 +274,16 @@ export default {
       if (req.headers.get('upgrade') !== 'websocket') return new Response('Expected a WebSocket upgrade.', { status: 426 });
       const token = url.searchParams.get('token') ?? '';
       const q = new URLSearchParams({ table: ws[1], token });
-      const { exists, seat, revoked } = (await (await catalogOf(env).fetch(`http://catalog/internal/seat?${q}`)).json()) as { exists: boolean; seat: string | null; revoked: string | null };
+      const address = clientAddress(req);
+      const { exists, seat, visitor, revoked } = (await (await catalogOf(env).fetch(`http://catalog/internal/seat?${q}`, { headers: address ? { 'cf-connecting-ip': address } : {} })).json()) as { exists: boolean; seat: string | null; visitor: string | null; revoked: string | null };
       if (!exists) return new Response('Not Found', { status: 404 });
       if (token && !seat) return new Response('Forbidden', { status: 403 });
       if (revoked) return new Response('Gone', { status: 410 });
       const headers = new Headers(req.headers);
       headers.delete('x-bgc-seat');
+      headers.delete('x-bgc-visitor');
       if (seat) headers.set('x-bgc-seat', seat);
+      if (visitor) headers.set('x-bgc-visitor', visitor);
       return env.ROOMS.get(env.ROOMS.idFromName(ws[1])).fetch(new Request(`http://room/room/${ws[1]}/ws`, { headers }));
     }
     if (url.pathname.startsWith('/api/v1/')) return catalogOf(env).fetch(req);

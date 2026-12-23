@@ -506,7 +506,8 @@ test('distinct tester accounting, atomic 403 pre-check, structured cap errors, a
     assert.equal((await call('POST', 'limits', {}, secret)).status, 400);
     assert.equal((await call('POST', 'limits', { testersPerLink: -1 }, secret)).status, 400);
     const raised = await call('POST', 'limits', { testersPerLink: 51 }, secret);
-    assert.deepEqual(await raised.json(), { monthlyTables: tablesBefore403, testersPerLink: 51 });
+    const { rates: _rates, ...caps } = await raised.json();
+    assert.deepEqual(caps, { monthlyTables: tablesBefore403, testersPerLink: 51 });
     assert.equal((await call('POST', `tables/${returningTableId}/join`, { nickname: 'newbie', testerId: 'tester-51' })).status, 200);
     const refused = await call('POST', 'tables', { linkToken: 'link1', seats: 2, bots: [], testerId: 'tester-52' });
     assert.equal(refused.status, 403);
