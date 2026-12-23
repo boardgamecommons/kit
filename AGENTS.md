@@ -17,6 +17,7 @@ agent skills, a sandbox, and the Reference host for local play. Names are in `GL
 | `packages/games/` | Reference games: Hearts, Hex, Terraces (not published) |
 | `apps/web` | `@boardgamecommons/shell`: the table shell as a `<Shell apiBase>` component (ticket 62), and the standalone page the Reference host serves |
 | `checks/`, `scripts/mvp-check` | One acceptance check per requirement row; `K-1` proves the packed Kit works installed |
+| `scripts/load` | `npm run load`: 200 Hearts tables of four on a host of its own, for lost moves, leaks and errors (its own CI job, about a minute). `npm run spike:hostile` (S-1) and `npm run spike:async` (S-2) run here, or against any host with `-- --host <address>` |
 | `docs/mvp-interfaces.md` | The surfaces the checks use |
 
 ## Rules
@@ -31,6 +32,8 @@ agent skills, a sandbox, and the Reference host for local play. Names are in `GL
   `latest` (ticket 61).
 - The project was called Boardfolk until 2026-11-28. Only `GLOSSARY.md` and `scripts/check-names.ts` keep
   the old name; the check fails on it anywhere else.
+- Load runs only on this machine: `npm run load` takes no address, and refuses a machine that is busy or has under 4 GB of
+  free disk. Label its times as local; they don't predict Cloudflare's.
 - Game UIs (every template and every Reference game) use ADR 0005's stack: React 19, Base UI, Motion,
   `@dnd-kit`, Howler.js and PixiJS v8, with one semantic presentation model read by the PixiJS stage, the
   Compatibility renderer and the accessibility mirror. Never a plain HTML/CSS game UI. Shared UI code lives in
