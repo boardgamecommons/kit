@@ -15,7 +15,7 @@ const common = {
   bundle: true,
   minify: true,
   target: 'es2022',
-  legalComments: 'none',
+  legalComments: 'external', // in app.js.LEGAL.txt, which ships beside it
   logLevel: 'warning',
   define: { 'process.env.NODE_ENV': '"production"', __BGC_TEST_HOOKS__: JSON.stringify(testHooks) },
 } as const;
