@@ -51,13 +51,15 @@ test('every seat has its figure, and none covers what a player reads', { timeout
           if (game === 'terraces') {
             const name = table.locator('.label', { hasText: '■' });
             assert.equal(await name.textContent(), `■ ${LONG}`, what);
-            const cut = await name.evaluate((e) => {
+            // Words are in the machine's own font, so a narrow plate is only held to the letters that fit in a wide one.
+            const start = width > 1000 ? '■ Wilhel' : '■ Wi';
+            const cut = await name.evaluate((e, n) => {
               const letters = document.createRange();
               letters.setStart(e.firstChild!, 0);
-              letters.setEnd(e.firstChild!, '■ Wilhel'.length);
+              letters.setEnd(e.firstChild!, n);
               return letters.getBoundingClientRect().right > e.getBoundingClientRect().right;
-            });
-            if (width > 1000 || seats === 2) assert.ok(!cut, `${what}: a long name still starts with its first letters`);
+            }, start.length);
+            assert.ok(!cut, `${what}: a long name still shows ${start}`);
           }
           await page.close();
         }));
