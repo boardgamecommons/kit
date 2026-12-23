@@ -58,11 +58,9 @@ test('a room gives itself up only if nothing has changed since it was asked, and
     await make('waiting', ['s0', 's1']);
     const empty = (await ask('waiting', 'settle')).body.stands;
     await ask('waiting', 'seatname', { seat: 's0', nickname: 'Maya' });
-    assert.equal(await erase('waiting', empty), 409);
-    await ask('waiting', 'seatname', { seat: 's1', nickname: 'Noah' });
-    const full = (await ask('waiting', 'settle')).body.stands;
-    await ask('waiting', 'start', { by: 's0' });
-    assert.equal(await erase('waiting', full), 409, 'the match has started, with no move yet');
+    const one = (await ask('waiting', 'settle')).body.stands;
+    assert.equal((await ask('waiting', 'start', { by: 's0' })).status, 200); // a bot takes the open seat
+    assert.equal(await erase('waiting', one), 409, 'the match has started, with no move yet');
 
     // In play: so does a move.
     await make('playing', ['s0']);
