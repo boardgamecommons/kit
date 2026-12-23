@@ -1,5 +1,8 @@
 // A second copy of the game's page, opened for one question about a finished game and then thrown away. The frame on the table has held
-// names and a player's own hand, so nothing it says may be shared. This one is told only what the question holds.
+// names and a player's own hand, so nothing it says may be shared. The shell tells this one only what the question holds.
+//
+// That is all it promises. Two frames of a game written to cheat can still pass text by moving `history.length`, which every frame on a page
+// shares: slow, but it works, and neither a sandbox nor a shadow root stops it.
 import { HOST_PROTOCOL_VERSIONS, INIT, agreeProtocol, type Init, type ToShell } from '@boardgamecommons/core';
 
 export type GamePage = {
@@ -16,8 +19,8 @@ export type OpenGame = {
   close(): void;
 };
 
-/** Null while another frame on the page could pass this one what it knows. Any frame can reach `parent.frames`, which lists every frame but
- * those in a shadow root: this one sits in a shadow root so none can find it, and it may find none itself. */
+/** Null while a frame on the page is outside a shadow root. `parent.frames` lists those to every frame, so it could simply post this one what
+ * it knows. This one sits in a shadow root too, so none is handed a way to it. */
 export function openStoryFrame(game: GamePage): OpenGame | null {
   if (window.length) {
     console.error('No story: a frame outside a shadow root could speak to the game that tells it.');

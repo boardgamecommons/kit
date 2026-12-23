@@ -1,5 +1,5 @@
 // The table's game frame. It sits in a shadow root, so `parent.frames` doesn't list it: the page that tells the story of a finished game
-// must not find a frame that holds names and hands (story-frame.ts).
+// must not be handed a frame that holds names and hands (story-frame.ts, which names what this doesn't stop).
 import { useCallback, useState, type CSSProperties, type Ref, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
 
