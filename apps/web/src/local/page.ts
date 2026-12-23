@@ -158,7 +158,8 @@ const LOADER = String.raw`((game) => {
     document.dispatchEvent(new Event('DOMContentLoaded', { bubbles: true }));
     dispatchEvent(new Event('load'));
     entered = true;
-    if (init) dispatchEvent(new MessageEvent('message', { data: init.data, ports: [...init.ports], source: parent }));
+    // The same event again: Firefox lets no page make one that says it came from another site's window.
+    if (init) dispatchEvent(init);
   };
   addEventListener('load', () => start().catch((e) => console.error(e)), { once: true });
 })`;
