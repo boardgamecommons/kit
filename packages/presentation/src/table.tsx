@@ -2,7 +2,7 @@
 // stage (PixiJS, or the Compatibility SVG renderer), the accessibility mirror and the HUD together. A game gives
 // it a model (frame to Scene), a PixiJS draw function and a Compatibility component, all reading the same Scene.
 // PixiJS and the draw function load only when a GPU tier first draws: a Compatibility device never downloads them.
-import { connectToShell, useTokens, type Frame, type GameEvent, type GraphicsTier, type HudInfo, type HudTool, type Json, type SeatId, type Settings, type ShellBridge, type ToGame } from '@boardgamecommons/core';
+import { connectToShell, useTokens, type Frame, type GameEvent, type GameStory, type GraphicsTier, type HudInfo, type HudTool, type Json, type SeatId, type Settings, type ShellBridge, type ToGame } from '@boardgamecommons/core';
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
@@ -51,6 +51,11 @@ export interface GameUi<S extends Scene> {
   onFrame?(next: ToGame, prev: ToGame | null): void;
   /** Optional plain-text formatter for a visible log event. Return null to fall back to the shell's default. */
   describeEvent?(event: GameEvent, seatNames: Record<SeatId, string>): string | null;
+  /** How a finished game was won, the moves that swung it and each player's best moment. `frame` is what a spectator sees, and players are
+   * written `{s0}`. Work it out from the public log and view alone. */
+  story?(frame: Frame): GameStory | Promise<GameStory>;
+  /** A Scene as an image to share. `painted(art)` gives one. */
+  picture?(scene: S): Promise<Blob>;
 }
 
 const NAMES: Record<Tier, string> = { ultra: 'Ultra', standard: 'Standard', low: 'Low', compatibility: 'Compatibility' };
@@ -334,6 +339,10 @@ export function mount<S extends Scene>(ui: GameUi<S>): void {
     prev = msg;
   }).then((s) => {
     shell = s;
+    s.onStory(async (frame) => ({
+      story: (await ui.story?.(frame)) ?? null,
+      picture: (await ui.picture?.(ui.model({ t: 'frame', frame, pending: null }, false, null))) ?? null,
+    }));
     onMutePersist((muted) => s.saveAudio({ muted }));
     if (document.documentElement.dataset.muted === 'true') setMuted(true);
     s.onTool((id) => {
