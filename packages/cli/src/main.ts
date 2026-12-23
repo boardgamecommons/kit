@@ -1,14 +1,15 @@
 #!/usr/bin/env node
-// bgc: the creator CLI. Commands: sim, bots, fuzz, replay, push, dev, init, rules, host.
+// bgc: the creator CLI. Commands: sim, bots, fuzz, replay, push, dev, init, rules, tutorial, host.
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { bundleGame } from './bundle.ts';
 import { init } from './init.ts';
-import { loadGame } from './load.ts';
+import { gameDir, loadGame } from './load.ts';
 import { bots, fuzz, parseOptions, replayTable, seatsFor, sim } from './play.ts';
 import { checkRules, lockRules } from './rules.ts';
+import { checkGameTutorial, readTutorial, showTutorial } from './tutorial.ts';
 
 const [command, ...rest] = process.argv.slice(2);
 const fail = (message: string): never => {
@@ -32,6 +33,7 @@ const parsed = (() => {
         template: { type: 'string' },
         csv: { type: 'string' },
         option: { type: 'string', multiple: true },
+        step: { type: 'string' },
       },
     });
   } catch (e) {
@@ -41,7 +43,7 @@ const parsed = (() => {
 const { values, positionals } = parsed;
 
 const out = (value: object, text: string) => console.log(values.json ? JSON.stringify(value) : text);
-const count = (option: 'seats' | 'matches' | 'seeds', fallback?: number): number | undefined => {
+const count = (option: 'seats' | 'matches' | 'seeds' | 'step', fallback?: number): number | undefined => {
   const raw = values[option];
   if (raw === undefined) return fallback;
   if (!/^[1-9]\d*$/.test(raw)) fail(`--${option} must be a whole number above zero, not "${raw}".`);
@@ -56,6 +58,11 @@ async function publish(dir: string, registry: string) {
   }
   const { manifest, files } = await bundleGame(dir);
   const game = await loadGame(dir);
+  const tutorial = readTutorial(dir);
+  if (tutorial !== null) {
+    const lesson = await checkGameTutorial(game, tutorial);
+    if (!lesson.ok) throw new Error(`Fix tutorial.json before you push. ${lesson.problems.join(' ')}`);
+  }
   const body = { manifest: { ...manifest, minSeats: game.minSeats, maxSeats: game.maxSeats, options: game.options }, files: Object.fromEntries(Object.entries(files).map(([p, b]) => [p, Buffer.from(b).toString('base64')])) };
   // A hosted host needs the Designer's publish token (ticket 63); the Reference host needs none.
   const auth: Record<string, string> = process.env.BGC_TOKEN ? { authorization: `Bearer ${process.env.BGC_TOKEN}` } : {};
@@ -91,7 +98,8 @@ async function dev() {
     const res = await fetch(`${stack.apiUrl}/api/v1/tables`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ linkToken, seats, bots: Array.from({ length: seats - 1 }, (_, i) => i + 1), options }) });
     const table = await res.json();
     if (!res.ok) throw new Error(table.error ?? `The host answered ${res.status}.`);
-    out({ tableUrl: table.joinUrl }, `Table ready, you take the first seat: ${table.joinUrl}\nPress Ctrl-C to stop the host.`);
+    const learnUrl = readTutorial(dir) === null ? undefined : `${stack.shellUrl}/g/${linkToken}/learn`;
+    out({ tableUrl: table.joinUrl, ...(learnUrl ? { learnUrl } : {}) }, `Table ready, you take the first seat: ${table.joinUrl}\n${learnUrl ? `The lesson: ${learnUrl}\n` : ''}Press Ctrl-C to stop the host.`);
   } catch (e) {
     await stack.stop();
     throw e;
@@ -151,6 +159,22 @@ async function rulesCommand() {
   if (!result.ok) process.exitCode = 1;
 }
 
+async function tutorialCommand() {
+  const [sub, dir] = positionals;
+  if ((sub !== 'check' && sub !== 'show') || !dir) fail('Usage: bgc tutorial <check|show> <game folder> [--step n] [--json]');
+  const game = await loadGame(dir);
+  const tutorial = readTutorial(gameDir(dir)) ?? fail(`There is no tutorial.json in ${dir}.`);
+  if (sub === 'show') {
+    const end = await showTutorial(game, tutorial, count('step'));
+    const lines = end.active.map(({ seat, legalMoves }) => `${seat} may play:\n${legalMoves.map((m) => `  ${JSON.stringify(m)}`).join('\n')}`);
+    return out(end, `Step ${end.step}. The learner sees:\n${JSON.stringify(end.view)}\n${lines.join('\n') || 'Nobody may move: the game is over.'}`);
+  }
+  const result = await checkGameTutorial(game, tutorial);
+  for (const p of result.problems) console.error(p);
+  out(result, result.ok ? `The tutorial plays through: ${result.steps} steps.` : `The tutorial no longer plays: ${result.problems.length} problem(s), listed above.`);
+  if (!result.ok) process.exitCode = 1;
+}
+
 async function hostCommand() {
   const [sub, from, to] = positionals;
   if ((sub !== 'export' && sub !== 'import') || !from || !to) fail('Usage: bgc host export <data folder> <backup file>, or bgc host import <backup file> <new data folder>');
@@ -162,11 +186,12 @@ async function hostCommand() {
   out(result, sub === 'export' ? `Saved ${what} to ${to}. Keep it private: it opens every seat and shows every hidden card.` : `Restored ${what} to ${to}. A host started on that folder plays on from there.`);
 }
 
-const commands: Record<string, () => Promise<void>> = { sim: simCommand, bots: botsCommand, fuzz: fuzzCommand, replay: replayCommand, push, dev, init: initCommand, rules: rulesCommand, host: hostCommand };
+const commands: Record<string, () => Promise<void>> = { sim: simCommand, bots: botsCommand, fuzz: fuzzCommand, replay: replayCommand, push, dev, init: initCommand, rules: rulesCommand, tutorial: tutorialCommand, host: hostCommand };
 const USAGE = `Usage: bgc <command> <game folder> [options]
 
   init <name> [--template cards|grid|bluff] [--csv <file>]   make a new game folder
   rules <lock|check> <folder> [--json]           lock or check rules.json
+  tutorial <check|show> <folder> [--step n]      play tutorial.json through; show prints the table at a step
   sim <folder> [--seed s] [--seats n]            play one seeded match with bots
   bots <folder> [--matches n] [--bot random|mcts] [--seats n]
   fuzz <folder> [--seeds n | --seed n] [--seats n]   search for leaks; --seed plays one problem's match again

@@ -3,20 +3,23 @@
 //
 // The player's own browser holds the whole state, other hands included. That is fine for one person playing alone, and it
 // is why such a table takes no other player, has no link, and can never move to a host.
-import { act, changedOptions, frameFor, resolveOptions, startMatch, stateHash } from '@boardgamecommons/core';
-import type { BotDifficulty, ClientMessage, GameEvent, Json, MatchRecord, OptionValues, SeatId, ServerMessage, Status } from '@boardgamecommons/core';
+import { TUTORIAL_FILE, act, changedOptions, frameFor, lessonOver, playInLesson, readOn, resolveOptions, startLesson, startMatch, stateHash, tutorialProblem } from '@boardgamecommons/core';
+import type { BotDifficulty, ClientMessage, GameEvent, Json, LessonResult, MatchRecord, OptionValues, SeatId, ServerMessage, Status, Tutorial, TutorialStep } from '@boardgamecommons/core';
 import { createRoomReplay, passedFrame, playBotsInSteps, type RoomReplay } from '@boardgamecommons/core/room';
 import { api, markStorageFailed, removeSeat, saveSeat, seats as savedSeats, type ApiError } from '../store.ts';
 import type { TableInfo } from '../table.tsx';
 import { mustRead, readAll, remove, write } from './db.ts';
-import { dropOldGames, gameFor, gameOf, keepFiles, type LocalGame } from './games.ts';
+import { dropOldGames, gameFile, gameFor, gameOf, keepFiles, type LocalGame } from './games.ts';
 import { gamePage, serveFiles } from './page.ts';
 import { rulesHost } from './rules.ts';
 
 export const LOCAL = 'local-';
 export const isLocal = (tableId: string) => tableId.startsWith(LOCAL);
+const LESSON = `${LOCAL}learn-`;
+/** A table where a player learns a game. There is one for each game, so opening it again goes on where they left off. */
+export const isLesson = (tableId: string) => tableId.startsWith(LESSON);
 /** Stands where a seat token would. It opens nothing: a table here is reachable only from this browser. */
-const TOKEN = 'local';
+export const TOKEN = 'local';
 
 type LocalTable = {
   tableId: string;
@@ -31,6 +34,8 @@ type LocalTable = {
   rematchTableId?: string;
   /** Why the version was withdrawn, once the host has said so. */
   withdrawn?: string;
+  /** On a lesson's table: what is being taught, and how far it has got. Other tables have none. */
+  lesson?: { tutorial: Tutorial; step: number };
 };
 
 const GONE = 'This table is not on this device.';
@@ -74,11 +79,17 @@ async function news(tableId: string): Promise<{ messages: ServerMessage[]; close
   const game = await gameOf(t.rec.version);
   if (!game) return { messages: [{ t: 'error', error: 'This game is not on this device any more.' }] };
   const frame = await frameFor(rulesHost(game), t.rec, you(t.rec), { seatNames: seatNames(t) });
+  if (t.lesson) frame.canUndo = false; // the script only goes forwards
   return { messages: [{ t: 'frame', frame }, ...(t.rematchTableId ? [{ t: 'rematch', tableId: t.rematchTableId, initiatedBy: t.nickname } as const] : [])] };
 }
 
 /** Tells this tab's sockets how the table stands. */
 async function tell(tableId: string) {
+  await tellTable(tableId);
+  for (const heard of lessonWatchers.get(tableId) ?? []) heard();
+}
+
+async function tellTable(tableId: string) {
   const open = sockets.get(tableId);
   if (!open?.size) return;
   const { messages, close } = await news(tableId);
@@ -131,6 +142,10 @@ async function handle(tableId: string, msg: ClientMessage): Promise<ServerMessag
       await tell(tableId);
       return null;
     }
+    if (t.lesson) {
+      if (msg.t === 'undo') return { t: 'error', error: 'A lesson only goes forwards.' };
+      return await teach(t, playInLesson(rulesHost(game), { ...t.lesson, rec: t.rec }, msg.move as Json, clientMoveId), clientMoveId);
+    }
     const res = await act(rulesHost(game), t.rec, you(t.rec), msg.t === 'undo' ? { kind: 'undo' } : { kind: 'move', move: msg.move as Json, clientMoveId });
     if (!res.ok) return { t: 'error', error: res.error, clientMoveId };
     if (!res.duplicate) {
@@ -149,6 +164,47 @@ async function handle(tableId: string, msg: ClientMessage): Promise<ServerMessag
   } catch (e) {
     return { t: 'error', error: (e as Error).message, clientMoveId };
   }
+}
+
+/** Keeps what a lesson came to. A move that doesn't count leaves the table as it was. */
+async function teach(t: LocalTable, played: Promise<LessonResult>, clientMoveId?: string): Promise<ServerMessage | null> {
+  const res = await played;
+  if (!res.ok) return { t: 'error', error: res.error, clientMoveId };
+  const { rec, step } = res.lesson;
+  await save({ ...t, rec, lesson: { ...t.lesson!, step } });
+  channel?.postMessage(t.tableId);
+  await tell(t.tableId);
+  return null;
+}
+
+const lessonWatchers = new Map<string, Set<() => void>>();
+
+/** Calls `heard` whenever a lesson's table may have changed. Returns the way to stop. */
+export function watchLesson(tableId: string, heard: () => void): () => void {
+  const set = lessonWatchers.get(tableId) ?? new Set();
+  lessonWatchers.set(tableId, set.add(heard));
+  return () => void set.delete(heard);
+}
+
+/** `started` tells one go at the lesson from the next. */
+export type LessonNow = { step: TutorialStep; index: number; steps: number; over: boolean; started: number };
+
+/** The step a lesson is on, or null when it is not on this device. */
+export async function lessonNow(tableId: string): Promise<LessonNow | null> {
+  const t = await mustRead<LocalTable>('tables', tableId);
+  if (!t?.lesson) return null;
+  const { tutorial, step } = t.lesson;
+  return { step: tutorial.steps[step], index: step, steps: tutorial.steps.length, over: lessonOver(t.lesson), started: t.created };
+}
+
+/** Goes on from a step that is only read. False when the lesson stays where it was. */
+export async function lessonNext(tableId: string): Promise<boolean> {
+  return job(tableId, async () => {
+    const t = await mustRead<LocalTable>('tables', tableId);
+    const game = t && (await gameOf(t.rec.version));
+    if (!t?.lesson || !game || t.withdrawn) return false;
+    return (await teach(t, readOn(rulesHost(game), { ...t.lesson, rec: t.rec }))) === null;
+  });
 }
 
 /** The parts of a WebSocket the shell uses. */
@@ -185,7 +241,7 @@ export class LocalSocket implements TableSocket {
         this.readyState = WebSocket.OPEN;
         this.onopen?.();
         // The page may have closed while the bots were thinking, or before they began.
-        if (t && game && !t.ended && !t.withdrawn) await bots(game, t);
+        if (t && game && !t.ended && !t.withdrawn && !t.lesson) await bots(game, t);
         const { messages, close } = await news(this.tableId);
         for (const m of messages) this.hear(m);
         if (close) this.shut(messages.length ? 4410 : 1011);
@@ -245,7 +301,8 @@ function lookAfter(t: LocalTable, game: LocalGame) {
 async function tidy() {
   const inUse = new Set<string>();
   for (const t of await readAll<LocalTable>('tables')) {
-    inUse.add(t.rec.version);
+    if (!t.lesson || !lessonOver(t.lesson)) inUse.add(t.rec.version);
+    if (t.lesson) continue; // a lesson is opened from its game, and is not listed with the player's tables
     if (savedSeats()[t.tableId]) continue;
     await job(t.tableId, async () => {
       if (!savedSeats()[t.tableId] && (await mustRead('tables', t.tableId))) saveSeat(t.tableId, TOKEN, t.nickname, t.gameName, false);
@@ -300,6 +357,39 @@ export async function startLocalTable({ linkToken, seats: count, bots: taken, ni
   } catch (e) {
     return { error: (e as Error).message, status: 422 };
   }
+}
+
+/** Whether the version a link opens now can be learned by playing it. */
+export async function hasLesson(linkToken: string): Promise<boolean> {
+  const game = await gameFor(linkToken);
+  return !('error' in game) && game.files.includes(TUTORIAL_FILE);
+}
+
+/** Opens a game's lesson: the one this device is part way through, or a new one. `again` starts it over. */
+export async function openLesson({ linkToken, nickname, again = false }: { linkToken: string; nickname?: string; again?: boolean }): Promise<{ tableId: string } | ApiError> {
+  const going = (await readAll<LocalTable>('tables')).find((t) => t.lesson && t.linkToken === linkToken && !t.withdrawn && !lessonOver(t.lesson));
+  if (going && !again && (await gameOf(going.rec.version))) return { tableId: going.tableId };
+  const game = await gameFor(linkToken);
+  if ('error' in game) return game;
+  if (!game.files.includes(TUTORIAL_FILE)) return { error: `${game.name} has no lesson yet.`, status: 404 };
+  const tableId = LESSON + game.gameId;
+  try {
+    const tutorial = JSON.parse(String(await gameFile(game, TUTORIAL_FILE))) as Tutorial;
+    const problem = tutorialProblem(tutorial);
+    if (problem) throw new Error(problem);
+    const { rec, step } = await startLesson(rulesHost(game), tutorial, game.versionId);
+    const now = Date.now();
+    await job(tableId, async () => {
+      await save({ tableId, linkToken, gameName: game.name, nickname: nickname?.trim().slice(0, 40) || 'Guest', rec, created: now, saved: now, lesson: { tutorial, step } });
+      await tell(tableId);
+    });
+    channel?.postMessage(tableId);
+  } catch (e) {
+    console.error(`the lesson could not start: ${(e as Error).message}`);
+    return { error: 'Could not open this lesson. Check your connection and try again.', status: 0 };
+  }
+  void keepFiles(game);
+  return { tableId };
 }
 
 export async function deleteLocalTable(tableId: string): Promise<void> {

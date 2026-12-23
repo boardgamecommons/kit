@@ -4,9 +4,10 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { CHAT_HISTORY_LIMIT, CHAT_MAX_LENGTH, HOST_PROTOCOL_VERSIONS, INIT, SEAT_SHAPES, agreeProtocol, legalIndex, type ChangedOption, type ChatMessage, type ChatSettings, type ClientMessage, type Frame, type GameEvent, type HudInfo, type HudTool, type Init, type Json, type LobbyState, type Platform, type ReactionEvent, type ReactionId, type ServerMessage, type ToFrame, type ToGame, type ToShell } from '@boardgamecommons/core';
-import { isLocal, serveGame, shortId, type TableSocket } from './local/room.ts';
+import { isLesson, isLocal, serveGame, shortId, type TableSocket } from './local/room.ts';
 import { SEAT_LOST, api, apiUrl, asTester, isStorageFailed, joinTable, openSocket, removeSeat, saveSettings, seatLost, settings, updateSeatMeta, type ApiError } from './store.ts';
 import { arrivalTitle } from './arrival.tsx';
+import { LessonPanel } from './lesson.tsx';
 import { isCapError, RecoveryPanel } from './recovery.tsx';
 import { computeSkewMs, formatCountdown, formatTurnDuration, isLowTime, notifyTurn, playTurnChime, remainingTurnMs } from './turn-clock.ts';
 import { inviteAvailability, type TableSeatInfo } from './seats.ts';
@@ -26,6 +27,8 @@ import { MOVE_LOG_PAGE_SIZE, queryMoveLog, type LogSortOrder, type PublicLogEntr
 
 const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 const REACTION_TOAST_MS = 3000;
+/** A game's own words beside the rules' reason stay a sentence. */
+const ABOUT_MAX = 160;
 const CHAT_MUTE_STORAGE_KEY = 'bgc:chat-muted';
 
 const QUICK_REACTIONS: readonly { id: ReactionId; label: string; phrase: string; tone?: 'warn' }[] = [
@@ -81,6 +84,8 @@ function useSeat(
   const [busy, setBusy] = useState(false);
   const handlersRef = useRef(handlers);
   handlersRef.current = handlers;
+  /** What the game says about the thing a player last tried. It follows the rules' reason when they refuse it. */
+  const tried = useRef<{ id: string; about: string } | null>(null);
   // `frame` here is the newest the room has sent. The one on show may be a few bot moves behind it.
   const s = useRef({ ws: null as TableSocket | null, unacked: null as null | { msg: ClientMessage & { t: 'move' }; seq: number }, frame: null as Frame | null, skewMs: 0, canCatchUp: false });
   const pace = useRef<Pace>(null);
@@ -161,7 +166,7 @@ function useSeat(
           if (m.clientMessageId) {
             setChatError(m.error);
             handlersRef.current?.onChatRefused?.(m.clientMessageId);
-          } else setMessage(m.error);
+          } else setMessage(m.clientMoveId && tried.current?.id === m.clientMoveId ? `${m.error} ${tried.current.about}` : m.error);
         } else if (m.t === 'revoked') {
           stopped = true;
           setRevoked(m.reason);
@@ -214,7 +219,7 @@ function useSeat(
     }
     if (st.ws?.readyState === WebSocket.OPEN) st.ws.send(JSON.stringify(msg));
   }, [token]);
-  return { frame, lobby, skewMs, message, setMessage, chatMessages, chatSettings, chatError, setChatError, revoked, revokedKind, rematch, online, busy, send, catchUp, setCanCatchUp, isBehind };
+  return { frame, lobby, skewMs, message, setMessage, chatMessages, chatSettings, chatError, setChatError, revoked, revokedKind, rematch, online, busy, send, catchUp, setCanCatchUp, isBehind, tried };
 }
 
 /** What the host says about a table: `GET /api/v1/tables/:id`. */
@@ -343,6 +348,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
   tableId: string; token: string | null; rematchToken?: string | null; nickname: string; sharedAction?: (frame: Frame | null) => ReactNode; shared?: boolean; onTakeSeat?: () => void; onGameName?: (name: string) => void;
 }) {
   const local = isLocal(tableId);
+  const lesson = isLesson(tableId);
   const [drawerTab, setDrawerTab] = useState<'table' | 'chat' | 'rules' | 'report'>('table');
   const [unreadCount, setUnreadCount] = useState(0);
   const [chatMuted, setChatMuted] = useState<boolean>(() => readSessionMute());
@@ -375,7 +381,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
     if (reactionTimerRef.current) clearTimeout(reactionTimerRef.current);
   }, []);
 
-  const { frame, lobby, skewMs, message, setMessage, chatMessages, chatSettings, chatError, setChatError, revoked, revokedKind, rematch: rematchEvent, online, busy, send, catchUp, setCanCatchUp, isBehind } = useSeat(tableId, token, {
+  const { frame, lobby, skewMs, message, setMessage, chatMessages, chatSettings, chatError, setChatError, revoked, revokedKind, rematch: rematchEvent, online, busy, send, catchUp, setCanCatchUp, isBehind, tried } = useSeat(tableId, token, {
     onChat: handleIncomingChat,
     onReaction: handleIncomingReaction,
     onChatRefused: (id) => { // back in the box, to change and send again
@@ -584,7 +590,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
   const inlineTools = wideTools && textPct <= 100;
   const waiting = lobby !== null && !frame;
   const arriving = arrival !== undefined;
-  const docked = arriving || waiting; // a panel beside the table, not over it
+  const docked = arriving || waiting || lesson; // a panel beside the table, not over it
   const fits = !flow || docked;
   // Before the first paint: an effect would show the panel in light colours, then fade it to the table's dark ones.
   useLayoutEffect(() => {
@@ -614,7 +620,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
   const drawerOpen = drawer ?? (!shared && Boolean(frame) && !arriving && openSeats > 0);
   const overlayDrawer = drawerOpen && !wideDrawer;
   const revokedReason = revoked || info?.revoked || '';
-  const summaryOpen = Boolean(frame?.outcome && !revokedReason && !summaryDismissed && !drawerOpen && !replayMode && !arriving);
+  const summaryOpen = Boolean(frame?.outcome && !revokedReason && !summaryDismissed && !drawerOpen && !replayMode && !arriving && !lesson);
   chatViewStateRef.current = { isHidden: people.isHidden, drawerOpen, drawerTab, chatMuted, mySeat: frame?.seat ?? lobby?.seat ?? null, canReadChat: token !== null };
   useEffect(() => {
     if (token === null || (drawerOpen && drawerTab === 'chat')) setUnreadCount(0);
@@ -678,6 +684,18 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
   };
   const postPlatform = () => port.current?.postMessage({ t: 'platform', platform: (document.documentElement.dataset.platform as Platform) ?? 'other' } satisfies ToFrame);
   const postPanelOpen = (open: boolean) => port.current?.postMessage({ t: 'panel-open', open } satisfies ToFrame);
+  const pointed = useRef<string[]>([]);
+  const postPoint = (focus?: boolean) => port.current?.postMessage({ t: 'point', ids: pointed.current, ...(focus ? { focus } : {}) } satisfies ToFrame);
+  const askedEarly = useRef(false); // `Show me`, pressed before the board could take the keyboard
+  const pointAt = (ids: string[], focus = false) => {
+    pointed.current = ids;
+    askedEarly.current = focus && !ready;
+    if (focus) frameEl.current?.focus(); // the board's own focus shows only once its frame has the keyboard
+    postPoint(focus && ready);
+  };
+  useEffect(() => {
+    if (ready && askedEarly.current) pointAt(pointed.current, true);
+  }, [ready]);
   useEffect(() => {
     addEventListener('bgc:settings', postSettings);
     return () => removeEventListener('bgc:settings', postSettings);
@@ -709,7 +727,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
         const speaks = agreeProtocol(HOST_PROTOCOL_VERSIONS, [msg.v ?? 1]) !== null;
         setOutdated(!speaks);
         setCanCatchUp(msg.catchUp === true);
-        return speaks && (postPlatform(), postSettings(), postPanelOpen(latest.current.shellPanelOpen), post());
+        return speaks && (postPlatform(), postSettings(), postPanelOpen(latest.current.shellPanelOpen), post(), postPoint());
       }
       if (msg?.t === 'shown') return setShownSeq(msg.seq);
       if (msg?.t === 'catch-up') return catchUp();
@@ -759,7 +777,11 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
       setMessage('');
       // A legal move waits for the player's confirm; anything else goes to the server, whose refusal explains it.
       if (legalIndex(f, msg.move) >= 0) setPicked({ seq: f.seq, move: msg.move, lapsed: false });
-      else send({ t: 'move', move: msg.move, clientMoveId: newId() });
+      else {
+        const id = newId();
+        tried.current = typeof msg.about === 'string' && msg.about ? { id, about: msg.about.slice(0, ABOUT_MAX) } : null;
+        send({ t: 'move', move: msg.move, clientMoveId: id });
+      }
     };
     if (local && e.currentTarget.contentWindow) serveGame(e.currentTarget.contentWindow, info!.versionId, (err) => setMessage(err.message));
     // The sandboxed frame's origin is opaque, so '*' is the only target that reaches it; the port is private.
@@ -782,7 +804,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
   const activeSeatId = frame?.seat ?? lobby?.seat ?? null;
   const seatList = frame?.seats ?? lobby?.seats ?? [];
   const isChatHost = token !== null && !shared && activeSeatId !== null && activeSeatId === seatList.find((s) => !effectiveBots.includes(s));
-  const canLeave = token !== null && !shared && !leftTable && !revoked && (frame ? !frame.outcome : !!lobby) && activeSeatId !== null && !effectiveBots.includes(activeSeatId);
+  const canLeave = token !== null && !shared && !lesson && !leftTable && !revoked && (frame ? !frame.outcome : !!lobby) && activeSeatId !== null && !effectiveBots.includes(activeSeatId);
   const botNumber = (seat: string) => {
     const idx = effectiveBots.indexOf(seat);
     return idx >= 0 ? idx + 1 : Number(seat.slice(1)) || 1;
@@ -889,6 +911,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
     : lobby && !frame ? (lobbyOpenSeats > 0 ? `Waiting for ${lobbyOpenSeats} more ${lobbyOpenSeats === 1 ? 'player' : 'players'}` : 'Starting match…')
     : !frame || (!ready && !frame.outcome) ? 'Connecting…'
     : frame.outcome ? (hudInfo?.status ? hudInfo.status : `Game over · ${frame.outcome.winners.length ? `Winner: ${frame.outcome.winners.map(name).join(', ')}` : 'No winner'}`)
+    : lesson && !yourTurn ? `Learning ${gameTitle ?? 'the game'}` // the table waits for the player to read on, whoever moves next
     : hudInfo?.status ? hudInfo.status
     : yourTurn ? (pending ? 'Your turn · confirm move' : 'Your turn')
     : `Waiting for ${waitingLabel()}`;
@@ -1180,7 +1203,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
   // Auto-clear transient non-blocking notices while the table is active, and allow Escape to dismiss floating alerts.
   useEffect(() => {
     if (!message || !frame || !online || revoked) return;
-    const timer = setTimeout(() => setMessage(''), 6000);
+    const timer = setTimeout(() => setMessage(''), Math.max(6000, message.length * 90)); // a longer notice takes longer to read
     return () => clearTimeout(timer);
   }, [message, frame, online, revoked, setMessage]);
 
@@ -1333,8 +1356,8 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
     }
   }, [drawerOpen, drawer, overlayDrawer]);
   const canRate = !!frame?.outcome && !revokedReason && token !== null && !local;
-  const canRematch = !!frame?.outcome && (token !== null || Boolean(shared));
-  const canReplay = !!frame?.outcome && !revokedReason;
+  const canRematch = !lesson && !!frame?.outcome && (token !== null || Boolean(shared));
+  const canReplay = !lesson && !!frame?.outcome && !revokedReason;
   const showTurnControls = !lobby && (token !== null || canRematch || canReplay);
   const visibleUnread = token !== null && !chatMuted ? unreadCount : 0;
   const drawerLabel = drawerOpen
@@ -1616,7 +1639,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
         </div>
       ))}
       {actionsUp && turnButtons && <div className="actionbar" data-compact-actions={headerActions || undefined} role="toolbar" aria-label="Turn actions">{turnButtons}</div>}
-      {frame?.outcome && !revokedReason && (
+      {frame?.outcome && !revokedReason && !lesson && (
         <button
           ref={viewSummaryRef}
           type="button"
@@ -2469,6 +2492,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
           </div>
         ) : null}
         {arrival?.(info)}
+        {lesson && !revokedReason && <LessonPanel tableId={tableId} linkToken={info?.linkToken} gameTitle={gameTitle} onPoint={pointAt} inert={overlayDrawer} />}
         <div className="live" aria-live="assertive" inert={overlayDrawer}>
           {rematchError ? (
             <RecoveryPanel error={rematchError} linkToken={info?.linkToken} audience="player" onDismiss={() => setRematchError(null)} />
