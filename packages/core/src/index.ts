@@ -11,6 +11,7 @@ export { mcts, mctsOptionsForDifficulty, type MctsDifficultyConfig, type MctsOpt
 export { changedOptions, describeOptions, knownOptions, optionAllowed, optionChoices, optionRuns, optionsProblem, resolveOptions, type OptionRun } from './options.ts';
 export * from './sdk.ts';
 export * from './tutorial.ts';
+export * from './story.ts';
 export * from './frame-kit.ts';
 export { admit, describeProblem, type Problem } from './admission.ts';
 export { manifestProblem, licenceProblem, licenceAllowed, AI_KINDS, AI_LEVELS } from './manifest.ts';

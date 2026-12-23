@@ -178,12 +178,13 @@ export async function lessonNow(tableId: string): Promise<LessonNow | null> {
   return { step: tutorial.steps[step], index: step, steps: tutorial.steps.length, over: lessonOver(t.lesson), started: t.created };
 }
 
-/** Goes on from a step that is only read. */
-export async function lessonNext(tableId: string): Promise<void> {
-  await job(tableId, async () => {
+/** Goes on from a step that is only read. False when the lesson stays where it was. */
+export async function lessonNext(tableId: string): Promise<boolean> {
+  return job(tableId, async () => {
     const t = await mustRead<LocalTable>('tables', tableId);
     const game = t && (await gameOf(t.rec.version));
-    if (t?.lesson && game && !t.withdrawn) await teach(t, readOn(rulesHost(game), { ...t.lesson, rec: t.rec }));
+    if (!t?.lesson || !game || t.withdrawn) return false;
+    return (await teach(t, readOn(rulesHost(game), { ...t.lesson, rec: t.rec }))) === null;
   });
 }
 

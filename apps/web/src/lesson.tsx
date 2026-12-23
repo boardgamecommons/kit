@@ -41,7 +41,7 @@ export function LessonPanel({ tableId, linkToken, gameTitle, onPoint, inert }: {
   }, [now]);
   const next = useCallback(() => {
     setBusy(true);
-    void lessonNext(tableId).catch(() => setBusy(false));
+    void lessonNext(tableId).then((went) => went || setBusy(false), () => setBusy(false));
   }, [tableId]);
   const again = () => {
     if (!linkToken) return;

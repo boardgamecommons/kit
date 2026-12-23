@@ -148,17 +148,18 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean, local: str
   around.forEach((seat, k) => {
     const name = formatSeat(f, seat);
     const score = v.scores[seat] ?? 0;
-    const taken = v.handPoints[seat] ?? 0;
+    // Once the match is over, the last hand is already in the score.
+    const taken = v.phase === 'over' ? 0 : (v.handPoints[seat] ?? 0);
     const cards = v.handSizes[seat] ?? 0;
     const active = !f.outcome && f.activeSeats.includes(seat);
     const at = fans[k] ? { ...fans[k], ...fan } : plate;
     const chosen = k === 0 && batchPass ? staged.length : (v.picked[seat] ?? 0);
-    items.push({ id: `seat:${seat}`, kind: 'seat', ...at, cards: k === 0 ? 0 : cards, you: k === 0, active, label: `${name}: ${score} points, ${v.phase === 'pass' ? `${chosen}/3 chosen` : `${cards} cards, +${taken} this hand`}` });
+    items.push({ id: `seat:${seat}`, kind: 'seat', ...at, cards: k === 0 ? 0 : cards, you: k === 0, active, label: `${name}: ${score} points${v.phase === 'over' ? '' : v.phase === 'pass' ? `, ${chosen}/3 chosen` : `, ${cards} cards, +${taken} this hand`}` });
     // North's words sit beside the fan on a wide table, where there is room; everyone else's go under it.
     const beside = !narrow && k === 2;
     const [x, y] = k === 0 ? (narrow ? [W / 2, plate.y + plate.h / 2] : [plate.x + plate.w / 2, plate.y + 30]) : beside ? [at.x + at.w + 22, at.y + 38] : [at.x + at.w / 2, at.y + at.h + (narrow ? 12 : 22)];
-    // Beside the name, clear of the hand and the score.
-    const pile = k === 0 ? (narrow ? { x: plate.x + plate.w + 12, y: plate.y + 1 } : { x: plate.x + 50, y: plate.y - heap.h - 14 }) : beside ? { x: x + 104, y: at.y + 14 } : { x: at.x + (narrow ? 6 : 14), y: at.y + at.h + (narrow ? 2 : 6) };
+    // Beside the name, clear of the hand and of a score as wide as "102 +26".
+    const pile = k === 0 ? (narrow ? { x: plate.x + plate.w + 12, y: plate.y + 1 } : { x: plate.x + 50, y: plate.y - heap.h - 14 }) : beside ? { x: x + 142, y: at.y + 14 } : { x: at.x + (narrow ? 6 : -14), y: at.y + at.h + (narrow ? 2 : 6) };
     items.push({ id: `taken:${seat}`, kind: 'taken', ...pile, ...heap, tricks: won[seat] ?? 0, label: won[seat] ? `${name} took ${won[seat]} trick${won[seat] === 1 ? '' : 's'}` : '' });
     const shape = SEAT_SHAPES[v.seats.indexOf(seat) % SEAT_SHAPES.length];
     const points = `${score}${taken ? `\u2002+${taken}` : ''}`;
