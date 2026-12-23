@@ -4,7 +4,8 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { CHAT_HISTORY_LIMIT, CHAT_MAX_LENGTH, HOST_PROTOCOL_VERSIONS, INIT, SEAT_SHAPES, agreeProtocol, legalIndex, type ChatMessage, type ClientMessage, type Frame, type GameEvent, type HudInfo, type HudTool, type Init, type Json, type LobbyState, type Platform, type ReactionEvent, type ReactionId, type ServerMessage, type ToFrame, type ToGame, type ToShell } from '@boardgamecommons/core';
-import { SEAT_LOST, api, apiUrl, isStorageFailed, joinTable, removeSeat, saveSettings, seatLost, settings, updateSeatMeta, wsUrl, type ApiError } from './store.ts';
+import { isLocal, serveGame, type TableSocket } from './local/room.ts';
+import { SEAT_LOST, api, apiUrl, isStorageFailed, joinTable, openSocket, removeSeat, saveSettings, seatLost, settings, updateSeatMeta, type ApiError } from './store.ts';
 import { arrivalTitle } from './arrival.tsx';
 import { isCapError, RecoveryPanel } from './recovery.tsx';
 import { computeSkewMs, formatCountdown, formatTurnDuration, isLowTime, notifyTurn, playTurnChime, remainingTurnMs } from './turn-clock.ts';
@@ -73,7 +74,7 @@ function useSeat(
   const [busy, setBusy] = useState(false);
   const handlersRef = useRef(handlers);
   handlersRef.current = handlers;
-  const s = useRef({ ws: null as WebSocket | null, unacked: null as null | { msg: ClientMessage & { t: 'move' }; seq: number }, frame: null as Frame | null });
+  const s = useRef({ ws: null as TableSocket | null, unacked: null as null | { msg: ClientMessage & { t: 'move' }; seq: number }, frame: null as Frame | null });
 
   useEffect(() => {
     setRematch(null);
@@ -90,7 +91,7 @@ function useSeat(
       setBusy(false);
     };
     const open = () => {
-      const ws = new WebSocket(wsUrl(tableId, token));
+      const ws = openSocket(tableId, token);
       st.ws = ws;
       let opened = false;
       ws.onopen = () => {
@@ -188,6 +189,8 @@ export type TableInfo = {
   phase?: 'waiting' | 'live' | 'ended';
   linkToken?: string;
   frameUrl: string;
+  /** The game's page itself, for a table on this device. It stands in for `frameUrl`. */
+  page?: string;
   turnSeconds: number | null;
   rematchTableId?: string | null;
   openTableId?: string | null;
@@ -299,6 +302,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
   arrival?: (info: TableInfo | null) => ReactNode;
   tableId: string; token: string | null; rematchToken?: string | null; nickname: string; sharedAction?: (frame: Frame | null) => ReactNode; shared?: boolean; onTakeSeat?: () => void; onGameName?: (name: string) => void;
 }) {
+  const local = isLocal(tableId);
   const [drawerTab, setDrawerTab] = useState<'table' | 'chat' | 'rules' | 'report'>('table');
   const [unreadCount, setUnreadCount] = useState(0);
   const [chatMuted, setChatMuted] = useState<boolean>(() => readSessionMute());
@@ -700,6 +704,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
       if (legalIndex(f, msg.move) >= 0) setPicked({ seq: f.seq, move: msg.move, lapsed: false });
       else send({ t: 'move', move: msg.move, clientMoveId: newId() });
     };
+    if (local && e.currentTarget.contentWindow) serveGame(e.currentTarget.contentWindow, info!.versionId, (err) => setMessage(err.message));
     // The sandboxed frame's origin is opaque, so '*' is the only target that reaches it; the port is private.
     e.currentTarget.contentWindow?.postMessage({ t: INIT, versions: [...HOST_PROTOCOL_VERSIONS] } satisfies Init, '*', [ch.port2]);
   };
@@ -819,7 +824,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
   const canTakeSeat = spectating && openSeats > 0 && !!onTakeSeat && !revokedReason && !frame?.outcome;
   const lobbyTurnDuration = lobby?.turnSeconds ? formatTurnDuration(lobby.turnSeconds) : '';
   const banner = replayMode ? `Move ${replayIndex} of ${replayTotal}`
-    : leftTable ? 'You left this table · Bot took over'
+    : leftTable ? (local ? 'You left this table' : 'You left this table · Bot took over')
     : revokedReason ? (revokedKind === 'bot_takeover' ? revokedReason : `Withdrawn: ${revokedReason}`)
     : outdated ? 'This game needs an update to play on this table.'
     : loadError && !info ? 'Could not load table'
@@ -1269,7 +1274,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
       }
     }
   }, [drawerOpen, drawer, overlayDrawer]);
-  const canRate = !!frame?.outcome && !revokedReason && token !== null;
+  const canRate = !!frame?.outcome && !revokedReason && token !== null && !local;
   const canRematch = !!frame?.outcome && (token !== null || Boolean(shared));
   const canReplay = !!frame?.outcome && !revokedReason;
   const showTurnControls = !lobby && (token !== null || canRematch || canReplay);
@@ -1673,7 +1678,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
               ariaLabel="Table drawer sections"
               activeId={drawerTab}
               onSelect={setDrawerTab}
-              items={[
+              items={([
                 {
                   id: 'table',
                   tabId: 'tab-table',
@@ -1743,11 +1748,11 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
                     </>
                   ),
                 },
-              ] satisfies readonly TabItem<'table' | 'chat' | 'rules' | 'report'>[]}
+              ] satisfies readonly TabItem<'table' | 'chat' | 'rules' | 'report'>[]).filter((tab) => !local || (tab.id !== 'chat' && tab.id !== 'report'))}
             />
           </div>
           <TabPanel id="panel-table" labelledBy="tab-table" active={drawerTab === 'table'} className="drawer-panel drawer-panel-table">
-              {frame?.outcome && !revokedReason && token !== null && !summaryOpen && (
+              {canRate && token !== null && !summaryOpen && (
                 <Feedback tableId={tableId} token={token} rated={rated} onRated={() => setRated(true)} />
               )}
               <section className="seats" aria-label="Seats">
@@ -1765,7 +1770,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
                       : seat === activeSeatId
                         ? `${nickname} (you)`
                         : name(seat);
-                    const isSelf = !bot && seat === activeSeatId && token !== null && !shared;
+                    const isSelf = !local && !bot && seat === activeSeatId && token !== null && !shared;
                     const canReissue = !bot && activeSeatId === 's0' && seat !== activeSeatId && occupied && token !== null && !shared;
                     return (
                       <li
@@ -1878,14 +1883,14 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
               </section>
               {leftTable ? (
                 <section className="leave-card leave-done" data-testid="left-table-notice" role="status">
-                  <p className="leave-note">You left this table. A bot has taken over your seat and this table was removed from your queue.</p>
+                  <p className="leave-note">{local ? 'You left this table, and the game was deleted.' : 'You left this table. A bot has taken over your seat and this table was removed from your queue.'}</p>
                   <a className="btn secondary" href="/queue">Back to your queue</a>
                 </section>
               ) : canLeave && frame ? (
                 <section className="leave-card" aria-label="Leave table">
                   {leaveConfirm ? (
                     <>
-                      <p className="leave-confirm-title">Leave this table? A bot will take over your seat.</p>
+                      <p className="leave-confirm-title">{local ? 'Leave this table? This deletes the game.' : 'Leave this table? A bot will take over your seat.'}</p>
                       <div className="leave-actions">
                         <button
                           type="button"
@@ -1918,7 +1923,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
                       >
                         Leave table
                       </button>
-                      <p className="leave-note">A bot will finish your seat and remove this table from your queue.</p>
+                      {!local && <p className="leave-note">A bot will finish your seat and remove this table from your queue.</p>}
                     </>
                   )}
                 </section>
@@ -2019,7 +2024,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
                   </>
                 )}
               </section>
-              {!(lobby && !frame) && <Invite tableId={tableId} info={info} gameTitle={gameTitle} />}
+              {!local && !(lobby && !frame) && <Invite tableId={tableId} info={info} gameTitle={gameTitle} />}
               <a className="btn quiet side-queue" href="/queue" title="Leave this table and open your queue">Your turn queue</a>
           </TabPanel>
           <TabPanel id="panel-chat" labelledBy="tab-chat" active={drawerTab === 'chat'} className="drawer-panel drawer-panel-chat">
@@ -2345,7 +2350,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
         {picture && (waiting || !ready) && <div className="stage-picture" aria-hidden="true">{picture}</div>}
         {/* Loaded while the table still waits for players, so the match opens on a board. */}
         {info ? (
-          <iframe ref={frameEl} className="game" data-testid="game-frame" title="Game board" sandbox="allow-scripts" src={info.frameUrl} onLoad={onFrameLoad}
+          <iframe ref={frameEl} className="game" data-testid="game-frame" title="Game board" sandbox="allow-scripts" {...(info.page ? { srcDoc: info.page } : { src: info.frameUrl })} onLoad={onFrameLoad}
             data-loading={waiting ? 'waiting' : ready ? undefined : 'game'}
             inert={overlayDrawer || summaryOpen || waiting || !ready}
             style={fits ? undefined : { height: content }} />
@@ -2392,10 +2397,10 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
           {!rematchError && !message && timeoutNotice && <p className="msg notice" data-testid="timeout-notice" role="alert">{timeoutNotice}</p>}
           {storageRestricted && token !== null && !shared && (
             <div className="storage-warn" data-testid="storage-warning" role="alert">
-              <p>Browser storage is restricted in this window. Copy your seat link before closing this tab so you keep your seat.</p>
-              <button type="button" className="primary" onClick={mintOwnSeatLink} disabled={recoveryBusy === 'self'}>
+              <p>{local ? 'This browser is not saving this game. It ends when you close the tab.' : 'Browser storage is restricted in this window. Copy your seat link before closing this tab so you keep your seat.'}</p>
+              {!local && <button type="button" className="primary" onClick={mintOwnSeatLink} disabled={recoveryBusy === 'self'}>
                 {recoveryBusy === 'self' ? 'Creating link…' : recovery && recovery.seat === frame?.seat && recovery.copied ? `Copied (${recovery.code})` : 'Copy seat link'}
-              </button>
+              </button>}
             </div>
           )}
         </div>

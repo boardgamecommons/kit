@@ -393,6 +393,7 @@ test('frames Worker rejects traversal, backslashes, dot segments, and malformed 
     },
     BUNDLES: {
       get: async () => null,
+      list: async () => ({ objects: [], truncated: false }),
     },
     ASSETS: {
       fetch: async (input: string | Request) => {

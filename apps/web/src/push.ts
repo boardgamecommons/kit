@@ -1,4 +1,5 @@
 // Browser Web Push subscription management bound to local seat tokens (zero accounts).
+import { isLocal } from './local/room.ts';
 import { api, pushWarnLowTime, seats, settings } from './store.ts';
 
 export type PushSupportState =
@@ -17,6 +18,9 @@ export type SerializedPushSubscription = {
 };
 
 let activeEndpoint: string | null = null;
+
+/** Seats at a host's tables. A table on this device waits for nobody, so it has no alerts. */
+const hostedSeats = () => Object.entries(seats()).filter(([tableId]) => !isLocal(tableId));
 
 /** True when this browser session holds an active PushManager subscription. */
 export function hasActivePushSubscription(): boolean {
@@ -168,7 +172,7 @@ export async function syncSeatPushSubscription(
   token: string,
   opts?: { subscription?: SerializedPushSubscription | null; warnLowTime?: boolean },
 ): Promise<boolean> {
-  if (!settings().notifications) return false;
+  if (isLocal(tableId) || !settings().notifications) return false;
   const sub = opts?.subscription ?? (await getExistingPushSubscription()) ?? (await ensurePushSubscription()).subscription;
   if (!sub) return false;
   const res = await api('PUT', `/tables/${encodeURIComponent(tableId)}/push-subscription`, {
@@ -185,9 +189,9 @@ export async function syncAllSeatPushSubscriptions(
 ): Promise<{ synced: number; total: number; subscription: SerializedPushSubscription | null; error?: string }> {
   const ensured = opts?.subscription ? { subscription: opts.subscription } : await ensurePushSubscription();
   if (!ensured.subscription) {
-    return { synced: 0, total: Object.keys(seats()).length, subscription: null, error: ensured.error };
+    return { synced: 0, total: hostedSeats().length, subscription: null, error: ensured.error };
   }
-  const entries = Object.entries(seats());
+  const entries = hostedSeats();
   const warnLowTime = opts?.warnLowTime ?? pushWarnLowTime();
   let synced = 0;
   await Promise.all(
@@ -205,6 +209,7 @@ export async function syncAllSeatPushSubscriptions(
 
 /** Removes a single seat's push subscription for this device's endpoint. */
 export async function removeSeatPushSubscription(tableId: string, token: string): Promise<void> {
+  if (isLocal(tableId)) return;
   const endpoint = activeEndpoint ?? (await getExistingPushSubscription())?.endpoint;
   if (!endpoint) return;
   await api('DELETE', `/tables/${encodeURIComponent(tableId)}/push-subscription`, { token, endpoint });
@@ -221,7 +226,7 @@ export async function disablePushSubscriptions(): Promise<void> {
       if (sub?.endpoint) endpoint = sub.endpoint;
     } catch {}
   }
-  const entries = Object.entries(seats());
+  const entries = hostedSeats();
   if (entries.length) {
     await Promise.all(
       entries.map(([tableId, entry]) =>
@@ -242,7 +247,7 @@ export async function disablePushSubscriptions(): Promise<void> {
 
 /** Sends a test push alert through the host for an active local table, or a local SW notification when no tables exist yet. */
 export async function sendTestPushAlert(): Promise<{ ok: boolean; message: string }> {
-  const entries = Object.entries(seats());
+  const entries = hostedSeats();
   const sub = (await getExistingPushSubscription()) ?? (await ensurePushSubscription()).subscription;
   if (entries.length > 0 && sub) {
     const [tableId, entry] = entries[0];

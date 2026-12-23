@@ -14,6 +14,7 @@ import type { SandboxPool } from '@boardgamecommons/sandbox';
 import { handleApi, type Budget } from './api.ts';
 import type { Catalog } from './catalog.ts';
 import { openCatalog } from './catalog-node.ts';
+import { LOCAL_GAME, localGame } from './local.ts';
 import { dispatchPushForTable, type PushRuntime } from './push.ts';
 import { shellSecurityHeaders } from './security.ts';
 
@@ -345,7 +346,8 @@ function decodeUri(value: string): string | null {
 
 /** The web shell from apps/web/dist, with SPA routes; a private link that does not exist is a 404. */
 async function serveShell(req: IncomingMessage, res: ServerResponse, catalog: Catalog, framesOrigin: string) {
-  const headers = shellSecurityHeaders(framesOrigin);
+  const nonce = randomBytes(16).toString('base64');
+  const headers = shellSecurityHeaders(framesOrigin, { scriptNonce: nonce });
   const url = parseUrl(req.url, 'http://x');
   const path = url ? decodeUri(url.pathname) : null;
   if (path === null) return void res.writeHead(400, { ...headers, 'content-type': 'text/plain' }).end('Bad request');
@@ -358,7 +360,9 @@ async function serveShell(req: IncomingMessage, res: ServerResponse, catalog: Ca
     if (spa) return void res.writeHead(200, { ...headers, 'content-type': 'text/html; charset=utf-8' }).end('<!doctype html><title>Board Game Commons</title><p>The Board Game Commons shell is not built yet: run the apps/web build.</p>');
     return void res.writeHead(404, { ...headers, 'content-type': 'text/plain' }).end('Not found');
   }
-  res.writeHead(200, { ...headers, 'content-type': typeOf(file), 'cache-control': 'no-cache' }).end(body);
+  // A table on this device gives its game page the shell's own nonce (apps/web/src/local/page.ts).
+  const page = spa ? body.toString('utf8').replaceAll('<script ', `<script nonce="${nonce}" `) : body;
+  res.writeHead(200, { ...headers, 'content-type': typeOf(file), 'cache-control': 'no-cache' }).end(page);
 }
 
 /** The game-frame origin: a version's ui/ and assets/ from R2, under a CSP that only lets it talk to its parent. */
@@ -371,7 +375,7 @@ async function serveFrame(req: IncomingMessage, res: ServerResponse, catalog: Ca
   const badRequest = () => res.writeHead(400, { ...headers, 'content-type': 'text/plain' }).end('Bad request');
   const url = parseUrl(req.url, 'http://x');
   if (!url) return badRequest();
-  const m = url.pathname.match(/^\/bundle\/([^/]+)\/((?:ui|assets)\/.+)$/);
+  const m = url.pathname.match(/^\/bundle\/([^/]+)\/((?:ui|assets)\/.+|local\.json)$/);
   if (!m || req.method !== 'GET') return notFound();
   const versionId = decodeUri(m[1]);
   const rel = decodeUri(m[2]);
@@ -379,6 +383,14 @@ async function serveFrame(req: IncomingMessage, res: ServerResponse, catalog: Ca
   const v = catalog.version(versionId);
   if (!v || rel.split('/').includes('..')) return notFound();
   if (v.revoked) return res.writeHead(410, { ...headers, 'content-type': 'text/plain' }).end('This game version was withdrawn.');
+  if (rel === LOCAL_GAME) {
+    const game = await localGame(bucket, versionId, v.ui, async () => {
+      const f = await fileIn(join(webDist, 'generic-game'), 'index.html');
+      return f && (await readFile(f, 'utf8'));
+    });
+    if (!game) return notFound();
+    return void res.writeHead(200, { ...headers, 'content-type': TYPES['.json'], 'cache-control': v.ui ? 'public, max-age=31536000, immutable' : 'no-cache' }).end(JSON.stringify(game));
+  }
   let body: Uint8Array | null = null;
   const generic = !v.ui && rel.startsWith('ui/');
   if (generic) {
