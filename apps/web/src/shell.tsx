@@ -3,10 +3,11 @@
 // @boardgamecommons/shell (ticket 62): a host mounts <Shell />; the Reference host's own page is main.tsx.
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { BOT_DIFFICULTIES, SEAT_SHAPES, applySettings, type BotDifficulty, type Frame, type GameOption, type OptionValues, type Platform, type ServerMessage, type Settings } from '@boardgamecommons/core';
-import { SEAT_LOST, api, clearHotSeats, lastNickname, loadHotSeats, openSocket, pushWarnLowTime, removeSeat, request, saveHotSeats, saveSeat, saveSettings, seats, setApiBase, setLocalPlay, setPushWarnLowTime, settings, startTable, testerId, updateSeatMeta, type ApiError, type LocalSeat, type OpenTableListing, type TableVisibility } from './store.ts';
+import { SEAT_LOST, api, asTester, clearHotSeats, lastNickname, loadHotSeats, openSocket, playsLocally, pushWarnLowTime, removeSeat, request, saveHotSeats, saveSeat, saveSettings, seats, setApiBase, setLocalPlay, setPushWarnLowTime, settings, startTable, testerId, updateSeatMeta, type ApiError, type LocalSeat, type OpenTableListing, type TableVisibility } from './store.ts';
 import { TURN_TIMER_PRESETS, computeSkewMs, formatCountdown, isLowTime, remainingTurnMs } from './turn-clock.ts';
 import { disablePushSubscriptions, ensurePushSubscription, getExistingPushSubscription, getPushSupport, pushSupportMessage, removeSeatPushSubscription, sendTestPushAlert, syncAllSeatPushSubscriptions, syncSeatPushSubscription } from './push.ts';
-import { deleteLocalTable, isLocal, shortId as shortTableId, type TableSocket } from './local/room.ts';
+import { TOKEN as LOCAL_TOKEN, deleteLocalTable, hasLesson, isLesson, isLocal, shortId as shortTableId, type TableSocket } from './local/room.ts';
+import { BlockedPlayers } from './people.tsx';
 import { Dashboard } from './dashboard.tsx';
 import { isCapError, RecoveryPanel } from './recovery.tsx';
 import { SHELL_RULEBOOKS, rulebookFor, type RuleSectionId } from './rules.ts';
@@ -15,6 +16,7 @@ import { computeMatchResult, formatCompletionDate, outcomeLabel, type MatchOutco
 import { ModalShell } from './modal-shell.tsx';
 import { SharedBallot } from './shared-ballot.tsx';
 import { Arrival } from './arrival.tsx';
+import { LearnPage } from './lesson.tsx';
 import { OptionsFold, optionsText, optionsToSend } from './options.tsx';
 import { GameArt, KnownTable, Table, type TableInfo } from './table.tsx';
 
@@ -54,6 +56,7 @@ function App() {
   let m: RegExpMatchArray | null;
   const page = (m = path.match(/^\/t\/([^/]+)/)) ? (new URLSearchParams(location.search).has('shared') ? <SharedTablePage tableId={m[1]} /> : <TablePage tableId={m[1]} />)
     : (m = path.match(/^\/g\/([^/]+)\/dashboard/)) ? <DashboardPage linkToken={m[1]} />
+    : (m = path.match(/^\/g\/([^/]+)\/learn/)) ? <LearnPage linkToken={m[1]} />
     : (m = path.match(/^\/g\/([^/]+)/)) ? <Landing linkToken={m[1]} />
     : path === '/queue' ? <Queue />
     : <Home />;
@@ -192,7 +195,7 @@ function Home() {
 
   useEffect(() => {
     let cancelled = false;
-    void api('GET', '/tables?visibility=public').then((r: any) => {
+    void api('GET', '/tables?visibility=public', undefined, asTester()).then((r: any) => {
       if (cancelled) return;
       setTables(Array.isArray(r?.tables) ? r.tables : []);
       setLoading(false);
@@ -262,7 +265,7 @@ function TablePage({ tableId }: { tableId: string }) {
     }
     return t;
   });
-  const [seat, setSeat] = useState(() => (reclaimToken ? undefined : seats()[tableId]));
+  const [seat, setSeat] = useState(() => (reclaimToken ? undefined : isLesson(tableId) ? { token: LOCAL_TOKEN, nickname: '' } : seats()[tableId]));
   const [watching, setWatching] = useState(() => {
     const p = new URLSearchParams(location.search).get('watch');
     return p === '1' || p === 'true';
@@ -277,7 +280,7 @@ function TablePage({ tableId }: { tableId: string }) {
   useEffect(() => {
     if (!reclaimToken) return;
     let cancelled = false;
-    api('POST', `/tables/${tableId}/reclaim`, { token: reclaimToken }).then((r) => {
+    api('POST', `/tables/${tableId}/reclaim`, { token: reclaimToken, testerId: testerId() }).then((r) => {
       if (cancelled) return;
       setReclaiming(false);
       if (r.error) {
@@ -490,6 +493,7 @@ function Landing({ linkToken }: { linkToken: string }) {
   const [nickname, setNickname] = useState(lastNickname);
   const [game, setGame] = useState<{ name: string; minSeats: number; maxSeats: number; botDifficulty?: boolean; options?: GameOption[]; publicListed?: boolean; openTables?: OpenTableListing[] } | null>(null);
   const [players, setPlayers] = useState(0);
+  const [learnable, setLearnable] = useState(false);
   const [botSeats, setBotSeats] = useState<number[]>([]);
   const [botDifficulty, setBotDifficulty] = useState<BotDifficulty>('normal');
   const [options, setOptions] = useState<OptionValues>({});
@@ -507,9 +511,10 @@ function Landing({ linkToken }: { linkToken: string }) {
 
   useDocumentTitle(formatShellTitle(game ? `Start a Table of ${game.name}` : 'Start a Table'));
   useEffect(() => {
-    api('GET', `/links/${linkToken}`).then((r: any) => {
+    api('GET', `/links/${linkToken}`, undefined, asTester()).then((r: any) => {
       if (r && typeof r.minSeats === 'number') {
         setGame(r);
+        if (playsLocally()) void hasLesson(linkToken).then(setLearnable);
         setPlayers(r.minSeats);
         setBotSeats([]);
         setVisibility('private');
@@ -628,6 +633,7 @@ function Landing({ linkToken }: { linkToken: string }) {
       )}
       <section className="card landing-card">
         <h1>{game ? `Start a table of ${game.name}` : 'Start a table'}</h1>
+        {learnable && <p className="landing-learn"><a className="btn secondary" data-testid="learn-link" href={`/g/${linkToken}/learn`}>Learn {game?.name}</a></p>}
         <p className="landing-helper" data-testid="landing-helper">
           {game ? landingSeatSummary(players, effectiveBotCount) : error ? 'Choose a valid game link to start a table.' : 'Loading game details…'}
         </p>
@@ -1334,6 +1340,7 @@ function Settings() {
   const [pushSubscribed, setPushSubscribed] = useState(false);
   const [seatCount, setSeatCount] = useState(() => Object.keys(seats()).length);
   const [testAlertStatus, setTestAlertStatus] = useState('');
+  const [open, setOpen] = useState(false);
   const detailsRef = useRef<HTMLDetailsElement>(null);
   const summaryRef = useRef<HTMLElement>(null);
   const pushSupport = getPushSupport();
@@ -1439,6 +1446,7 @@ function Settings() {
   }, []);
   const clearTooltipSuppression = () => summaryRef.current?.removeAttribute('data-tooltip-suppressed');
   const notifyPanel = () => {
+    setOpen(Boolean(detailsRef.current?.open));
     setSeatCount(Object.keys(seats()).length);
     window.dispatchEvent(new Event('bgc:panel'));
   };
@@ -1549,6 +1557,7 @@ function Settings() {
             <option value="on">On</option><option value="muted">Muted</option>
           </select>
         </label>
+        <BlockedPlayers open={open} />
         <hr className="settings-divider" />
         <div className="settings-toggle">
           <div className="settings-toggle-copy">

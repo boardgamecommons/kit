@@ -21,13 +21,14 @@ export async function lessonFrames(game: Game, tutorial: Tutorial): Promise<Fram
 }
 
 /** Plays the lesson through, finds everything it points at on both layouts of the table, and takes away each move it teaches in turn. */
-export async function holdsUp(game: Game, tutorial: Tutorial, model: (msg: ToGame, narrow: boolean, local: null) => { items: { id: string }[] }): Promise<void> {
+export async function holdsUp(game: Game, tutorial: Tutorial, model: (msg: ToGame, narrow: boolean, local: null) => { items: { id: string; move?: Json; select?: string }[] }): Promise<void> {
   const host = hostOf(game);
   const result = await checkTutorial(host, tutorial, (frame, step, i) => {
     for (const narrow of [false, true]) {
-      const ids = new Set(model({ t: 'frame', frame, pending: null }, narrow, null).items.map((x) => x.id));
+      const { items } = model({ t: 'frame', frame, pending: null }, narrow, null);
+      const ids = new Set(items.map((x) => x.id));
       for (const id of step.point ?? []) assert.ok(ids.has(id) || step.moves, `step ${i + 1} points at ${id}, which is not on the table`);
-      if (step.moves) assert.ok(step.point?.some((id) => ids.has(id)), `step ${i + 1} asks for a move and points at nothing`);
+      if (step.moves) assert.ok(items.some((x) => (step.show ?? step.point)?.includes(x.id) && (x.move !== undefined || x.select !== undefined)), `step ${i + 1}: nothing it shows can be pressed`);
     }
   });
   assert.deepEqual(result.problems, []);

@@ -1,6 +1,5 @@
-// What a lesson is talking about: a ring round each thing it names, over the stage, on every renderer.
-import type { CSSProperties } from 'react';
-import type { Item, Scene } from './scene.ts';
+// What a lesson is talking about: which things are ringed, and where the keyboard goes.
+import type { Item } from './scene.ts';
 
 /** `focus` counts the times the shell asked for the keyboard to go there. */
 export interface Point { ids: string[]; focus: number }
@@ -13,10 +12,8 @@ export function pointFocus(items: Item[], ids: string[]): Item | undefined {
   return named.find((i) => !i.selected) ?? named[0];
 }
 
-export function Pointed({ scene, ids, place }: { scene: Scene; ids: string[]; place: (s: Scene, i: Item) => CSSProperties }) {
-  return (
-    <div className="pointed" aria-hidden="true">
-      {scene.items.filter((i) => ids.includes(i.id)).map((i) => <span key={i.id} data-point={i.id} style={place(scene, i)} />)}
-    </div>
-  );
+/** The part of a piece that shows: a card in a fan is covered by the next one, and a ring round all of it would cross its neighbours. */
+export function showing(items: Item[], i: Item): Item {
+  const over = items.slice(items.indexOf(i) + 1).filter((j) => j.kind === i.kind && j.x > i.x && j.x < i.x + i.w && Math.abs(j.y - i.y) < i.h / 4);
+  return over.length ? { ...i, w: Math.min(...over.map((j) => j.x)) - i.x } : i;
 }

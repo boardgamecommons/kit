@@ -15,6 +15,7 @@ const DEFAULTS = {
   chat: { browser: 40, address: 400, link: 2000, seconds: 60 },
   reactions: { browser: 40, address: 400, link: 2000, seconds: 60 },
   reports: { browser: 10, address: 100, link: 300, seconds: 600 },
+  blocks: { browser: 60, address: 600, link: 2000, seconds: HOUR },
   feedback: { browser: 30, address: 300, link: 1000, seconds: HOUR },
   /** No game link: `link` counts the whole host. */
   waitlist: { browser: 5, address: 30, link: 200, seconds: 600 },
@@ -28,6 +29,7 @@ const TOO_MANY: Record<RateAction, string> = {
   chat: 'Too many messages were sent in a short time.',
   reactions: 'Too many reactions were sent in a short time.',
   reports: 'Too many reports were sent in a short time.',
+  blocks: 'Too many players were blocked in a short time.',
   feedback: 'Too many ratings were sent in a short time.',
   waitlist: 'Too many people joined the waitlist in a short time.',
   recovery: 'Too many seat recovery attempts were made in a short time.',

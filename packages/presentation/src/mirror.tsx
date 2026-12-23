@@ -3,7 +3,7 @@
 // what screen readers, keyboards and the checks use; items with nothing to press become the group's description. Dragging (@dnd-kit) is an extra: every drag has a tap.
 import { DndContext, PointerSensor, useDraggable, useDroppable, useSensor, useSensors, type DragEndEvent, type DragMoveEvent, type DragStartEvent } from '@dnd-kit/core';
 import { useRef, type CSSProperties, type MouseEvent, type PointerEvent } from 'react';
-import { pressable } from './point.tsx';
+import { pressable } from './point.ts';
 import type { Pointer } from './pointer.ts';
 import { LIFT, targetAriaLabel, type Item, type Scene } from './scene.ts';
 

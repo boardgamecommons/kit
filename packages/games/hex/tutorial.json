@@ -2,7 +2,9 @@
   "seats": 2,
   "you": "s1",
   "seed": "learn-hex",
-  "options": { "size": 7 },
+  "options": {
+    "size": 7
+  },
   "steps": [
     {
       "text": "Join your two edges with one unbroken chain of stones. Yours are the left and the right.",
@@ -48,6 +50,7 @@
       "others": [{ "seat": "s0", "move": { "kind": "place", "q": 2, "r": 3 } }],
       "text": "Another cut. Where does your bridge still hold?",
       "point": ["cell:1,4", "cell:3,3"],
+      "show": ["cell:2,4"],
       "moves": [{ "kind": "place", "q": 2, "r": 4 }],
       "instead": "Fill the empty cell that touches both of your stones: C5."
     },
@@ -55,6 +58,7 @@
       "others": [{ "seat": "s0", "move": { "kind": "place", "q": 0, "r": 4 } }],
       "text": "They took one way to the left edge. Take the other.",
       "point": ["rail:left"],
+      "show": ["cell:0,5"],
       "moves": [{ "kind": "place", "q": 0, "r": 5 }],
       "instead": "B5 still touches one empty cell on the left edge: A6."
     },
@@ -62,6 +66,7 @@
       "others": [{ "seat": "s0", "move": { "kind": "place", "q": 6, "r": 2 } }],
       "text": "One more stone wins it.",
       "point": ["rail:right"],
+      "show": ["cell:6,1"],
       "moves": [{ "kind": "place", "q": 6, "r": 1 }],
       "instead": "F3 still touches one empty cell on the right edge: G2."
     },

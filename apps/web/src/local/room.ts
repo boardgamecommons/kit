@@ -167,14 +167,15 @@ export function watchLesson(tableId: string, heard: () => void): () => void {
   return () => void set.delete(heard);
 }
 
-export type LessonNow = { step: TutorialStep; index: number; steps: number; over: boolean };
+/** `started` tells one go at the lesson from the next. */
+export type LessonNow = { step: TutorialStep; index: number; steps: number; over: boolean; started: number };
 
 /** The step a lesson is on, or null when it is not on this device. */
 export async function lessonNow(tableId: string): Promise<LessonNow | null> {
   const t = await mustRead<LocalTable>('tables', tableId);
   if (!t?.lesson) return null;
   const { tutorial, step } = t.lesson;
-  return { step: tutorial.steps[step], index: step, steps: tutorial.steps.length, over: lessonOver(t.lesson) };
+  return { step: tutorial.steps[step], index: step, steps: tutorial.steps.length, over: lessonOver(t.lesson), started: t.created };
 }
 
 /** Goes on from a step that is only read. */
@@ -338,6 +339,12 @@ export async function startLocalTable({ linkToken, seats: count, bots: taken, ni
   }
 }
 
+/** Whether the version a link opens now can be learned by playing it. */
+export async function hasLesson(linkToken: string): Promise<boolean> {
+  const game = await gameFor(linkToken);
+  return !('error' in game) && game.files.includes(TUTORIAL_FILE);
+}
+
 /** Opens a game's lesson: the one this device is part way through, or a new one. `again` starts it over. */
 export async function openLesson({ linkToken, nickname, again = false }: { linkToken: string; nickname?: string; again?: boolean }): Promise<{ tableId: string } | ApiError> {
   const going = (await readAll<LocalTable>('tables')).find((t) => t.lesson && t.linkToken === linkToken && !t.withdrawn && !lessonOver(t.lesson));
@@ -427,6 +434,8 @@ export async function localApi(method: string, path: string): Promise<Response> 
     const game = await gameOf(rec.version);
     if (!game) return no(404, 'This game is not on this device any more.');
     if (op === 'GET') return Response.json(describe(t, game));
+    // As on a host, a withdrawn version's logs and replays stop being served.
+    if (t.withdrawn && /^GET (log|replay)/.test(op)) return no(410, `This game version was withdrawn: ${t.withdrawn}`);
     if (op === 'GET log') {
       const open = (events: GameEvent[]) => events.filter((e) => !e.visibleTo);
       return Response.json({ log: rec.log.map((e) => ({ seq: e.seq, seat: e.seat, events: open(e.events), clientMoveId: e.clientMoveId })) });

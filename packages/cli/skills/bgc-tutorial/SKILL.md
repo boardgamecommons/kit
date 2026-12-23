@@ -26,6 +26,7 @@ A lesson is a real game on a fixed seed: the other seats play scripted moves, an
 | `options` | option values, such as the shortest length |
 | `text` | what the learner reads: plain text, up to 240 characters |
 | `point` | item ids from `ui/model.ts` that the text is about; each gets a ring, and `Show me` takes the keyboard to the first one that can be pressed |
+| `show` | what to ring instead once the player presses `Show me`, for a step that first asks them to work it out |
 | `others` | what the other seats play before the step shows, in order |
 | `moves` | the learner's moves that count, any of which leads on; a field you leave out may be anything. With no `moves` the step is only read |
 | `instead` | what to say to a legal move that doesn't count. An illegal one gets the rules' own reason |

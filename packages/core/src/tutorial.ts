@@ -9,6 +9,8 @@ export interface TutorialStep {
   text: string;
   /** Ids of what the text is about, as the game's UI names the things on its table. */
   point?: string[];
+  /** What to point at once the learner asks to be shown, when `point` alone leaves them to work it out. */
+  show?: string[];
   /** Moves the other seats make before this step is shown, in order. */
   others?: { seat: SeatId; move: Json }[];
   /** The learner's moves that count, any of which leads on. A move may leave out fields: `{ kind: 'place', x: 2, y: 2 }` counts whichever
@@ -61,7 +63,10 @@ export function tutorialProblem(raw: unknown): string | null {
   for (const [i, s] of steps.entries()) {
     const at = `Step ${i + 1}`;
     if (!isObject(s) || !isText(s.text)) return `${at}: "text" must be 1 to ${TUTORIAL_TEXT_MAX} characters.`;
-    if (s.point !== undefined && !(Array.isArray(s.point) && s.point.every((p) => typeof p === 'string' && p))) return `${at}: "point" must list ids from the game's table.`;
+    for (const field of ['point', 'show']) {
+      const ids = s[field];
+      if (ids !== undefined && !(Array.isArray(ids) && ids.every((p) => typeof p === 'string' && p))) return `${at}: "${field}" must list ids from the game's table.`;
+    }
     if (s.instead !== undefined && !isText(s.instead)) return `${at}: "instead" must be 1 to ${TUTORIAL_TEXT_MAX} characters.`;
     if (s.moves !== undefined && !(Array.isArray(s.moves) && s.moves.length)) return `${at}: "moves" must list at least one move. Leave it out when there is nothing to play.`;
     if (s.others !== undefined && !(Array.isArray(s.others) && s.others.every((o) => isObject(o) && ids.includes(o.seat as string) && o.seat !== you && o.move !== undefined))) return `${at}: "others" must list moves as {seat, move}, for seats other than ${you}.`;
