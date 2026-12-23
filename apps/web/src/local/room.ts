@@ -34,7 +34,6 @@ type LocalTable = {
 };
 
 const GONE = 'This table is not on this device.';
-const DAY_MS = 86_400_000;
 /** As on a host: a game whose bots never yield stops there. */
 const MAX_BOT_MOVES = 5000;
 
@@ -222,13 +221,16 @@ function lookAfter(t: LocalTable, game: LocalGame) {
   }).catch(() => {});
 }
 
-/** Deletes tables this browser has no seat at any more, and game versions nothing needs. */
+/** Lists again any table whose seat this browser lost, and deletes game versions nothing needs. Leaving a table deletes it
+ * with its seat, so one without a seat was never left. */
 async function tidy() {
-  const kept = savedSeats();
   const inUse = new Set<string>();
   for (const t of await readAll<LocalTable>('tables')) {
-    if (kept[t.tableId] || Date.now() - t.saved < DAY_MS) inUse.add(t.rec.version);
-    else await remove('tables', t.tableId);
+    inUse.add(t.rec.version);
+    if (savedSeats()[t.tableId]) continue;
+    await job(t.tableId, async () => {
+      if (!savedSeats()[t.tableId] && (await mustRead('tables', t.tableId))) saveSeat(t.tableId, TOKEN, t.nickname, t.gameName, false);
+    });
   }
   await dropOldGames(inUse);
 }
@@ -342,14 +344,15 @@ export async function localApi(method: string, path: string): Promise<Response> 
       return Response.json({ log: rec.log.map((e) => ({ seq: e.seq, seat: e.seat, events: open(e.events), clientMoveId: e.clientMoveId })) });
     }
     if (op === 'POST rematch') {
-      if (t.withdrawn) return no(410, `This game version was withdrawn: ${t.withdrawn}`);
       if (!t.ended) return no(409, 'This match has not finished, so a rematch cannot start yet.');
       return await job(tableId, async () => {
         const now = await mustRead<LocalTable>('tables', tableId);
-        if (now?.rematchTableId && (await mustRead('tables', now.rematchTableId))) return Response.json({ tableId: now.rematchTableId });
-        const next = await create(game, t.linkToken, t.nickname, rec);
-        saveSeat(next.tableId, TOKEN, t.nickname, t.gameName, false);
-        await save({ ...t, rematchTableId: next.tableId });
+        if (!now) return no(404, GONE);
+        if (now.withdrawn) return no(410, `This game version was withdrawn: ${now.withdrawn}`);
+        if (now.rematchTableId && (await mustRead('tables', now.rematchTableId))) return Response.json({ tableId: now.rematchTableId });
+        const next = await create(game, now.linkToken, now.nickname, now.rec);
+        saveSeat(next.tableId, TOKEN, now.nickname, now.gameName, false);
+        await save({ ...now, rematchTableId: next.tableId });
         return Response.json({ tableId: next.tableId });
       });
     }

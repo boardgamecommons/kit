@@ -3,10 +3,12 @@
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
+import { build } from 'esbuild';
 import type { BrowserContext, Page } from 'playwright-core';
 import { Miniflare } from 'miniflare';
 import { replay, stateHash, type GameHost, type MatchRecord } from '@boardgamecommons/core';
 import { createSandboxPool } from '@boardgamecommons/sandbox';
+import { GLOBALS, REALM } from '../src/local/realm.ts';
 import { bundleGame } from '../../../packages/cli/src/bundle.ts';
 import { workerModules } from '../../../packages/host/test/worker.ts';
 import { browser, confirmMove, openDrawer, push, root, waitSeq, waitYourTurn, withStack, type Stack } from '../../../checks/lib.ts';
@@ -193,8 +195,8 @@ async function publish(stack: Stack, id: string, files: Record<string, string>) 
   return body;
 }
 
-/** Seats take turns; `view` and `apply` are the bodies of those two operations. */
-const rules = ({ view = 'null', apply = '' } = {}) => `globalThis.__bgc = (op, json) => {
+/** Seats take turns; `view` is what each sees, and `apply` and `bot` run before those two operations answer. */
+const rules = ({ view = 'null', apply = '', bot = '' } = {}) => `globalThis.__bgc = (op, json) => {
   const a = JSON.parse(json);
   const status = (s) => ({ activeSeats: s.turn < 8 ? [s.seats[s.turn % 2]] : [], outcome: s.turn < 8 ? null : { winners: [s.seats[0]] } });
   const run = () => {
@@ -202,7 +204,7 @@ const rules = ({ view = 'null', apply = '' } = {}) => `globalThis.__bgc = (op, j
     if (op === 'status') return status(a.state);
     if (op === 'view') return { ...status(a.state), view: ${view}, legalMoves: a.seat === status(a.state).activeSeats[0] ? [{ go: 1 }] : [] };
     if (op === 'apply') { ${apply} return { ok: true, legal: true, state: { ...a.state, turn: a.state.turn + 1 }, events: [] }; }
-    if (op === 'bot') return { go: 1 };
+    if (op === 'bot') { ${bot} return { go: 1 }; }
     if (op === 'abandon') return a.state;
     return op === 'secrets' ? [] : {};
   };
@@ -260,8 +262,8 @@ test("a game on the device can't reach the site, its storage or the network, fro
 
 test('rules that never answer are stopped, a withdrawn game closes its table, and a table the browser lost says so', async () => {
   await withStack(async (stack) => {
-    // Only in a browser's worker, so that the host's own checks let the game in.
-    const stuck = rules({ apply: 'while (a.seat === "s0" && a.state.turn === 2 && globalThis.WorkerGlobalScope);' });
+    // Only in a browser, so that the host's own checks let the game in: the realm there has no stacks.
+    const stuck = rules({ apply: `while (a.seat === "s0" && a.state.turn === 2 && typeof new Error().stack !== 'string');` });
     const { linkToken, versionId } = await publish(stack, 'stuck', { 'rules.js': stuck });
     const b = await browser();
     try {
@@ -322,6 +324,183 @@ test('two tabs on one table agree, and a browser that keeps nothing plays at the
       await bare.locator('form button.primary').click();
       await bare.waitForURL(/\/t\/(?!local-)/);
       await waitYourTurn(bare);
+    } finally {
+      await b.close();
+    }
+  });
+});
+
+/** Everything a game's rules can see or ask that a browser might answer in its own way. */
+const PROBE = `globalThis.__bgc = () => {
+  const own = (o, path) => Object.getOwnPropertyNames(o).map((name) => path + name);
+  const members = [];
+  for (const name of Object.getOwnPropertyNames(globalThis)) {
+    const value = globalThis[name];
+    if (name === 'globalThis' || name === '__bgc' || !value || !/function|object/.test(typeof value)) continue;
+    members.push(...own(value, name + '.'), ...(value.prototype ? own(value.prototype, name + '.prototype.') : []));
+  }
+  let inherited = [];
+  for (let o = Object.getPrototypeOf(globalThis); o && o !== Object.prototype; o = Object.getPrototypeOf(o)) inherited.push(...Object.getOwnPropertyNames(o).filter((name) => o[name] !== undefined));
+  let seed = 7;
+  const draw = () => (seed = (Math.imul(seed, 1103515245) + 12345) >>> 0) / 4294967296;
+  const words = ['a', 'B', 'z', 'Z', '\\u00e4', '\\u00e9', 'e\\u0301', '\\u{1f600}', '\\uffff', '', 'abc', 'ab', 'I', '\\u0130', '\\u00df', 'undefined'];
+  const sorts = [];
+  for (let n = 0; n < 160; n++) {
+    const list = Array.from({ length: n }, () => Math.floor(draw() * n));
+    for (const [name, compare] of Object.entries({ numbers: (a, b) => a - b, backwards: (a, b) => b - a, greater: (a, b) => a > b, less: (a, b) => a < b ? -1 : 1, drawn: () => draw() - 0.5, blank: () => {} })) {
+      let asked = 0;
+      sorts.push(name + ' ' + list.slice().sort((a, b) => (asked++, compare(a, b))) + ' in ' + asked);
+    }
+    sorts.push(String(list.toSorted((a, b) => a > b)));
+  }
+  const holes = [3, , undefined, 1, , 2].sort((a, b) => a - b);
+  return JSON.stringify({
+    globals: Object.getOwnPropertyNames(globalThis).filter((name) => name !== '__bgc').sort(), inherited, members,
+    compare: words.map((a) => words.map((b) => a.localeCompare(b))), words: words.map((w) => [w.toLocaleUpperCase('tr'), w.toLocaleLowerCase('tr')]),
+    sorted: words.slice().sort((a, b) => a.localeCompare(b)), plain: words.slice().sort(),
+    numbers: [1234567.891, -1e21, 0.5, NaN].map((n) => n.toLocaleString('de-DE')), list: [1234.5, 'x', null, 12345n].toLocaleString(), big: (12345678n).toLocaleString(), typed: new Uint16Array([1234, 5]).toLocaleString(),
+    sorts, holes: [holes.length, Object.keys(holes), holes.map(String)],
+  });
+};`;
+
+test("the rules' realm on the device answers as QuickJS does", async () => {
+  const host = JSON.parse(await pool.run(PROBE, 'x', '{}', { cpuMs: 5000 }));
+  const b = await browser();
+  try {
+    const page = await b.newPage();
+    const device = JSON.parse(await page.evaluate((code) => new Promise<string>((done, fail) => {
+      const worker = new Worker(URL.createObjectURL(new Blob([`addEventListener('message', (e) => e.ports[0].postMessage(globalThis.__bgc()));\n${code}`], { type: 'text/javascript' })));
+      const { port1, port2 } = new MessageChannel();
+      worker.onerror = (e) => fail(new Error(e.message));
+      port1.onmessage = (e) => done(e.data);
+      worker.postMessage(null, [port2]);
+    }), `${REALM}\n${PROBE}`));
+    // Only QuickJS has InternalError. A browser has SharedArrayBuffer only on a site that isolates itself, and this page does not.
+    assert.deepEqual([...GLOBALS].sort(), host.globals, 'GLOBALS lists what QuickJS has');
+    assert.deepEqual(device.globals, host.globals.filter((name: string) => !/^(InternalError|SharedArrayBuffer)$/.test(name)));
+    // Two numbers and two symbols that a browser won't delete.
+    assert.deepEqual(device.inherited, ['TEMPORARY', 'PERSISTENT']);
+    const known = new Set(host.members);
+    assert.deepEqual(device.members.filter((name: string) => !known.has(name)), ['Symbol.dispose', 'Symbol.asyncDispose']);
+    for (const what of ['compare', 'words', 'sorted', 'plain', 'numbers', 'list', 'big', 'typed', 'sorts', 'holes']) assert.deepEqual(device[what], host[what], what);
+  } finally {
+    await b.close();
+  }
+});
+
+/** The games as this browser stores them. */
+const storedGames = (page: Page) =>
+  page.evaluate(() => new Promise<any[]>((done) => {
+    const open = indexedDB.open('bgc:local');
+    open.onsuccess = () => {
+      const all = open.result.transaction('games').objectStore('games').getAll();
+      all.onsuccess = () => (open.result.close(), done(all.result));
+    };
+  }));
+
+/** The module the Platform imports as `@boardgamecommons/shell/local`, as `kit` in this page. */
+async function withKit(page: Page) {
+  const { outputFiles } = await build({ entryPoints: [join(root, 'apps/web/src/local/index.ts')], bundle: true, write: false, format: 'iife', globalName: 'kit', platform: 'browser', logLevel: 'silent' });
+  await page.evaluate(`${outputFiles[0].text}; globalThis.kit = kit;`);
+}
+const kit = (page: Page, name: 'isGameKept' | 'keepGame' | 'startLocalTable' | 'localApi', ...args: unknown[]): Promise<any> =>
+  page.evaluate(async ([fn, given]) => {
+    const answer = await (globalThis as any).kit[fn as string](...(given as unknown[]));
+    return answer instanceof Response ? { status: answer.status, ...(await answer.json()) } : answer;
+  }, [name, args] as const);
+const inStore = (page: Page, store: string, change: string) => page.evaluate(`new Promise((done, fail) => {
+  const open = indexedDB.open('bgc:local');
+  open.onsuccess = () => {
+    const tx = open.result.transaction('${store}', 'readwrite');
+    (${change})(tx.objectStore('${store}'));
+    tx.oncomplete = () => (open.result.close(), done());
+    tx.onabort = () => fail(tx.error);
+  };
+})`);
+
+test('a game counts as kept only once its files are on disk, and a half-downloaded version leaves the last one playable', async () => {
+  await withStack(async (stack) => {
+    const { linkToken } = await push(stack, `${root}/packages/games/hex`);
+    const b = await browser();
+    try {
+      const ctx = await b.newContext();
+      const page = await ctx.newPage();
+      await page.goto(stack.shellUrl);
+      await withKit(page);
+      await page.evaluate(() => {
+        const put = IDBObjectStore.prototype.put;
+        IDBObjectStore.prototype.put = function (value, key) {
+          if (this.name === 'files' && !(globalThis as any).room) throw new DOMException('no room', 'QuotaExceededError');
+          return put.call(this, value, key);
+        };
+      });
+      assert.match((await kit(page, 'keepGame', linkToken)).error, /free space/);
+      assert.equal(await kit(page, 'isGameKept', linkToken), false);
+      assert.deepEqual((await storedGames(page)).map((g) => g.complete), [false]);
+      await page.evaluate(() => ((globalThis as any).room = true));
+      assert.deepEqual(await kit(page, 'keepGame', linkToken), { ok: true }, 'the files in memory go to disk once there is room');
+      assert.equal(await kit(page, 'isGameKept', linkToken), true);
+
+      // A newer version whose rules arrived and whose other files did not.
+      const [{ versionId }] = await storedGames(page);
+      await inStore(page, 'games', `(games) => (games.getAll().onsuccess = (e) => { const [g] = e.target.result; games.put({ ...g, versionId: 'newer', complete: false, added: g.added + 1 }, 'newer'); })`);
+      await cutOff(ctx, stack);
+      await page.reload();
+      await withKit(page);
+      assert.equal(await kit(page, 'isGameKept', linkToken), true);
+      const { tableId } = await kit(page, 'startLocalTable', { linkToken, seats: 2, nickname: 'Ada' });
+      assert.equal((await stored(page, tableId)).rec.version, versionId);
+    } finally {
+      await b.close();
+    }
+  });
+});
+
+test("a move is saved before the bots think, a rematch can't bring back a table that has gone, and a lost seat is found again", async () => {
+  await withStack(async (stack) => {
+    // As above, only in a browser.
+    const slowBot = rules({ bot: "while (a.state.turn === 1 && typeof new Error().stack !== 'string');" });
+    const { linkToken } = await publish(stack, 'slow-bot', { 'rules.js': slowBot });
+    const quick = await publish(stack, 'quick', { 'rules.js': rules() });
+    const b = await browser();
+    try {
+      const page = await (await b.newContext()).newPage();
+      const tableId = await start(page, stack, linkToken);
+      await page.frameLocator('iframe[data-testid=game-frame]').getByRole('button').first().click();
+      await confirmMove(page);
+      for (let i = 0; i < 100 && (await stored(page, tableId)).rec.log.length === 0; i++) await page.waitForTimeout(50);
+      assert.deepEqual((await stored(page, tableId)).rec.log.map((e: { seat: string }) => e.seat), ['s0'], 'closing the page now loses nothing');
+
+      const ended = await start(page, stack, quick.linkToken);
+      for (let i = 0; i < 4; i++) {
+        await waitYourTurn(page);
+        await page.frameLocator('iframe[data-testid=game-frame]').getByRole('button').first().click();
+        await confirmMove(page);
+        await waitSeq(page, 2 * (i + 1));
+      }
+      await page.getByTestId('post-game-summary').waitFor();
+
+      // The browser forgets who sat there, and the table stays on the list.
+      await page.evaluate((id) => {
+        const seats = JSON.parse(localStorage.getItem('bgc:seats')!);
+        delete seats[id];
+        localStorage.setItem('bgc:seats', JSON.stringify(seats));
+      }, ended);
+      await inStore(page, 'tables', `(tables) => (tables.get('${ended}').onsuccess = (e) => tables.put({ ...e.target.result, saved: 0 }, '${ended}'))`);
+      await page.goto(`${stack.shellUrl}/t/${ended}`);
+      await page.waitForFunction((id) => JSON.parse(localStorage.getItem('bgc:seats')!)[id], ended);
+
+      // Another tab deletes the table while a rematch waits for its turn.
+      await withKit(page);
+      await page.evaluate((id) => {
+        (globalThis as any).held = navigator.locks.request(`bgc:${id}`, () => new Promise((go) => ((globalThis as any).release = go)));
+      }, ended);
+      const rematch = kit(page, 'localApi', 'POST', `/tables/${ended}/rematch`);
+      await page.waitForFunction(async (id) => (await navigator.locks.query()).pending!.some((l) => l.name === `bgc:${id}`), ended);
+      await inStore(page, 'tables', `(tables) => tables.delete('${ended}')`);
+      await page.evaluate(() => (globalThis as any).release());
+      assert.equal((await rematch).status, 404);
+      assert.equal(await stored(page, ended), undefined);
     } finally {
       await b.close();
     }

@@ -2,9 +2,9 @@
 // code never runs as the site: the game's own page, and one that holds the rules worker. The site's Content-Security-Policy
 // applies to them too, so their scripts carry this page's nonce; the policy here is stricter, and lets nothing out.
 import { INIT } from '@boardgamecommons/core';
-import { RULES_PRELUDE } from '@boardgamecommons/core/room';
 import type { LocalGame } from './games.ts';
 import { gameFile } from './games.ts';
+import { REALM } from './realm.ts';
 
 export const SANDBOX = 'allow-scripts';
 const FILES = 'bgc-local-files';
@@ -201,26 +201,23 @@ export function serveFiles(frame: Window, opening: Promise<LocalGame | undefined
   frame.postMessage({ t: FILES }, '*', [port2]);
 }
 
-// The rules' realm. On a host they run in QuickJS, which has none of these names to begin with.
-const NO_IO = ['fetch', 'XMLHttpRequest', 'WebSocket', 'WebTransport', 'EventSource', 'importScripts', 'indexedDB', 'caches', 'BroadcastChannel', 'Worker', 'setTimeout', 'setInterval', 'queueMicrotask', 'navigator', 'performance', 'crypto'];
-const REALM = String.raw`for (const name of ${JSON.stringify(NO_IO)}) Object.defineProperty(globalThis, name, { value: undefined });
-${RULES_PRELUDE}
-globalThis.__bgcServe = (port) => {
-  port.onmessage = ({ data: { id, op, args } }) => {
-    let answer;
-    try { answer = { id, value: globalThis.__bgc(op, args) }; }
-    catch (e) { answer = { id, error: String(e?.message ?? e) }; }
-    port.postMessage(answer);
-  };
-};`;
-
+// `serve` answers calls to the rules. It keeps its own hold on the port, because the realm takes the browser's names away.
 const KEEPER = String.raw`((realm, nonce) => {
+  const serve = (port) => {
+    port.onmessage = ({ data: { id, op, args } }) => {
+      let answer;
+      try { answer = { id, value: globalThis.__bgc(op, args) }; }
+      catch (e) { answer = { id, error: String(e?.message ?? e) }; }
+      port.postMessage(answer);
+    };
+  };
   addEventListener('message', (e) => {
     if (e.source !== parent || e.data?.t !== '${RULES}') return;
     const code = realm + '\n' + e.data.rules + '\n';
     const [port] = e.ports;
     try {
-      const worker = new Worker(URL.createObjectURL(new Blob([code + 'onmessage = (e) => { onmessage = null; __bgcServe(e.ports[0]); };'], { type: 'text/javascript' })));
+      // The port arrives once the rules have loaded.
+      const worker = new Worker(URL.createObjectURL(new Blob(['addEventListener("message", (e) => (' + serve + ')(e.ports[0]), { once: true });\n' + code], { type: 'text/javascript' })));
       worker.postMessage(null, [port]);
     } catch {
       // No worker for a page without an origin: the rules run in this page, which holds nothing else.
@@ -228,7 +225,7 @@ const KEEPER = String.raw`((realm, nonce) => {
       el.nonce = nonce;
       el.textContent = code;
       document.head.append(el);
-      globalThis.__bgcServe(port);
+      serve(port);
     }
   });
 })`;

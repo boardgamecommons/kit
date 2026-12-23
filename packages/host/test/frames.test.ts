@@ -85,6 +85,9 @@ test('hosted frame Worker lists what a browser needs to run a version by itself,
 
   assert.equal((await frames.fetch(new Request(`${FRAMES_URL}/bundle/v2/local.json`), env)).status, 404);
   assert.equal((await frames.fetch(new Request(`${FRAMES_URL}/bundle/v1/rules.js`), env)).status, 404);
+  // Scripts that import each other in a circle can't run without a server, so that game stays online.
+  const loop = makeEnv({ 'bundle/v1/rules.js': bytes('rules'), 'bundle/v1/ui/index.html': bytes('<!doctype html>'), 'bundle/v1/ui/main.js': bytes("import{a}from'./lib/a.js'"), 'bundle/v1/ui/lib/a.js': bytes('export * from "../main.js"') });
+  assert.equal((await frames.fetch(new Request(`${FRAMES_URL}/bundle/v1/local.json`), loop)).status, 404);
   const withdrawn = { ...env, CATALOG: { ...env.CATALOG, get: () => ({ fetch: async () => Response.json({ ui: 'ui/index.html', revoked: 'Broken' }) }) } };
   assert.equal((await frames.fetch(new Request(`${FRAMES_URL}/bundle/v1/local.json`), withdrawn)).status, 410);
 });

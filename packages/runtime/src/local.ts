@@ -14,7 +14,20 @@ export const LOCAL_GAME = 'local.json';
 /** The files of the generic game UI, which stands in for a version that has none of its own. */
 const GENERIC = { page: 'ui/index.html', files: ['ui/main.js'] };
 
-/** Null when the version's files are not all there. `generic` reads the generic game UI's page. */
+/** Whether some scripts import each other in a circle. A browser can't be given such scripts without a server to load them from. */
+function circular(scripts: Map<string, string>): boolean {
+  const done = new Set<string>();
+  const visit = (path: string, above: string[]): boolean => {
+    if (above.includes(path)) return true;
+    if (done.has(path)) return false;
+    done.add(path);
+    return [...(scripts.get(path) ?? '').matchAll(/\b(?:from|import)\s*["'](\.[^"'\n]+)["']/g)]
+      .some(([, raw]) => visit(new URL(raw, `http://x/${path}`).pathname.slice(1), [...above, path]));
+  };
+  return [...scripts.keys()].some((path) => visit(path, []));
+}
+
+/** Null when the version's files are not all there, or the game can only run from its host. `generic` reads the generic game UI's page. */
 export async function localGame(bucket: Bucket, versionId: string, ui: string | null, generic: () => Promise<string | null>): Promise<LocalGame | null> {
   const root = `bundle/${versionId}/`;
   const files: string[] = [];
@@ -30,6 +43,8 @@ export async function localGame(bucket: Bucket, versionId: string, ui: string | 
     ui ? bucket.get(root + ui).then((o) => o?.text() ?? null) : generic(),
   ]);
   if (rules === null || html === null) return null;
+  const scripts = ui ? files.filter((f) => /^ui\/.*\.js$/.test(f)) : [];
+  if (circular(new Map(await Promise.all(scripts.map(async (f) => [f, (await (await bucket.get(root + f))?.text()) ?? ''] as const))))) return null;
   const own = files.filter((f) => /^(ui|assets)\//.test(f) && f !== path);
   return { rules, page: { path, html }, files: ui ? own : [...GENERIC.files, ...own.filter((f) => f.startsWith('assets/'))] };
 }

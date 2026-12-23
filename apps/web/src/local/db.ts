@@ -60,6 +60,10 @@ export async function readAll<T>(store: Store): Promise<T[]> {
   return [...values.filter((_, i) => !memory[store].has(String(keys[i]))), ...(memory[store].values() as Iterable<T>)];
 }
 
+/** Whether a value is safely on disk, rather than only in memory. */
+export const isStored = async (store: Store, key: string): Promise<boolean> =>
+  !memory[store].has(key) && (await run(store, 'readonly', (s) => s.count(key)).catch(() => 0)) > 0;
+
 /** False when the value is only in memory. */
 export async function write(store: Store, key: string, value: unknown): Promise<boolean> {
   try {

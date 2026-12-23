@@ -2,7 +2,7 @@
 // and page come first, so a table can start, and the rest of its files follow.
 import type { ApiError } from '../store.ts';
 import { api } from '../store.ts';
-import { fileKey, read, readAll, remove, write } from './db.ts';
+import { fileKey, isStored, read, readAll, remove, write } from './db.ts';
 
 export type LocalGame = {
   versionId: string;
@@ -34,8 +34,10 @@ const NOT_HERE: ApiError = { error: 'This game is not on this device yet. Connec
 const isError = (r: object): r is ApiError => 'error' in r;
 export const isText = (path: string) => /\.(js|css|html|json|txt)$/i.test(path);
 
-const newest = async (linkToken: string) =>
-  (await readAll<LocalGame>('games')).filter((g) => g.linkToken === linkToken).sort((a, b) => b.added - a.added)[0] as LocalGame | undefined;
+/** A link's versions on this device, newest first. */
+const versionsOf = async (linkToken: string) =>
+  (await readAll<LocalGame>('games')).filter((g) => g.linkToken === linkToken).sort((a, b) => b.added - a.added);
+const playsOffline = (g: LocalGame) => g.complete && !g.closed;
 
 const lookups = new Map<string, { at: number; found: Promise<Found | ApiError> }>();
 
@@ -60,7 +62,7 @@ function lookUp(linkToken: string, kept?: LocalGame): Promise<Found | ApiError> 
 }
 
 /** Asks about a game ahead of a start, so the start itself waits for less. */
-export const warmGame = (linkToken: string) => void newest(linkToken).then((kept) => lookUp(linkToken, kept));
+export const warmGame = (linkToken: string) => void versionsOf(linkToken).then(([kept]) => lookUp(linkToken, kept));
 
 const downloads = new Map<string, Promise<LocalGame | ApiError>>();
 
@@ -69,6 +71,7 @@ function download(found: Found): Promise<LocalGame | ApiError> {
   if (!going) {
     going = (async () => {
       const res = await fetch(`${found.base}local.json`).catch(() => null);
+      if (res?.status === 404) return { error: 'This game only plays online.', status: 404 };
       if (!res?.ok) return { error: 'Could not download this game. Check your connection and try again.', status: res?.status ?? 0 };
       const game: LocalGame = { ...found, ...(await res.json()), complete: false, added: Date.now() };
       await write('games', game.versionId, game);
@@ -82,8 +85,10 @@ function download(found: Found): Promise<LocalGame | ApiError> {
 
 /** The version a new table should use: the link's newest if the host can be asked, else the copy kept here. */
 export async function gameFor(linkToken: string): Promise<LocalGame | ApiError> {
-  const kept = await newest(linkToken);
-  const usable = kept?.complete && !kept.closed ? kept : undefined;
+  const versions = await versionsOf(linkToken);
+  const [kept] = versions as (LocalGame | undefined)[];
+  // The newest may still be downloading, while the one before it is all here.
+  const usable = versions.find(playsOffline);
   if (navigator.onLine === false) return usable ?? NOT_HERE;
   const asked = lookUp(linkToken, kept);
   const found = await (usable ? Promise.race([asked, new Promise<null>((done) => setTimeout(done, NEWER_MS, null))]) : asked);
@@ -91,12 +96,13 @@ export async function gameFor(linkToken: string): Promise<LocalGame | ApiError> 
   // 404 and 410 are the host's answer about this game, so an old copy may not stand in for it.
   if (isError(found)) {
     if (found.status !== 404 && found.status !== 410) return usable ?? found;
-    if (kept) await write('games', kept.versionId, { ...kept, closed: true });
+    for (const old of versions) await write('games', old.versionId, { ...old, closed: true });
     return found;
   }
-  if (kept?.versionId === found.versionId) {
-    const { closed, ...open } = kept;
-    if (closed) await write('games', kept.versionId, open);
+  const here = versions.find((g) => g.versionId === found.versionId);
+  if (here) {
+    const { closed, ...open } = here;
+    if (closed) await write('games', here.versionId, open);
     return open;
   }
   const got = await download(found);
@@ -104,6 +110,13 @@ export async function gameFor(linkToken: string): Promise<LocalGame | ApiError> 
 }
 
 export const gameOf = (versionId: string) => read<LocalGame>('games', versionId);
+
+/** Keeps one file on disk. False when the browser refuses it, however well the copy in memory still serves. */
+async function keepFile(game: LocalGame, path: string): Promise<boolean> {
+  const key = fileKey(game.versionId, path);
+  const data = await gameFile(game, path);
+  return (await isStored('files', key)) || write('files', key, data);
+}
 
 const loading = new Map<string, Promise<string | ArrayBuffer>>();
 
@@ -141,7 +154,7 @@ async function firstFiles(game: LocalGame): Promise<string[]> {
 
 const keeping = new Map<string, Promise<boolean>>();
 
-/** Fetches whatever files are not here yet. True once the game is complete. */
+/** Fetches whatever files are not here yet. True once the game is complete, and all of it on disk. */
 export function keepFiles(game: LocalGame): Promise<boolean> {
   let going = keeping.get(game.versionId);
   if (!going) {
@@ -149,13 +162,15 @@ export function keepFiles(game: LocalGame): Promise<boolean> {
       if (game.complete) return true;
       await Promise.all((await firstFiles(game)).map((f) => gameFile(game, f)));
       const rest = [...game.files];
+      let stored = true;
       await Promise.all(Array.from({ length: AT_ONCE }, async () => {
-        for (let f = rest.shift(); f !== undefined; f = rest.shift()) await gameFile(game, f);
+        for (let f = rest.shift(); f !== undefined; f = rest.shift()) if (!(await keepFile(game, f))) stored = false;
       }));
-      const stored = await Promise.all(game.files.map((f) => read('files', fileKey(game.versionId, f)).then((d) => d !== undefined)));
-      if (stored.includes(false)) return false;
+      if (!stored) return false;
       const now = (await gameOf(game.versionId)) ?? game;
-      return write('games', game.versionId, { ...now, complete: true });
+      if (await write('games', game.versionId, { ...now, complete: true })) return true;
+      await write('games', game.versionId, now);
+      return false;
     })().catch(() => false);
     keeping.set(game.versionId, going);
     void going.then(() => keeping.delete(game.versionId));
@@ -171,7 +186,7 @@ export async function keepGame(linkToken: string): Promise<{ ok: true } | ApiErr
   return { ok: true };
 }
 
-export const isGameKept = async (linkToken: string): Promise<boolean> => newest(linkToken).then((g) => !!g?.complete && !g.closed);
+export const isGameKept = async (linkToken: string): Promise<boolean> => (await versionsOf(linkToken)).some(playsOffline);
 
 /** Drops versions that a newer one has replaced and no table here still plays. */
 export async function dropOldGames(inUse: Set<string>): Promise<void> {

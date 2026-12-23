@@ -9,8 +9,9 @@ type Engine = { port: MessagePort; close(): void; waiting: Map<number, Waiting> 
 /** A host stops a move after 25 ms of computing and a bot after a second. A phone is slower and nobody else waits for it, so this
  * only ends rules that will never answer. */
 const STUCK_MS = 20_000;
-/** The most text one call may return, as on a host. */
-const MAX_RESULT_CHARS = 1024 * 1024;
+/** The most text one call may return, in UTF-8, as on a host (packages/sandbox/src/realm.ts). */
+const MAX_RESULT_BYTES = 1024 * 1024;
+const tooLong = (text: string) => text.length * 3 > MAX_RESULT_BYTES && new TextEncoder().encode(text).length > MAX_RESULT_BYTES;
 const engines = new Map<string, Engine>();
 let nextId = 1;
 
@@ -23,7 +24,7 @@ function engineFor(game: LocalGame): Engine {
       const w = waiting.get(data.id);
       waiting.delete(data.id);
       if (typeof data.value !== 'string') return w?.fail(new Error(String(data.error ?? 'The rules gave no answer.').slice(0, 1000)));
-      if (data.value.length > MAX_RESULT_CHARS) return w?.fail(new Error("The game's rules returned more than 1 MiB of text."));
+      if (tooLong(data.value)) return w?.fail(new Error("The game's rules returned more than 1 MiB of text."));
       w?.done(JSON.parse(data.value));
     };
     engines.set(game.versionId, engine);
