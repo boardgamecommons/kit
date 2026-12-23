@@ -1,10 +1,11 @@
 // A seated table: one WebSocket per seat, the game frame in a sandboxed iframe, and the platform's
 // TurnPhaseBanner, seats, ActionBar (confirm, UndoConfirmGuard, rematch), ActionLog and invite (PRD §9).
 // The table fills the viewport and never scrolls (ADR 0005 (b)5); seats, moves and invite live in a drawer.
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode, type SyntheticEvent } from 'react';
+import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { CHAT_HISTORY_LIMIT, CHAT_MAX_LENGTH, HOST_PROTOCOL_VERSIONS, INIT, SEAT_SHAPES, agreeProtocol, legalIndex, type ChatMessage, type ClientMessage, type Frame, type GameEvent, type HudInfo, type HudTool, type Init, type Json, type LobbyState, type Platform, type ReactionEvent, type ReactionId, type ServerMessage, type ToFrame, type ToGame, type ToShell } from '@boardgamecommons/core';
 import { SEAT_LOST, api, apiUrl, isStorageFailed, joinTable, removeSeat, saveSettings, seatLost, settings, updateSeatMeta, wsUrl, type ApiError } from './store.ts';
+import { arrivalTitle } from './arrival.tsx';
 import { isCapError, RecoveryPanel } from './recovery.tsx';
 import { computeSkewMs, formatCountdown, formatTurnDuration, isLowTime, notifyTurn, playTurnChime, remainingTurnMs } from './turn-clock.ts';
 import { inviteAvailability, type TableSeatInfo } from './seats.ts';
@@ -179,14 +180,17 @@ function useSeat(
   return { frame, lobby, skewMs, message, setMessage, chatMessages, chatError, setChatError, revoked, revokedKind, rematch, online, busy, send };
 }
 
-type Info = {
+/** What the host says about a table: `GET /api/v1/tables/:id`. */
+export type TableInfo = {
+  tableId: string;
   versionId: string;
   gameName?: string | null;
   phase?: 'waiting' | 'live' | 'ended';
-  linkToken: string;
+  linkToken?: string;
   frameUrl: string;
   turnSeconds: number | null;
   rematchTableId?: string | null;
+  openTableId?: string | null;
   revoked?: string | null;
   seats: TableSeatInfo[];
   ended?: boolean;
@@ -283,7 +287,16 @@ function ReactionIcon({ reaction }: { reaction: ReactionId }) {
   }
 }
 
-export function Table({ tableId, token, rematchToken, nickname, sharedAction, shared, onTakeSeat, onGameName }: {
+/** The host's picture of a game, by game id. It stands in for the table until the game has drawn. */
+export const GameArt = createContext<(gameId: string) => ReactNode>(() => null);
+
+/** The table a host had already looked up when it served the page, so nothing waits for a second look. */
+export const KnownTable = createContext<TableInfo | null>(null);
+
+/** `arrival` draws the invite card beside the table, from the table's own details. The game loads behind it in the frame
+ * the player will use: a sandboxed frame shares no cache, so a second frame would download the game again. */
+export function Table({ tableId, token, rematchToken, nickname, sharedAction, shared, onTakeSeat, onGameName, arrival }: {
+  arrival?: (info: TableInfo | null) => ReactNode;
   tableId: string; token: string | null; rematchToken?: string | null; nickname: string; sharedAction?: (frame: Frame | null) => ReactNode; shared?: boolean; onTakeSeat?: () => void; onGameName?: (name: string) => void;
 }) {
   const [drawerTab, setDrawerTab] = useState<'table' | 'chat' | 'rules' | 'report'>('table');
@@ -321,10 +334,11 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
     onChat: handleIncomingChat,
     onReaction: handleIncomingReaction,
   });
-  const [info, setInfo] = useState<Info | null>(null);
+  const known = useContext(KnownTable);
+  const [info, setInfo] = useState<TableInfo | null>(known?.tableId === tableId ? known : null);
   const rawGame = (info?.versionId ?? frame?.version ?? lobby?.version)?.split('@')[0]?.trim();
   const gameTitle = info?.gameName?.trim() || (rawGame ? rawGame.split(/[-_]+/).filter(Boolean).map((p) => p[0].toUpperCase() + p.slice(1)).join(' ') : null);
-  const infoRef = useRef<Info | null>(null);
+  const infoRef = useRef<TableInfo | null>(null);
   infoRef.current = info;
   const [loadError, setLoadError] = useState('');
   const [loadAttempt, setLoadAttempt] = useState(0);
@@ -338,6 +352,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
   }, [gameTitle, onGameName]);
   const [picked, setPicked] = useState<Picked>(null);
   const [shownSeq, setShownSeq] = useState<number | null>(null); // the seq the game frame last drew
+  const ready = shownSeq !== null; // the frame has a board to show: its code loading is not enough, and until then it is a blank page
   const [outdated, setOutdated] = useState(false); // the game speaks no Host protocol version this shell does
   const [drawer, setDrawer] = useState<boolean | null>(null); // null: open while seats are empty
   const [summaryDismissed, setSummaryDismissed] = useState(false);
@@ -448,9 +463,15 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
     window.addEventListener('bgc:panel', syncPanel);
     return () => window.removeEventListener('bgc:panel', syncPanel);
   }, []);
+  const invitedGame = arrival !== undefined ? info?.versionId.split('@')[0] : undefined;
   useEffect(() => {
     const onOpenHelp = (ev: Event) => {
-      const detail = (ev as CustomEvent<{ tab?: 'rules' | 'report'; handled?: boolean }>).detail;
+      const detail = (ev as CustomEvent<{ tab?: 'rules' | 'report'; handled?: boolean; gameId?: string }>).detail;
+      // An invited guest has no drawer yet: the rules open in the shell's own dialog, at the game they were invited to.
+      if (invitedGame !== undefined) {
+        if (detail) detail.gameId = invitedGame;
+        return;
+      }
       if (detail) detail.handled = true;
       drawerOpenerRef.current = document.activeElement as HTMLElement | null;
       setDrawerTab(detail?.tab === 'report' ? 'report' : 'rules');
@@ -458,7 +479,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
     };
     window.addEventListener('bgc:open-help', onOpenHelp);
     return () => window.removeEventListener('bgc:open-help', onOpenHelp);
-  }, []);
+  }, [invitedGame]);
 
   useEffect(() => {
     // Refetched on each move AND polled while open seats exist so nicknames & open-seat badges stay live before Move 1.
@@ -503,11 +524,22 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
   const wideDrawer = useMedia('(min-width: 1024px)');
   const wideTools = useMedia('(min-width: 960px) and (min-height: 500px)');
   const inlineTools = wideTools && textPct <= 100;
-  const fits = !flow && !lobby;
-  useEffect(() => {
+  const waiting = lobby !== null && !frame;
+  const arriving = arrival !== undefined;
+  const docked = arriving || waiting; // a panel beside the table, not over it
+  const fits = !flow || docked;
+  // Before the first paint: an effect would show the panel in light colours, then fade it to the table's dark ones.
+  useLayoutEffect(() => {
     document.documentElement.classList.toggle('immersive', fits);
     return () => document.documentElement.classList.remove('immersive');
   }, [fits]);
+  // The card with the button a guest pressed is gone once they sit, so focus moves to what the table now says.
+  const bannerRef = useRef<HTMLHeadingElement>(null);
+  const wasArriving = useRef(arriving);
+  useEffect(() => {
+    if (wasArriving.current && !arriving) bannerRef.current?.focus({ preventScroll: true });
+    wasArriving.current = arriving;
+  }, [arriving]);
   const [slot, setSlot] = useState<HTMLElement | null>(null);
   useEffect(() => setSlot(document.getElementById('top-slot')), []);
 
@@ -521,10 +553,10 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
   const openSeats = lobby ? lobbyOpenSeats
     : (info?.seats.filter((x) => !x.bot && x.nickname === null && !frame?.bots.includes(x.seat) && !frame?.seatNames?.[x.seat]).length ?? 0);
   // Open the drawer by default only at a live table with an empty seat; the lobby shows its own, and match end opens the summary modal instead.
-  const drawerOpen = drawer ?? (!shared && !lobby && openSeats > 0);
+  const drawerOpen = drawer ?? (!shared && Boolean(frame) && !arriving && openSeats > 0);
   const overlayDrawer = drawerOpen && !wideDrawer;
   const revokedReason = revoked || info?.revoked || '';
-  const summaryOpen = Boolean(frame?.outcome && !revokedReason && !summaryDismissed && !drawerOpen && !replayMode);
+  const summaryOpen = Boolean(frame?.outcome && !revokedReason && !summaryDismissed && !drawerOpen && !replayMode && !arriving);
   chatViewStateRef.current = { drawerOpen, drawerTab, chatMuted, mySeat: frame?.seat ?? lobby?.seat ?? null, canReadChat: token !== null };
   useEffect(() => {
     if (token === null || (drawerOpen && drawerTab === 'chat')) setUnreadCount(0);
@@ -574,8 +606,9 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
   const activeFrame = replayMode && replayFrame ? replayFrame : frame;
   const activePending = replayMode ? null : pending;
   const activeLapsed = replayMode ? undefined : lapsed;
-  const latest = useRef({ frame: activeFrame, pending: activePending, lapsed: activeLapsed, busy, shellPanelOpen, replayMode });
-  latest.current = { frame: activeFrame, pending: activePending, lapsed: activeLapsed, busy, shellPanelOpen, replayMode };
+  // The frame outlives a guest's move from watching to a seat, so its handler reads these as they are now, not as they were when it loaded.
+  const latest = useRef({ frame: activeFrame, pending: activePending, lapsed: activeLapsed, busy, shellPanelOpen, replayMode, waiting, token, send });
+  latest.current = { frame: activeFrame, pending: activePending, lapsed: activeLapsed, busy, shellPanelOpen, replayMode, waiting, token, send };
   const post = () => latest.current.frame && port.current?.postMessage({ t: 'frame', frame: latest.current.frame, pending: latest.current.pending, lapsed: latest.current.lapsed } satisfies ToGame);
   useEffect(() => void post(), [activeFrame, activePending, activeLapsed]);
   // The frame applies the player's settings and platform tokens itself (sdk.ts connectToShell); changes reach an open table live.
@@ -602,9 +635,10 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
     port.current = ch.port1;
     ch.port1.onmessage = (m: MessageEvent<ToShell>) => {
       const msg = m.data;
-      const { frame: f, pending: p, busy: b } = latest.current;
+      const { frame: f, pending: p, busy: b, token, send } = latest.current;
       // Grow only: a frame that shrinks and regrows between turns moves the cards under a player's finger.
       if (msg?.t === 'size') {
+        if (latest.current.waiting) return; // nothing is drawn yet, and the frame is not at its size
         // A game laid out for the viewport is never taller than its frame; one that is gets the flow layout for good.
         // Both heights come from the same frame layout: a bar that grows a line mid-report must not flip a fitting game to flow.
         // A game on an older Kit sends no viewport: its frame's own height stands in.
@@ -713,9 +747,11 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
     return () => clearInterval(id);
   }, [hasTimer, frame?.turnDeadlineMs]);
 
+  const invitedTo = arriving && info ? arrivalTitle(info) : null; // a guest's tab names the game and its host
   useEffect(() => {
     const shortId = tableId.slice(0, 6);
-    const baseTitle = `${gameTitle ? `${gameTitle} — Table ${shortId}` : `Table ${shortId}`} · Board Game Commons`;
+    const topic = invitedTo ?? (gameTitle ? `${gameTitle} — Table ${shortId}` : `Table ${shortId}`);
+    const baseTitle = `${topic} · Board Game Commons`;
     const isTurnTitle = yourTurn && !frame?.outcome && !revoked;
     const nextTitle = isTurnTitle ? 'Your turn · Board Game Commons' : baseTitle;
     document.title = nextTitle;
@@ -729,7 +765,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
       active = false;
       document.title = baseTitle;
     };
-  }, [yourTurn, frame?.outcome, revoked, gameTitle, tableId]);
+  }, [yourTurn, frame?.outcome, revoked, gameTitle, tableId, invitedTo]);
 
   useEffect(() => {
     if (!shown || revoked) return;
@@ -788,7 +824,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
     : outdated ? 'This game needs an update to play on this table.'
     : loadError && !info ? 'Could not load table'
     : lobby && !frame ? (lobbyOpenSeats > 0 ? `Waiting for ${lobbyOpenSeats} more ${lobbyOpenSeats === 1 ? 'player' : 'players'}` : 'Starting match…')
-    : !frame ? 'Connecting…'
+    : !frame || (!ready && !frame.outcome) ? 'Connecting…'
     : frame.outcome ? (hudInfo?.status ? hudInfo.status : `Game over · ${frame.outcome.winners.length ? `Winner: ${frame.outcome.winners.map(name).join(', ')}` : 'No winner'}`)
     : hudInfo?.status ? hudInfo.status
     : yourTurn ? (pending ? 'Your turn · confirm move' : 'Your turn')
@@ -1248,6 +1284,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
           ? `Table ${openSeats} open`
           : 'Table menu';
   const gameId = (frame?.version ?? lobby?.version ?? info?.versionId ?? '').split('@')[0];
+  const picture = useContext(GameArt)(gameId);
   const rulebook = rulebookFor(gameId);
   const livePhaseBadge = liveTurnPhaseBadge(frame);
   const jumpToRuleSection = (sectionId: RuleSectionId) => {
@@ -1256,7 +1293,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
     target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
   const sharedBar = sharedAction?.(shown);
-  const showBottomBar = replayMode || (!actionsUp && showTurnControls) || Boolean(sharedBar);
+  const showBottomBar = !arriving && (replayMode || (!actionsUp && showTurnControls) || Boolean(sharedBar));
 
   const confirmReady = pending !== null && !busy && yourTurn;
   const isMac = document.documentElement.dataset.platform === 'macos';
@@ -1391,6 +1428,8 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
   const bar = (
     <>
       <h1
+        ref={bannerRef}
+        tabIndex={-1}
         className={`banner${yourTurn ? ' mine' : ''}${confirmReady ? ' ready' : ''}${spectating ? ' spectating' : ''}`}
         data-testid="seated"
         data-spectating={spectating || undefined}
@@ -1567,8 +1606,8 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
   );
 
   return (
-    <div className={`table${fits ? '' : ' flow'}`} data-testid="seat-view" data-seq={shown?.seq} data-your-turn={String(yourTurn)}>
-      {slot && createPortal(bar, slot)}
+    <div className={`table${fits ? '' : ' flow'}`} data-testid={arriving ? 'arrival-view' : 'seat-view'} data-seq={shown?.seq} data-your-turn={String(yourTurn)}>
+      {slot && !arriving && createPortal(bar, slot)}
       <div className="stagebox">
         {frame?.outcome && rematchTableId && !rematchDismissed && !revoked && (
           <div className="rematch-banner" data-testid="rematch-banner" role="region" aria-label="Rematch invitation" inert={overlayDrawer || summaryOpen}>
@@ -1980,7 +2019,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
                   </>
                 )}
               </section>
-              {!(lobby && !frame) && <Invite tableId={tableId} info={info} />}
+              {!(lobby && !frame) && <Invite tableId={tableId} info={info} gameTitle={gameTitle} />}
               <a className="btn quiet side-queue" href="/queue" title="Leave this table and open your queue">Your turn queue</a>
           </TabPanel>
           <TabPanel id="panel-chat" labelledBy="tab-chat" active={drawerTab === 'chat'} className="drawer-panel drawer-panel-chat">
@@ -2267,7 +2306,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
             </div>
           );
         })()}
-        {lobby && !frame ? (
+        {waiting && !arriving && (
           <WaitingLobby
             tableId={tableId}
             gameTitle={gameTitle}
@@ -2302,9 +2341,13 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
                 </>
               )}
           />
-        ) : info ? (
+        )}
+        {picture && (waiting || !ready) && <div className="stage-picture" aria-hidden="true">{picture}</div>}
+        {/* Loaded while the table still waits for players, so the match opens on a board. */}
+        {info ? (
           <iframe ref={frameEl} className="game" data-testid="game-frame" title="Game board" sandbox="allow-scripts" src={info.frameUrl} onLoad={onFrameLoad}
-            inert={overlayDrawer || summaryOpen}
+            data-loading={waiting ? 'waiting' : ready ? undefined : 'game'}
+            inert={overlayDrawer || summaryOpen || waiting || !ready}
             style={fits ? undefined : { height: content }} />
         ) : loadError ? (
           <div className="load-error-wrap" inert={overlayDrawer || summaryOpen}>
@@ -2326,6 +2369,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
             </section>
           </div>
         ) : null}
+        {arrival?.(info)}
         <div className="live" aria-live="assertive" inert={overlayDrawer}>
           {rematchError ? (
             <RecoveryPanel error={rematchError} linkToken={info?.linkToken} audience="player" onDismiss={() => setRematchError(null)} />
@@ -2418,39 +2462,33 @@ function WaitingLobby({ tableId, gameTitle, lobby, nickname, token, actions, ine
   const seats: TableSeatInfo[] = lobby.seats.map((seat) => ({ seat, bot: lobby.bots.includes(seat), nickname: lobby.seatNames[seat] ?? null }));
   const filled = seats.filter((s) => s.bot || s.nickname).length;
   return (
-    <div className="lobby" data-testid="waiting-lobby" inert={inert}>
-      <h1 className="lobby-title">{gameTitle ?? 'Waiting for players'}</h1>
-      <div className="lobby-grid">
-        <section className="card" aria-label="Seats">
-          <h2 className="lobby-card-title">Seats · {filled} of {seats.length}</h2>
-          <ul className="lobby-seats">
-            {seats.map(({ seat, bot, nickname: joined }, i) => {
-              const mine = token !== null && !bot && seat === lobby.seat;
-              return (
-                <li
-                  key={seat}
-                  className={`lobby-seat${bot || joined ? '' : ' open'}`}
-                  data-testid="seat"
-                  data-seat={seat}
-                  data-bot={String(bot)}
-                  style={{ '--seat': `var(--bgc-seat-${i % SEAT_SHAPES.length})` } as CSSProperties}
-                >
-                  <span className="lobby-seat-who">
-                    <span className="lobby-shape" aria-hidden="true">{SEAT_SHAPES[i % SEAT_SHAPES.length]}</span>
-                    <span className="lobby-seat-name">
-                      {bot ? `Bot ${lobby.bots.indexOf(seat) + 1}` : mine ? `${joined || nickname || 'You'} (you)` : joined || 'Open seat'}
-                    </span>
-                  </span>
-                  {joined && isLobbyHost(lobby, seat) && <span className="lobby-badge">Host</span>}
-                </li>
-              );
-            })}
-          </ul>
-          <div className="lobby-actions">{actions}</div>
-        </section>
-        <Invite tableId={tableId} info={{ seats }} />
-      </div>
-    </div>
+    <section className="dock" data-testid="waiting-lobby" aria-labelledby="lobby-title" inert={inert}>
+      <h2 id="lobby-title" className="dock-title">{gameTitle ?? 'Waiting for players'}</h2>
+      <p className="dock-status">{filled} of {seats.length} seats taken</p>
+      <ul className="lobby-seats" aria-label="Seats">
+        {seats.map(({ seat, bot, nickname: joined }, i) => {
+          const mine = token !== null && !bot && seat === lobby.seat;
+          return (
+            <li
+              key={seat}
+              className={`lobby-seat${bot || joined ? '' : ' open'}`}
+              data-testid="seat"
+              data-seat={seat}
+              data-bot={String(bot)}
+              style={{ '--seat': `var(--bgc-seat-${i % SEAT_SHAPES.length})` } as CSSProperties}
+            >
+              <span className="lobby-shape" aria-hidden="true">{SEAT_SHAPES[i % SEAT_SHAPES.length]}</span>
+              <span className="lobby-seat-name">
+                {bot ? `Bot ${lobby.bots.indexOf(seat) + 1}` : mine ? `${joined || nickname || 'You'} (you)` : joined || 'Open seat'}
+              </span>
+              {joined && isLobbyHost(lobby, seat) && <span className="lobby-badge">Host</span>}
+            </li>
+          );
+        })}
+      </ul>
+      <Invite tableId={tableId} info={{ seats }} gameTitle={gameTitle} />
+      <div className="lobby-actions">{actions}</div>
+    </section>
   );
 }
 
@@ -2587,7 +2625,7 @@ function Feedback({ tableId, token, compact, rated, onRated }: { tableId: string
   );
 }
 
-export function Invite({ tableId, info }: { tableId: string; info?: { seats: TableSeatInfo[] } | null }) {
+export function Invite({ tableId, info, gameTitle }: { tableId: string; info: { seats: TableSeatInfo[] } | null; gameTitle?: string | null }) {
   const url = `${location.origin}/t/${tableId}`;
   const [copied, setCopied] = useState(false);
   const [copyFallback, setCopyFallback] = useState(false);
@@ -2621,59 +2659,47 @@ export function Invite({ tableId, info }: { tableId: string; info?: { seats: Tab
     }
   };
 
-  const [fetchedSeats, setFetchedSeats] = useState<TableSeatInfo[] | null>(null);
-  const [loadError, setLoadError] = useState('');
-
-  useEffect(() => {
-    if (info !== undefined) return;
-    let stopped = false;
-    setFetchedSeats(null);
-    setLoadError('');
-    api('GET', `/tables/${tableId}`).then((r: any) => {
-      if (stopped) return;
-      if (r && Array.isArray(r.seats)) setFetchedSeats(r.seats);
-      else setLoadError(r?.error ?? 'Could not check open seats.');
-    });
-    return () => {
-      stopped = true;
-    };
-  }, [tableId, info]);
-
-  const seats = info !== undefined ? (info?.seats ?? null) : fetchedSeats;
-  const availability = inviteAvailability(seats);
+  // A phone's own share sheet reaches the chat the friends are in. A desktop has the chat open beside this window, so there copying is quicker.
+  const touch = useMedia('(pointer: coarse)');
+  const canShare = touch && typeof navigator.share === 'function';
+  const roomForQr = useMedia('(min-width: 720px)');
+  const share = () => navigator.share({ title: gameTitle ? `Play ${gameTitle}` : 'Board Game Commons', url }).catch((e: unknown) => {
+    if (!(e instanceof DOMException && e.name === 'AbortError')) void copyLink();
+  });
+  const availability = inviteAvailability(info?.seats ?? null);
 
   return (
     <section className="card invite" data-testid="invite">
       <h2>Invite players</h2>
-      {loadError ? (
-        <p className="invite-status" data-testid="invite-status">{loadError}</p>
-      ) : (
+      <p className="invite-status" data-testid="invite-status">{availability.message}</p>
+      {availability.canInvite && (
         <>
-          <p className="invite-status" data-testid="invite-status">{availability.message}</p>
-          {availability.canInvite && (
-            <>
-              <img data-testid="invite-qr" src={apiUrl(`/qr?data=${encodeURIComponent(url)}`)} width={168} height={168} alt="QR code of the invite link" />
-              {copyFallback ? (
-                <div className="invite-fallback">
-                  <input
-                    ref={urlInputRef}
-                    type="text"
-                    readOnly
-                    value={url}
-                    aria-label="Invite link"
-                    className="invite-url-input"
-                    onFocus={(e) => e.currentTarget.select()}
-                  />
-                  <p className="invite-hint" role="status">Clipboard unavailable. Copy the selected link above.</p>
-                </div>
-              ) : (
-                <p className="url">{url}</p>
-              )}
-              <button type="button" data-testid="invite-copy" onClick={copyLink}>
-                {copied ? 'Copied' : 'Copy link'}
-              </button>
-            </>
+          <div className="invite-send">
+            {canShare && <button type="button" className="primary" data-testid="invite-share" onClick={share}>Share link</button>}
+            <button type="button" className={canShare ? 'secondary' : 'primary'} data-testid="invite-copy" onClick={copyLink}>
+              {copied ? 'Copied' : 'Copy link'}
+            </button>
+          </div>
+          {copyFallback ? (
+            <div className="invite-fallback">
+              <input
+                ref={urlInputRef}
+                type="text"
+                readOnly
+                value={url}
+                aria-label="Invite link"
+                className="invite-url-input"
+                onFocus={(e) => e.currentTarget.select()}
+              />
+              <p className="invite-hint" role="status">Clipboard unavailable. Copy the selected link above.</p>
+            </div>
+          ) : (
+            <p className="url">{url}</p>
           )}
+          <details className="invite-qr" open={roomForQr}>
+            <summary>QR code</summary>
+            <img data-testid="invite-qr" src={apiUrl(`/qr?data=${encodeURIComponent(url)}`)} width={168} height={168} loading="lazy" alt="QR code of the invite link" />
+          </details>
         </>
       )}
     </section>

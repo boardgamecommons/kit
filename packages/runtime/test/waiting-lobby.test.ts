@@ -36,7 +36,7 @@ test('waiting lobby holds timed multiplayer tables, streams live joins/chat/spec
       const hostCtx = await b.newContext({ viewport: { width: 1280, height: 800 } });
       const hostPage = await hostCtx.newPage();
       await hostPage.goto(joinUrl);
-      await hostPage.getByRole('textbox', { name: 'Nickname' }).fill('Morgan');
+      await hostPage.getByRole('textbox', { name: 'Your name' }).fill('Morgan');
       await hostPage.getByTestId('join').click();
       await hostPage.getByTestId('waiting-lobby').waitFor();
       assert.match(await hostPage.locator('.banner').textContent() ?? '', /Waiting for 3 more players/);

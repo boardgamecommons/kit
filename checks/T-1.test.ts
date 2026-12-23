@@ -17,6 +17,8 @@ test('five guests join from the QR on a phone-sized, throttled browser; median t
         // The host's screen shows the QR; decode it like a phone camera would.
         const host = await b.newPage();
         await host.goto(joinUrl);
+        await host.locator('input[name=nickname]').fill('host');
+        await host.locator('[data-testid=join]').click();
         const qr = PNG.sync.read(await host.locator('[data-testid=invite-qr]').screenshot());
         const code = jsQR(new Uint8ClampedArray(qr.data), qr.width, qr.height);
         assert.ok(code, 'QR decodes');

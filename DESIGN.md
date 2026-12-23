@@ -49,6 +49,10 @@ keeps these roles and their contrast ratios.
   platforms the bar may become a translucent pill: blur 14 px, a tinted fill and a 1 px inner highlight, falling back
   to solid under `prefers-reduced-transparency` (Windows uses a tinted translucent surface with blur 10 px). A drawer
   slides from the edge and holds the log, seats, invite QR and settings.
+- **Dock:** the panel for someone the match has not started for: an invited guest (game, host, open seats, one name
+  field) or a host waiting for players (seats, then Share and Copy). It sits under the table at compact width and beside
+  it, 21 rem wide, from 720 px or in a short window, so it never covers the table. The one thing it asks for is on
+  screen without scrolling.
 - **Dialogs and sheets:** subtly rounded, with a 72% black backdrop. Focus is trapped and returns when the dialog
   closes, and Esc closes it. Sheets anchor to the bottom at compact width.
 - **Inputs:** a 1.5 px Soft Ink stroke on Card Surface, the same radius and 44 px height as buttons, and a visible label

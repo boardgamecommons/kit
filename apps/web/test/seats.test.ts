@@ -135,9 +135,9 @@ test('friend table defaults to 0 bots, lets a friend join s1 with 200, and suppo
       const tableId = tableUrl.match(/\/t\/([^/?#]+)/)?.[1];
       assert.ok(tableId, 'navigated to table URL');
 
-      // Drawer opens automatically when open seats exist and shows 3 open seats + QR + copy button.
+      // The waiting table itself holds the invite: who is seated, the link and its QR code.
       await host.locator('[data-testid=invite-qr]').waitFor();
-      assert.match(await host.locator('[data-testid=invite-status]').innerText(), /3 open seats/);
+      assert.match(await host.locator('[data-testid=waiting-lobby]').innerText(), /1 of 4 seats taken/);
       assert.equal(await host.locator('[data-testid=invite-copy]').count(), 1);
 
       // Verify server table info has 0 bots and s0 taken by Alex.
@@ -179,7 +179,7 @@ test('friend table defaults to 0 bots, lets a friend join s1 with 200, and suppo
       assert.deepEqual(createPayload.bots, [2, 3], 'passes trailing bot indices for mixed table');
       await mixed.locator('[data-testid=seated]').waitFor();
       await mixed.locator('[data-testid=invite-qr]').waitFor();
-      assert.match(await mixed.locator('[data-testid=invite-status]').innerText(), /1 open seat/);
+      assert.match(await mixed.locator('[data-testid=waiting-lobby]').innerText(), /3 of 4 seats taken/);
 
       const mixedTableId = mixed.url().match(/\/t\/([^/?#]+)/)?.[1]!;
       const joinMixed = await api(stack, 'POST', `/api/v1/tables/${mixedTableId}/join`, { nickname: 'Jordan' });
