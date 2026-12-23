@@ -107,6 +107,8 @@ test('Hearts against bots plays to the end with no host, through a reload halfwa
     const b = await browser();
     try {
       const ctx = await b.newContext({ viewport: { width: 1280, height: 860 }, reducedMotion: 'reduce' });
+      // A whole game, so nothing waits between the bots' moves: bot-pace.test.ts covers that.
+      await ctx.addInitScript(() => { if (self.origin !== 'null') localStorage.setItem('bgc:settings', JSON.stringify({ text: 100, motion: 'off' })); });
       const page = await ctx.newPage();
       const errors = watch(page);
       const tableId = await start(page, stack, linkToken);

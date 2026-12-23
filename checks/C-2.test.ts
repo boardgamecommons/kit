@@ -71,8 +71,7 @@ test('raw WebSocket frames for one Hearts seat never carry another hand or the s
     let played = new Set<string>();
     const everKnown = new Set<string>();
     let logSeen = 0;
-    for (let i = 0; i < 800 && !frame.outcome; i++) {
-      const parsed = JSON.parse(seat.raw.at(-1)!);
+    const check = (parsed: any) => {
       const raw = parsed.frame as typeof frame;
       const freshEntries = parsed.logFromSeq !== undefined ? raw.log : raw.log.slice(logSeen);
       for (const entry of freshEntries)
@@ -88,8 +87,18 @@ test('raw WebSocket frames for one Hearts seat never carry another hand or the s
         if (has(fresh, card) && !everKnown.has(card)) assert.fail(`${card} reached seat ${me.seat}'s log at seq ${raw.seq}: ${fresh.slice(0, 300)}`);
       }
       logSeen = parsed.logFromSeq !== undefined ? logSeen + raw.log.length : raw.log.length;
-      if (frame.activeSeats.includes(me.seat) && frame.legalMoves.length) seat.send({ t: 'move', move: frame.legalMoves[0], clientMoveId: `leak-${i}` });
-      frame = ((await seat.next((m) => m.t === 'frame' && m.frame.seq > frame.seq, 30_000)) as any).frame;
+    };
+    // Every frame is checked, the ones that show a bot's move on the way included.
+    let read = 0;
+    for (let i = 0; i < 5000 && !frame.outcome; i++) {
+      for (; read < seat.raw.length; read++) {
+        const parsed = JSON.parse(seat.raw[read]);
+        if (parsed.t === 'frame') check(parsed);
+      }
+      frame = seat.latestFrame()!;
+      if (frame.outcome) break;
+      if (frame.legalMoves.length) seat.send({ t: 'move', move: frame.legalMoves[0], clientMoveId: `leak-${i}` });
+      await seat.next((m) => m.t === 'frame', 30_000);
     }
     assert.ok(frame.outcome, 'played the whole game');
     seat.close();

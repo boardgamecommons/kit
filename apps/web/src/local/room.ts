@@ -3,9 +3,9 @@
 //
 // The player's own browser holds the whole state, other hands included. That is fine for one person playing alone, and it
 // is why such a table takes no other player, has no link, and can never move to a host.
-import { act, changedOptions, frameFor, playBotsWithStatus, resolveOptions, startMatch, stateHash } from '@boardgamecommons/core';
+import { act, changedOptions, frameFor, resolveOptions, startMatch, stateHash } from '@boardgamecommons/core';
 import type { BotDifficulty, ClientMessage, GameEvent, Json, MatchRecord, OptionValues, SeatId, ServerMessage, Status } from '@boardgamecommons/core';
-import { createRoomReplay, type RoomReplay } from '@boardgamecommons/core/room';
+import { createRoomReplay, passedFrame, playBotsInSteps, type RoomReplay } from '@boardgamecommons/core/room';
 import { api, markStorageFailed, removeSeat, saveSeat, seats as savedSeats, type ApiError } from '../store.ts';
 import type { TableInfo } from '../table.tsx';
 import { mustRead, readAll, remove, write } from './db.ts';
@@ -88,18 +88,32 @@ async function tell(tableId: string) {
   }
 }
 
-/** Bots move until the player must. One whose rules fail stalls the table rather than losing the player's move. */
-async function bots(game: LocalGame, t: LocalTable, status?: Status): Promise<void> {
-  let settled: { rec: MatchRecord; status?: Status };
+/** Tells this tab's sockets of the moves since `from`, a step at a time, so the page can show each in turn. */
+async function tellMoves(game: LocalGame, t: LocalTable, from: number, steps: MatchRecord[]) {
+  for (const rec of steps) {
+    const open = sockets.get(t.tableId);
+    if (!open?.size) return;
+    const made = await frameFor(rulesHost(game), rec, you(rec), { seatNames: seatNames(t), logAfterSeq: from });
+    const frame = made.activeSeats.some((s) => rec.bots.includes(s)) ? passedFrame(made) : made;
+    for (const s of [...open]) s.hear({ t: 'frame', frame, logFromSeq: from });
+    from = rec.seq;
+  }
+}
+
+/** Bots move until the player must. One whose rules fail stalls the table rather than losing the player's move. Returns the
+ * match after each of their moves. */
+async function bots(game: LocalGame, t: LocalTable, status?: Status): Promise<MatchRecord[]> {
+  let settled: { rec: MatchRecord; status?: Status; steps: MatchRecord[] };
   try {
-    settled = await playBotsWithStatus(rulesHost(game), t.rec, MAX_BOT_MOVES, status);
+    settled = await playBotsInSteps(rulesHost(game), t.rec, MAX_BOT_MOVES, status);
   } catch (e) {
     console.error(`bots stalled at move ${t.rec.seq}: ${(e as Error).message}`);
-    return;
+    return [];
   }
   const outcome = settled.status?.outcome;
-  if (settled.rec === t.rec && !outcome === !t.ended) return;
+  if (settled.rec === t.rec && !outcome === !t.ended) return [];
   await save({ ...t, rec: settled.rec, ...(outcome ? { outcome, ended: t.ended ?? Date.now() } : {}) });
+  return settled.steps.slice(1);
 }
 
 /** One message from the player's seat. Returns only what that socket alone should hear. */
@@ -122,8 +136,13 @@ async function handle(tableId: string, msg: ClientMessage): Promise<ServerMessag
     if (!res.duplicate) {
       const next = { ...t, rec: res.rec };
       await save(next); // the move is safe before the bots think about it
-      await bots(game, next);
+      if (msg.t === 'move') await tellMoves(game, t, t.rec.seq, [res.rec]);
+      const steps = await bots(game, next);
       channel?.postMessage(tableId);
+      if (msg.t === 'move' && steps.length) {
+        await tellMoves(game, t, res.rec.seq, steps);
+        return null;
+      }
     }
     await tell(tableId);
     return null;
