@@ -48,6 +48,17 @@ test('every seat has its figure, and none covers what a player reads', { timeout
           assert.deepEqual(covered, [], what);
           assert.equal(await table.locator('.figure').count(), seats, what);
           assert.equal(await table.locator('.figure .key').count(), seats - 2, `${what}: only bots have a key`);
+          if (game === 'terraces') {
+            const name = table.locator('.label', { hasText: '■' });
+            assert.equal(await name.textContent(), `■ ${LONG}`, what);
+            const cut = await name.evaluate((e) => {
+              const letters = document.createRange();
+              letters.setStart(e.firstChild!, 0);
+              letters.setEnd(e.firstChild!, '■ Wilhel'.length);
+              return letters.getBoundingClientRect().right > e.getBoundingClientRect().right;
+            });
+            if (width > 1000 || seats === 2) assert.ok(!cut, `${what}: a long name still starts with its first letters`);
+          }
           await page.close();
         }));
       }));

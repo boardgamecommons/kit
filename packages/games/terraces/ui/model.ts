@@ -106,7 +106,7 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean, local: str
     figures.push({ seat, x: x + plate.w - stand / 2 - (wide ? 4 : 0), y: y + (slim ? 40 : plate.h - (wide ? 8 : 5)), size: stand });
     const ink = '#2a1c10';
     labels.push(
-      { id: `name:${seat}`, x: x + (wide ? 16 : 10), y: y + (wide ? 28 : slim ? 54 : 18), text: `${SEAT_SHAPES[i % SEAT_SHAPES.length]} ${name}`, size: wide ? 19 : 13, align: 'start', look: 'strong', fit: plate.w - (wide ? 18 : 14) - (slim ? 0 : stand * 0.86), short: SEAT_SHAPES[i % SEAT_SHAPES.length], colour: ink },
+      { id: `name:${seat}`, x: x + (wide ? 16 : 10), y: y + (wide ? 28 : slim ? 54 : 18), text: `${SEAT_SHAPES[i % SEAT_SHAPES.length]} ${name}`, size: wide ? 19 : 13, align: 'start', look: 'strong', fit: plate.w - (wide ? 18 : 14) - (slim ? 0 : stand * 0.86), colour: ink },
       { id: `score:${seat}`, x: x + (wide ? 16 : 10), y: y + (wide ? 78 : slim ? 25 : 46), text: String(score), size: wide ? 46 : 26, align: 'start', look: 'strong', colour: ink },
     );
   });

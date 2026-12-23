@@ -75,6 +75,8 @@ const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 const f = (n: number) => Math.round(n * 100) / 100;
 /** How long a still pose stays when motion is off. */
 const HELD = 1400;
+/** How many seconds an engine shakes as its turn starts. A long think must not keep a phone drawing. */
+const SHAKES = 3;
 
 // One loop moves every figure on the page, and it stops once they have all settled.
 const live = new Set<Figure>();
@@ -105,6 +107,7 @@ export class Figure {
   private state: FigureState = 'here';
   private gaze: Point = { x: 0, y: 0 };
   private level = 0;
+  private shaken = 0;
   private act: { left: [number, Pose][]; at: number } | null = null;
   private painted = 0;
   private held: ReturnType<typeof setTimeout> | undefined;
@@ -130,6 +133,7 @@ export class Figure {
   }
 
   set(state: FigureState): void {
+    if (state !== this.state) this.shaken = 0;
     this.state = state;
     this.svg.dataset.state = state;
     this.rest();
@@ -175,6 +179,7 @@ export class Figure {
       else this.jump();
       return false;
     }
+    if (this.shaking()) this.shaken += dt;
     const act = this.act;
     if (act) {
       act.at += dt;
@@ -199,7 +204,7 @@ export class Figure {
   }
 
   private shaking(): boolean {
-    return Boolean(this.make.buzz) && this.state === 'turn' && !document.hidden;
+    return Boolean(this.make.buzz) && this.state === 'turn' && this.shaken < SHAKES && !document.hidden;
   }
 
   private resting(): Pose {

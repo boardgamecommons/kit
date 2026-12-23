@@ -116,6 +116,8 @@ test('every figure can do every act and then settles; with motion off it holds o
           if (!settle()) found.push(`${id} never finishes ${act}`);
           if (pose(f) !== rest) found.push(`${id} does not return from ${act}`);
         }
+        f.set('turn');
+        if (!settle()) found.push(`${id} keeps drawing through a long turn`);
         f.set('offline');
         settle();
         const gone = pose(f);

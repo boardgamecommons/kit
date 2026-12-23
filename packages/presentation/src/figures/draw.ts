@@ -23,7 +23,7 @@ export interface Make {
   steps?: number;
   /** Hops and rocks, and never squashes. */
   stiff?: boolean;
-  /** Its engine shakes it while it waits for its turn. */
+  /** Its engine shakes it for a moment as its turn starts. */
   buzz?: boolean;
   defs?(): string;
   tail?(): string;
