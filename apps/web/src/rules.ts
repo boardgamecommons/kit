@@ -28,7 +28,7 @@ export const HARBOUR_WATCH_RULES_SPEC = {
   status: 'locked',
   state: [
     { name: 'seats', initial: 'The seats in join order.' },
-    { name: 'roles', initial: "One role id each, shuffled: 2 Smugglers (x1, x2) at 5-6 seats, 3 at 7-8; the rest Wardens (w1...). Smugglers also see each other's." },
+    { name: 'roles', initial: "One role id each, shuffled: 2 Smugglers (x1, x2) at 5-6 seats, 3 at 7-8 (2 if the table sets the Smugglers option to Two); the rest Wardens (w1...). Smugglers also see each other's, unless the table turns that option off." },
     { name: 'master', initial: 'A random seat, by the match rng.' },
     { name: 'deck', initial: 'All 26 crates from cards.csv (16 clean, 10 contraband), shuffled, less those dealt.' },
     { name: 'discard', initial: 'Empty; reshuffled into the deck when it holds fewer than 5.' },
@@ -50,7 +50,7 @@ export const HARBOUR_WATCH_RULES_SPEC = {
     { kind: 'detain', phases: ['detain'], params: { seat: 'Another free seat.' }, revealsHidden: true },
   ],
   invariants: [
-    { id: 'roles-stay-hidden', rule: "A Warden never sees another seat's role until it is detained or the game ends; a Smuggler sees only the other Smugglers'." },
+    { id: 'roles-stay-hidden', rule: "A Warden never sees another seat's role until it is detained or the game ends; a Smuggler sees only the other Smugglers', and not even those when the crew option is off." },
     { id: 'stamps-anonymous', rule: 'A pending vote or stamp is in no frame; a revealed inspection lists its crates sorted, never by seat.' },
     { id: 'crates-conserved', rule: 'Deck plus hands plus pending stamps plus discard always holds all 26 crates.' },
     { id: 'game-ends', rule: 'Every third round at the latest moves a track, and a track at 5 ends the game.' },
@@ -87,6 +87,7 @@ function buildHarbourWatchRulebook(): GameRulebook {
         summary: 'Played with 5–8 players and a 26-crate deck (16 clean, 10 contraband).',
         bullets: [
           { term: 'Roles', text: 'Roles are dealt secretly at the start: 2 Smugglers with 5–6 players or 3 with 7–8 players, and the rest Wardens. Smugglers know who the other Smugglers are.' },
+          { term: 'Table options', text: 'A table can keep the Smugglers from knowing each other, and 7 or 8 players can play against 2 Smugglers instead of 3.' },
           { term: 'Deck', text: 'The 26-crate deck (16 clean, 10 contraband) is shuffled at the start of the match.' },
           { term: 'Hands', text: 'Each player starts with 2 crates in hand.' },
           { term: 'First Harbourmaster', text: 'One player is chosen at random to start as Harbourmaster.' },
