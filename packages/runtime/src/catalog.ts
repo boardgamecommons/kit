@@ -31,6 +31,9 @@ export type Table = { table_id: string; version_id: string; link_token: string; 
   rematch_table_id: string | null };
 export type OpenPublicTableRow = Table & { game_id: string; game_name: string };
 export type IssueReport = { id: number; table_id: string; seat: string; category: string; note: string; seq: number; submitted: number };
+/** A reported chat message with the ones before it, copied by the host from the room. Only the host admin reads these: the creator of a
+ * game has no business with its players' chat. */
+export type MessageReport = { id: number; table_id: string; seat: string; reported_seat: string; message_id: string; /** `ChatMessage[]` (JSON), the reported one last. */ messages: string; /** The board position when it was sent in. */ seq: number; submitted: number };
 export type PushSubscriptionRow = { table_id: string; seat: string; endpoint: string; p256dh: string; auth: string; warn_low_time: number; updated: number };
 
 const RECLAIM_ATTEMPT_WINDOW_MS = 15 * 60 * 1000;
@@ -62,6 +65,10 @@ export function catalogOn(db: Db) {
     CREATE TABLE IF NOT EXISTS push_subscriptions (table_id TEXT NOT NULL, seat TEXT NOT NULL, endpoint TEXT NOT NULL,
       p256dh TEXT NOT NULL, auth TEXT NOT NULL, warn_low_time INTEGER NOT NULL DEFAULT 1, updated INTEGER NOT NULL,
       PRIMARY KEY (table_id, seat, endpoint));
+    CREATE TABLE IF NOT EXISTS blocks (block_id TEXT PRIMARY KEY, blocker TEXT NOT NULL, blocked TEXT NOT NULL, nickname TEXT NOT NULL,
+      created INTEGER NOT NULL, UNIQUE (blocker, blocked));
+    CREATE TABLE IF NOT EXISTS message_reports (id INTEGER PRIMARY KEY AUTOINCREMENT, table_id TEXT NOT NULL, seat TEXT NOT NULL, reported_seat TEXT NOT NULL,
+      message_id TEXT NOT NULL, messages TEXT NOT NULL, seq INTEGER NOT NULL, submitted INTEGER NOT NULL, UNIQUE (table_id, seat, message_id));
     CREATE TABLE IF NOT EXISTS visits (k TEXT PRIMARY KEY, n INTEGER NOT NULL, resets INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS idx_visits_resets ON visits(resets);
     CREATE INDEX IF NOT EXISTS idx_versions_game_created ON versions(game_id, created);
@@ -72,6 +79,7 @@ export function catalogOn(db: Db) {
     CREATE INDEX IF NOT EXISTS idx_issue_reports_table_seat_submitted ON issue_reports(table_id, seat, submitted);
     CREATE INDEX IF NOT EXISTS idx_push_subscriptions_table_seat ON push_subscriptions(table_id, seat);
     CREATE INDEX IF NOT EXISTS idx_push_subscriptions_endpoint ON push_subscriptions(endpoint);
+    CREATE INDEX IF NOT EXISTS idx_blocks_blocked ON blocks(blocked);
     CREATE INDEX IF NOT EXISTS idx_waitlist_created ON waitlist(created);
   `);
   if (!db.all<{ name: string }>('PRAGMA table_info(versions)').some((c) => c.name === 'ai'))
@@ -236,6 +244,32 @@ export function catalogOn(db: Db) {
     issueReportsForGame: (gameId: string) =>
       all<IssueReport & { version_id: string }>(
         'SELECT t.version_id, r.id, r.table_id, r.seat, r.category, r.note, r.seq, r.submitted FROM issue_reports r JOIN tables t ON t.table_id = r.table_id JOIN versions v ON v.version_id = t.version_id WHERE v.game_id = ? ORDER BY r.submitted DESC, r.id DESC', gameId),
+    /** Keeps two browsers apart on public tables. `nickname` is what the blocker knew them by. Blocking someone again changes nothing. */
+    block(blocker: string, blocked: string, nickname: string, id: string): string {
+      run('INSERT OR IGNORE INTO blocks (block_id, blocker, blocked, nickname, created) VALUES (?, ?, ?, ?, ?)', id, blocker, blocked, nickname, Date.now());
+      return one<{ block_id: string }>('SELECT block_id FROM blocks WHERE blocker = ? AND blocked = ?', blocker, blocked)!.block_id;
+    },
+    unblock: (blocker: string, id: string) => run('DELETE FROM blocks WHERE block_id = ? AND blocker = ?', id, blocker).changes === 1,
+    blocksBy: (blocker: string) =>
+      all<{ block_id: string; nickname: string; created: number }>('SELECT block_id, nickname, created FROM blocks WHERE blocker = ? ORDER BY created DESC, rowid DESC', blocker),
+    /** The seats at a table whose players this browser has blocked, with each block's id. */
+    blockedSeats: (blocker: string, tableId: string) =>
+      all<{ seat: string; block_id: string }>('SELECT s.seat, b.block_id FROM seats s JOIN blocks b ON b.blocked = s.tester_id WHERE b.blocker = ? AND s.table_id = ?', blocker, tableId),
+    /** Who blocked whom, if this browser and a player now at the table are to be kept apart. A player who left no longer counts. */
+    keptApart: (testerId: string, tableId: string): 'by-them' | 'by-me' | null => {
+      const seated = "FROM seats s JOIN blocks b ON %s WHERE s.table_id = ? AND s.token NOT LIKE 'revoked:%' LIMIT 1";
+      if (one(`SELECT 1 AS n ${seated.replace('%s', 'b.blocked = s.tester_id AND b.blocker = ?')}`, testerId, tableId)) return 'by-me';
+      return one(`SELECT 1 AS n ${seated.replace('%s', 'b.blocker = s.tester_id AND b.blocked = ?')}`, testerId, tableId) ? 'by-them' : null;
+    },
+    /** False when this seat has already reported the message. */
+    addMessageReport: (r: Omit<MessageReport, 'id' | 'submitted'>, now = Date.now()) =>
+      run('INSERT OR IGNORE INTO message_reports (table_id, seat, reported_seat, message_id, messages, seq, submitted) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        r.table_id, r.seat, r.reported_seat, r.message_id, r.messages, r.seq, now).changes === 1,
+    messageReportCountForSeat: (tableId: string, seat: string, since: number) =>
+      one<{ n: number }>('SELECT COUNT(*) AS n FROM message_reports WHERE table_id = ? AND seat = ? AND submitted >= ?', tableId, seat, since)!.n,
+    /** Newest first, a page at a time: `before` is the last id already seen. */
+    messageReports: (before = Number.MAX_SAFE_INTEGER, limit = 100) =>
+      all<MessageReport>('SELECT * FROM message_reports WHERE id < ? ORDER BY id DESC LIMIT ?', before, limit),
     versionsOf: (gameId: string) => all<Version>('SELECT * FROM versions WHERE game_id = ? ORDER BY created DESC, rowid DESC', gameId),
     tablesFor: (versionId: string) => all<Table>('SELECT * FROM tables WHERE version_id = ? ORDER BY created', versionId),
     tablesForGame: (gameId: string) =>

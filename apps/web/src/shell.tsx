@@ -3,9 +3,10 @@
 // @boardgamecommons/shell (ticket 62): a host mounts <Shell />; the Reference host's own page is main.tsx.
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { BOT_DIFFICULTIES, SEAT_SHAPES, applySettings, type BotDifficulty, type Frame, type GameOption, type OptionValues, type Platform, type ServerMessage, type Settings } from '@boardgamecommons/core';
-import { SEAT_LOST, api, apiUrl, clearHotSeats, lastNickname, loadHotSeats, pushWarnLowTime, removeSeat, saveHotSeats, saveSeat, saveSettings, seats, setApiBase, setPushWarnLowTime, settings, startTable, testerId, updateSeatMeta, wsUrl, type ApiError, type LocalSeat, type OpenTableListing, type TableVisibility } from './store.ts';
+import { SEAT_LOST, api, apiUrl, asTester, clearHotSeats, lastNickname, loadHotSeats, pushWarnLowTime, removeSeat, saveHotSeats, saveSeat, saveSettings, seats, setApiBase, setPushWarnLowTime, settings, startTable, testerId, updateSeatMeta, wsUrl, type ApiError, type LocalSeat, type OpenTableListing, type TableVisibility } from './store.ts';
 import { TURN_TIMER_PRESETS, computeSkewMs, formatCountdown, isLowTime, remainingTurnMs } from './turn-clock.ts';
 import { disablePushSubscriptions, ensurePushSubscription, getExistingPushSubscription, getPushSupport, pushSupportMessage, removeSeatPushSubscription, sendTestPushAlert, syncAllSeatPushSubscriptions, syncSeatPushSubscription } from './push.ts';
+import { BlockedPlayers } from './people.tsx';
 import { Dashboard } from './dashboard.tsx';
 import { isCapError, RecoveryPanel } from './recovery.tsx';
 import { SHELL_RULEBOOKS, rulebookFor, type RuleSectionId } from './rules.ts';
@@ -191,7 +192,7 @@ function Home() {
 
   useEffect(() => {
     let cancelled = false;
-    void api('GET', '/tables?visibility=public').then((r: any) => {
+    void api('GET', '/tables?visibility=public', undefined, asTester()).then((r: any) => {
       if (cancelled) return;
       setTables(Array.isArray(r?.tables) ? r.tables : []);
       setLoading(false);
@@ -506,7 +507,7 @@ function Landing({ linkToken }: { linkToken: string }) {
 
   useDocumentTitle(formatShellTitle(game ? `Start a Table of ${game.name}` : 'Start a Table'));
   useEffect(() => {
-    api('GET', `/links/${linkToken}`).then((r: any) => {
+    api('GET', `/links/${linkToken}`, undefined, asTester()).then((r: any) => {
       if (r && typeof r.minSeats === 'number') {
         setGame(r);
         setPlayers(r.minSeats);
@@ -1330,6 +1331,7 @@ function Settings() {
   const [pushSubscribed, setPushSubscribed] = useState(false);
   const [seatCount, setSeatCount] = useState(() => Object.keys(seats()).length);
   const [testAlertStatus, setTestAlertStatus] = useState('');
+  const [open, setOpen] = useState(false);
   const detailsRef = useRef<HTMLDetailsElement>(null);
   const summaryRef = useRef<HTMLElement>(null);
   const pushSupport = getPushSupport();
@@ -1435,6 +1437,7 @@ function Settings() {
   }, []);
   const clearTooltipSuppression = () => summaryRef.current?.removeAttribute('data-tooltip-suppressed');
   const notifyPanel = () => {
+    setOpen(Boolean(detailsRef.current?.open));
     setSeatCount(Object.keys(seats()).length);
     window.dispatchEvent(new Event('bgc:panel'));
   };
@@ -1545,6 +1548,7 @@ function Settings() {
             <option value="on">On</option><option value="muted">Muted</option>
           </select>
         </label>
+        <BlockedPlayers open={open} />
         <hr className="settings-divider" />
         <div className="settings-toggle">
           <div className="settings-toggle-copy">

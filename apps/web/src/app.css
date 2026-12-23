@@ -570,20 +570,22 @@ html.immersive, html.shared-cover {
   --bgc-btn-disabled-border: #4a4339;
   --bgc-btn-selected-ring: #f2ca52;
 }
+/* Chosen in Settings or asked for by the device, High Contrast is the Kit's own light or dark set (frame-kit.ts), which always wins
+ * over --bgc-*. So the shell's colours follow it: a fixed dark set here left light text on a white drawer on a light device. */
 html.immersive[data-contrast="more"], html.shared-cover[data-contrast="more"] {
-  --shell-bg: #000000;
-  --shell-surface: #000000;
-  --shell-surface-hover: #1f1f1f;
-  --shell-ink: #ffffff;
-  --shell-ink-soft: #e6e6e6;
-  --shell-line: #ffffff;
-  --shell-control-border: #ffffff;
-  --shell-accent: #ffd400;
-  --shell-accent-hover: #ffe44d;
-  --shell-on-accent: #000000;
-  --shell-legal: #9ff0b8;
-  --shell-legal-bg: #000000;
-  --shell-ready-bg: #000000;
+  --shell-bg: var(--bgc-bg);
+  --shell-surface: var(--bgc-surface);
+  --shell-surface-hover: var(--bgc-btn-secondary-hover);
+  --shell-ink: var(--bgc-ink);
+  --shell-ink-soft: var(--bgc-ink-soft);
+  --shell-line: var(--bgc-line);
+  --shell-control-border: var(--bgc-control-border);
+  --shell-accent: var(--bgc-accent);
+  --shell-accent-hover: var(--bgc-btn-primary-hover);
+  --shell-on-accent: var(--bgc-on-accent);
+  --shell-legal: var(--bgc-legal);
+  --shell-legal-bg: var(--bgc-legal-bg);
+  --shell-ready-bg: var(--bgc-surface);
   --bgc-bg: #000000;
   --bgc-surface: #000000;
   --bgc-ink: #ffffff;
@@ -626,7 +628,7 @@ html.immersive[data-contrast="more"], html.shared-cover[data-contrast="more"] {
   --bgc-btn-disabled-border: #999999;
   --bgc-btn-selected-ring: #ffd400;
 }
-html.immersive[data-contrast="more"] .top { border-bottom: 2px solid #ffffff; }
+html.immersive[data-contrast="more"] .top { border-bottom: 2px solid var(--shell-line); }
 html.immersive[data-contrast="more"] .settings-body,
 html.immersive[data-contrast="more"] .tools-menu,
 html.immersive[data-contrast="more"] .side,
@@ -647,6 +649,8 @@ html.immersive[data-contrast="more"] .rematch-banner { border-left-width: 4px; }
     --shell-legal: var(--bgc-legal);
     --shell-legal-bg: var(--bgc-legal-bg);
     --shell-ready-bg: var(--bgc-surface);
+    --shell-surface-hover: var(--bgc-btn-secondary-hover);
+    --shell-accent-hover: var(--bgc-btn-primary-hover);
   }
 }
 
@@ -890,6 +894,11 @@ html.immersive[data-contrast="more"] .side-scrim { background: rgb(0 0 0 / 0.72)
   flex: 1; min-height: 0; overflow-y: auto; touch-action: pan-y; overscroll-behavior: contain;
   display: flex; flex-direction: column; gap: var(--bgc-space-2); padding-right: 2px;
 }
+/* A phone on its side has no height left for the messages, so the drawer scrolls instead of squeezing them to nothing. */
+@media (max-height: 460px) and (orientation: landscape) {
+  .drawer-panel-chat { flex: none; }
+  .chat-feed { flex: none; min-height: 7rem; max-height: 60dvh; }
+}
 .chat-empty {
   margin: auto 0; padding: var(--bgc-space-3); text-align: center;
   display: grid; justify-items: center; gap: var(--bgc-space-2);
@@ -913,6 +922,19 @@ html.immersive[data-contrast="more"] .side-scrim { background: rgb(0 0 0 / 0.72)
 .chat-msg.mine .chat-msg-name { color: var(--shell-accent, var(--bgc-accent)); }
 .chat-msg-time { font-size: 0.75rem; font-variant-numeric: tabular-nums; color: var(--shell-ink-soft, var(--bgc-ink-soft)); flex: none; }
 .chat-msg-text { margin: 0; font-size: var(--bgc-text-sm); color: var(--shell-ink, var(--bgc-ink)); overflow-wrap: anywhere; white-space: pre-wrap; }
+.person-name { min-height: var(--bgc-target); min-width: 0; max-width: 100%; margin: -8px 0 -8px -4px; padding: 0 6px 0 4px; gap: 4px; justify-content: flex-start; font-size: var(--bgc-text-sm); font-weight: 700; color: var(--shell-ink, var(--bgc-ink)); }
+.person-name-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.person-name .btn-icon { flex: none; color: var(--shell-ink-soft, var(--bgc-ink-soft)); }
+.person-actions { display: flex; flex-wrap: wrap; gap: var(--bgc-space-2); }
+.person-actions > button { flex: 1 1 auto; font-size: var(--bgc-text-sm); }
+.person-actions > .msg { flex: 1 1 100%; margin: 0; }
+.chat-switches { flex: none; display: grid; gap: var(--bgc-space-2); padding: var(--bgc-space-2) var(--bgc-space-3); border: 1px solid var(--shell-line, var(--bgc-line)); border-radius: var(--bgc-radius); background: var(--shell-surface, var(--bgc-surface)); }
+.chat-hidden-notice { flex: none; display: flex; align-items: center; justify-content: space-between; gap: var(--bgc-space-2); font-size: var(--bgc-text-sm); overflow-wrap: anywhere; }
+.chat-reactions-only { margin: 0; text-align: center; font-size: var(--bgc-text-sm); color: var(--shell-ink-soft, var(--bgc-ink-soft)); }
+.blocked-players { display: grid; gap: var(--bgc-space-1); }
+.blocked-players h2 { margin: 0; }
+.blocked-players ul { list-style: none; margin: 0; padding: 0; max-height: 10rem; overflow-y: auto; }
+.blocked-players li { display: flex; align-items: center; justify-content: space-between; gap: var(--bgc-space-2); overflow-wrap: anywhere; }
 .chat-error { flex: none; margin: 0; font-size: var(--bgc-text-sm); padding: var(--bgc-space-2) var(--bgc-space-3); }
 .chat-footer {
   flex: none; display: flex; flex-direction: column; gap: var(--bgc-space-2);
@@ -1022,6 +1044,7 @@ html.immersive .side .invite .url, html.immersive .side .invite .invite-status {
 .hotseat-persist { display: flex; align-items: flex-start; gap: var(--bgc-space-2); font-size: var(--bgc-text-sm); font-weight: 500; cursor: pointer; }
 .hotseat-persist input[type="checkbox"] { width: 1.25rem; height: 1.25rem; min-height: 0; min-width: 0; margin: 2px 0 0; flex: none; }
 .tag { flex: none; font-size: var(--bgc-text-sm); padding: 1px var(--bgc-space-2); border-radius: 999px; border: 1px solid var(--bgc-legal); color: var(--bgc-legal); }
+.tag-quiet { border-color: var(--shell-control-border, var(--bgc-control-border)); color: var(--shell-ink-soft, var(--bgc-ink-soft)); }
 .tag-afk { border-color: var(--bgc-danger); color: var(--bgc-danger); background: var(--bgc-danger-bg); font-weight: 600; }
 .seat-expel { display: flex; flex-direction: column; gap: var(--bgc-space-2); }
 .seat-note, .leave-note { margin: 0; font-size: var(--bgc-text-sm); color: var(--shell-ink-soft, var(--bgc-ink-soft)); }

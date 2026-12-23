@@ -177,6 +177,16 @@ export interface ReactionEvent {
   ts: number;
 }
 
+/** What a table's host has set for its chat. */
+export interface ChatSettings {
+  /** Names and messages holding a word on the host's list are refused. */
+  filter: boolean;
+  /** The filter can't be turned off: strangers can sit here. */
+  filterLocked: boolean;
+  /** Only quick reactions, no messages. */
+  reactionsOnly: boolean;
+}
+
 // Wire protocol, JSON over one WebSocket per seat.
 export type ClientMessage =
   | { t: 'move'; move: Json; clientMoveId: string }
@@ -202,5 +212,6 @@ export type ServerMessage =
   | { t: 'revoked'; reason: string; kind?: 'withdrawn' | 'bot_takeover' }
   | { t: 'chat'; message: ChatMessage }
   | { t: 'chat-history'; messages: ChatMessage[] }
+  | { t: 'chat-settings'; settings: ChatSettings }
   | { t: 'reaction'; event: ReactionEvent }
   | { t: 'rematch'; tableId: string; initiatedBy: string };

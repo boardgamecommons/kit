@@ -4,8 +4,9 @@
 // rules through env.SANDBOX (a Node function in the control plane). No timers: the turn clock is an alarm.
 import { DurableObject } from 'cloudflare:workers';
 import { CHAT_HISTORY_LIMIT, CHAT_MAX_LENGTH, REACTION_IDS, act, botMove, frameFor, frameFromView, playBotsWithStatus, startMatch, stateHash } from '@boardgamecommons/core';
-import type { Action, BotDifficulty, ChatMessage, ClientMessage, Frame, GameEvent, GameHost, Json, LobbyState, MatchRecord, OptionValues, ReactionId, SeatId, ServerMessage, Status } from '@boardgamecommons/core';
+import type { Action, BotDifficulty, ChatMessage, ChatSettings, ClientMessage, Frame, GameEvent, GameHost, Json, LobbyState, MatchRecord, OptionValues, ReactionId, SeatId, ServerMessage, Status } from '@boardgamecommons/core';
 import { createRoomReplay, type RoomReplay } from './replay.ts';
+import { isRefused } from '../filter.ts';
 import { PRE_TIMEOUT_MIN_SECONDS, computeAlarmSchedule } from '../push.ts';
 
 interface Env {
@@ -30,14 +31,21 @@ type Meta = {
   /** The rematch is not for spectators: anyone could be watching a table that was public. */
   rematchPlayersOnly?: boolean;
   seatNames?: Record<SeatId, string>;
+  /** What the host set for chat. Absent on a table made before there was a choice, which keeps the filter on for good. */
+  chat?: RoomChat;
   /** Log positions an undo has replaced: a reader who stopped between `from` and `to` may hold entries that are gone. */
   rewritten?: { from: number; to: number };
   /** A commit report the catalogue has not accepted yet. */
   unreported?: string;
 };
+type RoomChat = { strangers: boolean; filter: boolean; reactionsOnly: boolean };
 /** A table still waiting for players: what its match will start from. */
 type PendingLobby = { version: string; seats: SeatId[]; bots: SeatId[]; botDifficulty?: BotDifficulty; options?: OptionValues; seed: string; turnSeconds?: number };
 
+const DEFAULT_CHAT: RoomChat = { strangers: true, filter: true, reactionsOnly: false };
+const NAME_REFUSED = { error: 'That name has a word this table doesn’t allow. Choose another.', code: 'NAME_REFUSED' };
+/** A reported message comes with this many before it. */
+const REPORT_CONTEXT = 10;
 const BOT_CPU_MS = 1000;
 const BOT_HOLDS_SEAT = 'The match started without you, and a bot has that seat.';
 // One room action may chain this many bot moves; a game whose bots never yield stalls instead of hogging the room.
@@ -156,8 +164,23 @@ export class MatchRoom extends DurableObject<Env> {
 
   private sendLobby(ws: WebSocket, seat: SeatId | null) {
     this.send(ws, { t: 'lobby', lobby: this.makeLobby(seat) });
+    if (seat !== null) this.send(ws, this.chatSettingsMessage());
     const history = this.chatHistory();
     if (history.length > 0) this.send(ws, { t: 'chat-history', messages: history });
+  }
+
+  private get chat(): RoomChat {
+    return this.meta?.chat ?? DEFAULT_CHAT;
+  }
+
+  private chatSettingsMessage(): ServerMessage {
+    const { strangers, filter, reactionsOnly } = this.chat;
+    return { t: 'chat-settings', settings: { filter: filter || strangers, filterLocked: strangers, reactionsOnly } satisfies ChatSettings };
+  }
+
+  /** Whether the table's filter refuses this name or message. */
+  private refuses(text: string): boolean {
+    return (this.chat.filter || this.chat.strangers) && isRefused(text);
   }
 
   private broadcastLobby() {
@@ -694,6 +717,7 @@ export class MatchRoom extends DurableObject<Env> {
           return server.close(4410, 'abandoned');
         }
         this.send(server, { t: 'frame', frame: await this.makeFrame(this.host(rec.version), rec, seat) });
+        this.send(server, this.chatSettingsMessage());
         const rematch = this.rematchMessage(seat);
         if (rematch) this.send(server, rematch);
         const history = this.chatHistory();
@@ -705,15 +729,15 @@ export class MatchRoom extends DurableObject<Env> {
     if (op === 'bots') {
       const rec = this.load();
       const bots = rec?.bots ?? this.lobby?.bots;
-      return bots ? Response.json({ bots }) : Response.json({ error: 'No such table.' }, { status: 404 });
+      return bots ? Response.json({ bots, chat: this.chat }) : Response.json({ error: 'No such table.' }, { status: 404 });
     }
     if (op === 'spectate') return this.spectate(new URL(req.url).searchParams.get('afterSeq'));
     return this.run(async () => {
       const rec = this.load();
       if (op === 'init') {
         if (rec || this.lobby) return Response.json({ error: 'This table has already started.' }, { status: 409 });
-        const init = (await req.json()) as PendingLobby;
-        this.meta = { tableId: path[2], ...(init.turnSeconds ? { turnSeconds: init.turnSeconds } : {}) };
+        const { chat, ...init } = (await req.json()) as PendingLobby & { chat?: RoomChat };
+        this.meta = { tableId: path[2], ...(chat ? { chat } : {}), ...(init.turnSeconds ? { turnSeconds: init.turnSeconds } : {}) };
         if (init.seats.length - init.bots.length >= 2) {
           try {
             await startMatch(this.host(init.version), init); // a game that can't start says so now, not once friends have gathered
@@ -778,6 +802,27 @@ export class MatchRoom extends DurableObject<Env> {
         const started = await this.startFromLobby([...new Set([...bots, ...this.openSeats(), ...unheld])]);
         return started.ok ? Response.json({ ok: true, seq: started.rec.seq, bots: started.rec.bots }) : started.refusal;
       }
+      if (op === 'chatsettings') {
+        if (this.meta!.revoked) return Response.json({ error: this.meta!.revoked }, { status: 410 });
+        const { by, filter, reactionsOnly } = (await req.json()) as { by: SeatId; filter?: boolean; reactionsOnly?: boolean };
+        const { seats, bots } = rec ?? this.lobby!;
+        if (by !== seats.find((s) => !bots.includes(s))) return Response.json({ error: 'Only the table host can change the chat.' }, { status: 403 });
+        if (filter === false && this.chat.strangers) return Response.json({ error: 'The word filter stays on at a public table.' }, { status: 409 });
+        this.meta = { ...this.meta, chat: { ...this.chat, ...(filter !== undefined ? { filter } : {}), ...(reactionsOnly !== undefined ? { reactionsOnly } : {}) } };
+        this.put('meta', this.meta);
+        const message = this.chatSettingsMessage() as Extract<ServerMessage, { t: 'chat-settings' }>;
+        this.broadcastMessage(message);
+        return Response.json(message.settings);
+      }
+      if (op === 'chatcontext') {
+        // For a report: the room's own copy of the message and what led to it, never the reporter's.
+        const { id } = (await req.json()) as { id: string };
+        const messages = this.ctx.storage.sql
+          .exec('SELECT id, seat, text, ts FROM (SELECT * FROM chat WHERE n <= (SELECT n FROM chat WHERE id = ?) ORDER BY n DESC LIMIT ?) ORDER BY n', id, REPORT_CONTEXT + 1)
+          .toArray();
+        if (!messages.length) return Response.json({ error: 'That message is no longer here to report.' }, { status: 404 });
+        return Response.json({ messages, seq: rec?.seq ?? 0 });
+      }
       if (op === 'seatname' && this.meta!.revoked) return Response.json({ error: `This game version was withdrawn: ${this.meta!.revoked}` }, { status: 410 });
       if (!rec) {
         if (op === 'seatname') {
@@ -786,6 +831,7 @@ export class MatchRoom extends DurableObject<Env> {
           if (typeof seat !== 'string' || !this.lobby!.seats.includes(seat) || !clean)
             return Response.json({ error: 'Send a valid seat and nickname.' }, { status: 400 });
           if (this.lobby!.bots.includes(seat)) return Response.json({ error: BOT_HOLDS_SEAT }, { status: 409 });
+          if (this.refuses(clean)) return Response.json(NAME_REFUSED, { status: 400 });
           const before = this.meta;
           this.meta = { ...before, seatNames: { ...(before?.seatNames ?? {}), [seat]: clean } };
           if (!this.openSeats().length) {
@@ -848,6 +894,7 @@ export class MatchRoom extends DurableObject<Env> {
         if (typeof seat !== 'string' || !rec.seats.includes(seat) || !clean)
           return Response.json({ error: 'Send a valid seat and nickname.' }, { status: 400 });
         if (rec.bots.includes(seat)) return Response.json({ error: BOT_HOLDS_SEAT }, { status: 409 });
+        if (this.refuses(clean)) return Response.json(NAME_REFUSED, { status: 400 });
         this.meta = { ...this.meta, seatNames: { ...(this.meta?.seatNames ?? {}), [seat]: clean } };
         this.put('meta', this.meta);
         this.invalidatePublicFrame();
@@ -1039,6 +1086,7 @@ export class MatchRoom extends DurableObject<Env> {
       if (msg?.t === 'sync') {
         if (!rec) return this.sendLobby(ws, seat);
         this.send(ws, { t: 'frame', frame: await this.makeFrame(this.host(rec.version), rec, seat) });
+        this.send(ws, this.chatSettingsMessage());
         this.send(ws, { t: 'chat-history', messages: this.chatHistory() });
         const rematch = this.rematchMessage(seat);
         if (rematch) this.send(ws, rematch);
@@ -1062,6 +1110,8 @@ export class MatchRoom extends DurableObject<Env> {
             message: { id: String(existing.id), seat: String(existing.seat), text: String(existing.text), ts: Number(existing.ts) },
           });
         }
+        if (this.chat.reactionsOnly) return this.send(ws, { t: 'error', error: 'The host has set this table to reactions only.', clientMessageId });
+        if (this.refuses(text)) return this.send(ws, { t: 'error', error: 'Not sent: that has a word this table doesn’t allow.', clientMessageId });
         const now = Date.now();
         const recent = sql.exec('SELECT COUNT(*) AS count FROM chat WHERE seat = ? AND ts >= ?', seat, now - CHAT_RATE_WINDOW_MS).toArray()[0] as any;
         if (Number(recent?.count ?? 0) >= CHAT_RATE_LIMIT) {

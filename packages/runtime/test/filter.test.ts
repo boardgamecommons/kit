@@ -1,0 +1,42 @@
+// The nickname and chat filter (boardgamecommons#98): what it lets through matters as much as what it refuses.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { isRefused } from '../src/filter.ts';
+
+const ALLOWED = [
+  // names
+  'Trent', 'Priya', 'José', 'Zoë', 'Nguyễn Phúc', 'Dick Smith', 'Dick Van Dyke', 'Takeshita', 'Yamashita Ken', 'Ishita', 'Shital', 'Anil Dikshit', 'Hancock', 'Alfred Hitchcock',
+  'Cockburn', 'Dickinson', 'Lai Fuk', 'E. Cummings', 'Kuntal', 'Анна', 'Νίκος', '明美', 'xX_Raven_Xx',
+  // places
+  'Scunthorpe', 'Penistone', 'Shitterton', 'Essex', 'Middlesex', 'Clitheroe', 'Lightwater', 'Fukushima', 'Niger and Nigeria', 'Phuket',
+  // table talk
+  'Hello table!', 'nice pass, assassin', 'I analyse every hand', 'that is a classic', 'push.It\'s your go', 'this hit was lucky', 'is hit points a thing?',
+  'a chink in your armour', 'grape cocktail anyone?', 'the queen of spades again', 'shitake mushrooms', 'cumin and peacocks', 'snigger', 'great title', 'I passed the bass',
+  'bloody hell, damn', 'that was a crap hand', '1455 to 5417', '2*3*4', '*it* *sigh* ***', 'K4 5+ A1', 'I C U', 'therapist', 'magna cum laude', 'got 8008 points', 'cooooool', 'wash it',
+  'a retardant', 'spicy', 'raccoon', 'tycoon', 'japan', 'faggio', 'wander', '',
+];
+
+const REFUSED = [
+  // as written
+  'fuck', 'FUCK you', 'what the fucking hell', 'motherfucker', 'shit', 'bullshit', 'cunt', 'bitch', 'bitches', 'you slut', 'wanker', 'asshole', 'arseholes', 'dickhead', 'nigger',
+  'nigga', 'faggot', 'fag', 'fags', 'paki', 'kike', 'chink', 'chinks', 'retard', 'tranny', 'wog', 'boong', 'pedo', 'rapist', 'kys', 'kill yourself', 'go kill your self', 'kill-yourself', 'gas the jews',
+  // disguised
+  'fuuuuck', 'shiiiit', 'sh1t', '5h1t', '$hit', 'sh!t', 'b1tch', 'c@nt fvck', 'f4ggot', 'n1gg3r', 'f*ck', 'f**k', 's**t', 'c**t', 'f u c k', 'f.u.c.k', 'f-u-c-k', 'f_u_c_k off', 'fu-ck',
+  'fúck', 'ｆｕｃｋ', 'ⓕⓤⓒⓚ', '𝐟𝐮𝐜𝐤', 'f\u200bu\u200bc\u200bk', 'fuсk', 'shіt', 'slut69', '69slut', 'slut!!', 'xX_slut_Xx', 'Scunthorpe cunt', 'shitake shit', '*fuck*',
+];
+
+test('the filter lets ordinary names, places and table talk through', () => {
+  assert.ok(ALLOWED.length >= 40);
+  assert.deepEqual(ALLOWED.filter(isRefused), []);
+});
+
+test('the filter refuses listed words however they are dressed up', () => {
+  assert.ok(REFUSED.length >= 40);
+  assert.deepEqual(REFUSED.filter((s) => !isRefused(s)), []);
+});
+
+test('the filter answers quickly on the longest message built to slow it down', () => {
+  const started = performance.now();
+  for (const s of ['s', 'f*', 'sh', 'i1!|', 'n1g', 's ', 'kill ', '*']) isRefused(s.repeat(280).slice(0, 280));
+  assert.ok(performance.now() - started < 200);
+});

@@ -3,8 +3,8 @@
 // The table fills the viewport and never scrolls (ADR 0005 (b)5); seats, moves and invite live in a drawer.
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { CHAT_HISTORY_LIMIT, CHAT_MAX_LENGTH, HOST_PROTOCOL_VERSIONS, INIT, SEAT_SHAPES, agreeProtocol, legalIndex, type ChangedOption, type ChatMessage, type ClientMessage, type Frame, type GameEvent, type HudInfo, type HudTool, type Init, type Json, type LobbyState, type Platform, type ReactionEvent, type ReactionId, type ServerMessage, type ToFrame, type ToGame, type ToShell } from '@boardgamecommons/core';
-import { SEAT_LOST, api, apiUrl, isStorageFailed, joinTable, removeSeat, saveSettings, seatLost, settings, updateSeatMeta, wsUrl, type ApiError } from './store.ts';
+import { CHAT_HISTORY_LIMIT, CHAT_MAX_LENGTH, HOST_PROTOCOL_VERSIONS, INIT, SEAT_SHAPES, agreeProtocol, legalIndex, type ChangedOption, type ChatMessage, type ChatSettings, type ClientMessage, type Frame, type GameEvent, type HudInfo, type HudTool, type Init, type Json, type LobbyState, type Platform, type ReactionEvent, type ReactionId, type ServerMessage, type ToFrame, type ToGame, type ToShell } from '@boardgamecommons/core';
+import { SEAT_LOST, api, apiUrl, asTester, isStorageFailed, joinTable, removeSeat, saveSettings, seatLost, settings, updateSeatMeta, wsUrl, type ApiError } from './store.ts';
 import { arrivalTitle } from './arrival.tsx';
 import { isCapError, RecoveryPanel } from './recovery.tsx';
 import { computeSkewMs, formatCountdown, formatTurnDuration, isLowTime, notifyTurn, playTurnChime, remainingTurnMs } from './turn-clock.ts';
@@ -18,6 +18,7 @@ import { useModalIsolation } from './modal-shell.tsx';
 import { Tablist, TabPanel, type TabItem } from './tablist.tsx';
 import { inlineToolAriaLabel } from './tool-label.ts';
 import { ChangedOptions, optionsText } from './options.tsx';
+import { ChatSwitches, PersonActions, PersonName, ReportButton, usePeople } from './people.tsx';
 import { ReplayBar, type ReplaySpeed } from './replay-bar.tsx';
 import { MOVE_LOG_PAGE_SIZE, queryMoveLog, type LogSortOrder, type PublicLogEntry } from './move-log.ts';
 
@@ -59,7 +60,7 @@ function formatChatTime(ts: number): string {
 function useSeat(
   tableId: string,
   token: string | null,
-  handlers?: { onChat?: (msg: ChatMessage) => void; onReaction?: (event: ReactionEvent) => void },
+  handlers?: { onChat?: (msg: ChatMessage) => void; onReaction?: (event: ReactionEvent) => void; onChatRefused?: (id: string) => void },
 ) {
   const [frame, setFrame] = useState<Frame | null>(null);
   const [lobby, setLobby] = useState<LobbyState | null>(null);
@@ -67,6 +68,7 @@ function useSeat(
   const [message, setMessage] = useState('');
   const [chatError, setChatError] = useState('');
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [chatSettings, setChatSettings] = useState<ChatSettings | null>(null); // null: a host with nothing to set
   const [revoked, setRevoked] = useState('');
   const [revokedKind, setRevokedKind] = useState<'withdrawn' | 'bot_takeover' | null>(null);
   const [rematch, setRematch] = useState<{ tableId: string; initiatedBy: string } | null>(null);
@@ -82,6 +84,7 @@ function useSeat(
     setRevokedKind(null);
     let stopped = false;
     setChatMessages([]);
+    setChatSettings(null);
     setChatError('');
     const st = s.current;
     let delay = 250;
@@ -119,6 +122,8 @@ function useSeat(
           setFrame(merged.frame);
         } else if (m.t === 'chat-history') {
           setChatMessages(m.messages.slice(-CHAT_HISTORY_LIMIT));
+        } else if (m.t === 'chat-settings') {
+          setChatSettings(m.settings);
         } else if (m.t === 'chat') {
           setChatMessages((prev) => (prev.some((x) => x.id === m.message.id) ? prev : [...prev, m.message].slice(-CHAT_HISTORY_LIMIT)));
           handlersRef.current?.onChat?.(m.message);
@@ -126,8 +131,10 @@ function useSeat(
           handlersRef.current?.onReaction?.(m.event);
         } else if (m.t === 'error') {
           if (st.unacked && st.unacked.msg.clientMoveId === m.clientMoveId) ack();
-          if (m.clientMessageId) setChatError(m.error);
-          else setMessage(m.error);
+          if (m.clientMessageId) {
+            setChatError(m.error);
+            handlersRef.current?.onChatRefused?.(m.clientMessageId);
+          } else setMessage(m.error);
         } else if (m.t === 'revoked') {
           stopped = true;
           setRevoked(m.reason);
@@ -178,7 +185,7 @@ function useSeat(
     }
     if (st.ws?.readyState === WebSocket.OPEN) st.ws.send(JSON.stringify(msg));
   }, [token]);
-  return { frame, lobby, skewMs, message, setMessage, chatMessages, chatError, setChatError, revoked, revokedKind, rematch, online, busy, send };
+  return { frame, lobby, skewMs, message, setMessage, chatMessages, chatSettings, chatError, setChatError, revoked, revokedKind, rematch, online, busy, send };
 }
 
 /** What the host says about a table: `GET /api/v1/tables/:id`. */
@@ -192,6 +199,8 @@ export type TableInfo = {
   turnSeconds: number | null;
   /** What the table changed from the game's defaults. Absent from a host older than game options. */
   changedOptions?: ChangedOption[];
+  /** Seats whose players this browser has blocked, each with its block's id. */
+  blocked?: Record<string, string>;
   rematchTableId?: string | null;
   openTableId?: string | null;
   revoked?: string | null;
@@ -309,18 +318,19 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
   const [reactionToast, setReactionToast] = useState<ReactionEvent | null>(null);
   const reactionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const chatFeedRef = useRef<HTMLDivElement>(null);
-  const chatViewStateRef = useRef({ drawerOpen: false, drawerTab: 'table' as 'table' | 'chat' | 'rules' | 'report', chatMuted: false, mySeat: null as string | null, canReadChat: token !== null });
+  const lastSent = useRef<{ id: string; text: string } | null>(null);
+  const chatViewStateRef = useRef({ isHidden: (_seat: string): boolean => false, drawerOpen: false, drawerTab: 'table' as 'table' | 'chat' | 'rules' | 'report', chatMuted: false, mySeat: null as string | null, canReadChat: token !== null });
 
   const handleIncomingChat = useCallback((msg: ChatMessage) => {
     const st = chatViewStateRef.current;
-    if (!st.canReadChat) return;
+    if (!st.canReadChat || st.isHidden(msg.seat)) return;
     if (!(st.drawerOpen && st.drawerTab === 'chat') && msg.seat !== st.mySeat) {
       setUnreadCount((c) => c + 1);
     }
   }, []);
 
   const handleIncomingReaction = useCallback((event: ReactionEvent) => {
-    if (chatViewStateRef.current.chatMuted) return;
+    if (chatViewStateRef.current.chatMuted || chatViewStateRef.current.isHidden(event.seat)) return;
     setReactionToast(event);
     if (reactionTimerRef.current) clearTimeout(reactionTimerRef.current);
     reactionTimerRef.current = setTimeout(() => {
@@ -333,14 +343,24 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
     if (reactionTimerRef.current) clearTimeout(reactionTimerRef.current);
   }, []);
 
-  const { frame, lobby, skewMs, message, setMessage, chatMessages, chatError, setChatError, revoked, revokedKind, rematch: rematchEvent, online, busy, send } = useSeat(tableId, token, {
+  const { frame, lobby, skewMs, message, setMessage, chatMessages, chatSettings, chatError, setChatError, revoked, revokedKind, rematch: rematchEvent, online, busy, send } = useSeat(tableId, token, {
     onChat: handleIncomingChat,
     onReaction: handleIncomingReaction,
+    onChatRefused: (id) => { // back in the box, to change and send again
+      if (lastSent.current?.id === id) setChatDraft((now) => now || lastSent.current!.text);
+    },
   });
   const known = useContext(KnownTable);
   const [info, setInfo] = useState<TableInfo | null>(known?.tableId === tableId ? known : null);
   const rawGame = (info?.versionId ?? frame?.version ?? lobby?.version)?.split('@')[0]?.trim();
   const gameTitle = info?.gameName?.trim() || (rawGame ? rawGame.split(/[-_]+/).filter(Boolean).map((p) => p[0].toUpperCase() + p.slice(1)).join(' ') : null);
+  const people = usePeople(tableId, token, info?.blocked);
+  const shownMessages = chatMessages.filter((m) => !people.isHidden(m.seat));
+  const [openPerson, setOpenPerson] = useState<string | null>(null); // whose options are open: a seat in the list, or a message
+  const [hiddenNotice, setHiddenNotice] = useState<{ seat: string; name: string; what: 'muted' | 'blocked' } | null>(null);
+  const undoHideRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => undoHideRef.current?.focus(), [hiddenNotice]); // the button pressed went with the message it was on
+  const [chatSwitchesOpen, setChatSwitchesOpen] = useState(false);
   const infoRef = useRef<TableInfo | null>(null);
   infoRef.current = info;
   const [loadError, setLoadError] = useState('');
@@ -491,7 +511,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
     const fetchInfo = async () => {
       // With the seat token, because the host tells only players where the rematch of a public table is.
       const seatToken = rematchToken ?? token;
-      const r = await api('GET', `/tables/${tableId}`, undefined, seatToken ? { authorization: `Bearer ${seatToken}` } : {});
+      const r = await api('GET', `/tables/${tableId}`, undefined, { ...asTester(), ...(seatToken ? { authorization: `Bearer ${seatToken}` } : {}) });
       if (stopped) return;
       setRetryingLoad(false);
       if (r.error) {
@@ -560,7 +580,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
   const overlayDrawer = drawerOpen && !wideDrawer;
   const revokedReason = revoked || info?.revoked || '';
   const summaryOpen = Boolean(frame?.outcome && !revokedReason && !summaryDismissed && !drawerOpen && !replayMode && !arriving);
-  chatViewStateRef.current = { drawerOpen, drawerTab, chatMuted, mySeat: frame?.seat ?? lobby?.seat ?? null, canReadChat: token !== null };
+  chatViewStateRef.current = { isHidden: people.isHidden, drawerOpen, drawerTab, chatMuted, mySeat: frame?.seat ?? lobby?.seat ?? null, canReadChat: token !== null };
   useEffect(() => {
     if (token === null || (drawerOpen && drawerTab === 'chat')) setUnreadCount(0);
   }, [token, drawerOpen, drawerTab]);
@@ -568,7 +588,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
     if (drawerOpen && drawerTab === 'chat' && chatFeedRef.current) {
       chatFeedRef.current.scrollTop = chatFeedRef.current.scrollHeight;
     }
-  }, [drawerOpen, drawerTab, chatMessages.length]);
+  }, [drawerOpen, drawerTab, shownMessages.length]);
   const toggleChatMute = () => {
     setChatMuted((prev) => {
       const next = !prev;
@@ -591,7 +611,8 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
       setChatError(`Chat messages must be ${CHAT_MAX_LENGTH} characters or fewer.`);
       return;
     }
-    send({ t: 'chat', text, clientMessageId: newId() });
+    lastSent.current = { id: newId(), text };
+    send({ t: 'chat', text, clientMessageId: lastSent.current.id });
     setChatDraft('');
   };
   const sendReaction = (reaction: ReactionId) => {
@@ -722,6 +743,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
   const timedOutSeats = frame?.timedOutSeats ?? [];
   const activeSeatId = frame?.seat ?? lobby?.seat ?? null;
   const seatList = frame?.seats ?? lobby?.seats ?? [];
+  const isChatHost = token !== null && !shared && activeSeatId !== null && activeSeatId === seatList.find((s) => !effectiveBots.includes(s));
   const canLeave = token !== null && !shared && !leftTable && !revoked && (frame ? !frame.outcome : !!lobby) && activeSeatId !== null && !effectiveBots.includes(activeSeatId);
   const botNumber = (seat: string) => {
     const idx = effectiveBots.indexOf(seat);
@@ -1771,6 +1793,8 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
                         : name(seat);
                     const isSelf = !bot && seat === activeSeatId && token !== null && !shared;
                     const canReissue = !bot && activeSeatId === 's0' && seat !== activeSeatId && occupied && token !== null && !shared;
+                    const personKey = `seat-${seat}`;
+                    const isOther = !bot && seat !== activeSeatId && occupied && token !== null && !shared;
                     return (
                       <li
                         key={seat}
@@ -1783,7 +1807,12 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
                       >
                         <div className="seat-head">
                           <span className="shape" aria-hidden="true">{SEAT_SHAPES[i % SEAT_SHAPES.length]}</span>
-                          <span className="who">{seatLabel}</span>
+                          {isOther ? (
+                            <span className="who">
+                              <PersonName name={seatLabel} testId={`person-${seat}`} controls={`person-${personKey}`} open={openPerson === personKey} onToggle={() => setOpenPerson((k) => (k === personKey ? null : personKey))} />
+                            </span>
+                          ) : <span className="who">{seatLabel}</span>}
+                          {isOther && people.isHidden(seat) && <span className="tag tag-quiet" data-testid={`hidden-${seat}`}>{people.isBlocked(seat) ? 'Blocked' : 'Muted'}</span>}
                           {isTimedOut ? (
                             <span className="tag tag-afk" data-testid={`afk-${seat}`}>Timed out</span>
                           ) : frame && frame.activeSeats.includes(seat) && !frame.outcome ? (
@@ -1814,6 +1843,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
                             </button>
                           )}
                         </div>
+                        {isOther && openPerson === personKey && <PersonActions id={`person-${personKey}`} name={seatLabel} seat={seat} people={people} />}
                         {canExpelSeat && (
                           <div className="seat-expel">
                             <p className="seat-note">Missed turn clock. Any player can hand this seat to a bot.</p>
@@ -1855,6 +1885,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
                     );
                   })}
                 </ul>
+                {people.error && drawerTab === 'table' && <p className="msg" role="alert">{people.error}</p>}
                 {recoveryError && <p className="msg" role="alert">{recoveryError}</p>}
                 {recovery && (
                   <div className="recovery-box" data-testid="seat-recovery-notice" role="status">
@@ -2028,7 +2059,11 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
           </TabPanel>
           <TabPanel id="panel-chat" labelledBy="tab-chat" active={drawerTab === 'chat'} className="drawer-panel drawer-panel-chat">
               <div className="chat-bar">
-                <span className="chat-bar-title">Table Chat</span>
+                {isChatHost && chatSettings ? (
+                  <button type="button" className="quiet chat-mute-btn" data-testid="chat-settings-toggle" aria-expanded={chatSwitchesOpen} aria-controls={chatSwitchesOpen ? 'chat-switches' : undefined} onClick={() => setChatSwitchesOpen((o) => !o)}>
+                    Chat settings
+                  </button>
+                ) : <span className="chat-bar-title">Table Chat</span>}
                 <button
                   type="button"
                   id="mute-toggle"
@@ -2048,6 +2083,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
                   <span>{chatMuted ? 'Table chat muted' : 'Mute table chat'}</span>
                 </button>
               </div>
+              {isChatHost && chatSettings && chatSwitchesOpen && <ChatSwitches tableId={tableId} token={token!} settings={chatSettings} />}
               <div ref={chatFeedRef} id="chat-feed" className="chat-feed" data-testid="chat-feed" role="log" aria-live="polite" aria-label="Table chat messages">
                 {token === null ? (
                   <div className="chat-empty">
@@ -2058,12 +2094,14 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
                       </button>
                     )}
                   </div>
-                ) : chatMessages.length === 0 ? (
+                ) : shownMessages.length === 0 ? (
                   <p className="chat-empty">No messages yet. Say hello to the table.</p>
                 ) : (
-                  chatMessages.map((m) => {
+                  shownMessages.map((m) => {
                     const seatIndex = Math.max(0, seatList.indexOf(m.seat));
                     const mine = m.seat === activeSeatId;
+                    const canAct = !mine && token !== null && !shared;
+                    const personKey = `msg-${m.id}`;
                     return (
                       <article
                         key={m.id}
@@ -2075,16 +2113,33 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
                         <div className="chat-msg-head">
                           <span className="chat-msg-author">
                             <span className="shape" aria-hidden="true">{SEAT_SHAPES[seatIndex % SEAT_SHAPES.length]}</span>
-                            <span className="chat-msg-name">{name(m.seat)}</span>
+                            {canAct ? (
+                              <PersonName name={name(m.seat)} testId="chat-person" controls={`person-${personKey}`} open={openPerson === personKey} onToggle={() => setOpenPerson((k) => (k === personKey ? null : personKey))} />
+                            ) : <span className="chat-msg-name">{name(m.seat)}</span>}
                           </span>
                           <time className="chat-msg-time" dateTime={new Date(m.ts).toISOString()}>{formatChatTime(m.ts)}</time>
                         </div>
                         <p className="chat-msg-text">{m.text}</p>
+                        {canAct && openPerson === personKey && (
+                          <PersonActions id={`person-${personKey}`} name={name(m.seat)} seat={m.seat} people={people} onHidden={(what) => setHiddenNotice({ seat: m.seat, name: name(m.seat), what })}>
+                            <ReportButton tableId={tableId} token={token} messageId={m.id} />
+                          </PersonActions>
+                        )}
                       </article>
                     );
                   })
                 )}
               </div>
+              {hiddenNotice && people.isHidden(hiddenNotice.seat) && (
+                <div className="chat-hidden-notice" data-testid="chat-hidden-notice">
+                  <span role="status">{hiddenNotice.name} {hiddenNotice.what}</span>
+                  <button ref={undoHideRef} type="button" className="quiet" disabled={people.busy === hiddenNotice.seat} onClick={() => {
+                    if (hiddenNotice.what === 'muted') people.setMuted(hiddenNotice.seat, false);
+                    else void people.setBlocked(hiddenNotice.seat, false);
+                  }}>Undo</button>
+                </div>
+              )}
+              {people.error && drawerTab === 'chat' && <p className="msg chat-error" role="alert">{people.error}</p>}
               {chatError && <p className="msg chat-error" data-testid="chat-error" role="alert">{chatError}</p>}
               <div className="chat-footer">
                 <div className="reaction-strip" role="group" aria-label="Quick reactions">
@@ -2103,7 +2158,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
                     </button>
                   ))}
                 </div>
-                <form id="chat-form" className="chat-form" data-testid="chat-form" onSubmit={submitChat}>
+                {chatSettings?.reactionsOnly ? <p className="chat-reactions-only" data-testid="chat-reactions-only-label">Reactions only</p> : <form id="chat-form" className="chat-form" data-testid="chat-form" onSubmit={submitChat}>
                   <input
                     id="chat-input"
                     data-testid="chat-input"
@@ -2123,7 +2178,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
                   >
                     Send
                   </button>
-                </form>
+                </form>}
               </div>
           </TabPanel>
           <TabPanel id="panel-rules" labelledBy="tab-rules" active={drawerTab === 'rules'} className="rules-panel" testId="rules-panel">
@@ -2405,7 +2460,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
             </div>
           )}
         </div>
-        {reactionToast && !chatMuted && (
+        {reactionToast && !chatMuted && !people.isHidden(reactionToast.seat) && (
           <div className="reaction-toast-wrap" id="reaction-toast" data-testid="reaction-toast" role="status" aria-live="polite" inert={overlayDrawer}>
             <div className="reaction-toast">
               <span className={`reaction-toast-icon${REACTION_BY_ID[reactionToast.reaction]?.tone === 'warn' ? ' warn' : ''}`} aria-hidden="true">
