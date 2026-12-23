@@ -117,9 +117,9 @@ test('malformed moves are refused with a reason, never thrown', () => {
   assert.equal(errorOf(s, 's1', { kind: 'draw' }), 'It is not your turn yet.');
 });
 
-test('the bot takes the highest-scoring placement, deterministically for an rng seed', () => {
+test('the hard bot takes a three-tile bed over a lone tile, and the bot is deterministic for an rng seed', () => {
   const s = rig(start(), 's0', ['t-8', 't-1'], [[0, 0, 'herb'], [2, 0, 'herb'], [4, 4, 'bloom']]);
-  assert.deepEqual(terraces.computeBotMove(s, 's0', createRng('b')), { kind: 'place', tile: 't-8', x: 1, y: 0 });
+  assert.deepEqual(terraces.computeBotMove(s, 's0', createRng('b'), 'hard'), { kind: 'place', tile: 't-8', x: 1, y: 0 });
   const t = start();
   assert.deepEqual(terraces.computeBotMove(t, 's0', createRng('same')), terraces.computeBotMove(t, 's0', createRng('same')));
 });
