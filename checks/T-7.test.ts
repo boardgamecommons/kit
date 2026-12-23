@@ -21,7 +21,7 @@ test('1 human and 3 bots play Hearts; every non-human move comes from a seat lab
       // Play through at least two full tricks.
       for (let i = 0; i < 30 && f.log.filter((e) => e.seat !== f.seat).length < 12; i++) {
         if (f.legalMoves.length) me.send({ t: 'move', move: f.legalMoves[0], clientMoveId: `h${i}` });
-        f = ((await me.next((m) => m.t === 'frame' && m.frame.seq > f.seq && (m.frame.legalMoves.length > 0 || !!m.frame.outcome), 15_000)) as any).frame;
+        f = await me.turnAfter(f.seq, 15_000);
       }
       const movers = new Set(f.log.map((e) => e.seat));
       for (const s of movers) assert.ok(s === f.seat || f.bots.includes(s), `seat ${s} moved but is neither the human nor a labelled bot`);

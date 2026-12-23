@@ -145,8 +145,9 @@ test('MatchRoom makes zero same-state duplicate status and view RPCs across move
 
     records.length = 0;
     conn.ws.send(JSON.stringify({ t: 'move', move: { kind: 'step' }, clientMoveId: 'm1' }));
-    const f1 = (await conn.next()).frame;
-    assert.equal(f1.seq, 4, 'human move + 3 bot moves');
+    const seqs: number[] = [];
+    while (seqs.at(-1) !== 4) seqs.push((await conn.next()).frame.seq);
+    assert.deepEqual(seqs, [1, 2, 3, 4], 'human move + 3 bot moves, a frame each');
     assert.deepEqual(duplicateCounts(records), { statusDups: 0, viewDups: 0 });
     conn.ws.close();
 

@@ -44,8 +44,7 @@ test('a move writes its own log row, not the whole record again: the snapshot st
     const sizes: { seq: number; bytes: number }[] = [];
     for (let i = 0; i < 40 && !frame.outcome; i++) {
       seat.send({ t: 'move', move: frame.legalMoves[0], clientMoveId: `w${i}` });
-      // The bots' moves come one frame each; the last is the one that needs this seat again.
-      frame = ((await seat.next((m) => m.t === 'frame' && m.frame.seq > frame.seq && (m.frame.legalMoves.length > 0 || !!m.frame.outcome), 30_000)) as any).frame;
+      frame = await seat.turnAfter(frame.seq, 30_000);
       if (i === 5 || i === 39) sizes.push({ seq: frame.seq, bytes: snapshotBytes() });
     }
     seat.close();
