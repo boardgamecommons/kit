@@ -500,6 +500,18 @@ test('distinct tester accounting, atomic 403 pre-check, structured cap errors, a
     assert.equal(analyticsBody.monthlyTablesLimit, tablesBefore403);
     assert.match(analyticsBody.resetsAt, /^\d{4}-\d{2}-01T00:00:00\.000Z$/);
 
+    // The host admin can raise the tester limit: the 51st player then starts a table, and the monthly limit is left as it was.
+    const secret = { authorization: 'Bearer secret' };
+    assert.equal((await call('POST', 'limits', { testersPerLink: 51 })).status, 403, 'only the admin sets it');
+    assert.equal((await call('POST', 'limits', {}, secret)).status, 400);
+    assert.equal((await call('POST', 'limits', { testersPerLink: -1 }, secret)).status, 400);
+    const raised = await call('POST', 'limits', { testersPerLink: 51 }, secret);
+    assert.deepEqual(await raised.json(), { monthlyTables: tablesBefore403, testersPerLink: 51 });
+    assert.equal((await call('POST', `tables/${returningTableId}/join`, { nickname: 'newbie', testerId: 'tester-51' })).status, 200);
+    const refused = await call('POST', 'tables', { linkToken: 'link1', seats: 2, bots: [], testerId: 'tester-52' });
+    assert.equal(refused.status, 403);
+    assert.match((await refused.json()).error, /51-tester/);
+
     // Waitlist endpoint validates input and stores only contact + tier.
     assert.equal((await call('POST', 'waitlist', { contact: 'not-an-email', tier: 'creator_pro' })).status, 400);
     assert.equal((await call('POST', 'waitlist', { contact: 'dev@studio.com', tier: 'invalid_tier' })).status, 400);
@@ -794,7 +806,7 @@ test('GET games/:id/analytics runs constant analytics queries regardless of vers
       const body = (await res.json()) as { versions: unknown[] };
       assert.equal(body.versions.length, versionCount);
 
-      // Auth lookup (gameByLink) + latest version name lookup + 3 quota headroom lookups (setting, tablesSince, testers) + 4 analytics queries (versionsOf, tablesForGame, feedbackForGame, issueReportsForGame).
+      // Auth lookup (gameByLink) + latest version name lookup + 4 quota headroom lookups (two settings, tablesSince, testers) + 4 analytics queries (versionsOf, tablesForGame, feedbackForGame, issueReportsForGame).
       const analyticsQueries = queries.filter(
         (sql) =>
           !sql.includes('FROM games WHERE link_token = ?') &&
@@ -804,7 +816,7 @@ test('GET games/:id/analytics runs constant analytics queries regardless of vers
           !sql.includes('FROM seats WHERE link_token = ?'),
       );
       assert.ok(analyticsQueries.length <= 4, `Expected at most 4 analytics queries for ${versionCount} versions, got ${analyticsQueries.length}: ${analyticsQueries.join(' | ')}`);
-      assert.equal(queries.length, 9, `Expected 9 total queries for ${versionCount} versions, got ${queries.length}`);
+      assert.equal(queries.length, 10, `Expected 10 total queries for ${versionCount} versions, got ${queries.length}`);
     } finally {
       rawDb.close();
       rmSync(dir, { recursive: true, force: true });

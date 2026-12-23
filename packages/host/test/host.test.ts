@@ -153,6 +153,7 @@ test('the hosted host publishes, seats and plays a table, and serves frames with
     const status = (await call('GET', '/api/v1/status', undefined, 'admin-secret')).body;
     assert.deepEqual(status.protocols, { spoken: [1], live: [1], missing: [] }, 'the host speaks every protocol its live bundles declare');
     assert.deepEqual(status.monthlyTables, { limit: 1, started: 1 });
+    assert.equal(status.testersPerLink, 50);
     const refused = await mf.dispatchFetch(new URL(`/api/v1/tables/${table.tableId}/ws?token=nope`, url), { headers: { upgrade: 'websocket' } });
     assert.equal(refused.status, 403, 'a token that holds no seat is refused');
 
