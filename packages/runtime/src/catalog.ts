@@ -346,7 +346,7 @@ export function catalogOn(db: Db) {
         run('INSERT INTO reclaim_attempts (table_id, attempted) VALUES (?, ?)', tableId, now);
       });
     },
-    redeemReclaimToken(tableId: string, hash: string, kind: 'token' | 'code', now: number, newSeatToken: string) {
+    redeemReclaimToken(tableId: string, hash: string, kind: 'token' | 'code', now: number, newSeatToken: string, testerId?: string | null) {
       return db.transaction(() => {
         const col = kind === 'token' ? 'token_hash' : 'code_hash';
         const row = one<{ token_hash: string; seat: string }>(
@@ -361,7 +361,7 @@ export function catalogOn(db: Db) {
         if (seatIndex !== undefined && bots.includes(Number(seatIndex))) return null;
         if (run('UPDATE reclaim_tokens SET redeemed = ? WHERE token_hash = ? AND redeemed IS NULL', now, row.token_hash).changes !== 1) return null;
         run('DELETE FROM reclaim_tokens WHERE table_id = ? AND seat = ? AND redeemed IS NULL', tableId, row.seat);
-        if (run('UPDATE seats SET token = ? WHERE table_id = ? AND seat = ?', newSeatToken, tableId, row.seat).changes !== 1) return null;
+        if (run('UPDATE seats SET token = ?, tester_id = COALESCE(?, tester_id) WHERE table_id = ? AND seat = ?', newSeatToken, testerId ?? null, tableId, row.seat).changes !== 1) return null;
         const seatRow = one<{ nickname: string }>('SELECT nickname FROM seats WHERE table_id = ? AND seat = ?', tableId, row.seat);
         if (!seatRow) return null;
         return { seat: row.seat, nickname: seatRow.nickname, token: newSeatToken };

@@ -39,7 +39,7 @@ export function Arrival({ tableId, info, onSeated, onWatch, initialError = '' }:
   const onSubmit = (kind: 'join' | 'reclaim') => (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const field = (name: string) => String(new FormData(e.currentTarget).get(name) ?? '').trim();
-    void send(kind, kind === 'join' ? { nickname: field('nickname'), testerId: testerId() } : { code: field('code') });
+    void send(kind, kind === 'join' ? { nickname: field('nickname'), testerId: testerId() } : { code: field('code'), testerId: testerId() });
   };
 
   const openSeats = info?.seats.filter((s) => !s.bot && s.nickname === null).length ?? 0;

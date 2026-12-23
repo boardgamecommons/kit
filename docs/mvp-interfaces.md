@@ -106,7 +106,7 @@ All commands take `--json` and then print one JSON line last.
 | `POST /api/v1/tables/:id/leave` `{token}` | seated player leaves the table and hands their seat to a bot; 403 for non-seat, 410 if revoked |
 | `POST /api/v1/tables/:id/expel` `{token, seat}` | seated player expels a timed-out opponent seat into a bot; 400 if `seat` missing, 403 for non-seat, 410 if revoked |
 | `POST /api/v1/tables/:id/reclaim-token` `{token}` (or `Authorization: Bearer`) | `{seat, reclaimToken, code, reclaimUrl, expiresAt}`; 15-minute single-use seat recovery link and 6-character code; 403 for non-seat, 410 if revoked |
-| `POST /api/v1/tables/:id/reclaim` `{token}` or `{code}` | `{seat, token, nickname}`; redeems a recovery token or 6-character code and disconnects the prior session; 400 if both missing, 403 if invalid, used or expired, 410 if revoked |
+| `POST /api/v1/tables/:id/reclaim` `{token, testerId?}` or `{code, testerId?}` | `{seat, token, nickname}`; redeems a recovery token or 6-character code and disconnects the prior session; the seat then belongs to the browser `testerId` names; 400 if both missing, 403 if invalid, used or expired, 410 if revoked |
 | `POST /api/v1/tables/:id/seats/:seat/reissue` `{token}` (or `Authorization: Bearer`) | `{seat, nickname, reclaimToken, code, reclaimUrl, expiresAt}`; table host (`s0`) rotates another human seat's token, disconnects them and issues a recovery link; 400 for bot seat, 403 if not `s0`, 404 if unoccupied, 410 if revoked |
 | `POST /api/v1/tables/:id/abandon` `{token}` | marks the caller's seat as abandoned (`handleAbandon`); 403 for non-seat, 410 if revoked |
 | `GET /api/v1/push/vapid-public-key` | `{publicKey}` for browser `PushManager.subscribe` |
@@ -126,9 +126,9 @@ All commands take `--json` and then print one JSON line last.
 | `GET /api/v1/games` | 404: there is no public index in Phase 1 |
 
 **Blocks.** A block is between two browser ids (`testerId`), which is all the host knows a player by until there are accounts: clearing
-the browser's storage escapes it. It works both ways and covers tables strangers can find and their rematches, never a private link.
+the browser's storage escapes it, and so does joining with no `testerId`. It works both ways and covers tables strangers can find and their rematches, never a private link.
 `Catalog.keptApart(testerId, tableId)` is the one test; anything that seats people together must ask it. A `GET` names its browser in
-the `x-bgc-tester` header, never in the address. With it, `GET tables/:id` adds `blocked: {seat: block id}` for the caller's own blocks.
+the `x-bgc-tester` header, never in the address. With it and the token of a seat at that table, `GET tables/:id` adds `blocked: {seat: block id}` for the caller's own blocks.
 No answer carries another player's id. Muting is not the host's business: the shell keeps it in the browser, for that table.
 
 **Word filter.** Names and chat holding a word in `packages/runtime/src/filter-words.ts` are refused, not starred out. It is on at every

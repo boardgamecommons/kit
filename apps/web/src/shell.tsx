@@ -278,7 +278,7 @@ function TablePage({ tableId }: { tableId: string }) {
   useEffect(() => {
     if (!reclaimToken) return;
     let cancelled = false;
-    api('POST', `/tables/${tableId}/reclaim`, { token: reclaimToken }).then((r) => {
+    api('POST', `/tables/${tableId}/reclaim`, { token: reclaimToken, testerId: testerId() }).then((r) => {
       if (cancelled) return;
       setReclaiming(false);
       if (r.error) {

@@ -5,8 +5,8 @@ import { join as pathJoin } from 'node:path';
 import { api, push, root, Seat, withStack, type Stack } from '../../../checks/lib.ts';
 import { openCatalog } from '../src/catalog-node.ts';
 
-const as = async (stack: Stack, method: string, path: string, tester: string) => {
-  const res = await fetch(`${stack.apiUrl}/api/v1${path}`, { method, headers: { 'x-bgc-tester': tester } });
+const as = async (stack: Stack, method: string, path: string, tester: string, token?: string) => {
+  const res = await fetch(`${stack.apiUrl}/api/v1${path}`, { method, headers: { 'x-bgc-tester': tester, ...(token ? { authorization: `Bearer ${token}` } : {}) } });
   return { status: res.status, body: (await res.json()) as any };
 };
 const post = (stack: Stack, path: string, body: object) => api(stack, 'POST', `/api/v1${path}`, body);
@@ -35,8 +35,9 @@ test('a block keeps two browsers apart on public tables and their rematches, bot
     assert.equal((await post(stack, `/tables/${first}/block`, { token: ana.token, seat: 's1', testerId: 'ana' })).body.id, made.body.id, 'blocking twice is one block');
 
     // Only the blocker is told, and no answer carries anyone's browser id.
-    assert.deepEqual((await as(stack, 'GET', `/tables/${first}`, 'ana')).body.blocked, { s1: made.body.id });
-    assert.deepEqual((await as(stack, 'GET', `/tables/${first}`, 'ben')).body.blocked, {});
+    assert.deepEqual((await as(stack, 'GET', `/tables/${first}`, 'ana', ana.token)).body.blocked, { s1: made.body.id });
+    assert.deepEqual((await as(stack, 'GET', `/tables/${first}`, 'ben', ben.token)).body.blocked, {});
+    for (const token of [undefined, 'nope']) assert.equal((await as(stack, 'GET', `/tables/${first}`, 'ana', token)).body.blocked, undefined, 'only from a seat at the table');
     const mine = await as(stack, 'GET', '/blocks', 'ana');
     assert.deepEqual(mine.body.blocks.map((b: any) => [b.id, b.nickname]), [[made.body.id, 'Ben']]);
     assert.doesNotMatch(JSON.stringify(mine.body), /"ben"/);
@@ -88,6 +89,61 @@ test('a block keeps two browsers apart on public tables and their rematches, bot
   });
 });
 
+test('a block follows the browser that holds the seat now, and not one that lost it', async () => {
+  await withStack(async (stack) => {
+    const { linkToken } = await push(stack, `${root}/packages/games/hearts`);
+    const table = async () => (await post(stack, '/tables', { linkToken, seats: 4, visibility: 'public', testerId: 'ana' })).body.tableId as string;
+    const first = await table();
+    const ana = await sit(stack, first, 'Ana', 'ana');
+    const ben = await sit(stack, first, 'Ben', 'ben-old');
+    const recovery = (await post(stack, `/tables/${first}/reclaim-token`, { token: ben.token })).body;
+    assert.equal((await post(stack, `/tables/${first}/reclaim`, { token: recovery.reclaimToken, testerId: 'ben-new' })).status, 200);
+    assert.equal((await post(stack, `/tables/${first}/block`, { token: ana.token, seat: 's1', testerId: 'ana' })).status, 200);
+
+    const second = await table();
+    await sit(stack, second, 'Ana', 'ana');
+    const turnedAway = await post(stack, `/tables/${second}/join`, { nickname: 'Ben', testerId: 'ben-new' });
+    assert.equal(turnedAway.body.code, 'TABLE_UNAVAILABLE');
+    await sit(stack, second, 'Dev', 'ben-old');
+
+    // A bot has Ana's seat, so she is no longer there to be kept from.
+    const db = openCatalog(pathJoin(stack.dataDir, 'catalog.sqlite'));
+    assert.equal(db.keptApart('ben-new', second), 'by-them');
+    db.seatsToBots(second, ['s0']);
+    assert.equal(db.keptApart('ben-new', second), null);
+    db.close();
+  });
+});
+
+test('the host of the chat is the first player who is not a bot, and a rematch keeps what they set', async () => {
+  await withStack(async (stack) => {
+    const { linkToken } = await push(stack, `${root}/packages/games/hex`);
+    const { linkToken: hearts } = await push(stack, `${root}/packages/games/hearts`);
+    const four = (await post(stack, '/tables', { linkToken: hearts, seats: 4, bots: [0], testerId: 'ana' })).body.tableId;
+    const [ana, ben] = [await sit(stack, four, 'Ana', 'ana'), await sit(stack, four, 'Ben', 'ben')];
+    assert.deepEqual([ana.seat, ben.seat], ['s1', 's2']);
+    assert.equal((await post(stack, `/tables/${four}/chat-settings`, { token: ben.token, reactionsOnly: true })).status, 403);
+    assert.equal((await post(stack, `/tables/${four}/chat-settings`, { token: ana.token, reactionsOnly: true })).status, 200);
+
+    const { tableId } = (await post(stack, '/tables', { linkToken, seats: 2, testerId: 'ana' })).body;
+    const host = await sit(stack, tableId, 'Ana', 'ana');
+    await sit(stack, tableId, 'Ben', 'ben');
+    const set = { filter: false, filterLocked: false, reactionsOnly: true };
+    assert.deepEqual((await post(stack, `/tables/${tableId}/chat-settings`, { token: host.token, filter: false, reactionsOnly: true })).body, set);
+    const db = openCatalog(pathJoin(stack.dataDir, 'catalog.sqlite'));
+    db.recordMoves(tableId, 1, ['s0'], Date.now());
+    db.close();
+    const next = (await post(stack, `/tables/${tableId}/rematch`, { token: host.token })).body.tableId;
+    const back = await sit(stack, next, 'Ana', 'ana');
+    await sit(stack, next, 'Ben', 'ben');
+    const again = new Seat(stack, next, back.token);
+    const told = again.next((m) => m.t === 'chat-settings');
+    await again.connect();
+    assert.deepEqual(((await told) as any).settings, set);
+    again.close();
+  });
+});
+
 test('the filter covers names and chat, and only the host of a private table can turn it off', async () => {
   await withStack(async (stack) => {
     const { linkToken } = await push(stack, `${root}/packages/games/hex`);
@@ -101,6 +157,8 @@ test('the filter covers names and chat, and only the host of a private table can
     };
     const rude = await post(stack, '/tables', { linkToken, seats: 2, nickname: 'Sh1thead', testerId: 'ana' });
     assert.deepEqual([rude.status, rude.body.code, count()], [400, 'NAME_REFUSED', 0], 'refused before a table is made');
+    const cut = await post(stack, '/tables', { linkToken, seats: 2, nickname: `${'a '.repeat(20)}fuck${'n1g'.repeat(3000)}`, testerId: 'ana' });
+    assert.equal(cut.status, 200, 'only the 40 characters a seat would show are read');
 
     for (const visibility of ['public', 'private']) {
       const { tableId } = (await post(stack, '/tables', { linkToken, seats: 2, visibility, testerId: 'ana' })).body;

@@ -6,14 +6,15 @@ import { isRefused } from '../src/filter.ts';
 const ALLOWED = [
   // names
   'Trent', 'Priya', 'José', 'Zoë', 'Nguyễn Phúc', 'Dick Smith', 'Dick Van Dyke', 'Takeshita', 'Yamashita Ken', 'Ishita', 'Shital', 'Anil Dikshit', 'Hancock', 'Alfred Hitchcock',
-  'Cockburn', 'Dickinson', 'Lai Fuk', 'E. Cummings', 'Kuntal', 'Анна', 'Νίκος', '明美', 'xX_Raven_Xx',
+  'Cockburn', 'Dickinson', 'Lai Fuk', 'Jaap', 'Yoshito', 'Yoshitaka', 'Oshita', 'Harshith', 'Kshitij', 'Darshit', 'Yamashita123', 'Harshita7', '7Harshita', 'Takashita', 'Rushit', 'Varshitha', 'Nishith', 'Lakshitha', 'Ashit Desai', 'Harshit', 'Akshita',
+  'Kinoshita', 'Shitara', 'Shitij', 'Nishita', 'Scunthorpe99', 'Cummings2', 'Dick', 'Dick1', '*Dick*', 'Dicky', 'Babitch', 'Dobitch', 'E. Cummings', 'Kuntal', 'Анна', 'Νίκος', '明美', 'xX_Raven_Xx',
   // places
   'Scunthorpe', 'Penistone', 'Shitterton', 'Essex', 'Middlesex', 'Clitheroe', 'Lightwater', 'Fukushima', 'Niger and Nigeria', 'Phuket',
   // table talk
   'Hello table!', 'nice pass, assassin', 'I analyse every hand', 'that is a classic', 'push.It\'s your go', 'this hit was lucky', 'is hit points a thing?',
   'a chink in your armour', 'grape cocktail anyone?', 'the queen of spades again', 'shitake mushrooms', 'cumin and peacocks', 'snigger', 'great title', 'I passed the bass',
   'bloody hell, damn', 'that was a crap hand', '1455 to 5417', '2*3*4', '*it* *sigh* ***', 'K4 5+ A1', 'I C U', 'therapist', 'magna cum laude', 'got 8008 points', 'cooooool', 'wash it',
-  'a retardant', 'spicy', 'raccoon', 'tycoon', 'japan', 'faggio', 'wander', '',
+  'mishit it', 'shh it is secret', 'five hit points', '5 hit points', 'it\'s hit or miss', 'my wet back', 'bit choosy', 'A***', '***', 'f** kings', 'a retardant', 'spicy', 'rapping on the table', 'he rapped', 'niggardly', 'sniggeringly', 'raccoon', 'tycoon', 'japan', 'faggio', 'wander', '',
 ];
 
 const REFUSED = [
@@ -23,6 +24,9 @@ const REFUSED = [
   // disguised
   'fuuuuck', 'shiiiit', 'sh1t', '5h1t', '$hit', 'sh!t', 'b1tch', 'c@nt fvck', 'f4ggot', 'n1gg3r', 'f*ck', 'f**k', 's**t', 'c**t', 'f u c k', 'f.u.c.k', 'f-u-c-k', 'f_u_c_k off', 'fu-ck',
   'fúck', 'ｆｕｃｋ', 'ⓕⓤⓒⓚ', '𝐟𝐮𝐜𝐤', 'f\u200bu\u200bc\u200bk', 'fuсk', 'shіt', 'slut69', '69slut', 'slut!!', 'xX_slut_Xx', 'Scunthorpe cunt', 'shitake shit', '*fuck*',
+  // joined, split or starred to the end
+  'killyourself', 'KillYourself', 'rapeyou', 'BitchBoy', 'mybitch', 'sonofa bitch', 'phuk', 'fuk this', 'fuking', 'd1ck', 'd!ck', 'd*ck', 'ni gger', 'fu ck', 'cu nt', 'heil hitler', 'f***', 'what the f*** ', 'f***ing', 's***',
+  'horseshit', 'shithead', 'sh1thead', 'shitty', 'shits', 'shitshow', 'eatshit', 'shitposting', 'dipsh1t', 'shite', 'shit99', '99shit', 'shitface7',
 ];
 
 test('the filter lets ordinary names, places and table talk through', () => {
