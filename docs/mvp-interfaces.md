@@ -15,7 +15,7 @@ and in the checks in the same commit, and say why in the commit message.
 | `packages/games/<hearts\|hex\|terraces>/src/index.ts` | default export: a `Game` |
 | `packages/sandbox/src/index.ts` | `@boardgamecommons/sandbox`: QuickJS-Wasm worker pool that runs a game's rules with no I/O. Subpath `./realm` (`src/realm.ts`) is the same engine inside one thread, for hosts without worker threads |
 | `packages/presentation/src/index.ts` | `@boardgamecommons/presentation`: shared table UI (`mount`, mirror, PixiJS stage, Adaptive Quality, sound) |
-| `packages/runtime/src/stack.ts` | `@boardgamecommons/runtime`: `startStack({dataDir, budget?: {maxRooms, maxBundleBytes}})` → `{apiUrl, shellUrl, sandboxUrl, dataDir, restart(), stop()}`; `restart()` keeps ports and storage. Subpaths `./api`, `./catalog`, `./push`, `./room`, `./security` ship source for Worker bundlers |
+| `packages/runtime/src/stack.ts` | `@boardgamecommons/runtime`: `startStack({dataDir, budget?: {maxRooms, maxBundleBytes}})` → `{apiUrl, shellUrl, sandboxUrl, dataDir, restart(), stop()}`; `restart()` keeps ports and storage. Subpaths `./api`, `./catalog`, `./limits`, `./push`, `./room`, `./security` ship source for Worker bundlers |
 | `packages/runtime/src/worker/` | all code that runs inside workerd (rooms); no `setTimeout`/`setInterval` |
 | `packages/host` | `@boardgamecommons/host`: hosted Cloudflare Workers (`./api`, `./frames`), shipped as source. The API Worker runs rules itself (`src/rules.ts`): it needs `limits.cpu_ms`, and no sandbox binding |
 | `apps/web` | `@boardgamecommons/shell`: `<Shell apiBase gameArt table>` component (`.`): `gameArt(gameId)` is the picture shown until a game has drawn, `table` is a `TableInfo` the host already fetched and built stylesheet (`./shell.css`) |
@@ -78,7 +78,7 @@ All commands take `--json` and then print one JSON line last.
 | `GET /api/v1/versions/:versionId` | `{versionId, ...}` |
 | `POST /api/v1/versions/:versionId/revoke` | stops live tables on it (`{t: 'revoked'}` then close) within 10 s; later joins and tables get 410 |
 | Hosted host only (ticket 63): `POST /api/v1/designers` `{name}` with the admin secret as `Authorization: Bearer` | 201 `{designerId, token}`; the token is shown once and only its hash is kept. `POST /api/v1/designers/:id/withdraw` withdraws it. On the hosted host, publish and revoke need `Authorization: Bearer <Designer token>` (401 without, 403 for another Designer's game; the admin may revoke anything), and publish refuses `licence` or `assetLicences` outside ADR 0006 (c) with 400. Both hosts refuse a `hostProtocol` they don't speak with 400 |
-| Hosted host only (ticket 72), admin: `GET /api/v1/status`; `POST /api/v1/limits` `{monthlyTables?, testersPerLink?}` | `{protocols: {spoken, live, missing}, monthlyTables: {limit, started}, testersPerLink}`: a deploy must not go ahead while `missing` is non-empty. New tables past the month's limit (500 until set) get 429, and new testers past the link's limit (50 until set) get 403 |
+| Hosted host only (ticket 72), admin: `GET /api/v1/status`; `POST /api/v1/limits` `{monthlyTables?, testersPerLink?, rates?}` | `{protocols: {spoken, live, missing}, monthlyTables: {limit, started}, testersPerLink, rates}`: a deploy must not go ahead while `missing` is non-empty. New tables past the month's limit (500 until set) get 429, and new testers past the link's limit (50 until set) get 403. `rates` holds the visitor limits below; send only the numbers to change, such as `{"rates": {"tables": {"browser": 40}}}` |
 | `GET /api/v1/tables?visibility=public[&gameId=]` | `{tables: [{tableId, gameId, gameName, seats, humanSeatsTaken, botCount, openHumanSeats, hostNickname, turnSeconds, created, joinUrl}]}`: open, unfinished, unrevoked public tables for games cleared under their current name, newest first; a table appears once its host is seated, for 24 hours; 404 without `visibility=public` |
 | `POST /api/v1/games/:id/listing` `{listed}` | host admin only: `{gameId, listedName}`; clears the game for public tables under its current name, or takes it off. A later version with another name is not listed |
 | `POST /api/v1/tables` `{linkToken, seats, bots: [seatIndex], botDifficulty?, turnSeconds?, visibility?}` | `{tableId, joinUrl, visibility, botDifficulty}`; `normal` for a game without `botDifficulty`; `visibility` defaults to `private`, 403 (`PUBLIC_LISTING_NOT_ALLOWED`) if `public` on an unlisted game; uses the link's latest version; 400 outside the game's seat range; 429 past `maxRooms` |
@@ -108,6 +108,13 @@ All commands take `--json` and then print one JSON line last.
 | `POST /api/v1/waitlist` `{contact, tier}` | 201 `{ok: true, tier}` for a valid email and `creator_pro` or `host_pass`; 400 otherwise |
 | `GET /api/v1/qr?data=<text>` | SVG QR code (`image/svg+xml`) for `data`; 400 if `data` is missing or over 2000 characters |
 | `GET /api/v1/games` | 404: there is no public index in Phase 1 |
+
+**Visitor limits (hosted host only).** Each action counts by browser, by address and by game link, in a window of `seconds`
+that opens at the first call. A call past any of the three gets 429 with `Retry-After`, `code: 'RATE_LIMITED'`, `resetsAt` and a
+sentence for the player; on the socket, chat and reactions get the sentence as `{t: 'error'}`. The host admin and Designer tokens are
+exempt. The actions are `tables` (rematches too), `joins`, `chat`, `reactions`, `reports`, `feedback`, `waitlist` and `recovery`;
+`packages/runtime/src/limits.ts` holds the starting numbers. The browser is the `testerId` it sends, or the seat it plays. An
+address is stored only as a hash keyed with a secret that is replaced each UTC day.
 
 Seats are `s0`, `s1`, … in join order (bots take their listed indices). A turn clock that runs out logs
 `{type: 'turn-timeout'}` and the bot moves for that seat.

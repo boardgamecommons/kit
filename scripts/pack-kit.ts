@@ -26,7 +26,7 @@ const ENTRIES: Record<(typeof KIT)[number], string[]> = {
 // Subpaths served from the shipped src/ for a Worker bundler (host imports these; Node can't run them as TS).
 const SOURCE_EXPORTS: Partial<Record<(typeof KIT)[number], Record<string, string>>> = {
   sandbox: { './realm': './src/realm.ts' },
-  runtime: { './api': './src/api.ts', './catalog': './src/catalog.ts', './push': './src/push.ts', './room': './src/worker/index.ts', './security': './src/security.ts' },
+  runtime: { './api': './src/api.ts', './catalog': './src/catalog.ts', './limits': './src/limits.ts', './push': './src/push.ts', './room': './src/worker/index.ts', './security': './src/security.ts' },
 };
 const EXTRA: Partial<Record<(typeof KIT)[number], string[]>> = { cli: ['skills', 'templates', 'schemas'], runtime: ['src'], sandbox: ['src'] };
 // Unexported files omitted when staging source folders (shell exports ./dist/app.css; runtime exports ./dist/stack.js; sandbox exports ./dist/index.js & ./dist/worker.js).

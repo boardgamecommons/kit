@@ -62,6 +62,8 @@ export function catalogOn(db: Db) {
     CREATE TABLE IF NOT EXISTS push_subscriptions (table_id TEXT NOT NULL, seat TEXT NOT NULL, endpoint TEXT NOT NULL,
       p256dh TEXT NOT NULL, auth TEXT NOT NULL, warn_low_time INTEGER NOT NULL DEFAULT 1, updated INTEGER NOT NULL,
       PRIMARY KEY (table_id, seat, endpoint));
+    CREATE TABLE IF NOT EXISTS visits (k TEXT PRIMARY KEY, n INTEGER NOT NULL, resets INTEGER NOT NULL);
+    CREATE INDEX IF NOT EXISTS idx_visits_resets ON visits(resets);
     CREATE INDEX IF NOT EXISTS idx_versions_game_created ON versions(game_id, created);
     CREATE INDEX IF NOT EXISTS idx_tables_version_created ON tables(version_id, created);
     CREATE INDEX IF NOT EXISTS idx_tables_created ON tables(created);
@@ -144,6 +146,17 @@ export function catalogOn(db: Db) {
     liveProtocols: () => all<{ p: number }>('SELECT DISTINCT host_protocol AS p FROM versions WHERE revoked IS NULL ORDER BY p').map((r) => r.p),
     setting: (k: string) => one<{ v: string }>('SELECT v FROM settings WHERE k = ?', k)?.v,
     setSetting: (k: string, v: string) => run('INSERT INTO settings (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v', k, v),
+    /** Counts one call under every key, or, when any key is at its limit, counts nothing and returns the milliseconds until
+     * all of them have room (limits.ts). */
+    countVisit(counts: { key: string; limit: number }[], windowMs: number, now: number): number | null {
+      const rows = counts.map(({ key, limit }) => ({ key, limit, row: one<{ n: number; resets: number }>('SELECT n, resets FROM visits WHERE k = ? AND resets > ?', key, now) }));
+      const waits = rows.filter(({ limit, row }) => (row?.n ?? 0) >= limit).map(({ row }) => (row ? row.resets - now : windowMs));
+      if (waits.length) return Math.max(...waits);
+      if (rows.some(({ row }) => !row)) run('DELETE FROM visits WHERE resets <= ?', now);
+      for (const { key } of rows) run('INSERT INTO visits (k, n, resets) VALUES (?, 1, ?) ON CONFLICT (k) DO UPDATE SET n = n + 1', key, now + windowMs);
+      return null;
+    },
+    clearVisits: () => run('DELETE FROM visits'),
     /** Atomically persists a generated VAPID keypair if none is stored yet, returning the winning pair. */
     initVapidKeys(publicKey: string, privateKeyJwk: string): { publicKey: string; privateKeyJwk: string } {
       return db.transaction(() => {
@@ -236,6 +249,7 @@ export function catalogOn(db: Db) {
     seatInfoBySeat: (tableId: string, seat: string) => one<{ token: string; nickname: string }>('SELECT token, nickname FROM seats WHERE table_id = ? AND seat = ?', tableId, seat),
     seatFor: (tableId: string, token: string) => one<{ seat: string }>('SELECT seat FROM seats WHERE table_id = ? AND token = ?', tableId, token)?.seat,
     seatInfo: (tableId: string, token: string) => one<{ seat: string; nickname: string }>('SELECT seat, nickname FROM seats WHERE table_id = ? AND token = ?', tableId, token),
+    testerAt: (tableId: string, seat: string) => one<{ tester_id: string | null }>('SELECT tester_id FROM seats WHERE table_id = ? AND seat = ?', tableId, seat)?.tester_id ?? null,
     /** Distinct testers on a private link: deduplicated by tester_id when present, falling back to seat token. */
     testers: (linkToken: string) => one<{ n: number }>('SELECT COUNT(DISTINCT COALESCE(tester_id, token)) AS n FROM seats WHERE link_token = ?', linkToken)!.n,
     hasTester: (linkToken: string, testerId: string) =>

@@ -673,7 +673,8 @@ export class MatchRoom extends DurableObject<Env> {
       const pair = new WebSocketPair();
       const [client, server] = Object.values(pair);
       this.ctx.acceptWebSocket(server);
-      (server as any).serializeAttachment({ seat });
+      const visitor = req.headers.get('x-bgc-visitor');
+      (server as any).serializeAttachment({ seat, ...(visitor ? { visitor } : {}) });
       void this.run(async () => {
         const rec = this.load();
         if (!rec && !this.lobby) return server.close(1011, 'no match');
@@ -937,6 +938,22 @@ export class MatchRoom extends DurableObject<Env> {
     });
   }
 
+  /** Asks the catalogue whether this seat's visitor has reached a limit across every table (limits.ts), and returns the
+   * sentence for the player if so. Only the hosted host names a visitor. If the catalogue can't answer, the message goes
+   * out: the room's own limits per seat still hold. */
+  private async overLimit(ws: WebSocket, action: 'chat' | 'reactions'): Promise<string | null> {
+    const { seat, visitor } = (ws as any).deserializeAttachment() as { seat: SeatId; visitor?: string };
+    if (!visitor) return null;
+    try {
+      const res = await this.env.TELEMETRY.fetch('http://telemetry/visit', { method: 'POST', body: JSON.stringify({ action, tableId: this.meta!.tableId, seat, address: visitor }) });
+      if (res.ok) return ((await res.json()) as { message?: string }).message ?? null;
+      console.error(`visit not counted: ${res.status}`);
+    } catch (e) {
+      console.error(`visit not counted: ${(e as Error).message}`);
+    }
+    return null;
+  }
+
   async webSocketMessage(ws: WebSocket, data: string | ArrayBuffer) {
     if (frameByteLength(data) > MAX_WS_FRAME_BYTES) {
       return this.send(ws, { t: 'error', error: 'Message exceeds the maximum size limit.' });
@@ -1050,6 +1067,8 @@ export class MatchRoom extends DurableObject<Env> {
         if (Number(recent?.count ?? 0) >= CHAT_RATE_LIMIT) {
           return this.send(ws, { t: 'error', error: 'You are sending chat messages too quickly. Wait a few seconds and try again.', clientMessageId });
         }
+        const over = await this.overLimit(ws, 'chat');
+        if (over) return this.send(ws, { t: 'error', error: over, clientMessageId });
         sql.exec('INSERT INTO chat (id, seat, text, ts) VALUES (?, ?, ?, ?)', clientMessageId, seat, text, now);
         sql.exec('DELETE FROM chat WHERE n NOT IN (SELECT n FROM chat ORDER BY n DESC LIMIT ?)', CHAT_HISTORY_LIMIT);
         const message: ChatMessage = { id: clientMessageId, seat, text, ts: now };
@@ -1066,6 +1085,8 @@ export class MatchRoom extends DurableObject<Env> {
         if (last !== undefined && now - last < REACTION_RATE_WINDOW_MS) {
           return this.send(ws, { t: 'error', error: 'Wait a moment before sending another reaction.' });
         }
+        const over = await this.overLimit(ws, 'reactions');
+        if (over) return this.send(ws, { t: 'error', error: over });
         this.reactionTimes.set(seat, now);
         this.broadcastMessage({
           t: 'reaction',

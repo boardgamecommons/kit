@@ -1,0 +1,91 @@
+// The visitor limits (boardgamecommons#97) on the hosted host's own Workers: the address reaches the Catalog through the
+// Worker, and chat and reactions count across every table a visitor sits at.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { join, resolve } from 'node:path';
+import { Miniflare, Response as MfResponse } from 'miniflare';
+import { bundleGame } from '../../cli/src/bundle.ts';
+import { workerModules } from './worker.ts';
+
+const root = resolve(import.meta.dirname, '../../..');
+
+test('tables, chat and reactions are limited per visitor across tables, by the address Cloudflare gives', async () => {
+  const mf = new Miniflare({
+    name: 'bgc-host-api',
+    ...(await workerModules('src/api.ts')),
+    compatibilityDate: '2026-07-01',
+    compatibilityFlags: ['nodejs_compat'],
+    durableObjects: { CATALOG: { className: 'Catalog', useSQLite: true }, ROOMS: { className: 'MatchRoom', useSQLite: true } },
+    r2Buckets: ['BUNDLES'],
+    bindings: { SHELL_URL: 'https://play.test', FRAMES_URL: 'https://frames.test', ADMIN_SECRET: 'admin-secret' },
+    serviceBindings: { TELEMETRY: { name: 'bgc-host-api', entrypoint: 'TelemetryEntrypoint' }, ASSETS: async () => new MfResponse('shell') },
+  });
+  try {
+    const call = async (address: string, path: string, body: unknown, bearer?: string) => {
+      const res = await mf.dispatchFetch(`https://play.test/api/v1/${path}`, { method: 'POST', headers: { 'cf-connecting-ip': address, ...(bearer ? { authorization: `Bearer ${bearer}` } : {}) }, body: JSON.stringify(body) });
+      return { status: res.status, retryAfter: res.headers.get('retry-after'), body: (await res.json()) as any };
+    };
+    const { body: ada } = await call('192.0.2.1', 'designers', { name: 'Ada' }, 'admin-secret');
+    const bundled = await bundleGame(join(root, 'checks/fixtures/hostile'));
+    const pub = await call('192.0.2.1', 'publish', {
+      manifest: { ...bundled.manifest, minSeats: 2, maxSeats: 2, licence: 'MIT', assetLicences: ['CC0-1.0'], hostProtocol: 1 },
+      files: Object.fromEntries(Object.entries(bundled.files).map(([p, b]) => [p, Buffer.from(b).toString('base64')])),
+    }, ada.token);
+    assert.equal(pub.status, 200, JSON.stringify(pub.body));
+
+    const start = (address: string, testerId: string) => call(address, 'tables', { linkToken: pub.body.linkToken, seats: 2, testerId });
+    /** Maya and Leo at a new table, each at an address of their own. */
+    const sit = async () => {
+      const { tableId } = (await start('192.0.2.50', `maker-${Math.random()}`)).body;
+      const open = async (name: string, address: string) => {
+        const { token } = (await call(address, `tables/${tableId}/join`, { nickname: name, testerId: name })).body;
+        const res = await mf.dispatchFetch(`https://play.test/api/v1/tables/${tableId}/ws?token=${token}`, { headers: { upgrade: 'websocket', 'cf-connecting-ip': address, 'x-bgc-visitor': 'forged' } });
+        const ws = res.webSocket!;
+        const inbox: any[] = [];
+        ws.addEventListener('message', (e) => inbox.push(JSON.parse(String(e.data))));
+        ws.accept();
+        /** Sends, and resolves with what this seat hears back of that kind. */
+        return async (msg: { t: string }) => {
+          inbox.length = 0;
+          ws.send(JSON.stringify(msg));
+          for (const end = Date.now() + 5000; Date.now() < end; await new Promise((r) => setTimeout(r, 10))) {
+            const got = inbox.find((m) => m.t === msg.t || m.t === 'error');
+            if (got) return got;
+          }
+          throw new Error(`no answer to ${JSON.stringify(msg)}`);
+        };
+      };
+      return { maya: await open('maya', '192.0.2.1'), leo: await open('leo', '192.0.2.2') };
+    };
+    const [one, two] = [await sit(), await sit()];
+    const rates = { chat: { browser: 2 }, reactions: { browser: 1 }, tables: { address: 1 } };
+    assert.equal((await call('192.0.2.9', 'limits', { rates }, 'admin-secret')).status, 200);
+
+    const say = (id: string) => ({ t: 'chat', text: 'hello', clientMessageId: id });
+    assert.equal((await one.maya(say('m1'))).t, 'chat');
+    assert.equal((await two.maya(say('m2'))).t, 'chat');
+    const over = await two.maya(say('m3'));
+    assert.equal(over.t, 'error');
+    assert.equal(over.clientMessageId, 'm3');
+    assert.match(over.error, /^Too many messages were sent in a short time\. Please try again in \d+ (seconds?|minutes?)\.$/);
+    assert.equal((await two.leo(say('l1'))).t, 'chat', 'another player at the table is unaffected');
+
+    const wave = { t: 'reaction', reaction: 'clap' };
+    assert.equal((await one.maya(wave)).t, 'reaction');
+    assert.match((await two.maya(wave)).error, /^Too many reactions/);
+    assert.equal((await two.leo(wave)).t, 'reaction');
+
+    assert.equal((await start('192.0.2.60', 'a')).status, 200);
+    const refused = await start('192.0.2.60', 'b');
+    assert.equal(refused.status, 429);
+    assert.ok(Number(refused.retryAfter) > 3500, `Retry-After ${refused.retryAfter}`);
+    assert.equal((await start('192.0.2.61', 'b')).status, 200);
+
+    // Chat by address too: the room passes on the address its socket was opened from, whoever the browser says it is.
+    assert.equal((await call('192.0.2.9', 'limits', { rates: { chat: { browser: 100, address: 2 } } }, 'admin-secret')).status, 200);
+    assert.match((await one.maya(say('m4'))).error, /^Too many messages/);
+    assert.equal((await one.leo(say('l2'))).t, 'chat');
+  } finally {
+    await mf.dispose();
+  }
+});

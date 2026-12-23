@@ -6,6 +6,7 @@ import { BOT_DIFFICULTIES, HOST_PROTOCOL_VERSIONS, licenceProblem, manifestProbl
 import QRCode from 'qrcode';
 import { gameAnalytics } from './analytics.ts';
 import type { Catalog, Table, TableVisibility } from './catalog.ts';
+import { addressHash, rateLimits, rateLimitsProblem, seatVisitor, setRateLimits, takeTurn, type RateAction, type Visitor } from './limits.ts';
 import { MAX_PUSH_SUBSCRIPTIONS_PER_SEAT, dispatchPushForTable, ensureVapidKeys, validatePushSubscription, type PushRuntime } from './push.ts';
 
 /** An admission problem; the seed and move are missing when the sandbox itself failed. */
@@ -26,23 +27,29 @@ export type ApiCtx = {
   /** Set on the hosted host (ticket 63): publish and revoke need a Designer's token, publish needs licences inside
    * ADR 0006 (c), and the admin secret issues tokens and revokes anything. The Reference host leaves it unset. */
   hosted?: { adminSecret: string };
+  /** The caller's network address, from whoever can vouch for it, never from a header a client may set. Only its keyed
+   * hash is stored. The hosted host sends it for the limits in limits.ts. */
+  address?: string | null;
   /** Optional Web Push VAPID keys and transport override. */
   push?: PushRuntime;
 };
 
-type ErrorMeta = { code?: string; resetsAt?: string; openTableId?: string | null };
+type ErrorMeta = { code?: string; resetsAt?: string; openTableId?: string | null; retryAfter?: number };
 
 export class HttpError extends Error {
   status: number;
   code?: string;
   resetsAt?: string;
   openTableId?: string | null;
+  /** Seconds, for the Retry-After header. */
+  retryAfter?: number;
   constructor(status: number, message: string, meta?: ErrorMeta) {
     super(message);
     this.status = status;
     this.code = meta?.code;
     this.resetsAt = meta?.resetsAt;
     this.openTableId = meta?.openTableId;
+    this.retryAfter = meta?.retryAfter;
   }
 }
 
@@ -113,8 +120,8 @@ export function digestOf(files: Record<string, Uint8Array>): string {
 }
 
 export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
-  const send = (status: number, body: unknown) =>
-    new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' } });
+  const send = (status: number, body: unknown, headers: Record<string, string> = {}) =>
+    new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers } });
   try {
     let url: URL;
     let parts: string[];
@@ -179,6 +186,14 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
     const designer = () => {
       if (!bearer) throw new HttpError(401, 'The hosted host needs your Designer token: set BGC_TOKEN and push again.');
       return catalog.designerByHash(sha256(bearer).toString('hex')) ?? (() => { throw new HttpError(403, 'That Designer token is not valid here.'); })();
+    };
+    /** Counts this call against the visitor's limits, or refuses it. Only the hosted host has strangers to limit, and its
+     * admin and Designers (`bgc`) are not strangers. */
+    const limit = (action: RateAction, who: Omit<Visitor, 'address'>) => {
+      if (!hosted || isAdmin || (bearer && catalog.designerByHash(sha256(bearer).toString('hex')))) return;
+      const now = Date.now();
+      const over = takeTurn(catalog, action, { ...who, address: addressHash(catalog, ctx.address, now) }, now);
+      if (over) throw new HttpError(429, over.message, { code: 'RATE_LIMITED', resetsAt: new Date(now + over.retryAfter * 1000).toISOString(), retryAfter: over.retryAfter });
     };
     const monthlyTableLimit = () => Number(catalog.setting('monthly_table_limit') ?? MONTHLY_TABLES);
     const testerLimit = () => Number(catalog.setting('testers_per_link') ?? TESTERS_PER_LINK);
@@ -369,6 +384,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
             });
           }
         }
+        limit('tables', { browser: testerId, link: linkToken });
         const tableId = token();
         const seatIds = Array.from({ length: seats }, (_, i) => `s${i}`);
         catalog.addTable({ table_id: tableId, version_id: v.version_id, link_token: linkToken, seats, bots: JSON.stringify(bots), bot_difficulty: difficulty ?? null, turn_seconds: turnSeconds ?? null, visibility });
@@ -440,6 +456,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
                 openTableId: openTableLike(t),
               });
           }
+          limit('tables', seatVisitor(catalog, t.table_id, seat.seat));
         });
         if (!claimed) throw new HttpError(404, 'No such table.');
         const nextTableId = claimed.tableId;
@@ -500,6 +517,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
             openTableId: openTableLike(t),
           });
         }
+        limit('joins', { browser: testerId, link: t.link_token });
         const seatToken = token();
         catalog.addSeat({ token: seatToken, table_id: t.table_id, seat: `s${free}`, nickname: name, link_token: t.link_token, tester_id: testerId });
         const roomRes = await roomOrUndo(t.table_id, 'seatname', { seat: `s${free}`, nickname: name }, () => catalog.dropSeat(t.table_id, `s${free}`));
@@ -548,7 +566,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         const body = await readJson(req, 10_000);
         const seatToken = typeof body.token === 'string' ? body.token : bearer;
         const denied = 'Only a player seated at this table can create a seat recovery link.';
-        activeHumanSeat(t, seatToken, denied);
+        limit('recovery', seatVisitor(catalog, t.table_id, activeHumanSeat(t, seatToken, denied).seat));
         await settleSeats(t.table_id);
         const { seat } = activeHumanSeat(table(t.table_id), seatToken, denied);
         const now = Date.now();
@@ -577,12 +595,15 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         const now = Date.now();
         // Only a short code can be guessed; a link's token can't, so nobody's guesses may block it.
         if (!rawToken && catalog.reclaimAttemptCount(t.table_id, now - RECLAIM_WINDOW_MS) >= RECLAIM_RATE_LIMIT)
-          throw new HttpError(429, 'Too many failed seat recovery attempts for this table. Please wait before trying again.');
+          throw new HttpError(429, 'Too many failed seat recovery attempts for this table. Please wait before trying again.', { retryAfter: RECLAIM_WINDOW_MS / 1000 });
+        const visitor = { browser: parseTesterId(body.testerId), link: t.link_token };
+        if (!rawToken) limit('recovery', visitor);
         const hash = sha256(rawToken || rawCode).toString('hex');
         const kind = rawToken ? 'token' : 'code';
         const redeemed = catalog.redeemReclaimToken(t.table_id, hash, kind, now, token());
         if (!redeemed) {
-          if (!rawToken) catalog.recordReclaimAttempt(t.table_id, now, RECLAIM_WINDOW_MS);
+          if (rawToken) limit('recovery', visitor);
+          else catalog.recordReclaimAttempt(t.table_id, now, RECLAIM_WINDOW_MS);
           throw new HttpError(403, 'That seat recovery link or code is invalid, already used, or expired.');
         }
         catalog.deletePushSubscriptionsForSeat(t.table_id, redeemed.seat);
@@ -605,6 +626,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
           return info;
         };
         check();
+        limit('recovery', seatVisitor(catalog, t.table_id, 's0'));
         await settleSeats(t.table_id); // the caller's own seat may be a bot's by now
         const info = check();
         const now = Date.now();
@@ -742,6 +764,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         const text = typeof comment === 'string' ? comment.trim() : '';
         if (text.length > 1000) throw new HttpError(400, 'Keep the comment to 1,000 characters.');
         if (t.ended === null) throw new HttpError(409, 'This match has not finished, so it cannot be rated yet.');
+        limit('feedback', seatVisitor(catalog, t.table_id, seat));
         if (!catalog.addFeedback({ table_id: t.table_id, seat, rating, comment: text || null })) throw new HttpError(409, 'You have already rated this match.');
         return send(201, { seat, rating });
       }
@@ -758,7 +781,8 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
           throw new HttpError(400, 'seq must be a whole number, 0 or more.');
         const now = Date.now();
         if (catalog.issueReportCountForSeat(t.table_id, seat, now - REPORT_WINDOW_MS) >= REPORT_RATE_LIMIT)
-          throw new HttpError(429, `You have sent ${REPORT_RATE_LIMIT} reports for this table recently. Please wait before sending another.`);
+          throw new HttpError(429, `You have sent ${REPORT_RATE_LIMIT} reports for this table recently. Please wait before sending another.`, { retryAfter: REPORT_WINDOW_MS / 1000 });
+        limit('reports', seatVisitor(catalog, t.table_id, seat));
         const moveSeq = typeof seq === 'number' ? seq : t.moves;
         const saved = catalog.addIssueReport({ table_id: t.table_id, seat, category: cat, note: text, seq: moveSeq, submitted: now });
         return send(201, { id: saved.id, tableId: t.table_id, seat, category: cat, seq: moveSeq, submitted: saved.submitted });
@@ -777,17 +801,20 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         // For a deploy to check: the host must speak every protocol its unrevoked bundles declare (ticket 66).
         admin();
         const live = catalog.liveProtocols();
-        return send(200, { protocols: { spoken: HOST_PROTOCOL_VERSIONS, live, missing: live.filter((p) => !HOST_PROTOCOL_VERSIONS.includes(p)) }, monthlyTables: { limit: monthlyTableLimit(), started: catalog.tablesSince(monthStart()) }, testersPerLink: testerLimit() });
+        return send(200, { protocols: { spoken: HOST_PROTOCOL_VERSIONS, live, missing: live.filter((p) => !HOST_PROTOCOL_VERSIONS.includes(p)) }, monthlyTables: { limit: monthlyTableLimit(), started: catalog.tablesSince(monthStart()) }, testersPerLink: testerLimit(), rates: rateLimits(catalog) });
       }
       case 'POST limits': {
         admin();
-        const { monthlyTables, testersPerLink } = await readJson(req, 10_000);
-        if (monthlyTables === undefined && testersPerLink === undefined) throw new HttpError(400, 'Set monthlyTables, testersPerLink or both.');
+        const { monthlyTables, testersPerLink, rates } = await readJson(req, 10_000);
+        if (monthlyTables === undefined && testersPerLink === undefined && rates === undefined) throw new HttpError(400, 'Set monthlyTables, testersPerLink or rates.');
         for (const [name, value] of Object.entries({ monthlyTables, testersPerLink }))
           if (value !== undefined && (!Number.isSafeInteger(value) || value < 0)) throw new HttpError(400, `${name} must be a whole number, 0 or more.`);
+        const problem = rates === undefined ? null : rateLimitsProblem(rates);
+        if (problem) throw new HttpError(400, problem);
         if (monthlyTables !== undefined) catalog.setSetting('monthly_table_limit', String(monthlyTables));
         if (testersPerLink !== undefined) catalog.setSetting('testers_per_link', String(testersPerLink));
-        return send(200, { monthlyTables: monthlyTableLimit(), testersPerLink: testerLimit() });
+        if (rates !== undefined) setRateLimits(catalog, rates);
+        return send(200, { monthlyTables: monthlyTableLimit(), testersPerLink: testerLimit(), rates: rateLimits(catalog) });
       }
       case 'POST designers/:id/withdraw': {
         admin();
@@ -808,18 +835,19 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         });
       }
       case 'POST waitlist': {
-        const { contact: rawContact, tier } = await readJson(req, 10_000);
+        const { contact: rawContact, tier, testerId } = await readJson(req, 10_000);
         const contact = typeof rawContact === 'string' ? rawContact.trim().toLowerCase() : '';
         if (!contact || contact.length > 254 || !EMAIL.test(contact))
           throw new HttpError(400, 'Enter a valid email address to join the waitlist.');
         if (typeof tier !== 'string' || !WAITLIST_TIERS.has(tier))
           throw new HttpError(400, 'Choose Creator Pro or Host Pass.');
+        limit('waitlist', { browser: parseTesterId(testerId) });
         const outcome = catalog.addWaitlist(
           { contact, tier: tier as 'creator_pro' | 'host_pass' },
-          { maxRows: WAITLIST_MAX_ROWS, rateLimit: WAITLIST_RATE_LIMIT, windowMs: WAITLIST_WINDOW_MS },
+          { maxRows: WAITLIST_MAX_ROWS, rateLimit: hosted ? Infinity : WAITLIST_RATE_LIMIT, windowMs: WAITLIST_WINDOW_MS },
         );
         if (outcome === 'rate_limited')
-          throw new HttpError(429, 'Too many waitlist signups recently. Please try again later.');
+          throw new HttpError(429, 'Too many waitlist signups recently. Please try again later.', { retryAfter: WAITLIST_WINDOW_MS / 1000 });
         if (outcome === 'full')
           throw new HttpError(503, 'The waitlist is currently full. Please try again later.');
         return send(201, { ok: true, tier });
@@ -839,7 +867,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
       if (e.code) payload.code = e.code;
       if (e.resetsAt) payload.resetsAt = e.resetsAt;
       if (e.openTableId) payload.openTableId = e.openTableId;
-      return send(e.status, payload);
+      return send(e.status, payload, e.retryAfter ? { 'retry-after': String(e.retryAfter) } : {});
     }
     console.error(e);
     return send(500, { error: 'The runtime hit an internal error.' });
