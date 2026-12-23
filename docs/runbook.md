@@ -41,6 +41,39 @@ What to expect:
 
 **Try it before you need it.** Import the newest backup into a spare folder and open a table. A backup nobody has restored is a guess.
 
+## What a host keeps, and for how long
+
+A host deletes player data by itself: a sweep runs within a minute of the host starting and every hour after that. On the hosted
+host it is the catalogue's alarm.
+
+| Kind | Name in `keepDays` | Kept for |
+| ---- | ------------------ | -------- |
+| Chat | `chat` | 30 days after the game ends |
+| Nicknames and browser ids at a table | `names` | 30 days after the game ends. The seats are called Seat 1, Seat 2 and so on afterwards |
+| A whole unfinished table: seats, chat, moves and issue reports | `unfinishedTables` | 180 days after its last move, or after it was made if nobody moved. At least 31 |
+| Push subscriptions | none | Until the game ends, or the push service says the address is gone |
+| Seat recovery links and codes | `recoveryCodes` | 1 day after use or expiry |
+| The words of a rating | `comments` | 365 days. The stars stay |
+| Issue reports | `issueReports` | 365 days |
+| Reported messages, with the chat before them | `messageReports` | 90 days |
+| Blocks | `blocks` | 730 days |
+| Waitlist addresses | `waitlist` | 365 days |
+| Counts behind the visitor limits | none | Until their window closes, at most a day |
+
+What stays for good is what the results and replays need: a finished game's moves, seed, seats, winners, scores and stars, and how
+many unfinished tables each version lost.
+
+- Change a period on the hosted host with `POST /api/v1/limits` and `{"keepDays": {"chat": 7}}`, on the Reference host with
+  `startStack({ dataDir, keepDays: { chat: 7 } })`. A shorter period takes effect at the next sweep and can't be undone.
+- `GET /api/v1/status` shows the periods and what the last sweep removed. `failed` counts tables whose room did not answer; the
+  next sweep tries them again. If it stays above 0, look for `sweep left table …` in the log.
+- `POST /api/v1/tables/:id/forget` removes one player's name, chat and alerts from one table at once.
+- **Copies outlive the original.** A backup still holds what was deleted after it was made, and Cloudflare can restore a Durable
+  Object to any point in the last 30 days. After a restore the next sweep deletes again what is past its period, but not what a
+  player asked to have removed.
+- A Reference host that has been off for half a year deletes its unfinished tables soon after it starts. To keep them, start
+  it with a longer `unfinishedTables`.
+
 ## Which copy to use on the hosted host
 
 `bgc host export` reads a Reference host's folder. The hosted host has no export yet. Its safety net is Cloudflare's

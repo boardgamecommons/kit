@@ -22,7 +22,8 @@ const FIRST_PARTY_LISTED: Record<string, string> = { hearts: 'Hearts', hex: 'Hex
 /** A public table nobody has filled in this long is no longer offered to strangers. */
 const PUBLIC_TABLE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
-export type Version = { version_id: string; game_id: string; semver: string; name: string; digest: string; ui: string | null; min_seats: number; max_seats: number; ai: string | null; host_protocol: number; bot_difficulty: number; /** The declared `Game.options` (JSON), or null for none. */ options: string | null; revoked: string | null; created: number };
+export type Version = { version_id: string; game_id: string; semver: string; name: string; digest: string; ui: string | null; min_seats: number; max_seats: number; ai: string | null; host_protocol: number; bot_difficulty: number; /** The declared `Game.options` (JSON), or null for none. */ options: string | null; revoked: string | null; created: number;
+  /** Unfinished tables deleted since (retention.ts), so the results still count them. */ lapsed: number };
 export type Table = { table_id: string; version_id: string; link_token: string; seats: number; bots: string; bot_difficulty: string | null; /** Every option's value (JSON), or null when the version declares none. */ options: string | null; turn_seconds: number | null; visibility: TableVisibility; created: number;
   /** `started` is null while a table waits for its players.
    * Playtest results (R-6, ADR 0003): the room reports each commit; `ended`, `winners` (JSON), and optional `scores` (JSON) once it has an outcome. */
@@ -38,10 +39,16 @@ export type PushSubscriptionRow = { table_id: string; seat: string; endpoint: st
 
 const RECLAIM_ATTEMPT_WINDOW_MS = 15 * 60 * 1000;
 
-/** The catalogue's queries on any `Db`, creating and migrating its tables first. */
 /** A table with one human or none starts as it is made. With more it waits for them, as the room does. */
 const startedAtOnce = (t: { seats: number; bots: string }, now: number) => (t.seats - (JSON.parse(t.bots) as number[]).length >= 2 ? null : now);
 
+/** What a seat is called once its player's name is gone. */
+export const seatLabel = (seat: string) => `Seat ${Number(seat.slice(1)) + 1}`;
+
+/** A finished table drops its chat and its names once each. */
+type Due = { chat: boolean; names: boolean };
+
+/** The catalogue's queries on any `Db`, creating and migrating its tables first. */
 export function catalogOn(db: Db) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS versions (version_id TEXT PRIMARY KEY, game_id TEXT NOT NULL, semver TEXT NOT NULL, name TEXT NOT NULL,
@@ -119,6 +126,12 @@ export function catalogOn(db: Db) {
   // Issue 116: what a version lets a table choose, and what each table chose. Older rows have none.
   for (const name of ['versions', 'tables'])
     if (!db.all<{ name: string }>(`PRAGMA table_info(${name})`).some((c) => c.name === 'options')) db.exec(`ALTER TABLE ${name} ADD COLUMN options TEXT;`);
+  // Issue 95: when a finished table's chat and names were cleared, and how many unfinished tables a version has lost.
+  for (const name of ['chat_cleared', 'names_cleared'])
+    if (!db.all<{ name: string }>('PRAGMA table_info(tables)').some((c) => c.name === name)) db.exec(`ALTER TABLE tables ADD COLUMN ${name} INTEGER;`);
+  if (!db.all<{ name: string }>('PRAGMA table_info(versions)').some((c) => c.name === 'lapsed'))
+    db.exec('ALTER TABLE versions ADD COLUMN lapsed INTEGER NOT NULL DEFAULT 0;');
+  db.exec('CREATE INDEX IF NOT EXISTS idx_tables_rematch ON tables(rematch_table_id);');
   // Waitlist deduplication: normalise existing contacts to lowercase, drop duplicates, and enforce UNIQUE(contact, tier).
   if (!db.all<{ name: string }>('PRAGMA index_list(waitlist)').some((i) => i.name === 'idx_waitlist_contact_tier')) {
     db.transaction(() => {
@@ -131,6 +144,9 @@ export function catalogOn(db: Db) {
   }
   const { one, all, run } = db;
 
+  // A table that never started counts from when it was made.
+  const UNFINISHED = 'ended IS NULL AND COALESCE(last_move, started, created) <= ?';
+
   return {
     version: (id: string) => one<Version>('SELECT * FROM versions WHERE version_id = ?', id),
     versionBySemver: (gameId: string, semver: string) => one<Version>('SELECT * FROM versions WHERE game_id = ? AND semver = ?', gameId, semver),
@@ -139,7 +155,7 @@ export function catalogOn(db: Db) {
     /** Clears a game for the public directory under this exact name; null takes it off. */
     setListedName: (gameId: string, name: string | null) => run('UPDATE games SET listed_name = ? WHERE game_id = ?', name, gameId).changes === 1,
     /** Adds a version and moves the game's link to it, creating the link on a first publish. */
-    addVersion(v: Omit<Version, 'revoked' | 'created' | 'host_protocol' | 'bot_difficulty' | 'options'> & { host_protocol?: number; bot_difficulty?: number; options?: string | null }, newLinkToken: string, owner: string | null = null) {
+    addVersion(v: Omit<Version, 'revoked' | 'created' | 'lapsed' | 'host_protocol' | 'bot_difficulty' | 'options'> & { host_protocol?: number; bot_difficulty?: number; options?: string | null }, newLinkToken: string, owner: string | null = null) {
       const listedName = owner === null ? FIRST_PARTY_LISTED[v.game_id] ?? null : null;
       db.transaction(() => {
         run('INSERT INTO versions (version_id, game_id, semver, name, digest, ui, min_seats, max_seats, ai, host_protocol, bot_difficulty, options, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', v.version_id, v.game_id, v.semver, v.name, v.digest, v.ui, v.min_seats, v.max_seats, v.ai, v.host_protocol ?? 1, v.bot_difficulty ?? 0, v.options ?? null, Date.now());
@@ -223,8 +239,10 @@ export function catalogOn(db: Db) {
       });
     },
     /** A room committed: its log length now, and the winners and optional scores once the match has an outcome. */
-    recordMoves: (id: string, moves: number, winners: string[] | null, now: number, scores?: Record<string, number> | null) =>
-      run('UPDATE tables SET moves = ?, last_move = ?, started = COALESCE(started, ?), ended = ?, winners = ?, scores = ? WHERE table_id = ?', moves, now, now, winners ? now : null, winners && JSON.stringify(winners), winners && scores ? JSON.stringify(scores) : null, id),
+    recordMoves(id: string, moves: number, winners: string[] | null, now: number, scores?: Record<string, number> | null) {
+      run('UPDATE tables SET moves = ?, last_move = ?, started = COALESCE(started, ?), ended = ?, winners = ?, scores = ? WHERE table_id = ?', moves, now, now, winners ? now : null, winners && JSON.stringify(winners), winners && scores ? JSON.stringify(scores) : null, id);
+      if (winners) run('DELETE FROM push_subscriptions WHERE table_id = ?', id); // no turn is left to call anyone to
+    },
     /** One rating per seat per table; false when that seat already rated. */
     addFeedback: (f: { table_id: string; seat: string; rating: number; comment: string | null }) =>
       run('INSERT OR IGNORE INTO feedback (table_id, seat, rating, comment, submitted) VALUES (?, ?, ?, ?, ?)', f.table_id, f.seat, f.rating, f.comment, Date.now()).changes === 1,
@@ -287,8 +305,9 @@ export function catalogOn(db: Db) {
     seatFor: (tableId: string, token: string) => one<{ seat: string }>('SELECT seat FROM seats WHERE table_id = ? AND token = ?', tableId, token)?.seat,
     seatInfo: (tableId: string, token: string) => one<{ seat: string; nickname: string }>('SELECT seat, nickname FROM seats WHERE table_id = ? AND token = ?', tableId, token),
     testerAt: (tableId: string, seat: string) => one<{ tester_id: string | null }>('SELECT tester_id FROM seats WHERE table_id = ? AND seat = ?', tableId, seat)?.tester_id ?? null,
-    /** Distinct testers on a private link: deduplicated by tester_id when present, falling back to seat token. */
-    testers: (linkToken: string) => one<{ n: number }>('SELECT COUNT(DISTINCT COALESCE(tester_id, token)) AS n FROM seats WHERE link_token = ?', linkToken)!.n,
+    /** Distinct testers on a private link: deduplicated by tester_id when present, falling back to seat token. A table whose
+     * names are gone no longer says who played, so its testers no longer count. */
+    testers: (linkToken: string) => one<{ n: number }>('SELECT COUNT(DISTINCT COALESCE(tester_id, token)) AS n FROM seats WHERE link_token = ? AND NOT EXISTS (SELECT 1 FROM tables t WHERE t.table_id = seats.table_id AND t.names_cleared IS NOT NULL)', linkToken)!.n,
     hasTester: (linkToken: string, testerId: string) =>
       !!one<{ n: number }>('SELECT 1 AS n FROM seats WHERE link_token = ? AND tester_id = ? LIMIT 1', linkToken, testerId),
     addSeat: (s: { token: string; table_id: string; seat: string; nickname: string; link_token: string; tester_id?: string | null }) =>
@@ -409,6 +428,64 @@ export function catalogOn(db: Db) {
         tableId, ...seats,
       );
     },
+    /** Takes a player's name and alerts off one table. Their browser id stays until the table's names go, or a player could
+     * slip out of a block by asking. */
+    forgetSeat: (tableId: string, seat: string) =>
+      db.transaction(() => {
+        run('UPDATE seats SET nickname = ? WHERE table_id = ? AND seat = ?', seatLabel(seat), tableId, seat);
+        return { subscriptions: run('DELETE FROM push_subscriptions WHERE table_id = ? AND seat = ?', tableId, seat).changes };
+      }),
+    /** Deletes at most `limit` rows of each kind that stands on its own, and says how many. `before` holds the last moment
+     * each kind is too old at. */
+    deleteOldRows(before: { recoveryCodes: number; comments: number; issueReports: number; messageReports: number; blocks: number; waitlist: number }, now: number, limit: number) {
+      const old = (table: string, where: string, ...args: Arg[]) =>
+        run(`DELETE FROM ${table} WHERE rowid IN (SELECT rowid FROM ${table} WHERE ${where} LIMIT ?)`, ...args, limit).changes;
+      return db.transaction(() => ({
+        recoveryCodes: old('reclaim_tokens', 'COALESCE(redeemed, expires) <= ?', before.recoveryCodes),
+        recoveryAttempts: old('reclaim_attempts', 'attempted <= ?', now - RECLAIM_ATTEMPT_WINDOW_MS),
+        visitCounts: old('visits', 'resets <= ?', now),
+        // A browser may sign up again at a table that is over.
+        subscriptions: old('push_subscriptions', 'EXISTS (SELECT 1 FROM tables t WHERE t.table_id = push_subscriptions.table_id AND t.ended IS NOT NULL)'),
+        comments: run('UPDATE feedback SET comment = NULL WHERE rowid IN (SELECT rowid FROM feedback WHERE comment IS NOT NULL AND submitted <= ? LIMIT ?)', before.comments, limit).changes,
+        issueReports: old('issue_reports', 'submitted <= ?', before.issueReports),
+        messageReports: old('message_reports', 'submitted <= ?', before.messageReports),
+        blocks: old('blocks', 'created <= ?', before.blocks),
+        waitlist: old('waitlist', 'created <= ?', before.waitlist),
+      }));
+    },
+    /** The next tables with something to delete, after row `after`. */
+    dueTables: (before: { chat: number; names: number; unfinishedTables: number }, after: number, limit: number) =>
+      all<{ n: number; table_id: string; ended: number | null }>(
+        `SELECT rowid AS n, table_id, ended FROM tables WHERE rowid > ? AND ((${UNFINISHED}) OR (ended <= ? AND chat_cleared IS NULL) OR (ended <= ? AND names_cleared IS NULL)) ORDER BY rowid LIMIT ?`,
+        after, before.unfinishedTables, before.chat, before.names, limit),
+    isUnfinishedSince: (id: string, since: number) => !!one(`SELECT 1 AS n FROM tables WHERE table_id = ? AND ${UNFINISHED}`, id, since),
+    dueParts(id: string, before: { chat: number; names: number }): Due {
+      const t = one<{ ended: number; chat_cleared: number | null; names_cleared: number | null }>('SELECT ended, chat_cleared, names_cleared FROM tables WHERE table_id = ?', id)!;
+      return { chat: t.chat_cleared === null && t.ended <= before.chat, names: t.names_cleared === null && t.ended <= before.names };
+    },
+    /** Records that a finished table's room has dropped these, and drops the catalogue's own names. Returns how many names. */
+    markCleared: (id: string, { chat, names }: Due, now: number) =>
+      db.transaction(() => {
+        if (chat) run('UPDATE tables SET chat_cleared = ? WHERE table_id = ?', now, id);
+        if (!names) return 0;
+        run('UPDATE tables SET names_cleared = ? WHERE table_id = ?', now, id);
+        const seats = all<{ seat: string }>('SELECT seat FROM seats WHERE table_id = ?', id);
+        for (const { seat } of seats) run('UPDATE seats SET nickname = ?, tester_id = NULL WHERE table_id = ? AND seat = ?', seatLabel(seat), id, seat);
+        return seats.length;
+      }),
+    /** The table this one is the rematch of. */
+    rematchOf: (id: string) => one<{ table_id: string }>('SELECT table_id FROM tables WHERE rematch_table_id = ?', id)?.table_id,
+    /** Deletes an unfinished table whose room is gone. Reports of its messages have their own period. */
+    deleteTable: (id: string) =>
+      db.transaction(() => {
+        const gone = (table: string) => run(`DELETE FROM ${table} WHERE table_id = ?`, id).changes;
+        run('UPDATE versions SET lapsed = lapsed + 1 WHERE version_id = (SELECT version_id FROM tables WHERE table_id = ?)', id);
+        run('UPDATE tables SET rematch_table_id = NULL WHERE rematch_table_id = ?', id);
+        const counts = { names: gone('seats'), subscriptions: gone('push_subscriptions'), recoveryCodes: gone('reclaim_tokens'), recoveryAttempts: gone('reclaim_attempts'), issueReports: gone('issue_reports') };
+        gone('feedback');
+        gone('tables');
+        return counts;
+      }),
   };
 }
 

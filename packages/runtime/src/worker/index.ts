@@ -6,6 +6,7 @@ import { DurableObject } from 'cloudflare:workers';
 import { CHAT_HISTORY_LIMIT, CHAT_MAX_LENGTH, REACTION_IDS, act, botMove, frameFor, frameFromView, playBotsWithStatus, startMatch, stateHash } from '@boardgamecommons/core';
 import type { Action, BotDifficulty, ChatMessage, ChatSettings, ClientMessage, Frame, GameEvent, GameHost, Json, LobbyState, MatchRecord, OptionValues, ReactionId, SeatId, ServerMessage, Status } from '@boardgamecommons/core';
 import { createRoomReplay, type RoomReplay } from '@boardgamecommons/core/room';
+import { seatLabel } from '../catalog.ts';
 import { isRefused } from '../filter.ts';
 import { PRE_TIMEOUT_MIN_SECONDS, computeAlarmSchedule } from '../push.ts';
 
@@ -33,6 +34,8 @@ type Meta = {
   seatNames?: Record<SeatId, string>;
   /** What the host set for chat. Absent on a table made before there was a choice, which keeps the filter on for good. */
   chat?: RoomChat;
+  /** The game ended long ago and its chat was deleted (retention.ts), so nobody can start it again. */
+  chatClosed?: boolean;
   /** Log positions an undo has replaced: a reader who stopped between `from` and `to` may hold entries that are gone. */
   rewritten?: { from: number; to: number };
   /** A commit report the catalogue has not accepted yet. */
@@ -95,10 +98,15 @@ export class MatchRoom extends DurableObject<Env> {
   private spectatorMessageTimes = new WeakMap<WebSocket, number[]>();
   private publicFrameCache: { seq: number; frame: Frame } | null = null;
   private pendingPublicFrame: Promise<{ rec: MatchRecord | null; revoked: boolean; frame: Frame | null }> | null = null;
+  private erased = false;
   private replayCache: { version: string; seq: number; engine: RoomReplay } | null = null;
 
   constructor(ctx: any, env: Env) {
     super(ctx, env);
+    this.createTables();
+  }
+
+  private createTables() {
     this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS actions (n INTEGER PRIMARY KEY AUTOINCREMENT, seq INTEGER NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS chat (n INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, seat TEXT NOT NULL, text TEXT NOT NULL, ts INTEGER NOT NULL);`);
@@ -541,6 +549,53 @@ export class MatchRoom extends DurableObject<Env> {
     return this.pendingPublicFrame;
   }
 
+  /** Calls these seats Seat 1, Seat 2 and so on, everywhere this room keeps a name. */
+  private dropNames(seats: SeatId[]) {
+    const names = { ...this.meta?.seatNames };
+    let starter = this.meta?.rematchInitiatedBy;
+    for (const seat of seats) {
+      if (!names[seat]) continue;
+      if (starter === names[seat]) starter = seatLabel(seat);
+      names[seat] = seatLabel(seat);
+    }
+    this.meta = { ...this.meta, seatNames: names, ...(starter ? { rematchInitiatedBy: starter } : {}) };
+    this.put('meta', this.meta);
+    this.invalidatePublicFrame();
+  }
+
+  /** Deletes chat, one seat's or everyone's, and returns how many messages that was. */
+  private dropChat(seat?: SeatId): number {
+    const { sql } = this.ctx.storage;
+    const n = Number(sql.exec('SELECT COUNT(*) AS n FROM chat WHERE ? IS NULL OR seat = ?', seat ?? null, seat ?? null).toArray()[0].n);
+    if (n) sql.exec('DELETE FROM chat WHERE ? IS NULL OR seat = ?', seat ?? null, seat ?? null);
+    return n;
+  }
+
+  /** Shows everyone here the names and chat as they now stand. */
+  private async showForgotten(rec: MatchRecord | null) {
+    if (this.meta!.revoked) return;
+    this.broadcastMessage({ t: 'chat-history', messages: this.chatHistory() });
+    if (!rec) return this.broadcastLobby();
+    await this.broadcast(this.host(rec.version), rec, rec).catch((e) => console.error(`names not sent: ${(e as Error).message}`)); // the rules may be failing
+  }
+
+  /** Deletes everything this room holds. */
+  private async erase() {
+    for (const ws of this.ctx.getWebSockets() as WebSocket[]) {
+      this.send(ws, { t: 'revoked', reason: 'This table was deleted after a long time without a move.' });
+      try {
+        ws.close(4410, 'deleted');
+      } catch {}
+    }
+    await this.ctx.storage.deleteAlarm();
+    await this.ctx.storage.deleteAll();
+    this.erased = true;
+    this.rec = null;
+    this.lobby = null;
+    this.meta = {};
+    this.invalidatePublicFrame();
+  }
+
   /** A public frame over HTTP. Like spectators' sockets, reads share one frame and never crowd out a player's move. */
   private async spectate(afterSeq: string | null): Promise<Response> {
     if (!this.load() && this.lobby) return Response.json({ phase: 'waiting', ...this.makeLobby(null), legalMoves: [] });
@@ -659,6 +714,10 @@ export class MatchRoom extends DurableObject<Env> {
   async fetch(req: Request): Promise<Response> {
     const path = new URL(req.url).pathname.split('/'); // /room/<tableId>/<op>
     const op = path.at(-1);
+    if (this.erased) {
+      this.createTables();
+      this.erased = false;
+    }
     if (op === 'ws') {
       const seat = req.headers.get('x-bgc-seat') || null;
       if (seat === null) {
@@ -767,6 +826,49 @@ export class MatchRoom extends DurableObject<Env> {
         return Response.json({ seq: settled.rec.seq });
       }
       if (!rec && !this.lobby) return Response.json({ error: 'No such table.' }, { status: 404 });
+      // The sweep asks this first, and `run` has just sent any report the catalogue was still owed.
+      if (op === 'settle')
+        return this.meta!.unreported
+          ? Response.json({ error: 'The catalogue has not heard of the last move yet.' }, { status: 503 })
+          : Response.json({ moves: rec?.log.length ?? 0 });
+      if (op === 'erase') {
+        const { moves } = (await req.json()) as { moves: number };
+        if (moves !== (rec?.log.length ?? 0)) return Response.json({ error: 'Someone has just moved.' }, { status: 409 });
+        await this.erase();
+        return Response.json({ ok: true });
+      }
+      if (op === 'clear') {
+        const { chat, names } = (await req.json()) as { chat: boolean; names: boolean };
+        let messages = 0;
+        this.ctx.storage.transactionSync(() => {
+          if (chat) {
+            messages = this.dropChat();
+            this.meta = { ...this.meta, chatClosed: true };
+            this.put('meta', this.meta);
+          }
+          if (names) this.dropNames(Object.keys(this.meta?.seatNames ?? {}));
+        });
+        await this.showForgotten(rec);
+        return Response.json({ messages });
+      }
+      if (op === 'forget') {
+        const { seat } = (await req.json()) as { seat: SeatId };
+        let messages = 0;
+        this.ctx.storage.transactionSync(() => {
+          messages = this.dropChat(seat);
+          this.dropNames([seat]);
+        });
+        await this.showForgotten(rec);
+        return Response.json({ messages });
+      }
+      if (op === 'unrematch') {
+        const { tableId } = (await req.json()) as { tableId: string };
+        if (this.meta!.rematchTableId === tableId) {
+          this.meta = { ...this.meta, rematchTableId: undefined, rematchInitiatedBy: undefined, rematchPlayersOnly: undefined };
+          this.put('meta', this.meta);
+        }
+        return Response.json({ ok: true });
+      }
       if (op === 'disconnect') {
         const { seat } = (await req.json()) as { seat: SeatId };
         let closed = 0;
@@ -1116,6 +1218,7 @@ export class MatchRoom extends DurableObject<Env> {
             message: { id: String(existing.id), seat: String(existing.seat), text: String(existing.text), ts: Number(existing.ts) },
           });
         }
+        if (this.meta!.chatClosed) return this.send(ws, { t: 'error', error: 'Chat at this table has closed.', clientMessageId });
         if (this.chat.reactionsOnly) return this.send(ws, { t: 'error', error: 'The host has set this table to reactions only.', clientMessageId });
         if (this.refuses(text)) return this.send(ws, { t: 'error', error: 'Not sent: that has a word this table doesn’t allow.', clientMessageId });
         const now = Date.now();
