@@ -181,7 +181,7 @@ for (const where of ['device', 'host'] as const) {
 test('on the device, a click alone while a bot still thinks is refused, not played when it has finished', async () => {
   await withStack(async (stack) => {
     // Slow only in a browser, so that the host's own checks let the game in: the realm there has no stacks.
-    const linkToken = await publish(stack, { button: true, rules: RULES.replace("if (op === 'bot')", "if (op === 'bot' && typeof new Error().stack !== 'string') for (let i = 0; i < 1e9; i++);\n    if (op === 'bot')") });
+    const linkToken = await publish(stack, { button: true, rules: RULES.replace("if (op === 'bot')", "if (op === 'bot' && a.state.turn === 1 && typeof new Error().stack !== 'string') for (let i = 0; i < 1e9; i++);\n    if (op === 'bot')") });
     const b = await browser();
     try {
       const page = await b.newPage();
