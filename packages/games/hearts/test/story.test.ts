@@ -56,3 +56,13 @@ test('a shared win says so', async () => {
   const s = await story({ ...frame, outcome: { winners: ['s0', 's1'], scores: { s0: 57, s1: 57, s2: 112, s3: 97 } } });
   assert.equal(s.how, 'Level on 57');
 });
+
+test('the final board shows the final scores alone: the last hand is already in them', async () => {
+  const { model } = await loadUi(join(import.meta.dirname, '../ui/model.ts'));
+  const { frame } = await finished(game, 4, 'story-1');
+  assert.ok(Object.values((frame.view as any).handPoints as Record<string, number>).some((n) => n > 0), 'the last hand scored');
+  const scene = (model as any)({ t: 'frame', frame, pending: null }, false, null);
+  const text = (id: string) => scene.labels.find((l: any) => l.id === id).text;
+  for (const s of frame.seats) assert.equal(text(`score:${s}`), String(frame.outcome!.scores![s]));
+  assert.ok(scene.items.filter((i: any) => i.kind === 'seat').every((i: any) => /: \d+ points$/.test(i.label)));
+});

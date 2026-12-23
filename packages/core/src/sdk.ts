@@ -54,7 +54,7 @@ export type ToFrame =
   | { t: 'platform'; platform: Platform }
   | { t: 'panel-open'; open: boolean }
   | { t: 'tool'; id: string }
-  /** A finished game, asked for its story. `frame` comes from storyFrame, so it is safe to draw and share. */
+  /** A finished game, asked for its story. `frame` comes from storyFrame, and goes to a fresh copy of the game that is sent nothing else. */
   | { t: 'story'; frame: Frame };
 /** Game frame to shell. The shell checks `move` against the frame's legal moves; anything else goes to the
  * server, whose refusal carries the rules' own plain-text reason (T-4). */
@@ -70,8 +70,8 @@ export type ToShell =
   | { t: 'contrast'; contrast: 'more' | 'standard' }
   | { t: 'audio'; audio: AudioSettings }
   | { t: 'graphics'; graphics: GraphicsTier }
-  /** The answer to `story`, by the frame's seq. Null when the game has none to tell. */
-  | ({ t: 'story'; seq: number } & StoryAnswer)
+  /** The answer to `story`. Null when the game has none to tell. */
+  | ({ t: 'story' } & StoryAnswer)
   | { t: 'ready'; v?: number }
   | { t: 'shown'; seq: number }
   | { t: 'size'; height: number; viewport?: number };
@@ -102,7 +102,7 @@ export type ShellBridge = {
   hud(hud: HudInfo): void;
   toolClosed(id: string): void;
   onTool(handler: (id: string) => void): () => void;
-  /** Answers the shell when it asks for the story of a finished game. Use only the frame it hands over: the answer may be shared. */
+  /** Answers the shell when it asks for the story of a finished game. */
   onStory(handler: (frame: Frame) => Promise<StoryAnswer>): void;
   setContrast(contrast: 'more' | 'standard'): void;
   saveAudio(audio: AudioSettings): void;
@@ -132,10 +132,9 @@ export function connectToShell(onFrame: (msg: ToGame) => void): Promise<ShellBri
         else if (msg?.t === 'tool') {
           for (const listener of toolListeners) listener(msg.id);
         } else if (msg?.t === 'story') {
-          const { seq } = msg.frame;
           tell(msg.frame).then(
-            (answer) => send({ t: 'story', seq, ...answer }),
-            (e) => (console.error('The game could not tell its story.', e), send({ t: 'story', seq, story: null, picture: null })),
+            (answer) => send({ t: 'story', ...answer }),
+            (e) => (console.error('The game could not tell its story.', e), send({ t: 'story', story: null, picture: null })),
           );
           return;
         } else if (msg?.t === 'frame') {
