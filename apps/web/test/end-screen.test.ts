@@ -19,6 +19,18 @@ async function sitDown(b: Browser, url: string, nickname: string, viewport = { w
   return { page, token: await page.evaluate(() => (window as any).__bgcToken as string) };
 }
 
+/** Presses the rematch button and waits for the new table. When none opens, says what the host answered and what the player was told. */
+async function rematch(page: Page, label: string, tableId: string) {
+  const heard: string[] = [];
+  page.on('response', (r) => r.request().method() === 'POST' && heard.push(`${r.status()} ${new URL(r.url()).pathname.replace(/^.*\//, '')}`));
+  page.on('requestfailed', (r) => heard.push(`${r.failure()?.errorText} ${new URL(r.url()).pathname.replace(/^.*\//, '')}`));
+  await page.locator('[data-testid=summary-rematch]', { hasText: label }).click();
+  await page.waitForURL((u) => !u.pathname.includes(tableId)).catch(async (e: Error) => {
+    const told = await page.evaluate(() => [...document.querySelectorAll('[role=alert], [role=status], [data-testid=summary-rematch]')].map((el) => el.textContent?.trim()).filter(Boolean));
+    throw new Error(`no rematch opened: the host answered ${JSON.stringify(heard)}, the page says ${JSON.stringify(told)}`, { cause: e });
+  });
+}
+
 /** Plays every person's seat to the end, over the sockets. */
 async function playOut(stack: Stack, tableId: string, tokens: string[]) {
   const seats = tokens.map((t) => new Seat(stack, tableId, t));
@@ -96,10 +108,8 @@ test('two people finish Hex, see what swung it, share the board without a name, 
 
       // One tap each, two at most, and both are at the same new table.
       await id(page, 'view-summary').click();
-      await id(page, 'summary-rematch').click();
-      await page.waitForURL((u) => !u.pathname.includes(tableId));
-      await ben.page.locator('[data-testid=summary-rematch]', { hasText: 'Join rematch' }).click();
-      await ben.page.waitForURL((u) => !u.pathname.includes(tableId));
+      await rematch(page, 'Rematch', tableId);
+      await rematch(ben.page, 'Join rematch', tableId);
       assert.equal(new URL(ben.page.url()).pathname, new URL(page.url()).pathname);
       for (const p of [page, ben.page]) await p.locator('[data-testid=seat-view][data-seq]').first().waitFor();
     } finally {
