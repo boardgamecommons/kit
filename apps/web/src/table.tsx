@@ -4,7 +4,7 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { CHAT_HISTORY_LIMIT, CHAT_MAX_LENGTH, HOST_PROTOCOL_VERSIONS, INIT, SEAT_SHAPES, agreeProtocol, legalIndex, type ChatMessage, type ClientMessage, type Frame, type GameEvent, type HudInfo, type HudTool, type Init, type Json, type LobbyState, type Platform, type ReactionEvent, type ReactionId, type ServerMessage, type ToFrame, type ToGame, type ToShell } from '@boardgamecommons/core';
-import { isLocal, serveGame, type TableSocket } from './local/room.ts';
+import { isLocal, serveGame, shortId, type TableSocket } from './local/room.ts';
 import { SEAT_LOST, api, apiUrl, isStorageFailed, joinTable, openSocket, removeSeat, saveSettings, seatLost, settings, updateSeatMeta, type ApiError } from './store.ts';
 import { arrivalTitle } from './arrival.tsx';
 import { isCapError, RecoveryPanel } from './recovery.tsx';
@@ -754,8 +754,8 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
 
   const invitedTo = arriving && info ? arrivalTitle(info) : null; // a guest's tab names the game and its host
   useEffect(() => {
-    const shortId = tableId.slice(0, 6);
-    const topic = invitedTo ?? (gameTitle ? `${gameTitle} — Table ${shortId}` : `Table ${shortId}`);
+    const short = shortId(tableId);
+    const topic = invitedTo ?? (gameTitle ? `${gameTitle} — Table ${short}` : `Table ${short}`);
     const baseTitle = `${topic} · Board Game Commons`;
     const isTurnTitle = yourTurn && !frame?.outcome && !revoked;
     const nextTitle = isTurnTitle ? 'Your turn · Board Game Commons' : baseTitle;

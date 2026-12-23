@@ -41,7 +41,8 @@ export function seats(): Seats {
   return { ...stored, ...memorySeats };
 }
 
-export function saveSeat(tableId: string, token: string, nickname: string, game?: string) {
+/** `remember` offers the nickname again at the next table. */
+export function saveSeat(tableId: string, token: string, nickname: string, game?: string, remember = true) {
   const prev = seats();
   const entry: SeatEntry = {
     token,
@@ -52,7 +53,7 @@ export function saveSeat(tableId: string, token: string, nickname: string, game?
   const all = { ...prev, [tableId]: entry };
   try {
     localStorage.setItem('bgc:seats', JSON.stringify(all));
-    localStorage.setItem('bgc:nickname', nickname);
+    if (remember) rememberNickname(nickname);
   } catch {
     markStorageFailed();
   }
@@ -144,6 +145,8 @@ export function removeSeat(tableId: string) {
     } catch {}
   }
 }
+
+const rememberNickname = (nickname: string) => localStorage.setItem('bgc:nickname', nickname);
 
 export const lastNickname = () => {
   try {
@@ -321,7 +324,13 @@ export async function startTable(linkToken: string, seatCount: number, bots: num
   if (localPlay && bots.length === seatCount - 1 && !turnSeconds && visibility === 'private') {
     const here = await startLocalTable({ linkToken, seats: seatCount, bots, nickname, botDifficulty });
     // A browser that can't run or keep the game still plays it at a host's table.
-    if (!('error' in here) || navigator.onLine === false) return here;
+    if (!('error' in here)) {
+      try {
+        rememberNickname(nickname);
+      } catch {}
+      return here;
+    }
+    if (navigator.onLine === false) return here;
   }
   const id = testerId();
   const t = await api('POST', '/tables', { linkToken, seats: seatCount, bots, ...(botDifficulty ? { botDifficulty } : {}), turnSeconds, testerId: id, visibility });

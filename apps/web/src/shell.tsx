@@ -6,7 +6,7 @@ import { BOT_DIFFICULTIES, SEAT_SHAPES, applySettings, type BotDifficulty, type 
 import { SEAT_LOST, api, clearHotSeats, lastNickname, loadHotSeats, openSocket, pushWarnLowTime, removeSeat, request, saveHotSeats, saveSeat, saveSettings, seats, setApiBase, setLocalPlay, setPushWarnLowTime, settings, startTable, testerId, updateSeatMeta, type ApiError, type LocalSeat, type OpenTableListing, type TableVisibility } from './store.ts';
 import { TURN_TIMER_PRESETS, computeSkewMs, formatCountdown, isLowTime, remainingTurnMs } from './turn-clock.ts';
 import { disablePushSubscriptions, ensurePushSubscription, getExistingPushSubscription, getPushSupport, pushSupportMessage, removeSeatPushSubscription, sendTestPushAlert, syncAllSeatPushSubscriptions, syncSeatPushSubscription } from './push.ts';
-import { deleteLocalTable, isLocal, type TableSocket } from './local/room.ts';
+import { deleteLocalTable, isLocal, shortId as shortTableId, type TableSocket } from './local/room.ts';
 import { Dashboard } from './dashboard.tsx';
 import { isCapError, RecoveryPanel } from './recovery.tsx';
 import { SHELL_RULEBOOKS, rulebookFor, type RuleSectionId } from './rules.ts';
@@ -269,7 +269,7 @@ function TablePage({ tableId }: { tableId: string }) {
   const [reclaiming, setReclaiming] = useState(Boolean(reclaimToken));
   const [reclaimError, setReclaimError] = useState('');
   const [gameName, setGameName] = useState<string | null>(null);
-  const shortId = tableId.slice(0, 6);
+  const shortId = shortTableId(tableId);
   const arriving = !seat && !watching && !reclaiming;
   useDocumentTitle(arriving ? null : formatShellTitle(gameName ? `${gameName} — Table ${shortId}` : `Table ${shortId}`));
 
@@ -307,7 +307,7 @@ function TablePage({ tableId }: { tableId: string }) {
       nickname={seat?.nickname ?? ''}
       onTakeSeat={() => setWatching(false)}
       onGameName={setGameName}
-      arrival={!arriving ? undefined : (info) => (
+      arrival={!arriving || isLocal(tableId) ? undefined : (info) => (
         <Arrival tableId={tableId} info={info} onSeated={setSeat} onWatch={() => setWatching(true)} initialError={reclaimError} />
       )}
     />
@@ -361,7 +361,7 @@ function SharedTablePage({ tableId }: { tableId: string }) {
   const [persistSeats, setPersistSeats] = useState<boolean>(initial.persisted);
   const [mode, setMode] = useState<SharedMode>({ kind: 'public' });
   const [gameName, setGameName] = useState<string | null>(null);
-  const shortId = tableId.slice(0, 6);
+  const shortId = shortTableId(tableId);
   useDocumentTitle(formatShellTitle(gameName ? `${gameName} — Table ${shortId}` : `Table ${shortId}`));
   const showPublic = () => setMode({ kind: 'public' });
   const isCover = mode.kind === 'join' || mode.kind === 'choose' || mode.kind === 'covered';
@@ -1143,7 +1143,7 @@ function Queue() {
         : 'Nothing waits on you right now.';
 
   const renderRow = (i: Item) => {
-    const shortId = i.tableId.slice(0, 6);
+    const shortId = shortTableId(i.tableId);
     const rem = typeof i.turnDeadlineMs === 'number' ? remainingTurnMs(i.turnDeadlineMs, nowMs, i.skewMs ?? 0) : null;
     const low = rem !== null && isLowTime(rem);
     const timeText = rem !== null ? formatCountdown(rem) : null;

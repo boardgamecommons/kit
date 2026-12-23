@@ -163,12 +163,11 @@ export function keepFiles(game: LocalGame): Promise<boolean> {
   return going;
 }
 
-/** Keeps a link's game for offline play, and asks the browser not to clear it. */
+/** Keeps a link's game for offline play. */
 export async function keepGame(linkToken: string): Promise<{ ok: true } | ApiError> {
   const game = await gameFor(linkToken);
   if (isError(game)) return game;
   if (!(await keepFiles(game))) return { error: 'Could not keep this game. Check your connection and free space, then try again.', status: 0 };
-  await navigator.storage?.persist?.().catch(() => false);
   return { ok: true };
 }
 

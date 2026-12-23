@@ -38,6 +38,9 @@ const DAY_MS = 86_400_000;
 /** As on a host: a game whose bots never yield stops there. */
 const MAX_BOT_MOVES = 5000;
 
+/** The part of a table's id that people see. */
+export const shortId = (tableId: string) => (isLocal(tableId) ? tableId.slice(LOCAL.length) : tableId).slice(0, 6);
+
 const you = (rec: MatchRecord) => rec.seats.find((s) => !rec.bots.includes(s))!;
 const newId = () => LOCAL + [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, '0')).join('');
 /** False when the table only lives until this page closes. */
@@ -259,6 +262,7 @@ export async function startLocalTable({ linkToken, seats: count, bots: taken, ni
   if (!name) return { error: 'Choose a nickname to join.', status: 400 };
   const game = await gameFor(linkToken);
   if ('error' in game) return game;
+  void keepFiles(game); // it carries on while the table opens
   if (!Number.isInteger(count) || count < game.minSeats || count > game.maxSeats)
     return { error: `${game.name} needs ${game.minSeats === game.maxSeats ? game.minSeats : `${game.minSeats} to ${game.maxSeats}`} seats.`, status: 400 };
   const seats = Array.from({ length: count }, (_, i) => `s${i}`);
@@ -266,7 +270,7 @@ export async function startLocalTable({ linkToken, seats: count, bots: taken, ni
   if (botSeats.length !== count - 1) return { error: 'A table on this device has one player.', status: 400 };
   try {
     const t = await create(game, linkToken, name, { seats, bots: botSeats, ...(game.botDifficulty && botDifficulty ? { botDifficulty } : {}), options });
-    saveSeat(t.tableId, TOKEN, name, game.name);
+    saveSeat(t.tableId, TOKEN, name, game.name, false);
     return { tableId: t.tableId };
   } catch (e) {
     return { error: (e as Error).message, status: 422 };
@@ -344,7 +348,7 @@ export async function localApi(method: string, path: string): Promise<Response> 
         const now = await mustRead<LocalTable>('tables', tableId);
         if (now?.rematchTableId && (await mustRead('tables', now.rematchTableId))) return Response.json({ tableId: now.rematchTableId });
         const next = await create(game, t.linkToken, t.nickname, rec);
-        saveSeat(next.tableId, TOKEN, t.nickname, t.gameName);
+        saveSeat(next.tableId, TOKEN, t.nickname, t.gameName, false);
         await save({ ...t, rematchTableId: next.tableId });
         return Response.json({ tableId: next.tableId });
       });

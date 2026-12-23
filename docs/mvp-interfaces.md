@@ -155,7 +155,7 @@ Playtest analytics (R-6, ADR 0003):
 
 With `<Shell localPlay />`, or `?local` on the Reference host, a table for one player and bots with no turn timer runs in the browser (`apps/web/src/local`). Its id starts with `local-`, `/t/<id>` opens it like any other, and it answers the table API and socket messages above for everything one player can do. It takes no second player and never moves to a host.
 
-- `@boardgamecommons/shell/local` exports `startLocalTable({linkToken, seats, bots?, nickname, botDifficulty?, options?})`, `deleteLocalTable(id)`, `isLocalTable(id)`, `keepGame(linkToken)`, `isGameKept(linkToken)` and `warmGame(linkToken)`. If a start fails while online, start a host's table instead, as the shell does.
+- `@boardgamecommons/shell/local` exports `startLocalTable({linkToken, seats, bots?, nickname, botDifficulty?, options?})`, `deleteLocalTable(id)`, `isLocalTable(id)`, `keepGame(linkToken)`, `isGameKept(linkToken)`, `warmGame(linkToken)` and `localApi(method, path)`, which answers `/tables/local-…` as `/api/v1` would. If a start fails while online, start a host's table instead, as the shell does.
 - `GET <sandboxUrl>/bundle/<versionId>/local.json` gives `{rules, page: {path, html}, files}`. Each path in `files` is then fetched beside it. So whoever has a version's id can download its rules.
 - The rules run in a worker, and the game's page in an iframe, each inside a `sandbox="allow-scripts"` frame with no origin and no network. The kernel, the seed and the log stay in the shell.
 - The frames' scripts carry the shell page's CSP nonce, so a host page that mounts `<Shell localPlay />` needs a nonce on its own scripts, the frame origin in `connect-src` and `blob:` in `worker-src` (`packages/runtime/src/security.ts`).

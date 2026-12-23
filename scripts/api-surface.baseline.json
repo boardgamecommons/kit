@@ -351,6 +351,7 @@
         "isGameKept": "(linkToken: string) => Promise<boolean>",
         "isLocalTable": "(tableId: string) => boolean",
         "keepGame": "(linkToken: string) => Promise<ApiError | { ok: true; }>",
+        "localApi": "(method: string, path: string) => Promise<Response>",
         "LocalStart": "type LocalStart = { linkToken: string; seats: number; bots?: number[]; nickname: string; botDifficulty?: BotDifficulty; options?: Json; };",
         "startLocalTable": "({ linkToken, seats: count, bots: taken, nickname, botDifficulty, options }: LocalStart) => Promise<ApiError | { tableId: string; }>",
         "warmGame": "(linkToken: string) => undefined"
