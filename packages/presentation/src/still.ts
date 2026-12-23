@@ -1,0 +1,51 @@
+// Drawing a painted table on a plain 2D canvas: the Compatibility renderer draws each frame with these, and a picture of the final board
+// is one such frame.
+import type { Pose } from './motion.ts';
+import { HAZE, SHADOW, softShadow, SPILL, spotIn, type Paintings, type TableArt } from './paint.ts';
+import type { Scene } from './scene.ts';
+
+/** Draws one piece and its shadow, and returns the look it used. */
+export function drawPiece<S extends Scene>(g: CanvasRenderingContext2D, art: TableArt<S>, paintings: Paintings<S>, p: Pose, contrast: boolean): string {
+  const item = p.item as S['items'][number];
+  const thick = art.height?.(item) ?? 1;
+  const look = paintings.look(p);
+  g.save();
+  g.translate(p.x, p.y);
+  g.rotate((p.tilt * Math.PI) / 180);
+  const near = p.scale * (1 + p.up / 420);
+  const turn = Math.max(0.02, p.turn);
+  g.globalAlpha = p.alpha;
+  if (thick > 0 && !contrast) {
+    const cut = art.cut?.(item);
+    const spread = (cut ? HAZE : 5 + thick * 3) + p.up * 0.35;
+    const [w, h] = [(item.w + spread * 2) * p.scale * Math.max(0.1, turn), (item.h + spread * 2) * p.scale];
+    g.globalAlpha = (p.alpha * 0.62) / (1 + p.up / 44);
+    const [x, y] = [thick * 0.8 - w / 2 + p.up * 0.22, 1.5 - h / 2 + thick * 1.6 + p.up * 0.5];
+    if (cut) g.drawImage(paintings.cast(item, look, p.pointed), x, y, w, h);
+    else nine(g, softShadow(), x, y, w, h, Math.max(0.22, Math.min(0.6, Math.min(item.w, item.h) / 130)));
+    g.globalAlpha = p.alpha;
+  }
+  const [w, h] = [(item.w + SPILL * 2) * near * turn, (item.h + SPILL * 2) * near];
+  g.drawImage(paintings.piece(item, look, p.pointed), -w / 2, -p.up - h / 2, w, h);
+  g.restore();
+  return look;
+}
+
+/** The Scene's lit line, such as a winning chain. */
+export function drawPath(g: CanvasRenderingContext2D, scene: Scene): void {
+  if (!scene.path) return;
+  g.beginPath();
+  for (const p of scene.path.through.map((s) => spotIn(scene, s))) if (p) g.lineTo(p.x, p.y);
+  [g.lineCap, g.lineJoin, g.lineWidth, g.strokeStyle] = ['round', 'round', (scene.path.width ?? 9) * 0.7, scene.path.colour ?? '#ffe2a0'];
+  g.stroke();
+}
+
+/** Draws `src` stretched to a box with its corners kept at `k` scale. */
+function nine(g: CanvasRenderingContext2D, src: HTMLCanvasElement, x: number, y: number, w: number, h: number, k: number): void {
+  const s = SHADOW.slice;
+  const mid = SHADOW.size - s * 2;
+  const c = Math.min(s * k, w / 2, h / 2);
+  const cols = [[0, s, x, c], [s, mid, x + c, w - 2 * c], [s + mid, s, x + w - c, c]];
+  const rows = [[0, s, y, c], [s, mid, y + c, h - 2 * c], [s + mid, s, y + h - c, c]];
+  for (const [sx, sw, dx, dw] of cols) for (const [sy, sh, dy, dh] of rows) if (dw > 0 && dh > 0) g.drawImage(src, sx, sy, sw, sh, dx, dy, dw, dh);
+}

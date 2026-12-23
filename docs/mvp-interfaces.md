@@ -41,6 +41,11 @@ Game UIs use ADR 0005's stack (React 19, Base UI, Motion, `@dnd-kit/core`, Howle
 checks use (`data-move-index`, and per game `data-cell` and the like); `.stage[data-renderer=pixi|compat]` says
 which renderer drew. The template and every Reference game import the shared table UI from `@boardgamecommons/presentation`.
 
+The story of a finished game: the shell sends the game frame `{t: 'story', frame}`, and it answers `{t: 'story', seq, story, picture}`
+with a `GameStory` (`how`, `turns`, `best`) and a PNG of the final board. The frame is `storyFrame()` of the host's
+`replay/frame` with no seat, so it holds no private event and no name, and a game with `publicReplay: false` is never asked. A
+game on an older Kit doesn't answer. `apps/web/src/story.ts` asks and checks the answer; `share-image.ts` makes the image to share.
+
 Move shapes the checks rely on: Hearts cards are strings like `"QS"`, `"10H"`; Hearts passes one card per
 move (`{kind: 'pass', card}`), plays are `{kind: 'play', card}`, and played cards appear in log events.
 Terraces turns are `{kind: 'place', ...}` (no reveal) then `{kind: 'draw'}` (reveals the drawn tile to its
