@@ -1668,7 +1668,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
             <div className="side-title">
               <h2>{drawerTab === 'rules' ? `${rulebook.title} Rules` : drawerTab === 'report' ? 'Report Bug' : 'Table'}</h2>
               {seatList.length ? <p className="side-subtitle">{seatList.length} {seatList.length === 1 ? 'Player' : 'Players'}</p> : null}
-              {drawerTab === 'table' && <ChangedOptions changed={info?.changedOptions} />}
+              {(drawerTab === 'table' || drawerTab === 'rules') && <ChangedOptions changed={info?.changedOptions} />}
             </div>
             <button ref={drawerCloseRef} type="button" className="secondary side-close" onClick={() => setDrawer(false)}>Close</button>
             <Tablist

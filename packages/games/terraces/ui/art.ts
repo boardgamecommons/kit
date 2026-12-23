@@ -216,13 +216,13 @@ export const art: TableArt<GardenScene> = {
   surface: { material: 'stone', tint: '#cbb487' },
 
   board(g, s, p) {
-    const { x, y, size, rail } = s.garden;
-    const span = size * 6;
+    const { x, y, size, across, rail } = s.garden;
+    const span = size * across;
     frame(g, x - rail, y - rail, span + rail * 2, span + rail * 2, { width: rail - 2, radius: rail * 0.9, material: 'walnut' }, p);
     g.fillStyle = p.material('stone', '#8f7a56');
     g.fillRect(x - 2, y - 2, span + 4, span + 4);
-    for (let i = 0; i < 36; i++) {
-      const [cx, cy] = [x + (i % 6) * size, y + Math.floor(i / 6) * size];
+    for (let i = 0; i < across * across; i++) {
+      const [cx, cy] = [x + (i % across) * size, y + Math.floor(i / across) * size];
       socket(g, (g) => g.roundRect(cx + size * 0.045, cy + size * 0.045, size * 0.91, size * 0.91, size * 0.12), { colour: p.contrast ? (p.dark ? '#000000' : '#ffffff') : '#b9a273', depth: size * 0.04 }, p);
     }
     const r = s.rack;

@@ -147,7 +147,10 @@ export const SHELL_RULEBOOKS: Record<string, GameRulebook> = {
         id: 'roles-setup',
         label: 'Roles & Setup',
         summary: '13 cards dealt to each seat. Pass 3 cards before tricks begin (left, right, across, hold).',
-        bullets: [{ term: 'Opening lead', text: 'The holder of the 2 of Clubs leads trick 1.' }],
+        bullets: [
+          { term: 'Opening lead', text: 'The holder of the 2 of Clubs leads trick 1.' },
+          { term: 'Passing cards off', text: 'Every hand is kept as dealt.' },
+        ],
       },
       {
         id: 'turn-phases',
@@ -161,7 +164,7 @@ export const SHELL_RULEBOOKS: Record<string, GameRulebook> = {
         summary: 'Select cards to pass or play one legal card on your turn.',
         bullets: [{ term: 'Pass / Play', text: 'Confirm your selection in the turn bar to lock it in.' }],
       },
-      { id: 'win-conditions', label: 'Win Conditions', badge: 'Core', summary: 'Lowest score wins once any player reaches 100 points. Taking all 26 penalty points gives 0 to you and +26 to opponents.' },
+      { id: 'win-conditions', label: 'Win Conditions', badge: 'Core', summary: 'Lowest score wins once any player reaches 100 points. Taking all 26 penalty points shoots the moon.', bullets: [{ term: 'Shooting the moon', text: 'Opponents take 26 each. At a table set to “Shooter loses 26”, you lose 26 instead.' }] },
     ],
   },
   hex: {
@@ -169,8 +172,8 @@ export const SHELL_RULEBOOKS: Record<string, GameRulebook> = {
     title: 'Hex',
     seats: '2 players',
     sections: [
-      { id: 'overview', label: 'Overview', badge: '2P', summary: 'Two-player connection duel on an 11×11 rhombus board with no draws.' },
-      { id: 'roles-setup', label: 'Roles & Setup', summary: 'Each player owns one pair of opposite borders on an initially empty grid.' },
+      { id: 'overview', label: 'Overview', badge: '2P', summary: 'Two-player connection duel on a rhombus board with no draws.' },
+      { id: 'roles-setup', label: 'Roles & Setup', summary: 'Each player owns one pair of opposite borders on an initially empty grid.', bullets: [{ term: 'Board size', text: '11×11, or 7×7, 9×9 or 13×13.' }] },
       {
         id: 'turn-phases',
         label: 'Turn Phases',
@@ -190,13 +193,14 @@ export const SHELL_RULEBOOKS: Record<string, GameRulebook> = {
         id: 'overview',
         label: 'Overview',
         badge: '2–4P',
-        summary: 'Build connected garden beds on a 6×6 terrace grid using a 40-tile bag of herb, bloom, vine, and pond tiles.',
+        summary: 'Build connected garden beds on a shared terrace grid using a bag of herb, bloom, vine, and pond tiles.',
       },
       {
         id: 'roles-setup',
         label: 'Roles & Setup',
-        summary: 'Played with 2–4 players on an empty 6×6 grid and a shuffled 40-tile bag (10 each of herb, bloom, vine, and pond).',
+        summary: 'Played with 2–4 players on an empty grid and a shuffled bag, with equal numbers of herb, bloom, vine, and pond.',
         bullets: [
+          { term: 'Length', text: 'Standard is 6×6 with a 40-tile bag, Short 5×5 with 28 tiles, and Long 7×7 with 56.' },
           { term: 'Starting hand', text: 'Each player draws 2 tiles and keeps them hidden from everyone else.' },
           { term: 'Tile bag', text: 'Remaining tiles stay hidden in the bag and are drawn one at a time at the end of each turn.' },
         ],

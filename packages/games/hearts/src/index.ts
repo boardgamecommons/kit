@@ -1,6 +1,6 @@
 // Hearts for four seats. Pure rules: every card lives in one tabletop zone, state is plain JSON.
 // Zones: `hand:<seat>`, `trick` (in play order, led by `leader`) and `won:<seat>` (tricks taken this hand).
-import type { BotDifficulty, Game, GameEvent, MoveResult, Outcome, Rng, SeatId } from '@boardgamecommons/core';
+import type { BotDifficulty, Game, GameEvent, GameOption, MoveResult, Outcome, Rng, SeatId } from '@boardgamecommons/core';
 import { deck, hand, zones } from '@boardgamecommons/tabletop';
 import type { Zones } from '@boardgamecommons/tabletop';
 import { chooseMove } from './bot.ts';
@@ -14,6 +14,19 @@ const RANK_NAME = ['two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nin
 const SUIT_NAME: Record<string, string> = { C: 'clubs', D: 'diamonds', S: 'spades', H: 'hearts' };
 const SUIT_ONE: Record<string, string> = { C: 'club', D: 'diamond', S: 'spade', H: 'heart' };
 
+const OPTIONS: GameOption[] = [
+  { id: 'passing', label: 'Passing cards', kind: 'switch', default: true },
+  {
+    id: 'moon',
+    label: 'Shooting the moon',
+    kind: 'choice',
+    choices: [{ value: 'others', label: 'Others take 26' }, { value: 'shooter', label: 'Shooter loses 26' }],
+    default: 'others',
+  },
+];
+
+/** How this table plays, fixed at setup. */
+type House = { passing: boolean; moonDrops: boolean };
 type Phase = 'pass' | 'play' | 'over';
 type Dir = (typeof DIRECTIONS)[number];
 type Move =
@@ -27,6 +40,7 @@ type LastTrick = {
 };
 type State = {
   seats: string[];
+  house: House;
   zones: Zones;
   phase: Phase;
   handNo: number;
@@ -64,7 +78,7 @@ const rank = (c: string) => RANKS.indexOf(c.slice(0, -1));
 const points = (c: string) => (suit(c) === 'H' ? 1 : c === 'QS' ? 13 : 0);
 const name = (c: string) => `the ${RANK_NAME[rank(c)]} of ${SUIT_NAME[suit(c)]}`;
 const byCard = (a: string, b: string) => SUITS.indexOf(suit(a)) - SUITS.indexOf(suit(b)) || rank(a) - rank(b);
-const passDir = (handNo: number): Dir => DIRECTIONS[handNo % 4];
+const passDir = (st: { house: House; handNo: number }): Dir => (st.house.passing ? DIRECTIONS[st.handNo % 4] : 'hold');
 const H = (seat: string) => `hand:${seat}`;
 const W = (seat: string) => `won:${seat}`;
 const sum = (cards: string[]) => cards.reduce((n, c) => n + points(c), 0);
@@ -73,7 +87,7 @@ const record = <T>(seats: string[], f: (s: string) => T): { [seat: string]: T } 
 const turnOf = (st: State): string | null =>
   st.phase === 'play' ? st.seats[(st.seats.indexOf(st.leader) + st.zones.trick.length) % 4] : null;
 
-function deal(seats: string[], rng: Rng, handNo: number, scores: State['scores']): State {
+function deal(seats: string[], house: House, rng: Rng, handNo: number, scores: State['scores']): State {
   let d = deck.shuffle(deck.create(ALL), rng);
   const z = zones.create([...seats.map(H), 'trick', ...seats.map(W)]);
   for (const s of seats) {
@@ -81,8 +95,8 @@ function deal(seats: string[], rng: Rng, handNo: number, scores: State['scores']
     d = r.deck;
     z[H(s)] = r.drawn;
   }
-  const st: State = { seats, zones: z, phase: 'pass', handNo, picks: record(seats, () => []), leader: seats[0], tricksDone: 0, broken: false, lastTrick: null, scores };
-  return passDir(handNo) === 'hold' ? startPlay(st) : st;
+  const st: State = { seats, house, zones: z, phase: 'pass', handNo, picks: record(seats, () => []), leader: seats[0], tricksDone: 0, broken: false, lastTrick: null, scores };
+  return passDir(st) === 'hold' ? startPlay(st) : st;
 }
 
 /** Whoever holds the two of clubs leads the hand. */
@@ -147,21 +161,22 @@ function parse(move: unknown): Move | string {
 const fail = (error: string): MoveResult<State> => ({ ok: false, error });
 
 function resolvePass(st: State, events: GameEvent[]): State {
-  const off = OFFSET[passDir(st.handNo)];
+  const off = OFFSET[passDir(st)];
   let z = st.zones;
   st.seats.forEach((from, i) => {
     const to = st.seats[(i + off) % 4];
     for (const c of st.picks[from]) z = zones.move(z, c, H(to));
     events.push({ type: 'hearts.pass-received', seat: to, from, cards: st.picks[from], visibleTo: [to] });
   });
-  events.push({ type: 'hearts.pass-done', direction: passDir(st.handNo) });
+  events.push({ type: 'hearts.pass-done', direction: passDir(st) });
   return startPlay({ ...st, zones: z });
 }
 
 function scoreHand(st: State, events: GameEvent[], rng: Rng): { state: State; reveal: boolean } {
   const taken = record(st.seats, (s) => sum(st.zones[W(s)]));
   const moon = st.seats.find((s) => taken[s] === 26) ?? null;
-  const added = record(st.seats, (s) => (moon === null ? taken[s] : s === moon ? 0 : 26));
+  const [shooter, others] = st.house.moonDrops ? [-26, 0] : [0, 26];
+  const added = record(st.seats, (s) => (moon === null ? taken[s] : s === moon ? shooter : others));
   const scores = record(st.seats, (s) => st.scores[s] + added[s]);
   events.push({ type: 'hearts.hand-scored', hand: st.handNo + 1, points: added, moon, scores });
   if (Math.max(...Object.values(scores)) >= 100) {
@@ -169,8 +184,8 @@ function scoreHand(st: State, events: GameEvent[], rng: Rng): { state: State; re
     events.push({ type: 'hearts.game-over', winners: st.seats.filter((s) => scores[s] === best), scores });
     return { state: { ...st, phase: 'over', scores }, reveal: false };
   }
-  const next = deal(st.seats, rng, st.handNo + 1, scores);
-  events.push({ type: 'hearts.deal', hand: next.handNo + 1, direction: passDir(next.handNo) });
+  const next = deal(st.seats, st.house, rng, st.handNo + 1, scores);
+  events.push({ type: 'hearts.deal', hand: next.handNo + 1, direction: passDir(next) });
   return { state: next, reveal: true };
 }
 
@@ -230,7 +245,7 @@ function botMove(st: State, seat: SeatId, rng: Rng, difficulty: BotDifficulty = 
   const v = hearts.projectView(st, seat);
   const legal = v.phase === 'play' ? legalMoves(st, seat).flatMap((m) => (m.kind === 'play' ? [m.card] : [])) : [];
   const { seats, phase, hand: cards, myPicks, trick, handSizes, broken } = v;
-  const seen = { seats, phase, passTo: OFFSET[v.passDir], hand: cards, myPicks, trick, tricks: finishedTricks(st), handSizes, broken };
+  const seen = { seats, phase, passTo: OFFSET[v.passDir], hand: cards, myPicks, trick, tricks: finishedTricks(st), handSizes, broken, moonDrops: st.house.moonDrops };
   return chooseMove(seen, seat, legal, rng, difficulty);
 }
 
@@ -239,9 +254,10 @@ const hearts: Game<State, Move, View> = {
   name: 'Hearts',
   minSeats: 4,
   maxSeats: 4,
-  setup({ seats, rng }) {
+  options: OPTIONS,
+  setup({ seats, rng, options }) {
     if (seats.length !== 4) throw new Error('Hearts needs exactly four seats.');
-    return deal([...seats], rng, 0, record([...seats], () => 0));
+    return deal([...seats], { passing: options?.passing !== false, moonDrops: options?.moon === 'shooter' }, rng, 0, record([...seats], () => 0));
   },
   activeSeats(st) {
     if (st.phase === 'over') return [];
@@ -280,7 +296,7 @@ const hearts: Game<State, Move, View> = {
       seats: st.seats,
       phase: st.phase,
       handNo: st.handNo,
-      passDir: passDir(st.handNo),
+      passDir: passDir(st),
       hand: mine ? [...st.zones[H(seat)]].sort(byCard) : [],
       picked: record(st.seats, (s) => st.picks[s].length),
       myPicks: mine ? st.picks[seat] : [],

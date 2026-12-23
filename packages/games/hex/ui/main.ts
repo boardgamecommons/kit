@@ -10,7 +10,7 @@ const stones = (v: unknown) => (v as { board: { cells: (string | null)[] } }).bo
 mount({
   model,
   ...painted(art),
-  board: 'Hex 11 by 11 board',
+  board: 'Hex board',
   describeEvent,
   onFrame(next, prev) {
     if (prev && stones(next.frame.view) > stones(prev.frame.view)) play(stones(next.frame.view) % 5);

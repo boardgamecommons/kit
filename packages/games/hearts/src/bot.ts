@@ -16,6 +16,8 @@ export type Seen = {
   tricks: Play[][];
   handSizes: { [seat: string]: number };
   broken: boolean;
+  /** Shooting the moon takes 26 off the shooter, instead of giving 26 to everyone else. */
+  moonDrops: boolean;
 };
 export type BotMove = { kind: 'play'; card: string } | { kind: 'pass'; card: string } | { kind: 'pass'; cards: [string, string, string] };
 
@@ -81,7 +83,7 @@ function sense(t: Table, seat: number, trick: Trick, sharp: boolean, shortLead: 
 }
 
 /** Plays the hand out by card sense and returns the points each seat ends it with, the moon included. */
-function playOut(t: Table, leader: number, trick: Trick, best: number, taken: number[], firstCard: number): number[] {
+function playOut(t: Table, leader: number, trick: Trick, best: number, taken: number[], firstCard: number, moonDrops: boolean): number[] {
   let seat = (leader + trick.count) % 4;
   let next = firstCard;
   for (;;) {
@@ -107,7 +109,9 @@ function playOut(t: Table, leader: number, trick: Trick, best: number, taken: nu
     if (!(t.hands[at] | t.hands[at + 1] | t.hands[at + 2] | t.hands[at + 3])) break;
   }
   const moon = taken.indexOf(26);
-  return moon < 0 ? taken : taken.map((_, i) => (i === moon ? 0 : 26));
+  if (moon < 0) return taken;
+  const [shooter, others] = moonDrops ? [-26, 0] : [0, 26];
+  return taken.map((_, i) => (i === moon ? shooter : others));
 }
 
 /** What a finished hand costs `me`: its own points, less a share of what the others took. */
@@ -201,7 +205,7 @@ function thinkPass(v: Seen, me: number, mine: number[], rng: Rng): number[] {
             hands.set(masks(held), s * 4);
           }
           const t = { hands, broken: false, first: true, queenOut: false };
-          total += cost(playOut(t, leader, { led: 0, top: 0, count: 0, points: 0 }, 0, [0, 0, 0, 0], -1), me);
+          total += cost(playOut(t, leader, { led: 0, top: 0, count: 0, points: 0 }, 0, [0, 0, 0, 0], -1, v.moonDrops), me);
         }
         if (total < bestCost) [best, bestCost] = [give, total];
       }
@@ -234,7 +238,7 @@ function thinkPlay(v: Seen, me: number, mine: number[], legal: number[], table: 
     const deal = dealUnseen(unseen, room, isOut, rng);
     deal.set(masks(mine), me * 4);
     legal.forEach((card, i) => {
-      totals[i] += cost(playOut({ ...table, hands: deal.slice() }, leader, { ...trick }, winning, [...taken], card), me);
+      totals[i] += cost(playOut({ ...table, hands: deal.slice() }, leader, { ...trick }, winning, [...taken], card, v.moonDrops), me);
     });
   }
   return legal[totals.indexOf(Math.min(...totals))];

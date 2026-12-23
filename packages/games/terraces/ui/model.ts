@@ -1,4 +1,4 @@
-// Terraces' semantic presentation model: the 6x6 garden, your tiles and the bed each placement would join.
+// Terraces' semantic presentation model: the garden, your tiles and the bed each placement would join.
 // Both renderers (through art.ts) and the accessibility mirror read it. Which tile you are
 // about to place is a local choice (`local`), not a move, until you tap a square.
 import { SEAT_SHAPES, type Frame, type ToGame } from '@boardgamecommons/core';
@@ -25,7 +25,7 @@ export type Thing =
   | (Item & { kind: 'bag'; count: number })
   | (Item & { kind: 'seat'; tiles: number; active: boolean; back: number });
 export type GardenScene = Scene<Thing> & {
-  garden: { x: number; y: number; size: number; rail: number };
+  garden: { x: number; y: number; size: number; across: number; rail: number };
   rack: { x: number; y: number; w: number; h: number; lip: number };
 };
 
@@ -79,8 +79,10 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean, local: str
 
   const wide = !narrow;
   const [W, H] = wide ? [1200, 700] : [420, 690];
-  const size = wide ? 100 : 64;
-  const garden = wide ? { x: 300, y: 50, size, rail: 26 } : { x: 18, y: 100, size, rail: 14 };
+  // The garden fills the same space at every size.
+  const across = v.board.w;
+  const size = (wide ? 600 : 384) / across;
+  const garden = wide ? { x: 300, y: 50, size, across, rail: 26 } : { x: 18, y: 100, size, across, rail: 14 };
   const rack = wide ? { x: 948, y: 136, w: 234, h: 136, lip: 14 } : { x: 14, y: 516, w: 206, h: 118, lip: 12 };
   const spot = { size: wide ? 100 : 88, x: rack.x + (wide ? 15 : 13), y: rack.y + (wide ? 18 : 15) };
   const items: Thing[] = [];
