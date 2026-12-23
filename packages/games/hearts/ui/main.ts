@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 import { art } from './art.ts';
 import { describeEvent } from './events.ts';
 import { Hud } from './hud.tsx';
+import { story } from './story.ts';
 import { model, type LastTrick } from './model.ts';
 
 type HeartsView = { handNo: number; phase: string; tricksDone: number; trick: unknown[]; lastTrick: LastTrick | null };
@@ -63,6 +64,7 @@ mount({
     return v.phase === 'pass' ? `pass ${v.handNo}` : undefined;
   },
   describeEvent,
+  story,
   onFrame(next, prev) {
     // Each card that lands on the trick ticks a little higher.
     if (prev && played(next.frame.view) > played(prev.frame.view)) play(played(next.frame.view));

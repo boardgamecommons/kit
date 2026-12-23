@@ -4,9 +4,10 @@ import { useEffect, useRef, type ReactNode } from 'react';
 import type { Aim, Drag } from './mirror.tsx';
 import { surfaceColour } from './materials.ts';
 import { Motion, type Pose } from './motion.ts';
-import { explained, HAZE, litKey, makePaint, motionOff, motionSpeed, Paintings, SHADOW, softShadow, SPILL, spotIn, type Lit, type TableArt } from './paint.ts';
+import { explained, litKey, makePaint, motionOff, motionSpeed, Paintings, SPILL, type Lit, type TableArt } from './paint.ts';
 import type { Pointer } from './pointer.ts';
 import type { Scene } from './scene.ts';
+import { drawPath, drawPiece } from './still.ts';
 import type { GameUi } from './table.tsx';
 import { readTextScale } from './text-scale.ts';
 
@@ -35,44 +36,15 @@ function PaintedCompat<S extends Scene>({ art, scene, drag, contrast, pointer, t
       g.setTransform(paintings.pixels, 0, 0, paintings.pixels, 0, 0);
       g.clearRect(0, 0, scene.width, scene.height);
       g.drawImage(board.canvas, 0, 0, scene.width, scene.height);
-      const soft = softShadow();
       const looks = new Set<string>();
-      for (const p of motion.poses()) {
-        const thick = height(p.item);
-        const look = paintings.look(p);
-        looks.add(look);
-        g.save();
-        g.translate(p.x, p.y);
-        g.rotate((p.tilt * Math.PI) / 180);
-        const near = p.scale * (1 + p.up / 420);
-        const turn = Math.max(0.02, p.turn);
-        g.globalAlpha = p.alpha;
-        if (thick > 0 && !contrast) {
-          const cut = art.cut?.(p.item as S['items'][number]);
-          const spread = (cut ? HAZE : 5 + thick * 3) + p.up * 0.35;
-          const [w, h] = [(p.item.w + spread * 2) * p.scale * Math.max(0.1, turn), (p.item.h + spread * 2) * p.scale];
-          g.globalAlpha = (p.alpha * 0.62) / (1 + p.up / 44);
-          const [x, y] = [thick * 0.8 - w / 2 + p.up * 0.22, 1.5 - h / 2 + thick * 1.6 + p.up * 0.5];
-          if (cut) g.drawImage(paintings.cast(p.item, look, p.pointed), x, y, w, h);
-          else nine(g, soft, x, y, w, h, Math.max(0.22, Math.min(0.6, Math.min(p.item.w, p.item.h) / 130)));
-          g.globalAlpha = p.alpha;
-        }
-        const [w, h] = [(p.item.w + SPILL * 2) * near * turn, (p.item.h + SPILL * 2) * near];
-        g.drawImage(paintings.piece(p.item, look, p.pointed), -w / 2, -p.up - h / 2, w, h);
-        g.restore();
-      }
+      for (const p of motion.poses()) looks.add(drawPiece(g, art, paintings, p, contrast));
       g.globalAlpha = 1;
       paintings.keep(looks);
       const item = explained(scene, pointer?.id ?? null);
       const key = item ? `${litKey(scene, item)}|${theme}` : '';
       if (key !== lit.key) lit = { key, at: item && paintings.preview(now.scene, item) };
       if (lit.at) g.drawImage(lit.at.canvas, lit.at.x, lit.at.y, lit.at.w, lit.at.h);
-      if (scene.path) {
-        g.beginPath();
-        for (const p of scene.path.through.map((s) => spotIn(scene, s))) if (p) g.lineTo(p.x, p.y);
-        [g.lineCap, g.lineJoin, g.lineWidth, g.strokeStyle] = ['round', 'round', (scene.path.width ?? 9) * 0.7, scene.path.colour ?? '#ffe2a0'];
-        g.stroke();
-      }
+      drawPath(g, scene);
     };
     const beat = (t: number) => {
       timer = 0;
@@ -191,22 +163,13 @@ function Lens<S extends Scene>({ art, scene, aim, contrast, textScale = readText
   );
 }
 
-/** Draws `src` stretched to a box with its corners kept at `k` scale. */
-function nine(g: CanvasRenderingContext2D, src: HTMLCanvasElement, x: number, y: number, w: number, h: number, k: number): void {
-  const s = SHADOW.slice;
-  const mid = SHADOW.size - s * 2;
-  const c = Math.min(s * k, w / 2, h / 2);
-  const cols = [[0, s, x, c], [s, mid, x + c, w - 2 * c], [s + mid, s, x + w - c, c]];
-  const rows = [[0, s, y, c], [s, mid, y + c, h - 2 * c], [s + mid, s, y + h - c, c]];
-  for (const [sx, sw, dx, dw] of cols) for (const [sy, sh, dy, dh] of rows) if (dw > 0 && dh > 0) g.drawImage(src, sx, sy, sw, sh, dx, dy, dw, dh);
-}
-
 /** Both renderers and the table's surface, from one painting. */
-export function painted<S extends Scene>(art: TableArt<S>): Pick<GameUi<S>, 'stage' | 'Compat' | 'Lens' | 'surface'> {
+export function painted<S extends Scene>(art: TableArt<S>): Pick<GameUi<S>, 'stage' | 'Compat' | 'Lens' | 'surface' | 'picture'> {
   return {
     surface: art.surface,
     stage: async () => ({ draw: (await import('./painted-stage.ts')).paintedDraw(art) }),
     Compat: (props) => <PaintedCompat art={art} {...props} />,
     Lens: (props) => <Lens art={art} {...props} />,
+    picture: async (scene) => (await import('./picture.ts')).tablePicture(art, scene),
   };
 }

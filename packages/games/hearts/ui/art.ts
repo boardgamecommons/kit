@@ -10,8 +10,8 @@ export const art: TableArt<HeartsScene> = {
 
   board(g, s, p) {
     const ink = p.contrast ? (p.dark ? '#ffffff' : '#000000') : GOLD;
-    // The other players' hands touch the cloth.
-    if (!p.contrast)
+    // The other players' hands touch the cloth, until the match is over and they hold none.
+    if (!p.contrast && s.places.length)
       for (const t of s.items) {
         if (t.kind !== 'seat' || t.you) continue;
         const [cx, cy] = [t.x + t.w / 2, t.y + t.h * 0.86];

@@ -1,5 +1,6 @@
 // Shell <-> game frame protocol. The game UI runs in a cross-origin sandboxed iframe with no network;
 // it only ever sees Frames (already projected for its seat) and can only propose moves.
+import type { GameStory } from './story.ts';
 import type { Frame, Json } from './types.ts';
 
 /** Host OS family used only to tune HUD material tokens; layouts follow window width and input type (ADR 0007). */
@@ -52,7 +53,9 @@ export type ToFrame =
   | { t: 'settings'; settings: Settings }
   | { t: 'platform'; platform: Platform }
   | { t: 'panel-open'; open: boolean }
-  | { t: 'tool'; id: string };
+  | { t: 'tool'; id: string }
+  /** A finished game, asked for its story. `frame` comes from storyFrame, and goes to a fresh copy of the game that is sent nothing else. */
+  | { t: 'story'; frame: Frame };
 /** Game frame to shell. The shell checks `move` against the frame's legal moves; anything else goes to the
  * server, whose refusal carries the rules' own plain-text reason (T-4). */
 /** `shown` acknowledges that the UI has drawn frame `seq`, so the shell offers the turn only on a board the player sees. */
@@ -67,6 +70,8 @@ export type ToShell =
   | { t: 'contrast'; contrast: 'more' | 'standard' }
   | { t: 'audio'; audio: AudioSettings }
   | { t: 'graphics'; graphics: GraphicsTier }
+  /** The answer to `story`. Null when the game has none to tell. */
+  | ({ t: 'story' } & StoryAnswer)
   | { t: 'ready'; v?: number }
   | { t: 'shown'; seq: number }
   | { t: 'size'; height: number; viewport?: number };
@@ -84,6 +89,9 @@ export function agreeProtocol(ours: readonly number[], theirs: readonly number[]
   return common.length ? Math.max(...common) : null;
 }
 
+/** `picture` is the final board as an image, drawn from the frame that was sent and never copied off the player's screen. */
+export type StoryAnswer = { story: GameStory | null; picture: Blob | null };
+
 export type ShellBridge = {
   propose(move: Json): void;
   cancel(): void;
@@ -94,6 +102,8 @@ export type ShellBridge = {
   hud(hud: HudInfo): void;
   toolClosed(id: string): void;
   onTool(handler: (id: string) => void): () => void;
+  /** Answers the shell when it asks for the story of a finished game. */
+  onStory(handler: (frame: Frame) => Promise<StoryAnswer>): void;
   setContrast(contrast: 'more' | 'standard'): void;
   saveAudio(audio: AudioSettings): void;
   saveGraphics(graphics: GraphicsTier): void;
@@ -108,6 +118,7 @@ export function connectToShell(onFrame: (msg: ToGame) => void): Promise<ShellBri
       const port = e.ports[0];
       const send = (msg: ToShell) => port.postMessage(msg);
       const toolListeners = new Set<(id: string) => void>();
+      let tell: (frame: Frame) => Promise<StoryAnswer> = async () => ({ story: null, picture: null });
       // A full-height body keeps its box when its content spills past it, so overflow counts too, measured after each frame and settings change.
       const body = document.body;
       const report = () => send({ t: 'size', viewport: innerHeight, height: Math.max(document.documentElement.scrollHeight, Math.ceil(body.getBoundingClientRect().bottom + parseFloat(getComputedStyle(body).marginBottom))) });
@@ -120,6 +131,12 @@ export function connectToShell(onFrame: (msg: ToGame) => void): Promise<ShellBri
         else if (msg?.t === 'panel-open') document.documentElement.dataset.shellPanelOpen = msg.open ? 'true' : 'false';
         else if (msg?.t === 'tool') {
           for (const listener of toolListeners) listener(msg.id);
+        } else if (msg?.t === 'story') {
+          tell(msg.frame).then(
+            (answer) => send({ t: 'story', ...answer }),
+            (e) => (console.error('The game could not tell its story.', e), send({ t: 'story', story: null, picture: null })),
+          );
+          return;
         } else if (msg?.t === 'frame') {
           onFrame(msg); // a game UI draws synchronously here
           send({ t: 'shown', seq: msg.frame.seq });
@@ -142,6 +159,7 @@ export function connectToShell(onFrame: (msg: ToGame) => void): Promise<ShellBri
           toolListeners.add(handler);
           return () => toolListeners.delete(handler);
         },
+        onStory: (handler) => void (tell = handler),
         setContrast: (contrast) => send({ t: 'contrast', contrast }),
         saveAudio: (audio) => send({ t: 'audio', audio }),
         saveGraphics: (graphics) => send({ t: 'graphics', graphics }),
