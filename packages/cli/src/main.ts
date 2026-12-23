@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// bgc: the creator CLI. Commands: sim, bots, fuzz, replay, push, dev, init, rules.
+// bgc: the creator CLI. Commands: sim, bots, fuzz, replay, push, dev, init, rules, host.
 import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -151,7 +151,18 @@ async function rulesCommand() {
   if (!result.ok) process.exitCode = 1;
 }
 
-const commands: Record<string, () => Promise<void>> = { sim: simCommand, bots: botsCommand, fuzz: fuzzCommand, replay: replayCommand, push, dev, init: initCommand, rules: rulesCommand };
+async function hostCommand() {
+  const [sub, from, to] = positionals;
+  if ((sub !== 'export' && sub !== 'import') || !from || !to) fail('Usage: bgc host export <data folder> <backup file>, or bgc host import <backup file> <new data folder>');
+  const { exportHost, importHost } = await import('@boardgamecommons/runtime');
+  const result = await (sub === 'export' ? exportHost : importHost)(from, to);
+  const what = `${result.tables} ${result.tables === 1 ? 'table' : 'tables'} and ${result.bundles} game files`;
+  const lost = result.tables - result.rooms;
+  if (lost) console.error(`${lost} of the tables had no saved match on the host, so ${lost === 1 ? 'it' : 'they'} can't be opened.`);
+  out(result, sub === 'export' ? `Saved ${what} to ${to}. Keep it private: it opens every seat and shows every hidden card.` : `Restored ${what} to ${to}. A host started on that folder plays on from there.`);
+}
+
+const commands: Record<string, () => Promise<void>> = { sim: simCommand, bots: botsCommand, fuzz: fuzzCommand, replay: replayCommand, push, dev, init: initCommand, rules: rulesCommand, host: hostCommand };
 const USAGE = `Usage: bgc <command> <game folder> [options]
 
   init <name> [--template cards|grid|bluff] [--csv <file>]   make a new game folder
@@ -162,6 +173,8 @@ const USAGE = `Usage: bgc <command> <game folder> [options]
   replay <folder> <table link> [--registry <url>] replay a finished table on these rules, to find where it diverged
   dev <folder> [--seats n]                       start a local host, push the game, seat bots, print a table link
   push <folder> --registry <url>                 publish to a host (BGC_TOKEN: a hosted host's Designer token)
+  host export <data folder> <backup file>        save a stopped Reference host to one private file
+  host import <backup file> <new data folder>    make a host's data folder from that file
 
 A game with options: bots and fuzz play every pair of values, at least one match each (a range of more than 8 values: its default and ends). --option <name>=<value> (repeatable)
 fixes one setup instead, and works with sim, bots, fuzz and dev.`;
