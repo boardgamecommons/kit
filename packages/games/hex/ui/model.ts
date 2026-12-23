@@ -216,8 +216,10 @@ export function model({ frame: f, pending }: ToGame, narrow = false): HexScene {
     const owner = i as Side;
     const you = f.seat === null ? owner === 0 : owner === mine;
     const [x, y] = you ? [narrow ? 10 : 34, H - plate.h - (narrow ? 14 : 40)] : [W - plate.w - (narrow ? 10 : 34), narrow ? 14 : 150];
-    // Each player stands on the top edge of their own plate. A phone's opponent stands below theirs, in the corner the board leaves free.
-    figures.push({ seat, x: you ? x + stand / 2 : x + plate.w - stand / 2, y: narrow && !you ? y + plate.h + 88 : y - 4, size: stand, tone: COLOURS.table.stone[owner] });
+    // Each player stands at the right of their plate, on its top edge where there is room: left of that is where your stones wait. On a phone
+    // you stand beside your plate, and your opponent below theirs, in the corners the board leaves free.
+    const feet = !narrow ? { x: x + plate.w - stand / 2, y: y - 4 } : you ? { x: x + plate.w + 38, y: H - 12 } : { x: x + plate.w - stand / 2, y: y + plate.h + 88 };
+    figures.push({ seat, ...feet, size: narrow && you ? 72 : stand, tone: COLOURS.table.stone[owner] });
     const goal = owner === 0 ? 'Top to bottom' : 'Left to right';
     const name = formatSeat(f, seat);
     items.push({ id: `seat:${i}`, kind: 'seat', x, y, ...plate, owner, active: !v.winner && f.activeSeats.includes(seat), label: `${SEAT_SHAPES[i]} ${name}: connects ${owner === 0 ? 'top ↔ bottom' : 'left ↔ right'}` });
