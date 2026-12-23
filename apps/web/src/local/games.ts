@@ -1,5 +1,6 @@
 // The game versions this device keeps. A version is kept when it is first played, or from the game's own page; its rules
 // and page come first, so a table can start, and the rest of its files follow.
+import type { GameOption } from '@boardgamecommons/core';
 import type { ApiError } from '../store.ts';
 import { api } from '../store.ts';
 import { fileKey, isStored, read, readAll, remove, write } from './db.ts';
@@ -12,6 +13,8 @@ export type LocalGame = {
   minSeats: number;
   maxSeats: number;
   botDifficulty: boolean;
+  /** What a table may choose. Absent from a copy kept before games had options. */
+  options?: GameOption[];
   /** Where the version's files are, on the game frame's origin. */
   base: string;
   rules: string;
@@ -54,7 +57,7 @@ function lookUp(linkToken: string, kept?: LocalGame): Promise<Found | ApiError> 
       if (v.error) return v as ApiError;
       base = new URL(`/bundle/${encodeURIComponent(link.versionId)}/`, v.frameUrl).href;
     }
-    return { versionId: link.versionId, gameId: link.gameId, name: link.name, linkToken, minSeats: link.minSeats, maxSeats: link.maxSeats, botDifficulty: !!link.botDifficulty, base };
+    return { versionId: link.versionId, gameId: link.gameId, name: link.name, linkToken, minSeats: link.minSeats, maxSeats: link.maxSeats, botDifficulty: !!link.botDifficulty, options: link.options ?? [], base };
   })();
   lookups.set(linkToken, { at: Date.now(), found });
   void found.then((r) => isError(r) && lookups.delete(linkToken));

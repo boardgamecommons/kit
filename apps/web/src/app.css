@@ -237,6 +237,23 @@ main { max-width: 1200px; margin: 0 auto; padding: var(--bgc-space-4); }
   }
 }
 .bot-count-field, .bot-difficulty-field { display: grid; gap: var(--bgc-space-1); margin-top: var(--bgc-space-1); }
+/* Game options: closed until someone wants them. */
+.options-fold summary {
+  display: flex; align-items: center; flex-wrap: wrap; gap: 0 var(--bgc-space-3); min-height: var(--bgc-target);
+  font-weight: 600; cursor: pointer; list-style: none;
+}
+.options-fold summary::-webkit-details-marker { display: none; }
+.options-fold summary::before {
+  content: ''; flex: none; width: 7px; height: 7px; margin-inline: 3px 0; border: solid currentColor; border-width: 0 2px 2px 0; transform: rotate(-45deg);
+}
+.options-fold[open] summary::before { transform: rotate(45deg); }
+.options-changed { color: var(--bgc-ink-soft); font-size: var(--bgc-text-sm); font-weight: 400; }
+.options-fold[open] .options-changed { display: none; }
+.options-list { display: grid; gap: var(--bgc-space-2); }
+.options-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); align-items: center; gap: var(--bgc-space-3); }
+.options-row label { overflow-wrap: anywhere; }
+.table-options { margin: 0; color: var(--bgc-ink-soft); font-size: var(--bgc-text-sm); overflow-wrap: anywhere; }
+.side .table-options { color: var(--shell-ink-soft, var(--bgc-ink-soft)); }
 .seat-preview { display: flex; flex-wrap: wrap; gap: var(--bgc-space-1) var(--bgc-space-2); }
 .seat-pill {
   display: inline-flex; align-items: center; min-height: 28px; padding: 2px 10px;
@@ -1076,7 +1093,7 @@ html.immersive .side .invite .url, html.immersive .side .invite .invite-status {
 .replay-icon-btn { min-width: var(--bgc-target); min-height: var(--bgc-target); padding: 0; flex: none; }
 .replay-play-btn { min-width: calc(var(--bgc-target) + 4px); }
 .replay-timeline {
-  flex: 1 1 12rem; min-width: 0; display: flex; align-items: center; gap: var(--bgc-space-3);
+  flex: 1 1 12rem; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--bgc-space-3);
 }
 .replay-scrubber {
   flex: 1 1 auto; min-width: 6rem; width: auto; min-height: var(--bgc-target);
@@ -1086,6 +1103,7 @@ html.immersive .side .invite .url, html.immersive .side .invite .invite-status {
   flex: none; font-size: var(--bgc-text-sm); font-weight: 600; font-variant-numeric: tabular-nums;
   white-space: nowrap; color: var(--bgc-ink);
 }
+.replay-options { flex: 0 1 auto; min-width: 0; font-size: var(--bgc-text-sm); color: var(--bgc-ink-soft); }
 .replay-right { display: inline-flex; align-items: center; gap: var(--bgc-space-2); flex: none; }
 .replay-speeds {
   display: inline-flex; align-items: center; gap: 2px; padding: 2px;

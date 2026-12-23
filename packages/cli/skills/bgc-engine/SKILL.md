@@ -30,6 +30,11 @@ Use once `bgc rules check <game folder>` passes. `src/index.ts` must default-exp
     fuzzer searches every frame for them;
   - `secretAudiences?(state)` returns `Record<string, SeatId[]>` naming the intended private audience for any token
     shared among a subset of seats (never spectators); admission leak fuzzing enforces these audiences;
+  - `options?: GameOption[]` lists what a table may change: a `switch`, a `range` (`min`, `max`, `step`) or a `choice`, each with
+    an `id`, a `label` of a few words and a `default` that is the game as `rules.json` describes it. Add `seats: [7, 8]` when only
+    those tables may change it. `setup` gets every value as `options`; keep what later moves need in the state, and show players
+    what matters in the view. Offer few options and only ones worth playing: every value of each is tested with every value of the others
+    (a range of more than 8 values only at its default and its two ends);
   - `publicReplay?: boolean`: set `false` when the seed or action log must stay private after the match ends (`GET /api/v1/tables/:id/replay` then returns `403`);
   - `tableBallot?(state)` returns `{ title, choices: { label, move }[] }` during a simultaneous vote on a shared table, or `null` outside the voting phase;
   - `turnSecondsFor?(state)` returns a per-phase turn time limit in seconds, or `null` to pause the clock (omit to use the table's `turnSeconds`);

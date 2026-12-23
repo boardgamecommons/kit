@@ -9,7 +9,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { connect, type AddressInfo, type Socket } from 'node:net';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { Readable } from 'node:stream';
-import { admit, type GameHost } from '@boardgamecommons/core';
+import { admit, type GameHost, type OptionRun } from '@boardgamecommons/core';
 import type { SandboxPool } from '@boardgamecommons/sandbox';
 import { handleApi, type Budget } from './api.ts';
 import type { Catalog } from './catalog.ts';
@@ -180,7 +180,7 @@ export async function startStack(opts: StackOptions) {
     // Admission (R-7) runs the version's rules in the same sandbox as a room. It judges leaks and determinism, not
     // speed, so every call gets the 1 s setup budget: thousands of calls at 25 ms would fail a push on a busy host.
     // A room still holds each player's move to 25 ms (R-2).
-    const admitRules = (rules: string, seats: string[]) => {
+    const admitRules = (rules: string, seats: string[], runs: OptionRun[]) => {
       const call = async (op: string, args: object) => JSON.parse(await pool.run(rules, op, JSON.stringify(args), { cpuMs: 1000, fresh: true }));
       const host: GameHost = {
         setup: (seats, rngSeed, options) => call('setup', { seats, rngSeed, options }),
@@ -192,7 +192,7 @@ export async function startStack(opts: StackOptions) {
         secretAudiences: (state) => call('secretAudiences', { state }),
         secrets: (state, seat) => call('secrets', { state, seat }),
       };
-      return admit(host, seats);
+      return admit(host, seats, { matches: runs.length, runs });
     };
 
     const room = async (tableId: string, op: string, body?: unknown) => {

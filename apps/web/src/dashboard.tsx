@@ -10,6 +10,8 @@ type VersionStats = {
   abandonmentRate: number;
   matchLength: { avgMoves: number | null; medianMoves: number | null; avgDurationSeconds: number | null; medianDurationSeconds: number | null };
   winRateBySeat: Rate[];
+  /** Absent from a host older than game options. */
+  byOption?: { id: string; label: string; values: { value: boolean | number | string; text: string; default: boolean; matches: number; medianMoves: number; winRateBySeat: Rate[] }[] }[];
   feedback: { count: number; avgRating: number | null; entries: { seat: string; rating: number; comment: string | null; submitted: number }[] };
   issueReports?: { count: number; entries: { id: number; tableId: string; seat: string; category: string; note: string; seq: number; submitted: number }[] };
 };
@@ -146,6 +148,25 @@ export function Dashboard({ linkToken, onGameName }: { linkToken: string; onGame
                 ))}
               </tbody>
             </table>
+            {v.byOption?.filter((o) => o.values.length > 0).map((o) => (
+              <table key={o.id} className="seat-rates" data-testid="option-results" data-option={o.id}>
+                <caption>{o.label}</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Played as</th><th scope="col">Matches</th><th scope="col">Median moves</th>
+                    <th scope="col">Win rate by seat</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {o.values.map((x) => (
+                    <tr key={String(x.value)} data-testid="option-result" data-value={String(x.value)} data-matches={x.matches}>
+                      <th scope="row">{x.text}</th><td>{x.matches}</td><td>{x.medianMoves}</td>
+                      <td>{x.winRateBySeat.map((w) => pct(w.winRate)).join(' · ')}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            ))}
             <p data-testid="feedback-summary" data-count={v.feedback.count} data-avg-rating={v.feedback.avgRating ?? ''}>
               {v.feedback.count ? `${v.feedback.count} rating${v.feedback.count === 1 ? '' : 's'}, average ${v.feedback.avgRating} of 5.` : 'No ratings yet.'}
             </p>

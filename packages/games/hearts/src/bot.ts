@@ -107,7 +107,9 @@ function playOut(t: Table, leader: number, trick: Trick, best: number, taken: nu
     if (!(t.hands[at] | t.hands[at + 1] | t.hands[at + 2] | t.hands[at + 3])) break;
   }
   const moon = taken.indexOf(26);
-  return moon < 0 ? taken : taken.map((_, i) => (i === moon ? 0 : 26));
+  if (moon < 0) return taken;
+  // Where the shooter loses 26 instead, every seat ends 26 lower, and `cost` only weighs seats against each other.
+  return taken.map((_, i) => (i === moon ? 0 : 26));
 }
 
 /** What a finished hand costs `me`: its own points, less a share of what the others took. */

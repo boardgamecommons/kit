@@ -1,5 +1,5 @@
 // The shell's only persistent state, in localStorage: this browser's seat tokens, one per table, and its settings.
-import type { BotDifficulty, Settings } from '@boardgamecommons/core';
+import type { BotDifficulty, ChangedOption, OptionValues, Settings } from '@boardgamecommons/core';
 import { LocalSocket, isLocal, localApi, startLocalTable, type TableSocket } from './local/room.ts';
 import type { MatchOutcomeResult } from './match-summary.ts';
 
@@ -308,6 +308,7 @@ export type OpenTableListing = {
   openHumanSeats: number;
   hostNickname: string | null;
   turnSeconds: number | null;
+  changedOptions?: ChangedOption[];
   created: number;
   joinUrl: string;
   visibility?: TableVisibility;
@@ -320,9 +321,9 @@ export function setLocalPlay(on: boolean) {
 }
 
 /** Starts a table on a private link with bots in `bots`, seats this browser, and returns the table id. */
-export async function startTable(linkToken: string, seatCount: number, bots: number[], nickname: string, turnSeconds?: number, botDifficulty?: BotDifficulty, visibility: TableVisibility = 'private') {
+export async function startTable(linkToken: string, seatCount: number, bots: number[], nickname: string, turnSeconds?: number, botDifficulty?: BotDifficulty, visibility: TableVisibility = 'private', options?: OptionValues) {
   if (localPlay && bots.length === seatCount - 1 && !turnSeconds && visibility === 'private') {
-    const here = await startLocalTable({ linkToken, seats: seatCount, bots, nickname, botDifficulty });
+    const here = await startLocalTable({ linkToken, seats: seatCount, bots, nickname, botDifficulty, options });
     // A browser that can't run or keep the game still plays it at a host's table.
     if (!('error' in here)) {
       try {
@@ -333,7 +334,7 @@ export async function startTable(linkToken: string, seatCount: number, bots: num
     if (navigator.onLine === false) return here;
   }
   const id = testerId();
-  const t = await api('POST', '/tables', { linkToken, seats: seatCount, bots, ...(botDifficulty ? { botDifficulty } : {}), turnSeconds, testerId: id, visibility });
+  const t = await api('POST', '/tables', { linkToken, seats: seatCount, bots, ...(botDifficulty ? { botDifficulty } : {}), ...(options ? { options } : {}), turnSeconds, testerId: id, visibility });
   if (t.error) return t as ApiError;
   const j = await joinTable(t.tableId, nickname);
   if ('error' in j) return j;

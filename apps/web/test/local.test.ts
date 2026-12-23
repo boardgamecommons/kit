@@ -506,3 +506,58 @@ test("a move is saved before the bots think, a rematch can't bring back a table 
     }
   });
 });
+
+test('a table on the device plays with the options it was given, as a host does, and one from before options still opens', async () => {
+  await withStack(async (stack) => {
+    const { linkToken } = await push(stack, `${root}/packages/games/hex`);
+    const b = await browser();
+    try {
+      const page = await (await b.newContext({ reducedMotion: 'reduce' })).newPage();
+      const errors = watch(page);
+      await page.goto(stack.shellUrl);
+      await withKit(page);
+      for (const options of [{ size: 8 }, { size: '7' }, { colour: 1 }]) {
+        const here = await kit(page, 'startLocalTable', { linkToken, seats: 2, nickname: 'Ada', options });
+        const there = await fetch(`${stack.apiUrl}/api/v1/tables`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ linkToken, seats: 2, bots: [1], options }) });
+        assert.deepEqual({ status: here.status, error: here.error }, { status: there.status, error: ((await there.json()) as { error: string }).error });
+      }
+      const { tableId } = await kit(page, 'startLocalTable', { linkToken, seats: 2, nickname: 'Ada', options: { size: 7 } });
+      const changed = [{ id: 'size', label: 'Board size', value: 7, text: '7' }];
+      assert.deepEqual((await kit(page, 'localApi', 'GET', `/tables/${tableId}`)).changedOptions, changed);
+
+      await page.goto(`${stack.shellUrl}/t/${tableId}`);
+      while (true) {
+        await page.locator('[data-testid=seat-view][data-your-turn=true], [data-testid=post-game-summary]').first().waitFor();
+        if (await over(page)) break;
+        await playOne(page);
+      }
+      const { rec } = (await stored(page, tableId)) as { rec: MatchRecord };
+      assert.deepEqual(rec.options, { size: 7 });
+      const { files } = await bundleGame(join(root, 'packages/games/hex'));
+      for (const [engine, run] of Object.entries(ENGINES))
+        assert.equal((await replay(hostWith(run, Buffer.from(files['rules.js']).toString()), rec, rec.log)).hash, stateHash(rec.state), `the ${engine} host ends in the same state`);
+
+      await withKit(page);
+      const raw = await kit(page, 'localApi', 'GET', `/tables/${tableId}/replay`);
+      assert.deepEqual(raw.options, { size: 7 });
+      assert.equal(raw.finalHash, stateHash(rec.state));
+      const last = await kit(page, 'localApi', 'GET', `/tables/${tableId}/replay/frame?move=${rec.log.length}`);
+      assert.equal(last.moveIndex, rec.log.length, 'the replay sets up the same board');
+      const rematch = await kit(page, 'localApi', 'POST', `/tables/${tableId}/rematch`);
+      assert.deepEqual((await stored(page, rematch.tableId)).rec.options, { size: 7 });
+
+      // As an earlier version of the shell stored them.
+      const { tableId: old } = await kit(page, 'startLocalTable', { linkToken, seats: 2, nickname: 'Ada' });
+      await inStore(page, 'tables', `(tables) => (tables.get('${old}').onsuccess = (e) => { const t = e.target.result; delete t.rec.options; tables.put(t, '${old}'); })`);
+      await inStore(page, 'games', `(games) => (games.getAll().onsuccess = (e) => { const [g] = e.target.result; delete g.options; games.put(g, g.versionId); })`);
+      await page.goto(`${stack.shellUrl}/t/${old}`);
+      await waitYourTurn(page);
+      await playOne(page);
+      await withKit(page);
+      assert.deepEqual((await kit(page, 'localApi', 'GET', `/tables/${old}`)).changedOptions, []);
+      assert.deepEqual(errors, []);
+    } finally {
+      await b.close();
+    }
+  });
+});

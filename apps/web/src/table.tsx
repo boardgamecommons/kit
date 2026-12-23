@@ -3,7 +3,7 @@
 // The table fills the viewport and never scrolls (ADR 0005 (b)5); seats, moves and invite live in a drawer.
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { CHAT_HISTORY_LIMIT, CHAT_MAX_LENGTH, HOST_PROTOCOL_VERSIONS, INIT, SEAT_SHAPES, agreeProtocol, legalIndex, type ChatMessage, type ClientMessage, type Frame, type GameEvent, type HudInfo, type HudTool, type Init, type Json, type LobbyState, type Platform, type ReactionEvent, type ReactionId, type ServerMessage, type ToFrame, type ToGame, type ToShell } from '@boardgamecommons/core';
+import { CHAT_HISTORY_LIMIT, CHAT_MAX_LENGTH, HOST_PROTOCOL_VERSIONS, INIT, SEAT_SHAPES, agreeProtocol, legalIndex, type ChangedOption, type ChatMessage, type ClientMessage, type Frame, type GameEvent, type HudInfo, type HudTool, type Init, type Json, type LobbyState, type Platform, type ReactionEvent, type ReactionId, type ServerMessage, type ToFrame, type ToGame, type ToShell } from '@boardgamecommons/core';
 import { isLocal, serveGame, shortId, type TableSocket } from './local/room.ts';
 import { SEAT_LOST, api, apiUrl, isStorageFailed, joinTable, openSocket, removeSeat, saveSettings, seatLost, settings, updateSeatMeta, type ApiError } from './store.ts';
 import { arrivalTitle } from './arrival.tsx';
@@ -18,6 +18,7 @@ import { liveTurnPhaseBadge, rulebookFor, type RuleSectionId } from './rules.ts'
 import { useModalIsolation } from './modal-shell.tsx';
 import { Tablist, TabPanel, type TabItem } from './tablist.tsx';
 import { inlineToolAriaLabel } from './tool-label.ts';
+import { ChangedOptions, optionsText } from './options.tsx';
 import { ReplayBar, type ReplaySpeed } from './replay-bar.tsx';
 import { MOVE_LOG_PAGE_SIZE, queryMoveLog, type LogSortOrder, type PublicLogEntry } from './move-log.ts';
 
@@ -192,6 +193,8 @@ export type TableInfo = {
   /** The game's page itself, for a table on this device. It stands in for `frameUrl`. */
   page?: string;
   turnSeconds: number | null;
+  /** What the table changed from the game's defaults. Absent from a host older than game options. */
+  changedOptions?: ChangedOption[];
   rematchTableId?: string | null;
   openTableId?: string | null;
   revoked?: string | null;
@@ -1670,6 +1673,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
             <div className="side-title">
               <h2>{drawerTab === 'rules' ? `${rulebook.title} Rules` : drawerTab === 'report' ? 'Report Bug' : 'Table'}</h2>
               {seatList.length ? <p className="side-subtitle">{seatList.length} {seatList.length === 1 ? 'Player' : 'Players'}</p> : null}
+              {(drawerTab === 'table' || drawerTab === 'rules') && <ChangedOptions changed={info?.changedOptions} />}
             </div>
             <button ref={drawerCloseRef} type="button" className="secondary side-close" onClick={() => setDrawer(false)}>Close</button>
             <Tablist
@@ -2202,6 +2206,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
           const metaParts = [
             `${moveCount} ${moveCount === 1 ? 'move' : 'moves'}`,
             ...(durationText ? [durationText] : []),
+            ...(info?.changedOptions?.length ? [optionsText(info.changedOptions)] : []),
             ...(info?.gameName || gameTitle ? [info?.gameName || gameTitle!] : []),
           ];
           return (
@@ -2315,6 +2320,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
           <WaitingLobby
             tableId={tableId}
             gameTitle={gameTitle}
+            changed={info?.changedOptions}
             lobby={leftBots ? { ...lobby, bots: leftBots } : lobby}
             nickname={nickname}
             token={token}
@@ -2427,6 +2433,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
           <ReplayBar
             moveIndex={replayIndex}
             totalMoves={replayTotal}
+            options={optionsText(info?.changedOptions)}
             playing={replayPlaying}
             seeking={replaySeeking}
             speed={replaySpeed}
@@ -2455,9 +2462,10 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
 const isLobbyHost = (lobby: LobbyState, seat = lobby.seat) => seat !== null && seat === lobby.seats.find((s) => !lobby.bots.includes(s));
 
 /** The table before its match: who has joined, and the invite for the rest. The match starts when every seat is filled. */
-function WaitingLobby({ tableId, gameTitle, lobby, nickname, token, actions, inert }: {
+function WaitingLobby({ tableId, gameTitle, changed, lobby, nickname, token, actions, inert }: {
   tableId: string;
   gameTitle: string | null;
+  changed: ChangedOption[] | undefined;
   lobby: LobbyState;
   nickname: string;
   token: string | null;
@@ -2470,6 +2478,7 @@ function WaitingLobby({ tableId, gameTitle, lobby, nickname, token, actions, ine
     <section className="dock" data-testid="waiting-lobby" aria-labelledby="lobby-title" inert={inert}>
       <h2 id="lobby-title" className="dock-title">{gameTitle ?? 'Waiting for players'}</h2>
       <p className="dock-status">{filled} of {seats.length} seats taken</p>
+      <ChangedOptions changed={changed} />
       <ul className="lobby-seats" aria-label="Seats">
         {seats.map(({ seat, bot, nickname: joined }, i) => {
           const mine = token !== null && !bot && seat === lobby.seat;

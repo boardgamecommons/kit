@@ -59,6 +59,16 @@ test('createRoomReplay reconstructs deterministic read-only frames at any move i
   assert.equal(stateHash(fClamped.frame.view), stateHash(fEnd.frame.view));
 });
 
+test('createRoomReplay sets the table up with the options it was played with', async () => {
+  const host = hostOf(hearts);
+  const seats = ['s0', 's1', 's2', 's3'];
+  const start = await startMatch(host, { version: 'hearts@1.1.0+options', seats, bots: seats, seed: 'room-replay-options-seed', options: { passing: false, moon: 'others' } });
+  const finished = await playBots(host, start);
+  const first = await createRoomReplay(finished).frameAt(host, 0, null);
+  assert.equal((first.frame.view as any).phase, 'play', 'with passing off the first hand is played as dealt');
+  assert.deepEqual(first.frame.view, (await host.view(start.state, null)).view);
+});
+
 test('createRoomReplay handles abandon entries cleanly', async () => {
   const host = hostOf(hearts);
   const seats = ['s0', 's1', 's2', 's3'];

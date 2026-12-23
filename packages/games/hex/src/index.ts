@@ -1,8 +1,7 @@
-// Hex (public domain), 11×11, with the swap rule. s0 joins top to bottom and moves first; s1 joins left to right.
+// Hex (public domain), 11×11 unless the table picks another size, with the swap rule. s0 joins top to bottom and moves first; s1 joins left to right.
 import { mcts, mctsOptionsForDifficulty, type BotDifficulty, type Game, type Json, type MoveResult, type Rng, type SeatId } from '@boardgamecommons/core';
 import { hexGrid, type HexGrid } from '@boardgamecommons/tabletop';
 
-const N = 11;
 /** Playouts per bot move: about 3 ms in Node and 90 ms in the QuickJS sandbox, where an all-bot table must finish in seconds. */
 const ITERATIONS = 100;
 
@@ -21,7 +20,7 @@ function rollout(s: State, rng: Rng): SeatId[] {
     cells[i] = who;
     who = other(s, who);
   }
-  return [hexGrid.connected({ n: N, cells }, s.seats[0], 'top', 'bottom') ? s.seats[0] : s.seats[1]];
+  return [hexGrid.connected({ n: s.board.n, cells }, s.seats[0], 'top', 'bottom') ? s.seats[0] : s.seats[1]];
 }
 
 const hex: Game<State, Move, State> = {
@@ -29,12 +28,14 @@ const hex: Game<State, Move, State> = {
   name: 'Hex',
   minSeats: 2,
   maxSeats: 2,
-  setup: ({ seats }) => ({ board: hexGrid.create(N), seats: seats.slice(0, 2), toMove: seats[0], ply: 0, swapped: false, winner: null }),
+  options: [{ id: 'size', label: 'Board size', kind: 'range', min: 7, max: 13, step: 2, default: 11 }],
+  setup: ({ seats, options }) => ({ board: hexGrid.create((options?.size as number | undefined) ?? 11), seats: seats.slice(0, 2), toMove: seats[0], ply: 0, swapped: false, winner: null }),
   activeSeats: (s) => (s.winner ? [] : [s.toMove]),
   getLegalMoves(s, seat) {
     if (s.winner || seat !== s.toMove) return [];
     const moves: Move[] = [];
-    for (let r = 0; r < N; r++) for (let q = 0; q < N; q++) if (hexGrid.get(s.board, q, r) === null) moves.push({ kind: 'place', q, r });
+    const { n } = s.board;
+    for (let r = 0; r < n; r++) for (let q = 0; q < n; q++) if (hexGrid.get(s.board, q, r) === null) moves.push({ kind: 'place', q, r });
     if (canSwap(s, seat)) moves.push({ kind: 'swap' });
     return moves;
   },
@@ -47,7 +48,7 @@ const hex: Game<State, Move, State> = {
     if (m.kind === 'swap') {
       if (!canSwap(s, seat)) return no('You can only swap on your first move.');
       const i = s.board.cells.findIndex((c) => c !== null);
-      const [q, r] = [i % N, Math.floor(i / N)];
+      const [q, r] = [i % s.board.n, Math.floor(i / s.board.n)];
       // Mirroring across the long diagonal turns the first player's stone into the same position for the second.
       const board = hexGrid.set(hexGrid.set(s.board, q, r, null), r, q, seat);
       return { ok: true, state: { ...s, board, toMove: other(s, seat), ply: s.ply + 1, swapped: true }, events: [{ type: 'swapped', seat, q: r, r: q, fromQ: q, fromR: r }] };

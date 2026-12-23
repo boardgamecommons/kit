@@ -70,6 +70,11 @@ _Avoid_: claimed seat, owned seat, registered seat
 A board game built with the **Kit** and published to the **Platform** as immutable versions.
 _Avoid_: app, project
 
+**Option**:
+Something a table may change about a **Game** when it is set up, such as Hex's board size. The Designer declares each one with a
+default. A table that changes nothing plays the game as it comes, and one that changes something says so.
+_Avoid_: variant, setting (settings belong to the player), house rule.
+
 **Reference game**:
 A first-party **Game** that shows the **Kit** in use; original **Games** come from **Designers**.
 _Avoid_: sample, demo

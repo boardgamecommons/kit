@@ -1,12 +1,14 @@
 // The Board Game Commons kernel (PRD C-1, C-2): seats, seeds, the action log, undo, projection and replay.
 // Game code never sees a seed or another seat's view; the kernel calls it through a GameHost, which is
 // either in-process (hostOf) or the sandbox (the runtime), so both run the same kernel.
+import { resolveOptions } from './options.ts';
 import { canonicalJson, createRng, jsonEqual, sha256Hex, stateHash } from './rng.ts';
-import type { Action, BotDifficulty, Frame, Game, GameEvent, Json, LogEntry, MatchRecord, MoveResult, Outcome, SeatId, TableBallot } from './types.ts';
+import type { Action, BotDifficulty, Frame, Game, GameEvent, Json, LogEntry, MatchRecord, MoveResult, OptionValues, Outcome, SeatId, TableBallot } from './types.ts';
 
 export * from './types.ts';
 export { canonicalJson, createRng, sha256Hex, stateHash } from './rng.ts';
 export { mcts, mctsOptionsForDifficulty, type MctsDifficultyConfig, type MctsOptions } from './mcts.ts';
+export { changedOptions, describeOptions, knownOptions, optionAllowed, optionChoices, optionRuns, optionsProblem, resolveOptions, type OptionRun } from './options.ts';
 export * from './sdk.ts';
 export * from './frame-kit.ts';
 export { admit, describeProblem, type Problem } from './admission.ts';
@@ -26,7 +28,7 @@ export type HostView = Status & { view: Json; legalMoves: Json[]; tableBallot?: 
 
 /** The async face of a Game. Seeds cross the boundary as strings; the host builds the Rng. */
 export interface GameHost {
-  setup(seats: SeatId[], rngSeed: string, options?: Json): Promise<Json>;
+  setup(seats: SeatId[], rngSeed: string, options?: OptionValues): Promise<Json>;
   apply(state: Json, seat: SeatId, move: Json, rngSeed: string): Promise<MoveResult<Json> & { legal: boolean }>;
   view(state: Json, seat: SeatId | null): Promise<HostView>;
   status(state: Json): Promise<Status>;
@@ -61,8 +63,12 @@ export function callGame(game: Game, op: string, a: any): Json {
     return res;
   };
   switch (op) {
-    case 'setup':
-      return game.setup({ seats: a.seats, rng: createRng(a.rngSeed), options: a.options });
+    case 'setup': {
+      // The version's own rules check its options, whatever the host did, and fill in what a table did not say.
+      const options = game.options ? resolveOptions(game.options, a.options, a.seats.length) : null;
+      if (options && !options.ok) throw new Error(options.error);
+      return game.setup({ seats: a.seats, rng: createRng(a.rngSeed), options: options ? options.values : a.options });
+    }
     case 'apply': {
       const legalMoves = game.getLegalMoves(a.state, a.seat);
       const legal = legalMoves.some((m) => jsonEqual(m, a.move));
@@ -130,7 +136,7 @@ export interface MatchInit {
   bots: SeatId[];
   botDifficulty?: BotDifficulty;
   seed: string;
-  options?: Json;
+  options?: OptionValues;
 }
 
 const setupSeed = (seed: string) => `${seed}:setup`;

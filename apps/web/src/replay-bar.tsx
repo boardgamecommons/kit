@@ -6,6 +6,8 @@ export type ReplaySpeed = (typeof REPLAY_SPEEDS)[number];
 export interface ReplayBarProps {
   moveIndex: number;
   totalMoves: number;
+  /** What the table changed from the game's defaults, in words. */
+  options?: string;
   playing: boolean;
   seeking: boolean;
   speed: ReplaySpeed;
@@ -23,6 +25,7 @@ export interface ReplayBarProps {
 export function ReplayBar({
   moveIndex,
   totalMoves,
+  options,
   playing,
   seeking,
   speed,
@@ -151,6 +154,7 @@ export function ReplayBar({
         >
           Move {moveIndex} of {totalMoves}
         </span>
+        {options && <span className="replay-options" data-testid="table-options">{options}</span>}
       </div>
 
       <div className="replay-right">

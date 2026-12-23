@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRng } from '@boardgamecommons/core';
 import hearts from '../src/index.ts';
+import { describeEvent } from '../ui/events.ts';
 
 const SEATS = ['s0', 's1', 's2', 's3'];
 const rng = createRng('hearts-test');
@@ -249,4 +250,43 @@ test('bot difficulty tiers produce legal deterministic moves across pass and pla
       if (res.ok) st = res.state;
     }
   }
+});
+
+test('with passing off, every hand is kept as dealt and starts with the two of clubs', () => {
+  let st: any = hearts.setup({ seats: SEATS, rng: createRng('no-pass'), options: { passing: false, moon: 'others' } });
+  for (let hand = 0; hand < 2; hand++) {
+    assert.equal(view(st, 's0').phase, 'play');
+    assert.equal(view(st, 's0').passDir, 'hold');
+    assert.deepEqual(hearts.getLegalMoves(st, st.leader), [{ kind: 'play', card: '2C' }]);
+    while (st.handNo === hand) {
+      const seat = hearts.activeSeats(st)[0];
+      const res = hearts.applyMove(st, seat, hearts.computeBotMove(st, seat, rng, 'normal'), rng);
+      assert.ok(res.ok);
+      st = (res as any).state;
+    }
+  }
+});
+
+test('every seat and spectator can read how the table plays', () => {
+  const st = hearts.setup({ seats: SEATS, rng, options: { passing: false, moon: 'shooter' } });
+  for (const seat of ['s0', null]) assert.deepEqual(view(st, seat).house, { passing: false, moonDrops: true });
+  assert.deepEqual(view(hearts.setup({ seats: SEATS, rng }), null).house, { passing: true, moonDrops: false });
+});
+
+test('shooting the moon can take 26 off the shooter instead, even below zero', () => {
+  const won = { s0: ['QS', ...['2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K'].map((r) => `${r}H`), '3C', '4C', '5C'] };
+  const last = (moon: 'others' | 'shooter') => {
+    const base: any = hearts.setup({ seats: SEATS, rng, options: { passing: true, moon } });
+    const st = { ...play({ s0: ['AH'], s1: ['2D'], s2: ['3D'], s3: ['4D'] }, { tricksDone: 12, broken: true, won, scores: { s0: 10, s1: 20, s2: 30, s3: 90 } }), house: base.house };
+    let at: any = st;
+    let res: any;
+    for (const [s, c] of [['s0', 'AH'], ['s1', '2D'], ['s2', '3D'], ['s3', '4D']]) at = (res = ok(at, s, c)).state;
+    return { scores: at.scores, scored: res.events.find((e: any) => e.type === 'hearts.hand-scored'), over: at.phase === 'over' };
+  };
+  assert.deepEqual(last('others').scores, { s0: 10, s1: 46, s2: 56, s3: 116 });
+  assert.equal(last('others').over, true);
+  const { scores, scored, over } = last('shooter');
+  assert.deepEqual(scores, { s0: -16, s1: 20, s2: 30, s3: 90 });
+  assert.equal(over, false);
+  assert.equal(describeEvent(scored, { s0: 'Maya', s1: 'Alex', s2: 'Bo', s3: 'Kit' }), 'Hand 2 scored (Maya shot the moon!) — Maya −26 (-16), Alex +0 (20), Bo +0 (30), Kit +0 (90)');
 });

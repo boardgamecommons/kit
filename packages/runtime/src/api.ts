@@ -2,7 +2,7 @@
 // bundle bytes through `bucket`; everything else is the catalog. The handlers take a fetch `Request` and return a
 // `Response`, so the Reference host (Node) and the hosted host (Workers) share them (ticket 58).
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { BOT_DIFFICULTIES, HOST_PROTOCOL_VERSIONS, licenceProblem, manifestProblem, type BotDifficulty } from '@boardgamecommons/core';
+import { BOT_DIFFICULTIES, HOST_PROTOCOL_VERSIONS, changedOptions, describeProblem, knownOptions, licenceProblem, manifestProblem, optionRuns, optionsProblem, resolveOptions, type BotDifficulty, type GameOption, type OptionRun, type OptionValues } from '@boardgamecommons/core';
 import QRCode from 'qrcode';
 import { gameAnalytics } from './analytics.ts';
 import type { Catalog, Table, TableVisibility } from './catalog.ts';
@@ -10,7 +10,7 @@ import { addressHash, rateLimits, rateLimitsProblem, seatVisitor, setRateLimits,
 import { MAX_PUSH_SUBSCRIPTIONS_PER_SEAT, dispatchPushForTable, ensureVapidKeys, validatePushSubscription, type PushRuntime } from './push.ts';
 
 /** An admission problem; the seed and move are missing when the sandbox itself failed. */
-type Problem = { kind: string; message: string; seed?: number; seq?: number };
+type Problem = { kind: 'leak' | 'nondeterministic' | 'stuck'; message: string; seed?: number; seq?: number; setup?: string };
 
 export type Budget = { maxRooms: number; maxBundleBytes: number };
 export type ApiCtx = {
@@ -18,7 +18,7 @@ export type ApiCtx = {
   bucket: { put(key: string, value: Uint8Array): Promise<unknown> };
   room(tableId: string, op: string, body?: unknown): Promise<{ status: number; body: any }>;
   /** Plays the rules through admission (R-7) in the sandbox; any problem refuses the version. */
-  admit(rules: string, seats: string[]): Promise<{ problems: Problem[]; moves: number; matches: number }>;
+  admit(rules: string, seats: string[], runs: OptionRun[]): Promise<{ problems: Problem[]; moves: number; matches: number }>;
   shellUrl: string;
   sandboxUrl: string;
   budget: Budget;
@@ -146,6 +146,9 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
       if (v.revoked) throw new HttpError(410, `This game version was withdrawn: ${v.revoked}`);
       return v;
     };
+    /** What a version lets a table choose; none for one published before options, or by a game without them. */
+    const optionsOf = (v: { options: string | null } | undefined): GameOption[] => (v?.options ? JSON.parse(v.options) : []);
+    const changesAt = (t: Table) => changedOptions(optionsOf(catalog.version(t.version_id)), t.options ? (JSON.parse(t.options) as OptionValues) : null);
     const table = (id: string) => catalog.table(id) ?? (() => { throw new HttpError(404, 'No such table.'); })();
     const seatIndexOf = (seat: string): number | null => {
       const m = /^s(\d+)$/.exec(seat);
@@ -234,6 +237,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         openHumanSeats,
         hostNickname,
         turnSeconds: t.turn_seconds,
+        changedOptions: changesAt(t),
         created: t.created,
         joinUrl: `${ctx.shellUrl}/t/${t.table_id}`,
       };
@@ -273,7 +277,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         const seatCount = (n: unknown) => Number.isInteger(n) && (n as number) >= 1 && (n as number) <= 16;
         if (!seatCount(manifest.minSeats) || !seatCount(manifest.maxSeats) || manifest.minSeats > manifest.maxSeats)
           throw new HttpError(400, 'The manifest needs minSeats and maxSeats, whole numbers from 1 to 16 (bgc push adds them from the game).');
-        const problem = manifestProblem(manifest) ?? (hosted ? licenceProblem(manifest) : null);
+        const problem = manifestProblem(manifest) ?? optionsProblem(manifest.options, manifest.minSeats, manifest.maxSeats) ?? (hosted ? licenceProblem(manifest) : null);
         if (problem) throw new HttpError(400, problem);
         // A bgc.json from before Host protocol v1 names no version and speaks v1 (ticket 59).
         const protocol = manifest.hostProtocol ?? 1;
@@ -292,16 +296,18 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
           throw new HttpError(409, `${manifest.id}@${manifest.version} already exists, and versions are immutable. Raise "version" in bgc.json and push again.`);
         // Admission before storage, so a refused version holds no bytes and no semver.
         const seats = Array.from({ length: manifest.maxSeats }, (_, i) => `s${i}`);
-        const admission = await ctx.admit(Buffer.from(files['rules.js']).toString('utf8'), seats).catch((e: Error) => {
+        // Every single value of every option, as the first matches bgc fuzz plays; it goes on to the pairs, which a push has no time for.
+        const { runs, singles } = optionRuns({ minSeats: manifest.minSeats, maxSeats: manifest.maxSeats, options: manifest.options ?? undefined });
+        const admission = await ctx.admit(Buffer.from(files['rules.js']).toString('utf8'), seats, runs.slice(0, singles)).catch((e: Error) => {
           if (e instanceof HttpError) throw e; // the host failed, not the version
           return { problems: [{ kind: 'stuck', message: e.message }] as Problem[], moves: 0, matches: 0 };
         });
         if (admission.problems.length)
-          throw new HttpError(422, `This version did not pass admission (${admission.problems.length} problem${admission.problems.length === 1 ? '' : 's'}): ${admission.problems.map((p) => (p.seed === undefined ? p.message : `seed ${p.seed}, move ${p.seq}: ${p.message}`)).join('; ')}. Run bgc fuzz with --seed to play a seed again.`);
+          throw new HttpError(422, `This version did not pass admission (${admission.problems.length} problem${admission.problems.length === 1 ? '' : 's'}): ${admission.problems.map((p) => (p.seed === undefined ? p.message : describeProblem({ ...p, seed: p.seed, seq: p.seq ?? 0 }))).join('; ')}. Run bgc fuzz with --seed to play a seed again.`);
         // Bytes first: a catalog row never points at a bundle that is not in R2.
         for (const [p, b] of Object.entries(files)) await ctx.bucket.put(`bundle/${versionId}/${p}`, b);
         const ui = typeof manifest.ui === 'string' ? `ui/${manifest.ui.split('/').at(-1)}` : null;
-        catalog.addVersion({ version_id: versionId, game_id: manifest.id, semver: manifest.version, name: manifest.name, digest, ui: ui && files[ui] ? ui : null, min_seats: manifest.minSeats, max_seats: manifest.maxSeats, ai: JSON.stringify(manifest.ai), host_protocol: protocol, bot_difficulty: manifest.botDifficulty ? 1 : 0 }, token(), owner);
+        catalog.addVersion({ version_id: versionId, game_id: manifest.id, semver: manifest.version, name: manifest.name, digest, ui: ui && files[ui] ? ui : null, min_seats: manifest.minSeats, max_seats: manifest.maxSeats, ai: JSON.stringify(manifest.ai), host_protocol: protocol, bot_difficulty: manifest.botDifficulty ? 1 : 0, options: manifest.options?.length ? JSON.stringify(knownOptions(manifest.options)) : null }, token(), owner);
         const linkToken = catalog.game(manifest.id)!.link_token;
         return send(200, { versionId, link: linkOf(linkToken), linkToken, admission: { matches: admission.matches, moves: admission.moves } });
       }
@@ -336,7 +342,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         return send(200, { tables });
       }
       case 'POST tables': {
-        const { linkToken, seats, bots = [], botDifficulty, turnSeconds, testerId: rawTesterId, visibility: rawVisibility = 'private' } = await readJson(req, 10_000);
+        const { linkToken, seats, bots = [], botDifficulty, options: rawOptions, turnSeconds, testerId: rawTesterId, visibility: rawVisibility = 'private' } = await readJson(req, 10_000);
         const game = typeof linkToken === 'string' ? catalog.gameByLink(linkToken) : undefined;
         if (!game) throw new HttpError(404, 'That private link does not exist.');
         const v = liveVersion(game.latest);
@@ -358,6 +364,10 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         const difficulty = v.bot_difficulty ? (botDifficulty as BotDifficulty | undefined) : undefined;
         if (turnSeconds !== undefined && (typeof turnSeconds !== 'number' || !(turnSeconds > 0) || turnSeconds > 30 * 86_400))
           throw new HttpError(400, 'turnSeconds must be a positive number of seconds, at most 30 days.');
+        const declared = optionsOf(v);
+        const chosen = resolveOptions(declared, rawOptions, seats);
+        if (!chosen.ok) throw new HttpError(400, chosen.error);
+        const options = declared.length ? chosen.values : undefined;
         const testerId = parseTesterId(rawTesterId);
         // Validate tester-cap eligibility before creating a table so a 403 never leaves an orphaned table or consumes monthly quota.
         if (catalog.testers(linkToken) >= testerLimit() && (!testerId || !catalog.hasTester(linkToken, testerId))) {
@@ -387,8 +397,8 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         limit('tables', { browser: testerId, link: linkToken });
         const tableId = token();
         const seatIds = Array.from({ length: seats }, (_, i) => `s${i}`);
-        catalog.addTable({ table_id: tableId, version_id: v.version_id, link_token: linkToken, seats, bots: JSON.stringify(bots), bot_difficulty: difficulty ?? null, turn_seconds: turnSeconds ?? null, visibility });
-        const r = await roomOrUndo(tableId, 'init', { version: v.version_id, seats: seatIds, bots: bots.map((b: number) => seatIds[b]), ...(difficulty ? { botDifficulty: difficulty } : {}), seed: randomBytes(32).toString('hex'), turnSeconds }, () => catalog.dropTable(tableId));
+        catalog.addTable({ table_id: tableId, version_id: v.version_id, link_token: linkToken, seats, bots: JSON.stringify(bots), bot_difficulty: difficulty ?? null, options: options ? JSON.stringify(options) : null, turn_seconds: turnSeconds ?? null, visibility });
+        const r = await roomOrUndo(tableId, 'init', { version: v.version_id, seats: seatIds, bots: bots.map((b: number) => seatIds[b]), ...(difficulty ? { botDifficulty: difficulty } : {}), ...(options ? { options } : {}), seed: randomBytes(32).toString('hex'), turnSeconds }, () => catalog.dropTable(tableId));
         if (r.status !== 200) {
           catalog.dropTable(tableId);
           throw new HttpError(r.status === 409 || r.status === 503 ? r.status : 422, r.body?.error ?? 'The table could not start.');
@@ -407,6 +417,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
           minSeats: v.min_seats,
           maxSeats: v.max_seats,
           botDifficulty: v.bot_difficulty === 1,
+          options: optionsOf(v),
           publicListed: game.listed_name === v.name,
           openTables: publicTables(game.game_id), // a private table is only for whoever has its own link
           ...quotaFor(parts[1]),
@@ -433,7 +444,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         // The link token also opens the creator's dashboard, so a table strangers can find, or its rematch, does not carry it.
         // Its rematch is private to the players, so only they are told where it is.
         const closed = t.visibility === 'private';
-        return send(200, { ...held, tableId: t.table_id, versionId: t.version_id, gameName: v?.name ?? null, phase, ended: t.ended !== null, ...matchStats, ranked: false, visibility: t.visibility === 'public' ? 'public' : 'private', seats, botDifficulty: (t.bot_difficulty as BotDifficulty | null) ?? 'normal', ...(closed ? { linkToken: t.link_token } : {}), turnSeconds: t.turn_seconds, rematchTableId: closed || held.seat ? t.rematch_table_id ?? null : null, openTableId: seats.some((s) => !s.bot && s.nickname === null) ? null : openTableLike(t), frameUrl: frameUrl(t.version_id), revoked: v?.revoked ?? null });
+        return send(200, { ...held, tableId: t.table_id, versionId: t.version_id, gameName: v?.name ?? null, phase, ended: t.ended !== null, ...matchStats, ranked: false, visibility: t.visibility === 'public' ? 'public' : 'private', seats, botDifficulty: (t.bot_difficulty as BotDifficulty | null) ?? 'normal', changedOptions: changesAt(t), ...(closed ? { linkToken: t.link_token } : {}), turnSeconds: t.turn_seconds, rematchTableId: closed || held.seat ? t.rematch_table_id ?? null : null, openTableId: seats.some((s) => !s.bot && s.nickname === null) ? null : openTableLike(t), frameUrl: frameUrl(t.version_id), revoked: v?.revoked ?? null });
       }
       case 'POST tables/:id/rematch': {
         const t = table(parts[1]);
@@ -474,6 +485,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
               seats: seatIds,
               bots: bots.map((b) => seatIds[b]),
               ...(t.bot_difficulty ? { botDifficulty: t.bot_difficulty as BotDifficulty } : {}),
+              ...(t.options ? { options: JSON.parse(t.options) as OptionValues } : {}),
               seed: randomBytes(32).toString('hex'),
               turnSeconds: t.turn_seconds ?? undefined,
             }, undo);

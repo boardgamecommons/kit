@@ -3,8 +3,8 @@
 //
 // The player's own browser holds the whole state, other hands included. That is fine for one person playing alone, and it
 // is why such a table takes no other player, has no link, and can never move to a host.
-import { act, frameFor, playBotsWithStatus, startMatch, stateHash } from '@boardgamecommons/core';
-import type { BotDifficulty, ClientMessage, GameEvent, Json, MatchRecord, SeatId, ServerMessage, Status } from '@boardgamecommons/core';
+import { act, changedOptions, frameFor, playBotsWithStatus, resolveOptions, startMatch, stateHash } from '@boardgamecommons/core';
+import type { BotDifficulty, ClientMessage, GameEvent, Json, MatchRecord, OptionValues, SeatId, ServerMessage, Status } from '@boardgamecommons/core';
 import { createRoomReplay, type RoomReplay } from '@boardgamecommons/core/room';
 import { api, markStorageFailed, removeSeat, saveSeat, seats as savedSeats, type ApiError } from '../store.ts';
 import type { TableInfo } from '../table.tsx';
@@ -242,7 +242,8 @@ export type LocalStart = {
   bots?: number[];
   nickname: string;
   botDifficulty?: BotDifficulty;
-  options?: Json;
+  /** The options to change. The rest keep the game's defaults. */
+  options?: OptionValues;
 };
 
 async function create(game: LocalGame, linkToken: string, nickname: string, init: Pick<MatchRecord, 'seats' | 'bots' | 'botDifficulty' | 'options'>): Promise<LocalTable> {
@@ -270,8 +271,11 @@ export async function startLocalTable({ linkToken, seats: count, bots: taken, ni
   const seats = Array.from({ length: count }, (_, i) => `s${i}`);
   const botSeats = seats.filter((_, i) => (taken ? taken.includes(i) : i > 0));
   if (botSeats.length !== count - 1) return { error: 'A table on this device has one player.', status: 400 };
+  const declared = game.options ?? [];
+  const chosen = resolveOptions(declared, options, count);
+  if (!chosen.ok) return { error: chosen.error, status: 400 };
   try {
-    const t = await create(game, linkToken, name, { seats, bots: botSeats, ...(game.botDifficulty && botDifficulty ? { botDifficulty } : {}), options });
+    const t = await create(game, linkToken, name, { seats, bots: botSeats, ...(game.botDifficulty && botDifficulty ? { botDifficulty } : {}), ...(declared.length ? { options: chosen.values } : {}) });
     saveSeat(t.tableId, TOKEN, name, game.name, false);
     return { tableId: t.tableId };
   } catch (e) {
@@ -310,6 +314,7 @@ function describe(t: LocalTable, game: LocalGame): TableInfo & { seat: string } 
     frameUrl: '',
     page: pageOf(game),
     turnSeconds: null,
+    changedOptions: changedOptions(game.options, rec.options),
     rematchTableId: t.rematchTableId ?? null,
     openTableId: null,
     revoked: t.withdrawn ?? null,
@@ -362,7 +367,7 @@ export async function localApi(method: string, path: string): Promise<Response> 
       const status = await host.status(rec.state);
       if (status.publicReplay === false) return no(403, 'This game keeps its raw replay private.');
       if (!status.outcome) return no(409, 'This match is still in play, so its replay is not public yet.');
-      if (op === 'GET replay') return Response.json({ version: rec.version, seats: rec.seats, bots: rec.bots, seed: rec.seed, log: rec.log, finalHash: stateHash(rec.state) });
+      if (op === 'GET replay') return Response.json({ version: rec.version, seats: rec.seats, bots: rec.bots, seed: rec.seed, ...(rec.options ? { options: rec.options } : {}), log: rec.log, finalHash: stateHash(rec.state) });
       const seat = url.searchParams.get('seat') || null;
       if (seat && !rec.seats.includes(seat)) return no(400, 'No such seat at this table.');
       if (lastReplay?.key !== tableId) lastReplay = { key: tableId, replay: createRoomReplay(rec, seatNames(t)) };

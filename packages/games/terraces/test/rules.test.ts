@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRng } from '@boardgamecommons/core';
 import { squareGrid } from '@boardgamecommons/tabletop';
-import terraces, { SIZE, kindOf } from '../src/index.ts';
+import terraces, { kindOf } from '../src/index.ts';
 import type { Move, State } from '../src/index.ts';
 
 const rng = createRng('terraces-test');
@@ -29,7 +29,7 @@ test('setup deals two hidden tiles each, and s0 places first, anywhere', () => {
   for (const seat of s.seats) assert.equal(s.hands[seat].length, 2);
   assert.equal(s.bag.cards.length, 40 - 6);
   assert.deepEqual(terraces.activeSeats(s), ['s0']);
-  assert.equal(terraces.getLegalMoves(s, 's0').length, 2 * SIZE * SIZE);
+  assert.equal(terraces.getLegalMoves(s, 's0').length, 2 * 36);
 });
 
 test('after the first tile, a placement must touch one orthogonally', () => {
@@ -122,4 +122,23 @@ test('the hard bot takes a three-tile bed over a lone tile, and the bot is deter
   assert.deepEqual(terraces.computeBotMove(s, 's0', createRng('b'), 'hard'), { kind: 'place', tile: 't-8', x: 1, y: 0 });
   const t = start();
   assert.deepEqual(terraces.computeBotMove(t, 's0', createRng('same')), terraces.computeBotMove(t, 's0', createRng('same')));
+});
+
+test('each length has its own board and enough tiles to fill it, and every one ends with a full board', () => {
+  for (const [length, size, tiles] of [['short', 5, 28], ['standard', 6, 40], ['long', 7, 56]] as const)
+    for (const seats of [['s0', 's1'], ['s0', 's1', 's2', 's3']]) {
+      const rng = createRng(`length-${length}`);
+      let s = terraces.setup({ seats, rng, options: { length } });
+      assert.equal(s.board.cells.length, size * size);
+      const all = [...s.bag.cards, ...seats.flatMap((x) => s.hands[x])];
+      assert.equal(all.length, tiles);
+      for (const kind of ['herb', 'bloom', 'vine', 'pond']) assert.equal(all.filter((t) => kindOf(t) === kind).length, tiles / 4);
+      for (let i = 0; !terraces.outcome(s); i++) {
+        const seat = terraces.activeSeats(s)[0];
+        const res = terraces.applyMove(s, seat, terraces.computeBotMove(s, seat, rng, i % 2 ? 'hard' : 'easy'), rng);
+        assert.ok(res.ok);
+        s = res.state;
+      }
+      assert.ok(s.board.cells.every((c) => c !== null), `${length} with ${seats.length} players fills the board`);
+    }
 });
