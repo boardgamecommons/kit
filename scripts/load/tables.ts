@@ -159,6 +159,9 @@ try {
     people.filter((p) => slowSeats.has(p) === slow).flatMap((p) => p.moves.filter((m) => !m.dropped && m.ms !== undefined && m.sentAt >= playedFrom === seated).map((m) => m.ms!));
   const slowSeats = new Set(tables.map((t) => t.players[1]));
   const stat = (list: number[]) => ({ p50: Math.round(percentile(list, 0.5)), p95: Math.round(percentile(list, 0.95)), count: list.length });
+  // The worst waits by when the move was sent, so a queue left by the arrivals can be told from a host that can't keep up.
+  const p95Every5s = Array.from({ length: Math.ceil(PLAY_MS / 5000) }, (_, i) =>
+    stat(people.filter((p) => !slowSeats.has(p)).flatMap((p) => p.moves.filter((m) => !m.dropped && m.ms !== undefined && Math.floor((m.sentAt - playedFrom) / 5000) === i).map((m) => m.ms!))).p95);
   const files = local.roomFiles();
   report = {
     measured: 'on this machine, with the players on the same processor. Not a forecast for Cloudflare',
@@ -170,6 +173,7 @@ try {
     dropped: moves.filter((m) => m.dropped).length,
     reconnects: people.reduce((n, p) => n + p.reconnects, 0),
     moveMs: stat(answered(false, true)),
+    moveP95Every5sMs: p95Every5s,
     slowPhoneMoveMs: stat(answered(true, true)),
     moveWhileArrivingMs: stat(answered(false, false)),
     backAndAnsweredMs: stat(moves.filter((m) => m.dropped && m.ms !== undefined).map((m) => m.ms!)),
@@ -205,6 +209,7 @@ else {
   console.log(`
 ${report.tables} tables, ${report.people} people, ${report.moves} moves, ${report.movesPerSecond} a second
   a move               ${ms(report.moveMs)}
+    p95 every 5 s      ${report.moveP95Every5sMs.join(', ')} ms
   a move, slow phone   ${ms(report.slowPhoneMoveMs)}
   a move, mid-arrival  ${ms(report.moveWhileArrivingMs)}, while the tables were still filling
   a move cut off       ${ms(report.backAndAnsweredMs)}, time away included
