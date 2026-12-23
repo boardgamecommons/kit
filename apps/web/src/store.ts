@@ -103,6 +103,25 @@ export function saveHotSeats(tableId: string, list: LocalSeat[], persist: boolea
   return false;
 }
 
+const mutesKey = (tableId: string) => `bgc:mutes:${tableId}`;
+
+/** Seats this browser has muted at a table. */
+export function mutedSeats(tableId: string): string[] {
+  try {
+    const list = JSON.parse(localStorage.getItem(mutesKey(tableId)) ?? '[]');
+    return Array.isArray(list) ? list.filter((s) => typeof s === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+export function saveMutedSeats(tableId: string, list: string[]) {
+  try {
+    if (list.length) localStorage.setItem(mutesKey(tableId), JSON.stringify(list));
+    else localStorage.removeItem(mutesKey(tableId));
+  } catch {} // the mute lasts for this page only
+}
+
 export function clearHotSeats(tableId: string) {
   const key = `bgc:shared:${tableId}`;
   try { localStorage.removeItem(key); } catch {}
@@ -134,6 +153,7 @@ export function removeSeat(tableId: string) {
   const all = { ...seats() };
   const removed = all[tableId];
   delete memorySeats[tableId];
+  saveMutedSeats(tableId, []);
   if (!(tableId in all)) return;
   delete all[tableId];
   try {
@@ -270,6 +290,18 @@ export async function seatLost(tableId: string, token: string): Promise<boolean>
   return (await api('GET', `/tables/${tableId}`, undefined, { authorization: `Bearer ${token}` })).seat === null;
 }
 
+/** Who is asking, so the host leaves out tables with someone this browser blocked, or who blocked it. */
+export const asTester = () => ({ 'x-bgc-tester': testerId() });
+
+export type Block = { id: string; nickname: string; created: number };
+export const blockSeat = (tableId: string, token: string, seat: string): Promise<{ id: string } | ApiError> =>
+  api('POST', `/tables/${tableId}/block`, { token, seat, testerId: testerId() });
+export const unblock = (id: string): Promise<{ id: string } | ApiError> => api('DELETE', `/blocks/${id}`, undefined, asTester());
+export const blocks = async (): Promise<Block[]> => (await api('GET', '/blocks', undefined, asTester())).blocks ?? [];
+/** Sends one message, by its id. The host adds the messages before it from its own copy. */
+export const reportMessage = (tableId: string, token: string, messageId: string): Promise<{ error?: string }> =>
+  api('POST', `/tables/${tableId}/message-reports`, { token, messageId });
+
 export const SEAT_LOST = 'This seat is no longer yours.';
 
 /** Where the API lives: '' (this origin, the default) or another origin's URL (ticket 62). */
@@ -334,7 +366,7 @@ export async function startTable(linkToken: string, seatCount: number, bots: num
     if (navigator.onLine === false) return here;
   }
   const id = testerId();
-  const t = await api('POST', '/tables', { linkToken, seats: seatCount, bots, ...(botDifficulty ? { botDifficulty } : {}), ...(options ? { options } : {}), turnSeconds, testerId: id, visibility });
+  const t = await api('POST', '/tables', { linkToken, seats: seatCount, bots, ...(botDifficulty ? { botDifficulty } : {}), ...(options ? { options } : {}), turnSeconds, testerId: id, visibility, nickname });
   if (t.error) return t as ApiError;
   const j = await joinTable(t.tableId, nickname);
   if ('error' in j) return j;
