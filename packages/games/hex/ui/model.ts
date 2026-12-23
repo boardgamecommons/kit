@@ -169,6 +169,7 @@ export function model({ frame: f, pending }: ToGame, narrow = false): HexScene {
         label: take ? `Hex ${coord(q, r)}, take this stone and swap sides` : `Hex ${coord(q, r)}, ${at ? `occupied by ${formatSeat(f, at)}` : selected ? 'selected' : moveIndex !== undefined ? 'empty, legal move' : 'empty'}`,
         move: take ? swapMove : move,
         moveIndex: take ? swapIndex : moveIndex,
+        about: take ? 'Taking this stone swaps your sides.' : owner !== null ? 'Stones never move.' : 'A stone here joins your stones on the six cells around it.',
         selected: take ? swapping : selected,
         short: coord(q, r),
         preview: owner === null && (moveIndex !== undefined || selected) ? { light: group(v, q, r, v.seats[mine]) } : undefined,
@@ -208,7 +209,7 @@ export function model({ frame: f, pending }: ToGame, narrow = false): HexScene {
     }
 
   // Top right belongs to the opponent and bottom left to you, the two corners the board leaves free.
-  const plate = narrow ? { w: 128, h: 74 } : { w: 232, h: 104 };
+  const plate = narrow ? { w: 168, h: 74 } : { w: 232, h: 104 };
   v.seats.forEach((seat, i) => {
     const owner = i as Side;
     const you = f.seat === null ? owner === 0 : owner === mine;
@@ -218,7 +219,7 @@ export function model({ frame: f, pending }: ToGame, narrow = false): HexScene {
     items.push({ id: `seat:${i}`, kind: 'seat', x, y, ...plate, owner, active: !v.winner && f.activeSeats.includes(seat), label: `${SEAT_SHAPES[i]} ${name}: connects ${owner === 0 ? 'top ↔ bottom' : 'left ↔ right'}` });
     const tx = x + (narrow ? 50 : 92);
     labels.push(
-      { id: `name:${i}`, x: tx, y: y + plate.h * 0.34, text: name, size: narrow ? 15 : 23, align: 'start', look: 'strong', fit: x + plate.w - tx - 6, short: name.slice(0, 3) },
+      { id: `name:${i}`, x: tx, y: y + plate.h * 0.34, text: name, size: narrow ? 15 : 23, align: 'start', look: 'strong', fit: x + plate.w - tx - 6 },
       { id: `goal:${i}`, x: narrow ? x + 10 : tx, y: y + plate.h * 0.72, text: goal, size: narrow ? 13 : 16, align: 'start', fit: x + plate.w - (narrow ? x + 10 : tx) - 6, short: owner === 0 ? '↕' : '↔' },
     );
   });
