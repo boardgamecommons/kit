@@ -18,7 +18,7 @@ const ALLOWED = [
   // other languages: ordinary words that hold, or look like, a refused one
   'désolé, je suis en retard', 'ich habe ein Abo', 'Pute mit Kartoffeln', 'un putto dorato', 'Abbos', 'Coon Rapids', 'disputa', 'reputación', 'computadora', 'una caña', 'el cono azul', 'Troia', 'la guerra di Troia',
   'nebbia fitta', 'Pula', 'Randi', 'Lund', 'Suka Suka', 'dispute', 'député', 'chute', 'Kurve', 'Anjing', 'курва́тура', 'хорошо', 'сухая', 'застрахуй меня', 'рубль', 'シネマ', '死ねない', '死ねば負け', 'なまこ', '시발점', '보지 마세요',
-  '병', '体操', '操作你的棋子', '我死了', 'كسر', 'امك طيبة', 'זה טוב', 'maa ki roti', 'अच्छा खेल', 'tôi đi mây', 'ibn e Sina',
+  '병', '体操', '操作你的棋子', '我死了', 'كسر', 'امك طيبة', 'זה טוב', 'maa ki roti', 'अच्छा खेल', 'tôi đi mây', 'ibn e Sina', 'Tanvir Ibne Ahmed', 'eine große Pute', 'grosse Pute', 'Du Ma May', '生日你妈妈来吗',
 ];
 
 const REFUSED = [
@@ -39,7 +39,13 @@ const REFUSED = [
 
 test('the filter lets ordinary names, places and table talk through', () => {
   assert.ok(ALLOWED.length >= 40);
-  assert.deepEqual(ALLOWED.filter(isRefused), []);
+  assert.deepEqual(ALLOWED.filter((s) => isRefused(s)), []);
+});
+
+test('a surname that is a slur or a swear word elsewhere is let through in a full name, and nowhere else', () => {
+  for (const name of ['Ernst Neger', 'Jan Chuj', 'Chuj, Pedro']) assert.equal(isRefused(name, 'name'), false, name);
+  for (const name of ['Neger', 'chuj', 'Jan Kurwa', 'Ernst Fotze', 'Chuj Cunt']) assert.equal(isRefused(name, 'name'), true, name);
+  assert.equal(isRefused('Ernst Neger'), true, 'chat');
 });
 
 test('the filter refuses listed words however they are dressed up', () => {
@@ -47,8 +53,16 @@ test('the filter refuses listed words however they are dressed up', () => {
   assert.deepEqual(REFUSED.filter((s) => !isRefused(s)), []);
 });
 
-test('the filter answers quickly on the longest message built to slow it down', () => {
-  const started = performance.now();
-  for (const s of ['s', 'f*', 'sh', 'i1!|', 'n1g', 's ', 'kill ', '*']) isRefused(s.repeat(280).slice(0, 280));
-  assert.ok(performance.now() - started < 200);
+test('no message can make the filter slow', () => {
+  // Stars and bars fit every letter and are gaps too; Korean letters and ﷺ grow when folded; the rest almost match, over and over.
+  const parts = ['*|', '|*', '*', '|', '1|', '!*', 's', 'f*', 'c*', 'sh', 'i1!|', 'n1g', 's ', 'kill ', 'k*l| ', '* ', '| ', 'k1|!*', 'shit*', 'my*', 'ㄱㅐㅅㅐ', '한', 'ﷺ', 'f u ', 'cock a '];
+  for (const part of parts)
+    for (const text of [part.repeat(280).slice(0, 280), `k${part.repeat(280).slice(0, 278)}z`]) {
+      const times = [1, 2, 3, 4, 5].map(() => {
+        const started = performance.now();
+        isRefused(text);
+        return performance.now() - started;
+      });
+      assert.ok(Math.min(...times) < 20, `${part}: ${Math.min(...times).toFixed(1)} ms`);
+    }
 });

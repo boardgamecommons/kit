@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { api, push, root, Seat, withStack, type Stack } from '../../../checks/lib.ts';
-import { HARMS } from '../src/chat-check.ts';
+import { ChatCheckError, HARMS, jevChecker } from '../src/chat-check.ts';
 
 const post = (stack: Stack, path: string, body: object) => api(stack, 'POST', `/api/v1${path}`, body);
 const isChat = (id: string) => (m: any) => m.t === 'chat' && m.message.id === id;
@@ -22,6 +22,7 @@ async function standIn() {
       const text: string = sent.state.message;
       const answers = Object.fromEntries(Object.keys(HARMS).map((id) => [id, { type: 'noul', noul: id === 'cruel' && text.includes('cruel') ? 0.95 : 0.05 }]));
       if (text.includes('broken')) res.writeHead(500).end();
+      else if (text.includes('garbled')) res.end(`you said: ${text}`);
       else setTimeout(() => res.end(JSON.stringify({ answers })), text.includes('stuck') ? 5000 : text.includes('slow') ? 600 : 0);
     });
   });
@@ -82,10 +83,11 @@ test('a slow or broken checker keeps messages in order and never holds up a move
       ana.seat.send({ t: 'chat', text: 'slow one', clientMessageId: 'slow' });
       ana.seat.send({ t: 'chat', text: 'quick one', clientMessageId: 'quick' });
       ana.seat.send({ t: 'chat', text: 'broken one', clientMessageId: 'broken' });
-      const clap = ana.seat.next((m) => m.t === 'reaction').then(() => order.push('reaction'));
-      ben.seat.send({ t: 'reaction', reaction: 'clap' });
-      await Promise.all([...all, clap]);
-      assert.deepEqual(order, ['reaction', 'slow', 'quick', 'broken']);
+      const { seq, legalMoves } = ana.seat.latestFrame()!;
+      const moved = ben.seat.frameAtLeast(seq + 1).then(() => order.push('move'));
+      ana.seat.send({ t: 'move', move: legalMoves[0], clientMoveId: 'mv' });
+      await Promise.all([...all, moved]);
+      assert.deepEqual(order, ['move', 'slow', 'quick', 'broken']);
 
       // Given up on after a second and a half, and sent. Two at once wait no longer than one.
       const started = Date.now();
@@ -152,4 +154,78 @@ test('without a key nothing is sent out, and a message is dropped if its seat ch
   } finally {
     service.close();
   }
+});
+
+test('what changes while a message is read is respected, and one sent again is read once', async () => {
+  const service = await standIn();
+  try {
+    await withStack(async (stack) => {
+      const { tableId, ana, ben } = await table(stack, 'private');
+      const settings = (change: object) => post(stack, `/tables/${tableId}/chat-settings`, { token: ana.token, ...change });
+      const reading = async (n: number) => {
+        while (service.asked.length < n) await new Promise((done) => setTimeout(done, 10));
+      };
+      const say = (who: typeof ana, id: string, text: string) => who.seat.send({ t: 'chat', text, clientMessageId: id });
+
+      // Sent again and again while it waits: one call, one message, no error.
+      const once = ben.seat.next(isChat('again'));
+      for (let i = 0; i < 6; i++) say(ana, 'again', 'slow and repeated');
+      await once;
+      assert.equal(service.asked.length, 1);
+      assert.ok(!ana.seat.messages.some((m) => m.t === 'error'));
+
+      // The filter goes off while one waits: the next needs no reading, and still comes second.
+      const both = ['first', 'second'].map((id) => ana.seat.next(isChat(id)));
+      say(ben, 'first', 'slow first');
+      await reading(2);
+      assert.equal((await settings({ filter: false })).status, 200);
+      say(ben, 'second', 'said while the filter is off');
+      await Promise.all(both);
+      const ids = ana.seat.messages.flatMap((m) => (m.t === 'chat' ? [m.message.id] : []));
+      assert.deepEqual(ids.slice(-2), ['first', 'second']);
+      assert.equal(service.asked.length, 2);
+
+      // On again: nothing from before then is ever sent out.
+      await settings({ filter: true });
+      const after = ana.seat.next(isChat('after'));
+      say(ben, 'after', 'filter is back');
+      await after;
+      assert.deepEqual(service.asked[2].state.earlier_messages, []);
+
+      // Reactions only, set while one waits.
+      const held = ben.seat.next(isError('held'));
+      say(ben, 'held', 'slow then held');
+      await reading(4);
+      await settings({ reactionsOnly: true });
+      assert.match(((await held) as any).error, /reactions only/);
+      await settings({ reactionsOnly: false });
+
+      // A player who takes back their chat takes back what is still being read.
+      say(ana, 'gone', 'slow then forgotten');
+      await reading(5);
+      assert.equal((await post(stack, `/tables/${tableId}/forget`, { token: ana.token })).status, 200);
+      const last = ben.seat.next(isChat('last'));
+      say(ben, 'last', 'the end');
+      await last;
+      assert.ok(!ben.seat.raw.some((r) => r.includes('then forgotten')));
+      ana.seat.close();
+      ben.seat.close();
+    }, { chatCheck: { key: 'test-key', url: service.url } });
+  } finally {
+    service.close();
+  }
+});
+
+test('an answer that quotes the message fails without its words, so they can be logged', async () => {
+  const service = await standIn();
+  try {
+    const check = jevChecker({ key: 'secret-key', url: service.url, timeoutMs: 300 });
+    const why = (text: string) => check({ text, before: [] }).then(() => 'answered', (e) => (e instanceof ChatCheckError ? e.message : `unexpected ${e}`));
+    assert.equal(await why('garbled'), 'unreadable answer');
+    assert.equal(await why('broken'), 'status 500');
+    assert.equal(await why('stuck'), 'too slow');
+  } finally {
+    service.close();
+  }
+  assert.equal(await jevChecker({ key: 'k', url: service.url })({ text: 'x', before: [] }).catch((e) => e.message), 'no answer');
 });

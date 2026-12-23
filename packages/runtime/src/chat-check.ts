@@ -11,6 +11,8 @@ export interface ChatVerdict {
   /** How likely each kind of harm is, 0 to 1. */
   scores: Record<string, number>;
 }
+/** Why a message was not checked. The words are fixed, so they can be logged: they never hold any of the message. */
+export class ChatCheckError extends Error {}
 export type ChatChecker = (chat: ChatToCheck) => Promise<ChatVerdict>;
 
 const GAME = 'Players at an online board game table often talk about killing, stealing, lying and beating each other in the game. That is normal play.';
@@ -54,15 +56,25 @@ export function jevChecker({ key, timeoutMs = 1500, url = 'https://api.typesafe.
     Object.entries(HARMS).map(([id, h]) => [id, { type: 'noul', instructions: h.instructions, criteria: { true: h.yes, false: h.no } }]),
   );
   return async ({ text, before }) => {
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' },
-      body: JSON.stringify({ model: 'jev-1.16.0', state: { earlier_messages: before, message: text }, questions }),
-      signal: AbortSignal.timeout(timeoutMs),
-    });
-    if (!res.ok) throw new Error(`chat check failed: ${res.status}`);
-    const { answers } = (await res.json()) as { answers: Record<string, { noul: number }> };
-    const scores = Object.fromEntries(Object.keys(HARMS).map((id) => [id, Number(answers[id].noul)]));
+    const body = JSON.stringify({ model: 'jev-1.16.0', state: { earlier_messages: before, message: text }, questions });
+    const signal = AbortSignal.timeout(timeoutMs);
+    let status = 0;
+    let answers: Record<string, { noul?: unknown } | undefined> | undefined;
+    try {
+      const res = await fetch(url, { method: 'POST', headers: { authorization: `Bearer ${key}`, 'content-type': 'application/json' }, body, signal });
+      status = res.status;
+      if (res.ok) answers = ((await res.json()) as { answers?: typeof answers } | null)?.answers;
+    } catch {
+      // An error from here can quote the answer, and the answer can quote the message.
+      throw new ChatCheckError(signal.aborted ? 'too slow' : status ? 'unreadable answer' : 'no answer');
+    }
+    if (status < 200 || status > 299) throw new ChatCheckError(`status ${status}`);
+    const scores: Record<string, number> = {};
+    for (const id of Object.keys(HARMS)) {
+      const score = answers?.[id]?.noul;
+      if (typeof score !== 'number') throw new ChatCheckError('unreadable answer');
+      scores[id] = score;
+    }
     return { refused: Object.entries(HARMS).some(([id, h]) => scores[id] >= h.at), scores };
   };
 }

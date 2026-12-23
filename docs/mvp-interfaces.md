@@ -146,7 +146,8 @@ table; only the host of a private one can turn it off. It knows strong words in 
 
 **Chat checker.** Off unless the hosted host has a `CHAT_CHECK_KEY` secret (or `startStack` is given `chatCheck`). It then sends each chat
 message that passed the word filter, with the four before it and nothing about who wrote them, to TypeSafe, and refuses what that finds
-hateful, threatening, cruel, sexual or obscene. It follows the word filter's switch. If it fails, or takes more than 1.5 seconds, the
+hateful, threatening, cruel, sexual or obscene. It is never sent anything said while the filter was off, or by a seat's owner before
+this one. It follows the word filter's switch. If it fails, or takes more than 1.5 seconds, the
 message goes out. It never holds up a move. Names are checked by the word filter only. `packages/runtime/src/chat-check.ts` holds the
 questions and how sure it must be; `node scripts/compare-chat-checkers.ts jev` measures them.
 

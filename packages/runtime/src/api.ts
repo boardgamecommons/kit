@@ -377,7 +377,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         if (!chosen.ok) throw new HttpError(400, chosen.error);
         const options = declared.length ? chosen.values : undefined;
         // The seat is taken by a second call. A name that call would refuse must not leave an empty table behind.
-        if (typeof nickname === 'string' && isRefused(nickname.trim().slice(0, 40))) throw new HttpError(400, 'That name has a word this table doesn’t allow. Choose another.', { code: 'NAME_REFUSED' });
+        if (typeof nickname === 'string' && isRefused(nickname.trim().slice(0, 40), 'name')) throw new HttpError(400, 'That name has a word this table doesn’t allow. Choose another.', { code: 'NAME_REFUSED' });
         const testerId = parseTesterId(rawTesterId);
         // Validate tester-cap eligibility before creating a table so a 403 never leaves an orphaned table or consumes monthly quota.
         if (catalog.testers(linkToken) >= testerLimit() && (!testerId || !catalog.hasTester(linkToken, testerId))) {
