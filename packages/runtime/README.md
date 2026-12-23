@@ -10,6 +10,7 @@ WebSocket protocol are in `docs/mvp-interfaces.md`.
 | Catalog | `src/catalog.ts` | `node:sqlite` at `<dataDir>/catalog.sqlite`: versions, one private link per game, tables, seats, revocations |
 | Rooms | `src/worker/index.ts` | Runs in workerd, bundled by esbuild. One SQLite-backed `MatchRoom` Durable Object per table, persisted under `<dataDir>/do` |
 | Rules sandbox | `env.SANDBOX` in `src/stack.ts` | A Node function that loads a version's `rules.js` from R2 (`<dataDir>/r2`) and runs it in `@boardgamecommons/sandbox` |
+| Game for a browser to run | `src/local.ts` | `/bundle/<versionId>/local.json` on the frame origin: the rules, the page and the list of files, for a table on the player's own device |
 | Game frame origin | `serveFrame` in `src/stack.ts` | `http://127.0.0.1:<port>/bundle/<versionId>/{ui,assets}/*` from R2, under a CSP with `connect-src 'none'` and `frame-ancestors <shell>`, and `access-control-allow-origin: *` so the opaque-origin frame can upload its own images to WebGL |
 | Backups | `src/backup.ts`, `src/worker/restore.ts` | `exportHost` and `importHost`: a stopped host's catalogue, bundles and rooms to one private file and back. Tables are read by name, so a new one needs no change here; `docs/runbook.md` says how to use them |
 

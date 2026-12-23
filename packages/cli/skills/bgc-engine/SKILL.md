@@ -15,6 +15,11 @@ Use once `bgc rules check <game folder>` passes. `src/index.ts` must default-exp
 - Pure and deterministic: no `Math.random`, `Date`, I/O, `fetch`, timers or `cloudflare:*` imports. Randomness comes
   only from the `rng` passed to `setup(ctx)`, `applyMove(state, seat, move, rng)`, and `computeBotMove(state, seat, rng)`
   (for example `deck.shuffle(deck.create(ids), rng)` from `@boardgamecommons/tabletop`).
+- Keep state exact: only `+ - * /`, `Math.floor`, `ceil`, `round`, `trunc`, `abs`, `min`, `max`, `sign`, `sqrt` and `imul`.
+  `**`, `Math.log`, `Math.sin` and the like end in different last digits in a browser and on the host, where the same
+  game also runs. A bot may use them to choose a move.
+- Anyone can download a published version's rules. Nothing hidden may be written in them: a puzzle's answer or a secret
+  code comes from the `rng`, never from a constant.
 - State is plain JSON. Never mutate it; return a new state.
 - Map rules.json to the Game:
   - each `action` is a move `{ kind, ...params }`; `getLegalMoves` lists them only in their phases, and

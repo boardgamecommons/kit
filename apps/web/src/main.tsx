@@ -4,4 +4,4 @@
 import { createRoot } from 'react-dom/client';
 import { Shell } from './shell.tsx';
 
-createRoot(document.getElementById('root')!).render(<Shell />);
+createRoot(document.getElementById('root')!).render(<Shell localPlay={new URLSearchParams(location.search).has('local')} />);

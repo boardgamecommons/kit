@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { act, hostOf, playBots, startMatch, stateHash } from '@boardgamecommons/core';
 import hearts from '../../games/hearts/src/index.ts';
-import { createRoomReplay } from '../src/worker/replay.ts';
+import { createRoomReplay } from '@boardgamecommons/core/room';
 
 test('createRoomReplay reconstructs deterministic read-only frames at any move index with lazy checkpoints', async () => {
   const host = hostOf(hearts);

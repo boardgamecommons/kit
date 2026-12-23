@@ -20,13 +20,14 @@ const KIT = ['core', 'tabletop', 'sandbox', 'runtime', 'cli', 'presentation', 's
 const dirOf = (k: (typeof KIT)[number]) => join(root, k === 'shell' ? 'apps/web' : `packages/${k}`);
 // Entry points per package (src-relative); each becomes dist/<name>.js. An empty list ships src/ as it is.
 const ENTRIES: Record<(typeof KIT)[number], string[]> = {
-  core: ['index.ts'], tabletop: ['index.ts'], sandbox: ['index.ts', 'worker.ts'], runtime: ['stack.ts'], cli: ['main.ts'], presentation: [], shell: [], host: [],
+  core: ['index.ts', 'room.ts'], tabletop: ['index.ts'], sandbox: ['index.ts', 'worker.ts'], runtime: ['stack.ts'], cli: ['main.ts'], presentation: [], shell: [], host: [],
 };
 // Folders copied as-is beside dist/: what the code reads by path at run time.
 // Subpaths served from the shipped src/ for a Worker bundler (host imports these; Node can't run them as TS).
-const SOURCE_EXPORTS: Partial<Record<(typeof KIT)[number], Record<string, string>>> = {
+const SOURCE_EXPORTS: Partial<Record<(typeof KIT)[number], Record<string, string | { types: string; default: string }>>> = {
+  core: { './room': { types: './dist/room.d.ts', default: './dist/room.js' } }, // compiled: the sandbox imports it in Node too
   sandbox: { './realm': './src/realm.ts' },
-  runtime: { './api': './src/api.ts', './catalog': './src/catalog.ts', './limits': './src/limits.ts', './push': './src/push.ts', './room': './src/worker/index.ts', './security': './src/security.ts' },
+  runtime: { './api': './src/api.ts', './catalog': './src/catalog.ts', './limits': './src/limits.ts', './local': './src/local.ts', './push': './src/push.ts', './room': './src/worker/index.ts', './security': './src/security.ts' },
 };
 const EXTRA: Partial<Record<(typeof KIT)[number], string[]>> = { cli: ['skills', 'templates', 'schemas'], runtime: ['src'], sandbox: ['src'] };
 // Unexported files omitted when staging source folders (shell exports ./dist/app.css; runtime exports ./dist/stack.js; sandbox exports ./dist/index.js & ./dist/worker.js).
