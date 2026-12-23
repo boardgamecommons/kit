@@ -7,7 +7,7 @@ agent skills, a sandbox, and the Reference host for local play. Names are in `GL
 
 | Path | What it holds |
 | ---- | ------------- |
-| `packages/core` | Rules kernel: the `Game` contract, seeded RNG, projection, replay, bots (MCTS), manifest checks |
+| `packages/core` | Rules kernel: the `Game` contract, seeded RNG, projection, replay, bots (MCTS), manifest checks; `./room` is what every room shares, on a host or on a device |
 | `packages/tabletop` | Components: decks, hands, grids, counters, CSV import |
 | `packages/sandbox` | QuickJS-Wasm worker pool that runs a game's rules with no I/O |
 | `packages/presentation` | The shared table UI every game frame imports: `mount`, the mirror, the PixiJS stage, Adaptive Quality, sound |
@@ -15,7 +15,7 @@ agent skills, a sandbox, and the Reference host for local play. Names are in `GL
 | `packages/host` | The hosted host: `@boardgamecommons/host` (the same API handlers, `MatchRoom` and catalogue as Cloudflare Workers: an API Worker with a Catalog Durable Object, and a frame Worker). Rules run inside the API Worker on a QuickJS that counts its own CPU use (`src/rules.ts`); `node scripts/meter-quickjs.ts` rebuilds that engine after a QuickJS update. Published as source to npm; the Platform deploys it |
 | `packages/cli` | `bgc`: init, rules lock and check, sim, bots, fuzz, replay, dev, push; the agent skills and templates |
 | `packages/games/` | Reference games: Hearts, Hex, Terraces (not published) |
-| `apps/web` | `@boardgamecommons/shell`: the table shell as a `<Shell apiBase>` component (ticket 62), and the standalone page the Reference host serves |
+| `apps/web` | `@boardgamecommons/shell`: the table shell as a `<Shell apiBase>` component (ticket 62), and the standalone page the Reference host serves. `src/local/` runs a table on the player's own device (`docs/mvp-interfaces.md`) |
 | `checks/`, `scripts/mvp-check` | One acceptance check per requirement row; `K-1` proves the packed Kit works installed |
 | `scripts/load` | `npm run load`: 200 Hearts tables of four on a host of its own, for lost moves, leaks and errors (its own CI job, about a minute). `npm run spike:hostile` (S-1) and `npm run spike:async` (S-2) run here, or against any host with `-- --host <address>` |
 | `docs/mvp-interfaces.md` | The surfaces the checks use |

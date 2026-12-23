@@ -14,10 +14,12 @@ function normalizeFramesOrigin(framesOrigin?: string): string {
 
 export function shellSecurityHeaders(framesOrigin?: string, opts: ShellSecurityHeaderOptions = {}): Record<string, string> {
   const frameSrc = normalizeFramesOrigin(framesOrigin);
+  // A table on this device fetches its game's files from the frame origin, and runs the rules in a worker made from a blob.
+  const gameFiles = frameSrc === "'none'" ? '' : ` ${frameSrc}`;
   const scriptSrc = opts.scriptNonce ? `'self' 'nonce-${opts.scriptNonce}'` : "'self'";
   return {
     'content-security-policy':
-      `default-src 'self'; script-src ${scriptSrc}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ws: wss:; frame-src ${frameSrc}; frame-ancestors 'none'; base-uri 'self'; object-src 'none'`,
+      `default-src 'self'; script-src ${scriptSrc}; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' ws: wss:${gameFiles}; worker-src 'self' blob:; frame-src ${frameSrc}; frame-ancestors 'none'; base-uri 'self'; object-src 'none'`,
     'x-frame-options': 'DENY',
     'x-content-type-options': 'nosniff',
     'referrer-policy': 'no-referrer',

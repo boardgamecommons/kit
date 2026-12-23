@@ -22,7 +22,13 @@ function makeEnv(bundleFiles: Record<string, Uint8Array> = {}) {
       async get(key: string) {
         const bytes = bundleFiles[key];
         if (!bytes) return null;
-        return { async arrayBuffer(): Promise<ArrayBuffer> { return new Uint8Array(bytes).buffer; } };
+        return {
+          async arrayBuffer(): Promise<ArrayBuffer> { return new Uint8Array(bytes).buffer; },
+          async text() { return new TextDecoder().decode(bytes); },
+        };
+      },
+      async list({ prefix }: { prefix: string }) {
+        return { objects: Object.keys(bundleFiles).filter((key) => key.startsWith(prefix)).map((key) => ({ key })), truncated: false };
       },
     },
     ASSETS: {
@@ -61,4 +67,27 @@ test('hosted frame Worker returns HTTP 400 with security headers on malformed pa
   assert.equal(ok.status, 200);
   assert.equal(ok.headers.get('content-type'), 'image/png');
   assert.deepEqual(new Uint8Array(await ok.arrayBuffer()), png);
+});
+
+test('hosted frame Worker lists what a browser needs to run a version by itself, and nothing of a withdrawn one', async () => {
+  const bytes = (text: string) => new TextEncoder().encode(text);
+  const env = makeEnv({
+    'bundle/v1/rules.js': bytes('rules'),
+    'bundle/v1/ui/index.html': bytes('<!doctype html>'),
+    'bundle/v1/ui/main.js': bytes('ui'),
+    'bundle/v1/assets/a.webp': bytes('art'),
+    'bundle/v1/notes.txt': bytes('not served'),
+  });
+  const res = await frames.fetch(new Request(`${FRAMES_URL}/bundle/v1/local.json`), env);
+  assert.equal(res.status, 200);
+  assert.ok(res.headers.get('access-control-allow-origin'), 'the shell fetches it from another origin');
+  assert.deepEqual(await res.json(), { rules: 'rules', page: { path: 'ui/index.html', html: '<!doctype html>' }, files: ['ui/main.js', 'assets/a.webp'] });
+
+  assert.equal((await frames.fetch(new Request(`${FRAMES_URL}/bundle/v2/local.json`), env)).status, 404);
+  assert.equal((await frames.fetch(new Request(`${FRAMES_URL}/bundle/v1/rules.js`), env)).status, 404);
+  // Scripts that import each other in a circle can't run without a server, so that game stays online.
+  const loop = makeEnv({ 'bundle/v1/rules.js': bytes('rules'), 'bundle/v1/ui/index.html': bytes('<!doctype html>'), 'bundle/v1/ui/main.js': bytes("import{a}from'./lib/a.js'"), 'bundle/v1/ui/lib/a.js': bytes('export * from "../main.js"') });
+  assert.equal((await frames.fetch(new Request(`${FRAMES_URL}/bundle/v1/local.json`), loop)).status, 404);
+  const withdrawn = { ...env, CATALOG: { ...env.CATALOG, get: () => ({ fetch: async () => Response.json({ ui: 'ui/index.html', revoked: 'Broken' }) }) } };
+  assert.equal((await frames.fetch(new Request(`${FRAMES_URL}/bundle/v1/local.json`), withdrawn)).status, 410);
 });

@@ -1,7 +1,17 @@
-// Deterministic, lazily-checkpointed replay frame reconstruction inside MatchRoom.
-// Runs every rules call through the room's GameHost (env.SANDBOX) so untrusted designer rules
-// never leave the QuickJS sandbox.
-import { frameFromView, type Frame, type GameHost, type Json, type MatchRecord, type SeatId } from '@boardgamecommons/core';
+// What every room needs besides the kernel, wherever it runs: a host's MatchRoom, or a table on the player's own device
+// (apps/web/src/local). Both must treat a game's rules the same way, or the same moves could end differently.
+import { frameFromView } from './index.ts';
+import type { GameHost } from './index.ts';
+import type { Frame, Json, MatchRecord, SeatId } from './types.ts';
+
+/** Runs once in a new realm before a game's rules. It takes away the clock and unseeded chance, and freezes the built-in
+ * prototypes and namespaces so one call can't change what the next one sees. */
+export const RULES_PRELUDE = `delete globalThis.Date;
+Math.random = function random() { throw new Error('Math.random is not available to game rules; use the seeded rng from @boardgamecommons/core.'); };
+for (const o of [Object.prototype, Array.prototype, String.prototype, Number.prototype, Boolean.prototype, RegExp.prototype, Map.prototype, Set.prototype, Math, JSON]) Object.freeze(o);`;
+
+// Replay: frames of a finished match, rebuilt move by move with checkpoints. Every rules call goes through the room's
+// GameHost, so a game's rules never leave their sandbox.
 
 const setupSeed = (seed: string) => `${seed}:setup`;
 const moveSeed = (seed: string, seq: number) => `${seed}:move:${seq}`;

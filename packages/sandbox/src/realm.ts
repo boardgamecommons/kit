@@ -2,6 +2,7 @@
 // The Reference host runs it in worker threads (worker.ts), the hosted host inside its own Worker
 // (packages/host/src/rules.ts). They differ only in the Meter: how a call's CPU time is counted.
 import type { QuickJSContext, QuickJSHandle, QuickJSRuntime, QuickJSWASMModule } from 'quickjs-emscripten-core';
+import { RULES_PRELUDE } from '@boardgamecommons/core/room';
 import type { FaultCode, Limits, Outcome } from './limits.ts';
 
 export * from './limits.ts';
@@ -23,12 +24,6 @@ export type Meter = {
 const MiB = 1024 * 1024;
 /** A character takes 1 to 3 bytes, so most text needs no counting. */
 const tooLong = (text: string) => text.length * 3 > MAX_RESULT_BYTES && new TextEncoder().encode(text).length > MAX_RESULT_BYTES;
-
-// Runs once per cached realm before the bundle. QuickJS has no fetch, process or require to begin with.
-// Built-in prototypes and namespaces are frozen so calls on a warm context cannot pollute shared intrinsics.
-const PRELUDE = `delete globalThis.Date;
-Math.random = function random() { throw new Error('Math.random is not available to game rules; use the seeded rng from @boardgamecommons/core.'); };
-for (const o of [Object.prototype, Array.prototype, String.prototype, Number.prototype, Boolean.prototype, RegExp.prototype, Map.prototype, Set.prototype, Math, JSON]) Object.freeze(o);`;
 
 /** What freeing a realm, or loading one ahead of its first call, may cost apart from any call. */
 const SETUP_MS = 1000;
@@ -97,14 +92,14 @@ export function createRealms(QuickJS: QuickJSWASMModule, limits: Limits, meter: 
 
   function open(bundle: string): Realm | Outcome {
     const rt = QuickJS.newRuntime();
-    const owned: { dispose(): void }[] = [rt];
+    const owned: { dispose(): void }[] = [rt]; // QuickJS has no fetch, process or require to begin with
     try {
       rt.setMemoryLimit(limits.memoryBytes);
       rt.setMaxStackSize(limits.stackBytes);
       if (meter.interrupt) rt.setInterruptHandler(meter.interrupt);
       const ctx = rt.newContext();
       owned.unshift(ctx);
-      const loaded = ctx.evalCode(`${PRELUDE}\n${bundle}`, 'rules.js');
+      const loaded = ctx.evalCode(`${RULES_PRELUDE}\n${bundle}`, 'rules.js');
       if (loaded.error) {
         const outcome = classify(ctx, loaded.error);
         free(owned);
