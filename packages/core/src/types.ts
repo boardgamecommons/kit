@@ -177,7 +177,7 @@ export interface ReactionEvent {
   ts: number;
 }
 
-/** What a table's host has set for its chat. */
+/** What a table's host has set for its chat. A connection that hears nothing has the usual: filter on, not locked, words allowed. */
 export interface ChatSettings {
   /** Names and messages holding a word on the host's list are refused. */
   filter: boolean;

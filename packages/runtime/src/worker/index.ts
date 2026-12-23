@@ -164,7 +164,7 @@ export class MatchRoom extends DurableObject<Env> {
 
   private sendLobby(ws: WebSocket, seat: SeatId | null) {
     this.send(ws, { t: 'lobby', lobby: this.makeLobby(seat) });
-    if (seat !== null) this.send(ws, this.chatSettingsMessage());
+    if (seat !== null) this.sendChatSettings(ws);
     const history = this.chatHistory();
     if (history.length > 0) this.send(ws, { t: 'chat-history', messages: history });
   }
@@ -176,6 +176,12 @@ export class MatchRoom extends DurableObject<Env> {
   private chatSettingsMessage(): ServerMessage {
     const { strangers, filter, reactionsOnly } = this.chat;
     return { t: 'chat-settings', settings: { filter: filter || strangers, filterLocked: strangers, reactionsOnly } satisfies ChatSettings };
+  }
+
+  /** Sent to one seat only when they aren't the usual ones (filter on, the host's to change), as an empty chat history isn't sent. */
+  private sendChatSettings(ws: WebSocket) {
+    const { strangers, filter, reactionsOnly } = this.chat;
+    if (this.meta?.chat && (strangers || !filter || reactionsOnly)) this.send(ws, this.chatSettingsMessage());
   }
 
   /** Whether the table's filter refuses this name or message. */
@@ -717,7 +723,7 @@ export class MatchRoom extends DurableObject<Env> {
           return server.close(4410, 'abandoned');
         }
         this.send(server, { t: 'frame', frame: await this.makeFrame(this.host(rec.version), rec, seat) });
-        this.send(server, this.chatSettingsMessage());
+        this.sendChatSettings(server);
         const rematch = this.rematchMessage(seat);
         if (rematch) this.send(server, rematch);
         const history = this.chatHistory();
@@ -729,7 +735,7 @@ export class MatchRoom extends DurableObject<Env> {
     if (op === 'bots') {
       const rec = this.load();
       const bots = rec?.bots ?? this.lobby?.bots;
-      return bots ? Response.json({ bots, chat: this.chat }) : Response.json({ error: 'No such table.' }, { status: 404 });
+      return bots ? Response.json({ bots, chat: this.meta?.chat }) : Response.json({ error: 'No such table.' }, { status: 404 });
     }
     if (op === 'spectate') return this.spectate(new URL(req.url).searchParams.get('afterSeq'));
     return this.run(async () => {
@@ -1086,7 +1092,7 @@ export class MatchRoom extends DurableObject<Env> {
       if (msg?.t === 'sync') {
         if (!rec) return this.sendLobby(ws, seat);
         this.send(ws, { t: 'frame', frame: await this.makeFrame(this.host(rec.version), rec, seat) });
-        this.send(ws, this.chatSettingsMessage());
+        this.sendChatSettings(ws);
         this.send(ws, { t: 'chat-history', messages: this.chatHistory() });
         const rematch = this.rematchMessage(seat);
         if (rematch) this.send(ws, rematch);

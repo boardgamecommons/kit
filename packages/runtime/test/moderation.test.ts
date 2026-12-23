@@ -110,15 +110,16 @@ test('the filter covers names and chat, and only the host of a private table can
       const ben = await sit(stack, tableId, 'Ben from Scunthorpe', 'ben');
       const a = new Seat(stack, tableId, ana.token);
       const b = new Seat(stack, tableId, ben.token);
-      const told = b.next((m) => m.t === 'chat-settings');
+      const told = visibility === 'public' ? b.next((m) => m.t === 'chat-settings') : null;
       await a.connect();
       await b.connect();
-      assert.deepEqual(await told, { t: 'chat-settings', settings: { filter: true, filterLocked: visibility === 'public', reactionsOnly: false } });
+      if (told) assert.deepEqual(await told, { t: 'chat-settings', settings: { filter: true, filterLocked: true, reactionsOnly: false } });
 
       let answer = a.next(error);
       a.send({ t: 'chat', text: 'oh sh1t', clientMessageId: `r-${visibility}` });
       assert.equal(((await answer) as any).clientMessageId, `r-${visibility}`);
       assert.ok(!b.raw.some((r) => r.includes('sh1t')), 'nobody else saw it');
+      if (!told) assert.ok(!b.raw.some((r) => r.includes('chat-settings')), 'the usual settings go without saying');
 
       const off = { token: ana.token, filter: false };
       assert.equal((await post(stack, `/tables/${tableId}/chat-settings`, { token: ben.token, filter: false })).status, 403, 'not the host');

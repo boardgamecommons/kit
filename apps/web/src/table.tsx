@@ -55,6 +55,9 @@ function formatChatTime(ts: number): string {
   return new Date(ts).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', hour12: false });
 }
 
+/** What a room means when it sends no chat settings. */
+const USUAL_CHAT: ChatSettings = { filter: true, filterLocked: false, reactionsOnly: false };
+
 /** The seat's live frame. A move stays unacknowledged until the log shows it or the server refuses it,
  * and is resent with the same clientMoveId on every reconnect; the room applies an id once (T-5). */
 function useSeat(
@@ -68,7 +71,7 @@ function useSeat(
   const [message, setMessage] = useState('');
   const [chatError, setChatError] = useState('');
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
-  const [chatSettings, setChatSettings] = useState<ChatSettings | null>(null); // null: a host with nothing to set
+  const [chatSettings, setChatSettings] = useState(USUAL_CHAT);
   const [revoked, setRevoked] = useState('');
   const [revokedKind, setRevokedKind] = useState<'withdrawn' | 'bot_takeover' | null>(null);
   const [rematch, setRematch] = useState<{ tableId: string; initiatedBy: string } | null>(null);
@@ -84,7 +87,7 @@ function useSeat(
     setRevokedKind(null);
     let stopped = false;
     setChatMessages([]);
-    setChatSettings(null);
+    setChatSettings(USUAL_CHAT);
     setChatError('');
     const st = s.current;
     let delay = 250;
@@ -101,6 +104,7 @@ function useSeat(
         opened = true;
         delay = 250;
         setOnline(true);
+        setChatSettings(USUAL_CHAT); // the room says so next if they are not
         if (st.unacked) ws.send(JSON.stringify(st.unacked.msg));
       };
       ws.onmessage = (e) => {
@@ -2059,7 +2063,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
           </TabPanel>
           <TabPanel id="panel-chat" labelledBy="tab-chat" active={drawerTab === 'chat'} className="drawer-panel drawer-panel-chat">
               <div className="chat-bar">
-                {isChatHost && chatSettings ? (
+                {isChatHost ? (
                   <button type="button" className="quiet chat-mute-btn" data-testid="chat-settings-toggle" aria-expanded={chatSwitchesOpen} aria-controls={chatSwitchesOpen ? 'chat-switches' : undefined} onClick={() => setChatSwitchesOpen((o) => !o)}>
                     Chat settings
                   </button>
@@ -2083,7 +2087,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
                   <span>{chatMuted ? 'Table chat muted' : 'Mute table chat'}</span>
                 </button>
               </div>
-              {isChatHost && chatSettings && chatSwitchesOpen && <ChatSwitches tableId={tableId} token={token!} settings={chatSettings} />}
+              {isChatHost && chatSwitchesOpen && <ChatSwitches tableId={tableId} token={token!} settings={chatSettings} />}
               <div ref={chatFeedRef} id="chat-feed" className="chat-feed" data-testid="chat-feed" role="log" aria-live="polite" aria-label="Table chat messages">
                 {token === null ? (
                   <div className="chat-empty">
@@ -2158,7 +2162,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
                     </button>
                   ))}
                 </div>
-                {chatSettings?.reactionsOnly ? <p className="chat-reactions-only" data-testid="chat-reactions-only-label">Reactions only</p> : <form id="chat-form" className="chat-form" data-testid="chat-form" onSubmit={submitChat}>
+                {chatSettings.reactionsOnly ? <p className="chat-reactions-only" data-testid="chat-reactions-only-label">Reactions only</p> : <form id="chat-form" className="chat-form" data-testid="chat-form" onSubmit={submitChat}>
                   <input
                     id="chat-input"
                     data-testid="chat-input"
