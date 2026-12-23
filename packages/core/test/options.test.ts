@@ -96,6 +96,15 @@ test('the setups to test hold every pair, each at the largest seat count that al
   assert.deepEqual(optionRuns({ minSeats: 2, maxSeats: 4 }), { runs: [{ seats: 4 }, { seats: 4 }], singles: 2 });
 });
 
+test('an option that needs more seats than are played keeps its default, and the runs still end', () => {
+  const crew: GameOption = { id: 'crew', label: 'Crew', kind: 'switch', default: true };
+  const big: GameOption = { id: 'big', label: 'Big', kind: 'switch', default: false, seats: [7, 8] };
+  assert.deepEqual(optionRuns({ minSeats: 5, maxSeats: 5, options: [crew, big] }).runs.map((r) => r.options), [
+    { crew: true, big: false }, { crew: true, big: false }, { crew: false, big: false },
+  ]);
+  assert.equal(optionRuns({ minSeats: 5, maxSeats: 5, options: [big] }).runs.length, 2);
+});
+
 /** Ends after one move. Leaks its secret only when both options are changed together. */
 const pairLeak: Game = {
   id: 'pair-leak', name: 'Pair Leak', minSeats: 2, maxSeats: 3,

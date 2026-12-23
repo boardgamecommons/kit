@@ -57,6 +57,8 @@ function resultsByOption(v: Version, done: Table[]) {
 function buildVersionAnalytics(v: Version, tables: Table[], feedback: FeedbackEntry[], issueReports: IssueReport[], now: number, staleMs: number) {
   const matches = { total: tables.length, completed: 0, abandoned: 0, inProgress: 0, revoked: 0 };
   for (const t of tables) matches[statusOf(t, v, now, staleMs)]++;
+  matches.total += v.lapsed;
+  matches[v.revoked ? 'revoked' : 'abandoned'] += v.lapsed;
   const done = tables.filter((t) => t.ended !== null);
   const moves = done.map((t) => t.moves);
   const seconds = done.map((t) => (t.ended! - (t.started ?? t.created)) / 1000);
