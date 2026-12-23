@@ -62,6 +62,15 @@ animation code and no PixiJS code.
 - **`aim: true`** on a board of many small cells opens a lens under a finger, so the whole board fits a phone. Give each cell
   a `short` name.
 
+## Tell the story when it ends
+
+Give `mount()` a `story(frame)`: `how` it was won, the two or three `turns` that swung it and each seat's `best` moment, each
+with the `seq` it happened in. Work it out from the public log and view alone, and check it against a match from a fixed seed.
+Write players as `{s0}`: the shell puts names in, and leaves them out of a shared picture unless the player turns them on. The
+shell asks a fresh copy of your page, so `story` can't use anything seen in play. Don't claim what the table never learnt, such
+as who stamped which crate. `painted(art)` paints the picture from your `model` with a spectator's frame, so check that the
+finished board reads well with no seat of its own.
+
 ## Rules
 
 - Change `model.ts` first, then `art.ts`. A painter that needs a fact the item lacks means the model should say it.

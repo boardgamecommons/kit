@@ -149,7 +149,17 @@ test('MatchRoom makes zero same-state duplicate status and view RPCs across move
     while (seqs.at(-1) !== 4) seqs.push((await conn.next()).frame.seq);
     assert.deepEqual(seqs, [1, 2, 3, 4], 'human move + 3 bot moves, a frame each');
     assert.deepEqual(duplicateCounts(records), { statusDups: 0, viewDups: 0 });
+    // Each step is projected once for each seat somebody watches from, and never for a bot's.
+    assert.deepEqual(records.filter((r) => r.op === 'view').map((r) => r.seat), ['s0', 's0', 's0', 's0']);
     conn.ws.close();
+
+    // The same run with nobody connected projects nothing.
+    await roomFetch('empty', 'init', { version: 'rpc@0.1.0', seats: seats4, bots: ['s2', 's3'], seed: 'seed-empty' });
+    for (const seat of ['s0', 's1']) await roomFetch('empty', 'seatname', { seat, nickname: seat });
+    records.length = 0;
+    assert.equal((await roomFetch('empty', 'abandon', { seat: 's0' })).status, 200);
+    assert.ok(records.some((r) => r.op === 'bot'), 'a bot moved');
+    assert.deepEqual(records.filter((r) => r.op === 'view'), []);
 
     // 2. Tabletop ballot with 4 human seats
     await roomFetch('ballot', 'init', { version: 'rpc@0.1.0', seats: seats4, bots: [], seed: 'seed-ballot' });

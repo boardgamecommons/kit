@@ -272,7 +272,7 @@ test('MatchRoom sends one pre-timeout warning push at 25% remaining before auto-
     },
     async (stack) => {
       const { linkToken } = await push(stack, `${root}/packages/games/hex`);
-      const { tableId } = await createTable(stack, linkToken, 2, [1], { turnSeconds: 2 });
+      const { tableId } = await createTable(stack, linkToken, 2, [1], { turnSeconds: 8 });
       const s0 = await joinSeat(stack, tableId, 'alice');
       const subWarnOn = await makeFakeSubscription('https://web.push.apple.com/sub/warn-on');
       const subWarnOff = await makeFakeSubscription('https://wns2-bl2p.notify.windows.com/w/?token=warn-off');
@@ -288,9 +288,10 @@ test('MatchRoom sends one pre-timeout warning push at 25% remaining before auto-
         warnLowTime: false,
       });
 
-      // Wait for the 25% warning alarm (~1.5s) to fire, then for the final timeout alarm (~2.0s) to auto-play.
+      // The warning alarm fires at 6 s and the timeout at 8 s. The log is read after the warning arrives, so the gap between them is how
+      // slow a busy machine may be: at a 2 s turn it was half a second, and CI missed it.
       let sawWarningBeforeTimeout = false;
-      for (let i = 0; i < 40; i++) {
+      for (let i = 0; i < 140; i++) {
         await new Promise((r) => setTimeout(r, 100));
         const lowTimePushes = sent.filter((p) => p.payload.kind === 'low-time');
         if (lowTimePushes.length > 0 && !sawWarningBeforeTimeout) {
