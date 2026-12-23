@@ -39,6 +39,31 @@ _Avoid_: developer, creator (when the launch audience is meant)
 The people a **Designer** invites to play and give feedback on a **Game**.
 _Avoid_: testers, players (when the group is meant)
 
+**Guest**:
+A person who plays without an **Account**. A guest is a full player: they start, join and finish **Games** like anyone else.
+_Avoid_: anonymous user, visitor, unregistered player
+
+**Account**:
+A person's optional, lasting identity on the **Platform**, opened with a passkey. The **Kit** has none.
+_Avoid_: profile, user, login, membership
+
+**Player id**:
+The random id by which a host knows that several seats belong to one person. It names nobody and opens nothing by itself.
+_Avoid_: account id, user id, tester id (which counts browsers)
+
+**Recovery code**:
+A one-time code that opens an **Account** when its passkey is lost. The six-character code that moves one guest seat to
+another browser is a **seat recovery code**.
+_Avoid_: backup password, reset code
+
+**Seat token**:
+The secret that lets one browser play one seat at one table.
+_Avoid_: session, login token, player token
+
+**Linked seat**:
+A seat that belongs to a **Player id**, so each of that person's browsers can hold a **Seat token** of its own for it.
+_Avoid_: claimed seat, owned seat, registered seat
+
 ## Games
 
 **Game**:
