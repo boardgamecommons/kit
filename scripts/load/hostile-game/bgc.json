@@ -1,0 +1,10 @@
+{
+  "id": "spike-hostile",
+  "name": "Hostile rules spike",
+  "version": "1.0.0",
+  "rules": "src/index.ts",
+  "ai": { "art": "none", "audio": "none", "text": "none", "code": "none" },
+  "licence": "Apache-2.0",
+  "assetLicences": ["CC0-1.0"],
+  "hostProtocol": 1
+}
