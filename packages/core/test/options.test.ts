@@ -94,6 +94,7 @@ test('the setups to test hold every pair, each at the largest seat count that al
   for (const a of ids) for (const v of play[a]) assert.ok(values.slice(0, singles).some((x) => x[a] === v), `${a}=${v} among the first ${singles}`);
   assert.ok(runs.length <= 18, `${runs.length} setups for 48 combinations`);
   assert.deepEqual(optionRuns({ minSeats: 2, maxSeats: 4 }), { runs: [{ seats: 4 }, { seats: 4 }], singles: 2 });
+});
 
 test('an option that needs more seats than are played keeps its default, and the runs still end', () => {
   const crew: GameOption = { id: 'crew', label: 'Crew', kind: 'switch', default: true };
@@ -102,7 +103,6 @@ test('an option that needs more seats than are played keeps its default, and the
     { crew: true, big: false }, { crew: true, big: false }, { crew: false, big: false },
   ]);
   assert.equal(optionRuns({ minSeats: 5, maxSeats: 5, options: [big] }).runs.length, 2);
-});
 });
 
 /** Ends after one move. Leaks its secret only when both options are changed together. */
