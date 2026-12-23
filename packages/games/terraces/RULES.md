@@ -7,6 +7,14 @@ A quick garden-building game for 2 to 4 players, about 15 minutes.
 - A board of 6 × 6 terrace squares, empty at the start.
 - A bag of 40 tiles, ten each of four garden kinds: herb, bloom, vine and pond.
 
+For a shorter or longer game, change the **Length** option when you set up the table:
+
+| Length | Board | Tiles |
+| ------ | ----- | ----- |
+| Short | 5 × 5 | 28, seven of each kind |
+| Standard | 6 × 6 | 40, ten of each kind |
+| Long | 7 × 7 | 56, fourteen of each kind |
+
 ## Setting up
 
 Shuffle the bag. Each player draws two tiles and keeps them hidden from everyone else.

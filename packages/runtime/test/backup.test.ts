@@ -67,8 +67,8 @@ before(async () => {
   await withStack(async (stack) => {
     games.push(...await Promise.all(GAMES.map(async (name) => {
       const { linkToken } = await push(stack, `${root}/packages/games/${name}`);
-      // Hearts has two people and two bots; the others two people. Hex is on a turn clock.
-      const { tableId } = await createTable(stack, linkToken, SEATS[name], name === 'hearts' ? [2, 3] : [], name === 'hex' ? { turnSeconds: 3600 } : {});
+      // Hearts has two people and two bots; the others two people. Hex is on a turn clock and a smaller board.
+      const { tableId } = await createTable(stack, linkToken, SEATS[name], name === 'hearts' ? [2, 3] : [], name === 'hex' ? { turnSeconds: 3600, options: { size: 9 } } : {});
       const tokens = [(await takeSeat(stack, tableId, 'Ana')).token, (await takeSeat(stack, tableId, 'Ben')).token];
       const game = { name, tableId, linkToken, tokens };
       await playOn(stack, game, 5);
@@ -109,6 +109,15 @@ test('three games in progress move to an empty host and play on with the same pr
       assert.deepEqual(here, there, `${game.name} shows every seat the same after each move`);
       if (game.name === 'hearts') assert.notDeepEqual((here[0] as any[])[0].view, (here[0] as any[])[1].view, 'each hand is private');
     }
+    // The option is saved twice: the room plays by one copy, and the catalogue shows the other.
+    const hex = games[1];
+    const there = (await api(first, 'GET', `/api/v1/tables/${hex.tableId}`)).body;
+    const here = (await api(second, 'GET', `/api/v1/tables/${hex.tableId}`)).body;
+    assert.deepEqual(here.changedOptions, there.changedOptions);
+    assert.match(JSON.stringify(here.changedOptions), /9/);
+    const { seats, frames } = await views(second, hex);
+    assert.equal((frames[0].view as any).board.n, 9);
+    for (const seat of seats) seat.close();
     const ana = new Seat(second, games[0].tableId, games[0].tokens[0]);
     const history = (ana.connect(), await ana.next((m) => m.t === 'chat-history')) as any;
     assert.deepEqual(history.messages.map((m: any) => m.text), ['back in a minute']);

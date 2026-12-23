@@ -2,7 +2,7 @@
 // the only client state worth keeping across them is the seat tokens in store.ts. Published as
 // @boardgamecommons/shell (ticket 62): a host mounts <Shell />; the Reference host's own page is main.tsx.
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
-import { BOT_DIFFICULTIES, SEAT_SHAPES, applySettings, type BotDifficulty, type Frame, type Platform, type ServerMessage, type Settings } from '@boardgamecommons/core';
+import { BOT_DIFFICULTIES, SEAT_SHAPES, applySettings, type BotDifficulty, type Frame, type GameOption, type OptionValues, type Platform, type ServerMessage, type Settings } from '@boardgamecommons/core';
 import { SEAT_LOST, api, apiUrl, clearHotSeats, lastNickname, loadHotSeats, pushWarnLowTime, removeSeat, saveHotSeats, saveSeat, saveSettings, seats, setApiBase, setPushWarnLowTime, settings, startTable, testerId, updateSeatMeta, wsUrl, type ApiError, type LocalSeat, type OpenTableListing, type TableVisibility } from './store.ts';
 import { TURN_TIMER_PRESETS, computeSkewMs, formatCountdown, isLowTime, remainingTurnMs } from './turn-clock.ts';
 import { disablePushSubscriptions, ensurePushSubscription, getExistingPushSubscription, getPushSupport, pushSupportMessage, removeSeatPushSubscription, sendTestPushAlert, syncAllSeatPushSubscriptions, syncSeatPushSubscription } from './push.ts';
@@ -14,6 +14,7 @@ import { computeMatchResult, formatCompletionDate, outcomeLabel, type MatchOutco
 import { ModalShell } from './modal-shell.tsx';
 import { SharedBallot } from './shared-ballot.tsx';
 import { Arrival } from './arrival.tsx';
+import { OptionsFold, optionsText, optionsToSend } from './options.tsx';
 import { GameArt, KnownTable, Table, type TableInfo } from './table.tsx';
 
 /** Detect host OS family once for HUD chrome material tokens (ADR 0007). Never branch game layouts on this. */
@@ -227,7 +228,7 @@ function Home() {
                       <span className="seat-pill">{taken}/{t.seats} seats</span>
                     </div>
                     <p className="open-table-meta">
-                      {t.hostNickname ? `Hosted by ${t.hostNickname}` : 'Open seat'} · {formatTurnTimer(t.turnSeconds)} · {t.openHumanSeats} open {t.openHumanSeats === 1 ? 'seat' : 'seats'}
+                      {t.hostNickname ? `Hosted by ${t.hostNickname}` : 'Open seat'} · {formatTurnTimer(t.turnSeconds)} · {t.openHumanSeats} open {t.openHumanSeats === 1 ? 'seat' : 'seats'}{t.changedOptions?.length ? ` · ${optionsText(t.changedOptions)}` : ''}
                     </p>
                   </div>
                   <a className="btn primary" href={`/t/${encodeURIComponent(t.tableId)}`}>Join table</a>
@@ -486,10 +487,11 @@ const EXTENDED_SHAPES = [...SEAT_SHAPES, '★', '✚', '⬟', '⬢'];
 
 function Landing({ linkToken }: { linkToken: string }) {
   const [nickname, setNickname] = useState(lastNickname);
-  const [game, setGame] = useState<{ name: string; minSeats: number; maxSeats: number; botDifficulty?: boolean; publicListed?: boolean; openTables?: OpenTableListing[] } | null>(null);
+  const [game, setGame] = useState<{ name: string; minSeats: number; maxSeats: number; botDifficulty?: boolean; options?: GameOption[]; publicListed?: boolean; openTables?: OpenTableListing[] } | null>(null);
   const [players, setPlayers] = useState(0);
   const [botSeats, setBotSeats] = useState<number[]>([]);
   const [botDifficulty, setBotDifficulty] = useState<BotDifficulty>('normal');
+  const [options, setOptions] = useState<OptionValues>({});
   const [turnTimer, setTurnTimer] = useState('');
   const [visibility, setVisibility] = useState<TableVisibility>('private');
   const [error, setError] = useState<ApiError | null>(null);
@@ -511,6 +513,7 @@ function Landing({ linkToken }: { linkToken: string }) {
         setBotSeats([]);
         setVisibility('private');
         setBotDifficulty('normal');
+        setOptions({});
       } else {
         setError(r?.error ? r : { error: 'That private link does not exist.', status: 404 });
       }
@@ -590,7 +593,7 @@ function Landing({ linkToken }: { linkToken: string }) {
     setError(null);
     const turnSeconds = turnTimer ? Number(turnTimer) : undefined;
     const effectiveVisibility: TableVisibility = game?.publicListed ? visibility : 'private';
-    const r = await startTable(linkToken, players, effectiveBotSeats, nickname.trim(), turnSeconds, activeDifficulty, effectiveVisibility);
+    const r = await startTable(linkToken, players, effectiveBotSeats, nickname.trim(), turnSeconds, activeDifficulty, effectiveVisibility, optionsToSend(game?.options ?? [], options, players));
     if ('tableId' in r) return location.assign(`/t/${r.tableId}`);
     setBusy(false);
     setError(r);
@@ -612,7 +615,7 @@ function Landing({ linkToken }: { linkToken: string }) {
                       <span className="seat-pill">{taken}/{t.seats} seats</span>
                     </div>
                     <p className="open-table-meta">
-                      {formatTurnTimer(t.turnSeconds)} · {t.openHumanSeats} open {t.openHumanSeats === 1 ? 'seat' : 'seats'}
+                      {formatTurnTimer(t.turnSeconds)} · {t.openHumanSeats} open {t.openHumanSeats === 1 ? 'seat' : 'seats'}{t.changedOptions?.length ? ` · ${optionsText(t.changedOptions)}` : ''}
                     </p>
                   </div>
                   <a className="btn primary" href={`/t/${encodeURIComponent(t.tableId)}`}>Join table</a>
@@ -637,6 +640,7 @@ function Landing({ linkToken }: { linkToken: string }) {
           <select id="turn-timer" data-testid="turn-timer" value={turnTimer} onChange={(e) => setTurnTimer(e.target.value)}>
             {TURN_TIMER_PRESETS.map((p) => <option key={p.value} value={p.value}>{p.label}</option>)}
           </select>
+          {game?.options && <OptionsFold options={game.options} values={options} seats={players} onChange={(id, value) => setOptions((prev) => ({ ...prev, [id]: value }))} />}
           {game?.publicListed && (
             <div className="seat-setup" data-testid="visibility-toggle">
               <span className="field-label" id="visibility-label">Table visibility</span>

@@ -1,4 +1,5 @@
 // Playtest analytics per version (PRD R-6, ADR 0003), computed at read time from the catalog.
+import { optionAllowed, optionChoices, type GameOption, type OptionValues } from '@boardgamecommons/core';
 import type { Catalog, IssueReport, Table, Version } from './catalog.ts';
 
 const round = (x: number, dp: number) => Math.round(x * 10 ** dp) / 10 ** dp;
@@ -17,14 +18,8 @@ function statusOf(t: Table, v: Version, now: number, staleMs: number) {
 
 type FeedbackEntry = { seat: string; rating: number; comment: string | null; submitted: number };
 
-function buildVersionAnalytics(v: Version, tables: Table[], feedback: FeedbackEntry[], issueReports: IssueReport[], now: number, staleMs: number) {
-  const matches = { total: tables.length, completed: 0, abandoned: 0, inProgress: 0, revoked: 0 };
-  for (const t of tables) matches[statusOf(t, v, now, staleMs)]++;
-  const done = tables.filter((t) => t.ended !== null);
-  const moves = done.map((t) => t.moves);
-  const seconds = done.map((t) => (t.ended! - (t.started ?? t.created)) / 1000);
-
-  // A solo win is 1, a shared win 1/winners for each winner, so a seat's rates over decided matches sum to 1.
+/** A solo win is 1, a shared win 1/winners for each winner, so a seat's rates over decided matches sum to 1. */
+function winRates(done: Table[]) {
   const seats = new Map<string, { seat: string; matches: number; wins: number; ties: number; credit: number }>();
   for (const t of done) {
     const winners: string[] = JSON.parse(t.winners!);
@@ -38,6 +33,33 @@ function buildVersionAnalytics(v: Version, tables: Table[], feedback: FeedbackEn
       s.credit += 1 / winners.length;
     }
   }
+  return [...seats.values()]
+    .sort((a, b) => Number(a.seat.slice(1)) - Number(b.seat.slice(1)))
+    .map(({ credit, ...s }) => ({ ...s, winRate: round(credit / s.matches, 4) }));
+}
+
+/** The finished matches of each option, split by the value they were played with. One option at a time: whole combinations
+ * would leave a few matches each. A table whose seat count can't change an option says nothing about it. */
+function resultsByOption(v: Version, done: Table[]) {
+  const options: GameOption[] = v.options ? JSON.parse(v.options) : [];
+  const played = done.flatMap((t) => (t.options ? [{ t, values: JSON.parse(t.options) as OptionValues }] : []));
+  return options.map((o) => ({
+    id: o.id,
+    label: o.label,
+    values: optionChoices(o).flatMap(({ value, label }) => {
+      const tables = played.filter(({ t, values }) => optionAllowed(o, t.seats) && values[o.id] === value).map(({ t }) => t);
+      if (!tables.length) return [];
+      return [{ value, text: label, default: value === o.default, matches: tables.length, medianMoves: median(tables.map((t) => t.moves)), winRateBySeat: winRates(tables) }];
+    }),
+  }));
+}
+
+function buildVersionAnalytics(v: Version, tables: Table[], feedback: FeedbackEntry[], issueReports: IssueReport[], now: number, staleMs: number) {
+  const matches = { total: tables.length, completed: 0, abandoned: 0, inProgress: 0, revoked: 0 };
+  for (const t of tables) matches[statusOf(t, v, now, staleMs)]++;
+  const done = tables.filter((t) => t.ended !== null);
+  const moves = done.map((t) => t.moves);
+  const seconds = done.map((t) => (t.ended! - (t.started ?? t.created)) / 1000);
   return {
     versionId: v.version_id,
     semver: v.semver,
@@ -51,9 +73,8 @@ function buildVersionAnalytics(v: Version, tables: Table[], feedback: FeedbackEn
       avgDurationSeconds: done.length ? round(mean(seconds), 3) : null,
       medianDurationSeconds: done.length ? round(median(seconds), 3) : null,
     },
-    winRateBySeat: [...seats.values()]
-      .sort((a, b) => Number(a.seat.slice(1)) - Number(b.seat.slice(1)))
-      .map(({ credit, ...s }) => ({ ...s, winRate: round(credit / s.matches, 4) })),
+    winRateBySeat: winRates(done),
+    byOption: resultsByOption(v, done),
     feedback: {
       count: feedback.length,
       avgRating: feedback.length ? round(mean(feedback.map((f) => f.rating)), 2) : null,

@@ -7,7 +7,7 @@ import { parseArgs } from 'node:util';
 import { bundleGame } from './bundle.ts';
 import { init } from './init.ts';
 import { loadGame } from './load.ts';
-import { bots, fuzz, replayTable, seatsFor, sim } from './play.ts';
+import { bots, fuzz, parseOptions, replayTable, seatsFor, sim } from './play.ts';
 import { checkRules, lockRules } from './rules.ts';
 
 const [command, ...rest] = process.argv.slice(2);
@@ -31,6 +31,7 @@ const parsed = (() => {
         seeds: { type: 'string' },
         template: { type: 'string' },
         csv: { type: 'string' },
+        option: { type: 'string', multiple: true },
       },
     });
   } catch (e) {
@@ -55,7 +56,7 @@ async function publish(dir: string, registry: string) {
   }
   const { manifest, files } = await bundleGame(dir);
   const game = await loadGame(dir);
-  const body = { manifest: { ...manifest, minSeats: game.minSeats, maxSeats: game.maxSeats }, files: Object.fromEntries(Object.entries(files).map(([p, b]) => [p, Buffer.from(b).toString('base64')])) };
+  const body = { manifest: { ...manifest, minSeats: game.minSeats, maxSeats: game.maxSeats, options: game.options }, files: Object.fromEntries(Object.entries(files).map(([p, b]) => [p, Buffer.from(b).toString('base64')])) };
   // A hosted host needs the Designer's publish token (ticket 63); the Reference host needs none.
   const auth: Record<string, string> = process.env.BGC_TOKEN ? { authorization: `Bearer ${process.env.BGC_TOKEN}` } : {};
   const res = await fetch(`${registry}/api/v1/publish`, { method: 'POST', headers: { 'content-type': 'application/json', ...auth }, body: JSON.stringify(body) });
@@ -77,6 +78,7 @@ async function dev() {
   const dir = positionals[0] ?? fail('Usage: bgc dev <game folder> [--seats n]');
   const game = await loadGame(dir);
   const seats = seatsFor(game, count('seats', game.minSeats)).length;
+  const options = parseOptions(game, values.option, seats);
   const dataDir = mkdtempSync(join(tmpdir(), 'bgc-dev-'));
   process.on('exit', () => rmSync(dataDir, { recursive: true, force: true }));
   // Loaded here: miniflare is slow to import and only dev needs it.
@@ -86,7 +88,7 @@ async function dev() {
   process.on('SIGTERM', () => void stack.stop().finally(() => process.exit(0)));
   try {
     const { linkToken } = await publish(dir, stack.apiUrl);
-    const res = await fetch(`${stack.apiUrl}/api/v1/tables`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ linkToken, seats, bots: Array.from({ length: seats - 1 }, (_, i) => i + 1) }) });
+    const res = await fetch(`${stack.apiUrl}/api/v1/tables`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ linkToken, seats, bots: Array.from({ length: seats - 1 }, (_, i) => i + 1), options }) });
     const table = await res.json();
     if (!res.ok) throw new Error(table.error ?? `The host answered ${res.status}.`);
     out({ tableUrl: table.joinUrl }, `Table ready, you take the first seat: ${table.joinUrl}\nPress Ctrl-C to stop the host.`);
@@ -98,13 +100,17 @@ async function dev() {
 }
 
 async function simCommand() {
-  const result = await sim(await loadGame(positionals[0]), values.seed ?? '0', count('seats'));
+  const game = await loadGame(positionals[0]);
+  const seats = seatsFor(game, count('seats')).length;
+  const result = await sim(game, values.seed ?? '0', seats, undefined, parseOptions(game, values.option, seats));
   out(result, `${result.moves} moves, winners ${result.outcome.winners.join(', ') || 'none'}, final state ${result.hash}`);
 }
 
 async function botsCommand() {
   if (values.bot !== undefined && values.bot !== 'random' && values.bot !== 'mcts') fail(`--bot must be random or mcts, not "${values.bot}".`);
-  const { result, problems } = await bots(await loadGame(positionals[0]), count('matches', 1)!, values.bot as 'random' | 'mcts' | undefined, count('seats'));
+  const game = await loadGame(positionals[0]);
+  const options = parseOptions(game, values.option, seatsFor(game, count('seats')).length);
+  const { result, problems } = await bots(game, count('matches', 1)!, values.bot as 'random' | 'mcts' | undefined, count('seats'), options);
   for (const p of problems.slice(0, 5)) console.error(p);
   out(result, `${result.completed} of ${result.matches} matches finished, ${result.deadlocks} deadlocks, ${result.ms} ms`);
   if (result.deadlocks) process.exitCode = 1;
@@ -112,10 +118,11 @@ async function botsCommand() {
 
 async function fuzzCommand() {
   if (values.seed !== undefined && !/^\d+$/.test(values.seed)) fail(`--seed must be a problem's seed number, such as 3, not "${values.seed}".`);
-  const one = values.seed !== undefined;
-  const { result, notes } = await fuzz(await loadGame(positionals[0]), one ? 1 : count('seeds', 20)!, count('seats'), one ? Number(values.seed) : 0);
+  const game = await loadGame(positionals[0]);
+  const options = parseOptions(game, values.option, seatsFor(game, count('seats')).length);
+  const { result, matches, notes } = await fuzz(game, count('seeds', 20)!, count('seats'), values.seed === undefined ? undefined : Number(values.seed), options);
   for (const n of notes) console.error(n);
-  out(result, `${result.leaks} leaks, ${result.nondeterministic} nondeterministic runs`);
+  out(result, `${result.leaks} leaks, ${result.nondeterministic} nondeterministic runs in ${matches} ${matches === 1 ? 'match' : 'matches'}`);
   if (result.leaks || result.nondeterministic) process.exitCode = 1;
 }
 
@@ -167,7 +174,10 @@ const USAGE = `Usage: bgc <command> <game folder> [options]
   dev <folder> [--seats n]                       start a local host, push the game, seat bots, print a table link
   push <folder> --registry <url>                 publish to a host (BGC_TOKEN: a hosted host's Designer token)
   host export <data folder> <backup file>        save a stopped Reference host to one private file
-  host import <backup file> <new data folder>    make a host's data folder from that file`;
+  host import <backup file> <new data folder>    make a host's data folder from that file
+
+A game with options: bots and fuzz play every pair of values, at least one match each (a range of more than 8 values: its default and ends). --option <name>=<value> (repeatable)
+fixes one setup instead, and works with sim, bots, fuzz and dev.`;
 if (command === 'help' || command === '--help' || command === '-h') {
   console.log(USAGE);
   process.exit(0);

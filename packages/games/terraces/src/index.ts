@@ -4,11 +4,12 @@ import { counters, deck, hand, squareGrid } from '@boardgamecommons/tabletop';
 import type { Counters, Deck, Hand, SquareGrid } from '@boardgamecommons/tabletop';
 import { choosePlacement } from './bot.ts';
 
-export const SIZE = 6;
 export const KINDS = ['herb', 'bloom', 'vine', 'pond'] as const;
-const PER_KIND = 10;
-/** 40 tiles: t-0 is a herb, t-1 a bloom, and so on round the kinds. */
-const TILES = Array.from({ length: KINDS.length * PER_KIND }, (_, i) => `t-${i}`);
+/** Squares along a side for each length, and how many tiles of each kind fill it with a few to spare. */
+const LENGTHS = { short: 5, standard: 6, long: 7 };
+const PER_KIND: Record<number, number> = { 5: 7, 6: 10, 7: 14 };
+/** t-0 is a herb, t-1 a bloom, and so on round the kinds. */
+const tiles = (size: number) => Array.from({ length: KINDS.length * PER_KIND[size] }, (_, i) => `t-${i}`);
 export const kindOf = (tile: string): string => KINDS[Number(tile.slice(2)) % KINDS.length];
 
 export type State = {
@@ -59,16 +60,26 @@ const terraces: Game<State, Move, any> = {
   name: 'Terraces',
   minSeats: 2,
   maxSeats: 4,
+  options: [
+    {
+      id: 'length',
+      label: 'Length',
+      kind: 'choice',
+      choices: [{ value: 'short', label: 'Short, 5×5' }, { value: 'standard', label: 'Standard, 6×6' }, { value: 'long', label: 'Long, 7×7' }],
+      default: 'standard',
+    },
+  ],
 
-  setup({ seats, rng }) {
-    let bag = deck.shuffle(deck.create(TILES), rng);
+  setup({ seats, rng, options }) {
+    const size = LENGTHS[(options?.length as keyof typeof LENGTHS | undefined) ?? 'standard'];
+    let bag = deck.shuffle(deck.create(tiles(size)), rng);
     const hands: State['hands'] = {};
     for (const seat of seats) {
       const { deck: rest, drawn } = deck.draw(bag, 2);
       bag = rest;
       hands[seat] = hand.add([], ...drawn);
     }
-    return { seats: [...seats], board: squareGrid.create(SIZE, SIZE), bag, hands, scores: counters.create(seats), turn: 0, phase: 'place' };
+    return { seats: [...seats], board: squareGrid.create(size, size), bag, hands, scores: counters.create(seats), turn: 0, phase: 'place' };
   },
 
   activeSeats: (s) => (over(s) ? [] : [current(s)]),
@@ -78,7 +89,7 @@ const terraces: Game<State, Move, any> = {
     if (s.phase === 'draw') return [{ kind: 'draw' }];
     const moves: Move[] = [];
     for (const tile of s.hands[seat])
-      for (let y = 0; y < SIZE; y++) for (let x = 0; x < SIZE; x++) if (!placeError(s, seat, tile, x, y)) moves.push({ kind: 'place', tile, x, y });
+      for (let y = 0; y < s.board.h; y++) for (let x = 0; x < s.board.w; x++) if (!placeError(s, seat, tile, x, y)) moves.push({ kind: 'place', tile, x, y });
     return moves;
   },
 
@@ -128,12 +139,12 @@ const terraces: Game<State, Move, any> = {
     const v = terraces.projectView(s, seat);
     const after = s.seats.map((_, i) => s.seats[(s.seats.indexOf(seat) + 1 + i) % s.seats.length]);
     return choosePlacement({
-      width: SIZE,
+      width: s.board.w,
       cells: v.board.cells.map((c: string | null) => KINDS.indexOf(c as (typeof KINDS)[number])),
       hand: v.hand.map((h: { tile: string; kind: string }) => ({ tile: h.tile, kind: KINDS.indexOf(h.kind as (typeof KINDS)[number]) })),
       rivals: after.filter((x) => x !== seat).map((x) => v.handSizes[x]),
       bag: v.bag,
-      perKind: KINDS.map(() => PER_KIND),
+      perKind: KINDS.map(() => PER_KIND[s.board.w]),
       edgeFirst: s.seats.indexOf(seat) % 2 === 1,
     }, placements, rng, difficulty);
   },

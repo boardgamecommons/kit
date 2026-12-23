@@ -1,7 +1,7 @@
 // Plain-text Move Log formatter for Hex events. No HTML, no DOM dependencies.
 import type { GameEvent, SeatId } from '@boardgamecommons/core';
 
-const COLS = 'ABCDEFGHIJK';
+const COLS = 'ABCDEFGHIJKLM';
 const coord = (q: number, r: number) => `${COLS[q] ?? q}${r + 1}`;
 
 export function describeEvent(event: GameEvent, _seatNames: Record<SeatId, string>): string | null {

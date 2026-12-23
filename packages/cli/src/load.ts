@@ -3,7 +3,7 @@ import { registerHooks } from 'node:module';
 import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { Game } from '@boardgamecommons/core';
+import { optionsProblem, type Game } from '@boardgamecommons/core';
 import { readManifest } from './bundle.ts';
 
 const repo = resolve(import.meta.dirname, '../../..');
@@ -24,5 +24,7 @@ export async function loadGame(arg: string | undefined): Promise<Game> {
   const { rules } = readManifest(dir);
   const game = (await import(pathToFileURL(join(dir, rules)).href)).default;
   if (!game || typeof game.setup !== 'function') throw new Error(`${rules} must export a Game as its default export.`);
+  const problem = optionsProblem(game.options, game.minSeats, game.maxSeats);
+  if (problem) throw new Error(`${rules}: ${problem}`);
   return game;
 }
