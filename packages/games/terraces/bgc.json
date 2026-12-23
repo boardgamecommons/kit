@@ -14,5 +14,6 @@
   "assetLicences": [
     "CC-BY-4.0"
   ],
-  "hostProtocol": 1
+  "hostProtocol": 1,
+  "botDifficulty": true
 }

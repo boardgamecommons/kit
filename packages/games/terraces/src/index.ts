@@ -1,7 +1,8 @@
 // Terraces: place a garden tile, score the bed it joins, draw a hidden tile. Rules in ../RULES.md.
-import type { Game, GameEvent, MoveResult, Rng, SeatId } from '@boardgamecommons/core';
+import type { BotDifficulty, Game, GameEvent, MoveResult, Rng, SeatId } from '@boardgamecommons/core';
 import { counters, deck, hand, squareGrid } from '@boardgamecommons/tabletop';
 import type { Counters, Deck, Hand, SquareGrid } from '@boardgamecommons/tabletop';
+import { choosePlacement } from './bot.ts';
 
 export const SIZE = 6;
 export const KINDS = ['herb', 'bloom', 'vine', 'pond'] as const;
@@ -119,19 +120,22 @@ const terraces: Game<State, Move, any> = {
     };
   },
 
-  computeBotMove(s, seat, rng: Rng) {
+  computeBotMove(s, seat, rng: Rng, difficulty: BotDifficulty = 'normal') {
     const moves = terraces.getLegalMoves(s, seat);
-    if (s.phase === 'draw') return moves[0];
-    // Greedy: the placement that scores most now; ties broken by the seeded rng.
-    let best: Move[] = [];
-    let top = -1;
-    for (const m of moves) {
-      if (m.kind !== 'place') continue;
-      const points = bedSize(squareGrid.set(s.board, m.x, m.y, kindOf(m.tile)), m.x, m.y);
-      if (points > top) [top, best] = [points, [m]];
-      else if (points === top) best.push(m);
-    }
-    return best[rng.int(best.length)];
+    const placements = moves.filter((m) => m.kind === 'place');
+    if (!placements.length) return moves[0];
+    // The bot gets its own seat's view, never the state, so it cannot see another hand or the bag.
+    const v = terraces.projectView(s, seat);
+    const after = s.seats.map((_, i) => s.seats[(s.seats.indexOf(seat) + 1 + i) % s.seats.length]);
+    return choosePlacement({
+      width: SIZE,
+      cells: v.board.cells.map((c: string | null) => KINDS.indexOf(c as (typeof KINDS)[number])),
+      hand: v.hand.map((h: { tile: string; kind: string }) => ({ tile: h.tile, kind: KINDS.indexOf(h.kind as (typeof KINDS)[number]) })),
+      rivals: after.filter((x) => x !== seat).map((x) => v.handSizes[x]),
+      bag: v.bag,
+      perKind: KINDS.map(() => PER_KIND),
+      edgeFirst: s.seats.indexOf(seat) % 2 === 1,
+    }, placements, rng, difficulty);
   },
 
   // The kernel's bot plays an abandoned seat, so the rules need no change.
