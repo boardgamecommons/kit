@@ -15,11 +15,11 @@ and in the checks in the same commit, and say why in the commit message.
 | `packages/games/<hearts\|hex\|terraces>/src/index.ts` | default export: a `Game` |
 | `packages/sandbox/src/index.ts` | `@boardgamecommons/sandbox`: QuickJS-Wasm worker pool that runs a game's rules with no I/O. Subpath `./realm` (`src/realm.ts`) is the same engine inside one thread, for hosts without worker threads |
 | `packages/presentation/src/index.ts` | `@boardgamecommons/presentation`: shared table UI (`mount`, mirror, PixiJS stage, Adaptive Quality, sound) |
-| `packages/runtime/src/stack.ts` | `@boardgamecommons/runtime`: `startStack({dataDir, budget?: {maxRooms, maxBundleBytes}})` → `{apiUrl, shellUrl, sandboxUrl, dataDir, restart(), stop()}`; `restart()` keeps ports and storage. Subpaths `./api`, `./catalog`, `./limits`, `./push`, `./room`, `./security` ship source for Worker bundlers; `./local`: what `local.json` holds |
+| `packages/runtime/src/stack.ts` | `@boardgamecommons/runtime`: `startStack({dataDir, budget?: {maxRooms, maxBundleBytes}})` → `{apiUrl, shellUrl, sandboxUrl, dataDir, restart(), stop()}`; `restart()` keeps ports and storage, and a folder takes one host at a time. `exportHost(dataDir, file)` and `importHost(file, dataDir)` are `bgc host` (below). Subpaths `./api`, `./catalog`, `./limits`, `./push`, `./room`, `./security` ship source for Worker bundlers; `./local`: what `local.json` holds |
 | `packages/runtime/src/worker/` | all code that runs inside workerd (rooms); no `setTimeout`/`setInterval` |
 | `packages/host` | `@boardgamecommons/host`: hosted Cloudflare Workers (`./api`, `./frames`), shipped as source. The API Worker runs rules itself (`src/rules.ts`): it needs `limits.cpu_ms`, and no sandbox binding |
 | `apps/web` | `@boardgamecommons/shell`: `<Shell apiBase gameArt table localPlay>` component (`.`): `gameArt(gameId)` is the picture shown until a game has drawn, `table` is a `TableInfo` the host already fetched and built stylesheet (`./shell.css`), and tables on this device (`./local`): see below |
-| `packages/cli/src/main.ts` | `@boardgamecommons/cli`: `sim`, `bots`, `fuzz`, `replay`, `push`, `dev`, `init`, `rules` (below) |
+| `packages/cli/src/main.ts` | `@boardgamecommons/cli`: `sim`, `bots`, `fuzz`, `replay`, `push`, `dev`, `init`, `rules`, `host` (below) |
 
 `hostOf` adapts a `Game` to the async host the kernel calls, so the same kernel runs in-process (CLI,
 tests) and against the sandbox (rooms). The kernel validates the actor and seat before calling the game,
@@ -77,6 +77,8 @@ All commands take `--json` and then print one JSON line last.
 | `init <name> [--template cards\|grid\|bluff] [--csv <file>]` | creates a pushable game from a template; `cards` takes a CSV (images from `images/` beside it), with the template's table in `ui/` and the presentation stack in its `package.json`; copies the agent skills to `.agents/skills/` and `.claude/skills/`, writes `AGENTS.md` naming the upstream PixiJS skill, and writes a `rules.json` locked for `<name>` (C-6) |
 | `rules lock <dir>` | validates `rules.json` against `packages/cli/schemas/rules.schema.json`, refuses unresolved `[NEEDS DECISION]` cards, writes `status: "locked"` and `lockedSha256`; prints `{ok, locked, unresolvedDecisions, lockedSha256, problems}` |
 | `rules check <dir>` | the same output; exits 0 only when valid, locked, unchanged since the lock, with no unresolved card and a `gameId` that matches `bgc.json` |
+| `host export <data folder> <backup file>` | `{tables, bundles, rooms}`; a stopped Reference host's catalogue, bundles and rooms in one new file, readable by its owner only; refuses a folder in use and a file that exists |
+| `host import <backup file> <new data folder>` | the same counts; fills an empty folder that `startStack` then plays on from; refuses a damaged file and one from a newer Kit. `docs/runbook.md` says when to use both |
 
 ## HTTP API (under `apiUrl`)
 

@@ -12,6 +12,7 @@ WebSocket protocol are in `docs/mvp-interfaces.md`.
 | Rules sandbox | `env.SANDBOX` in `src/stack.ts` | A Node function that loads a version's `rules.js` from R2 (`<dataDir>/r2`) and runs it in `@boardgamecommons/sandbox` |
 | Game for a browser to run | `src/local.ts` | `/bundle/<versionId>/local.json` on the frame origin: the rules, the page and the list of files, for a table on the player's own device |
 | Game frame origin | `serveFrame` in `src/stack.ts` | `http://127.0.0.1:<port>/bundle/<versionId>/{ui,assets}/*` from R2, under a CSP with `connect-src 'none'` and `frame-ancestors <shell>`, and `access-control-allow-origin: *` so the opaque-origin frame can upload its own images to WebGL |
+| Backups | `src/backup.ts`, `src/worker/restore.ts` | `exportHost` and `importHost`: a stopped host's catalogue, bundles and rooms to one private file and back. Tables are read by name, so a new one needs no change here; `docs/runbook.md` says how to use them |
 
 ## A move
 
@@ -26,6 +27,7 @@ WebSocket protocol are in `docs/mvp-interfaces.md`.
 ## Rules the code keeps
 
 - No timers in `src/worker/`: the turn clock is a storage alarm (`checks/R-1` greps for timers).
+- One process at a time holds a data folder (`host.lock`), so a backup never reads a folder that is being written.
 - An idle room writes nothing. Restarting evicts every room, and each one wakes from its own SQLite.
 - A semver is published once. Re-pushing it gets a 409, even with the same bytes.
 - Revoking a version sends `{t: 'revoked'}` to every live table on it and closes their sockets. After that,

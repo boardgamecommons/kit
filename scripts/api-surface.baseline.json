@@ -240,6 +240,9 @@
     },
     "symbols": {
       ".": {
+        "exportHost": "(dataDir: string, file: string) => Promise<HostBackup>",
+        "HostBackup": "interface HostBackup { tables: number; bundles: number; rooms: number; }",
+        "importHost": "(file: string, dataDir: string) => Promise<HostBackup>",
         "shellSecurityHeaders": "(framesOrigin?: string | undefined, opts?: ShellSecurityHeaderOptions | undefined) => Record<string, string>",
         "StackOptions": "interface StackOptions { dataDir: string; budget?: Partial<Budget>; analyticsStaleMs?: number; push?: PushRuntime; pushWarningMinSeconds?: number; }",
         "startStack": "(opts: StackOptions) => Promise<{ readonly apiUrl: string; readonly shellUrl: string; readonly sandboxUrl: string; dataDir: string; restart(): Promise<void>; stop(): Promise<void>; }>"
