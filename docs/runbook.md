@@ -107,8 +107,8 @@ or a 503 at tables of different games. The log says `rules for … did not run` 
 
 **Do:**
 
-1. Ask the table's host to open the Table drawer and send that seat a new link. It works for 15 minutes, once.
-2. If the player still has the table open on another device, they can make a link for themselves there.
+1. Ask the table's host to open the Table drawer and press Reissue seat link for that seat, then send them the link. It works once, for 15 minutes.
+2. If the player still has the table open on another device, Copy seat link in its Table drawer gives them one.
 3. If a bot has the seat, the player left or was timed out and replaced. The seat can't be given back.
 
 Never look a token up in the database to send it.
