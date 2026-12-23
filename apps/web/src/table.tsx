@@ -659,11 +659,16 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
   const postPanelOpen = (open: boolean) => port.current?.postMessage({ t: 'panel-open', open } satisfies ToFrame);
   const pointed = useRef<string[]>([]);
   const postPoint = (focus?: boolean) => port.current?.postMessage({ t: 'point', ids: pointed.current, ...(focus ? { focus } : {}) } satisfies ToFrame);
-  const pointAt = (ids: string[], focus?: boolean) => {
+  const askedEarly = useRef(false); // `Show me`, pressed before the board could take the keyboard
+  const pointAt = (ids: string[], focus = false) => {
     pointed.current = ids;
+    askedEarly.current = focus && !ready;
     if (focus) frameEl.current?.focus(); // the board's own focus shows only once its frame has the keyboard
-    postPoint(focus);
+    postPoint(focus && ready);
   };
+  useEffect(() => {
+    if (ready && askedEarly.current) pointAt(pointed.current, true);
+  }, [ready]);
   useEffect(() => {
     addEventListener('bgc:settings', postSettings);
     return () => removeEventListener('bgc:settings', postSettings);

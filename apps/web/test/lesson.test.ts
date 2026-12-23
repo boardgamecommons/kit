@@ -126,7 +126,11 @@ test('a lesson keeps its place, refuses other moves with a reason, and can be sk
       await ctx.route((url) => url.origin === new URL(stack.sandboxUrl).origin || url.pathname.startsWith('/api/'), (route) => route.abort('internetdisconnected'));
       await page.goto(`${stack.shellUrl}/g/${linkToken}/learn`);
       await onStep(page, 3);
+      // `Show me` counts even when it is pressed before the board is there to take the keyboard.
+      await page.waitForFunction(() => document.activeElement?.getAttribute('data-testid') === 'lesson-show');
+      await page.keyboard.press('Enter');
       await page.locator('iframe[data-testid=game-frame]:not([data-loading])').waitFor();
+      for (let k = 0; (await held(page)) === null; k++) await (assert.ok(k < 100, 'the keyboard never reached the board'), page.waitForTimeout(50));
     } finally {
       await b.close();
     }
