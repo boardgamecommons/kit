@@ -150,7 +150,7 @@ test('a game laid out for the viewport gets the whole play area and the page nev
         };
         await seat(full, 2, [1]);
         const fit = await page.evaluate(() => {
-          const f = document.querySelector('iframe[data-testid=game-frame]')!.getBoundingClientRect();
+          const f = document.querySelector('[data-testid=game-holder]')!.getBoundingClientRect();
           const used = [...document.querySelectorAll('.top, .table > .actionbar')].reduce((n, e) => n + e.getBoundingClientRect().height, 0);
           return { immersive: document.documentElement.classList.contains('immersive'), scroll: document.documentElement.scrollHeight - innerHeight, frame: Math.round(f.height), room: Math.round(innerHeight - used) };
         });

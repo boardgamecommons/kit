@@ -18,7 +18,7 @@ async function joinTable(page: any, joinUrl: string, nickname: string) {
 async function assertDrawerBeforeFrame(page: any, where: string) {
   const order = await page.evaluate(() => {
     const drawer = document.getElementById('table-drawer');
-    const iframe = document.querySelector('iframe[data-testid=game-frame]');
+    const iframe = document.querySelector('[data-testid=game-holder]');
     if (!drawer || !iframe) return -1;
     return drawer.compareDocumentPosition(iframe);
   });
@@ -79,7 +79,7 @@ test('overlay table drawer is modal with inert game frame below 1024px and side-
         const autoState = await page.evaluate(() => {
           const drawer = document.getElementById('table-drawer')!;
           const header = document.querySelector('header.top')!;
-          const iframe = document.querySelector('iframe[data-testid=game-frame]')!;
+          const iframe = document.querySelector('[data-testid=game-holder]')!;
           const live = document.querySelector('.live')!;
           const scrim = document.querySelector('[data-testid=drawer-scrim]');
           const closeBtn = drawer.querySelector('.side-close');
@@ -125,7 +125,7 @@ test('overlay table drawer is modal with inert game frame below 1024px and side-
         const afterEsc = await page.evaluate(() => ({
           headerInert: document.querySelector('header.top')!.hasAttribute('inert'),
           headerAriaHidden: document.querySelector('header.top')!.getAttribute('aria-hidden'),
-          iframeInert: document.querySelector('iframe[data-testid=game-frame]')!.hasAttribute('inert'),
+          iframeInert: document.querySelector('[data-testid=game-holder]')!.hasAttribute('inert'),
           liveInert: document.querySelector('.live')!.hasAttribute('inert'),
           scrimCount: document.querySelectorAll('[data-testid=drawer-scrim]').length,
           toggleFocused: document.activeElement === document.querySelector('.drawer-toggle'),
@@ -144,7 +144,7 @@ test('overlay table drawer is modal with inert game frame below 1024px and side-
 
         const closedState = await page.evaluate(() => ({
           open: document.getElementById('table-drawer')!.getAttribute('data-open'),
-          iframeInert: document.querySelector('iframe[data-testid=game-frame]')!.hasAttribute('inert'),
+          iframeInert: document.querySelector('[data-testid=game-holder]')!.hasAttribute('inert'),
         }));
         assert.equal(closedState.open, 'false', `${where} manual: drawer starts closed`);
         assert.equal(closedState.iframeInert, false, `${where} manual: iframe starts non-inert`);
@@ -156,7 +156,7 @@ test('overlay table drawer is modal with inert game frame below 1024px and side-
           return {
             headerInert: header.hasAttribute('inert'),
             headerAriaHidden: header.getAttribute('aria-hidden'),
-            iframeInert: document.querySelector('iframe[data-testid=game-frame]')!.hasAttribute('inert'),
+            iframeInert: document.querySelector('[data-testid=game-holder]')!.hasAttribute('inert'),
             focusInDrawer: Boolean(document.activeElement && drawer.contains(document.activeElement)),
           };
         });
@@ -171,7 +171,7 @@ test('overlay table drawer is modal with inert game frame below 1024px and side-
         await page.locator('[data-testid=drawer-scrim]').click({ position: { x: 16, y: 16 } });
         await page.locator('#table-drawer[data-open="false"]').waitFor({ state: 'hidden' });
         assert.equal(
-          await page.evaluate(() => document.querySelector('iframe[data-testid=game-frame]')!.hasAttribute('inert')),
+          await page.evaluate(() => document.querySelector('[data-testid=game-holder]')!.hasAttribute('inert')),
           false,
           `${where} after scrim click: iframe no longer inert`,
         );
@@ -200,7 +200,7 @@ test('overlay table drawer is modal with inert game frame below 1024px and side-
       const wideState = await widePage.evaluate(() => {
         const drawer = document.getElementById('table-drawer')!;
         const header = document.querySelector('header.top')!;
-        const iframe = document.querySelector('iframe[data-testid=game-frame]')!;
+        const iframe = document.querySelector('[data-testid=game-holder]')!;
         const drawerRect = drawer.getBoundingClientRect();
         const frameRect = iframe.getBoundingClientRect();
         return {

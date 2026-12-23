@@ -136,7 +136,7 @@ test('Hearts against bots plays to the end with no host, through a reload halfwa
 
       // What a table with nobody else at it does not offer.
       assert.equal(await page.locator('.summary-feedback').count(), 0);
-      await page.getByTestId('summary-inspect').click();
+      await page.getByTestId('summary-close').click();
       await openDrawer(page);
       for (const id of ['tab-chat', 'drawer-tab-report', 'copy-seat-link', 'invite-qr']) assert.equal(await page.getByTestId(id).count(), 0, id);
 

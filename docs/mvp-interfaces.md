@@ -47,6 +47,9 @@ table, which has held names and a hand: `apps/web/src/story-frame.ts` opens the 
 root where no other frame can reach it, and refuses while the page has a frame outside one. The `frame` is `storyFrame()` of the
 host's `replay/frame` with no seat, so it holds no private event and no name, and a game with `publicReplay: false` is never asked.
 A game on an older Kit doesn't answer. `story.ts` asks and checks the answer; `share-image.ts` makes the image to share.
+Both load as `story-kit.js` when a game ends. The table's own frame and a device table's rules frame sit in shadow roots, so a page
+finds the first as `[data-testid=game-holder]` and only a Playwright locator finds the `iframe` in it. `<Shell moreGames>` gives the
+end-of-game screen its `Something else` link; a shell without it shows none.
 
 Move shapes the checks rely on: Hearts cards are strings like `"QS"`, `"10H"`; Hearts passes one card per
 move (`{kind: 'pass', card}`), plays are `{kind: 'play', card}`, and played cards appear in log events.

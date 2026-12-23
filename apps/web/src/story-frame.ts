@@ -25,7 +25,7 @@ export function openStoryFrame(game: GamePage): OpenGame | null {
   }
   const holder = document.createElement('div');
   // In view but never seen: a browser slows the frames it knows are out of view.
-  holder.style.cssText = 'position:fixed;inset:0 auto auto 0;opacity:0;pointer-events:none;z-index:-1';
+  holder.style.cssText = 'position:fixed;inset:0 auto auto 0;max-width:100vw;max-height:100vh;overflow:hidden;opacity:0;pointer-events:none;z-index:-1';
   holder.inert = true;
   holder.ariaHidden = 'true';
   const frame = document.createElement('iframe');
