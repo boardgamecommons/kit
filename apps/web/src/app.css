@@ -922,7 +922,7 @@ html.immersive[data-contrast="more"] .side-scrim { background: rgb(0 0 0 / 0.72)
 .chat-msg.mine .chat-msg-name { color: var(--shell-accent, var(--bgc-accent)); }
 .chat-msg-time { font-size: 0.75rem; font-variant-numeric: tabular-nums; color: var(--shell-ink-soft, var(--bgc-ink-soft)); flex: none; }
 .chat-msg-text { margin: 0; font-size: var(--bgc-text-sm); color: var(--shell-ink, var(--bgc-ink)); overflow-wrap: anywhere; white-space: pre-wrap; }
-.person-name { min-height: var(--bgc-target); min-width: 0; max-width: 100%; margin: -8px 0 -8px -4px; padding: 0 6px 0 4px; gap: 4px; justify-content: flex-start; font-size: var(--bgc-text-sm); font-weight: 700; color: var(--shell-ink, var(--bgc-ink)); }
+.person-name { min-height: var(--bgc-target); min-width: 0; max-width: 100%; margin: -8px 0 -4px -4px; padding: 0 6px 0 4px; gap: 4px; justify-content: flex-start; font-size: var(--bgc-text-sm); font-weight: 700; color: var(--shell-ink, var(--bgc-ink)); }
 .person-name-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .person-name .btn-icon { flex: none; color: var(--shell-ink-soft, var(--bgc-ink-soft)); }
 .person-actions { display: flex; flex-wrap: wrap; gap: var(--bgc-space-2); }
