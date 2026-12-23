@@ -29,21 +29,27 @@ export class Host {
   }
 
   async call(method: string, path: string, body?: unknown, bearer = this.access.token): Promise<any> {
+    const shown = path.replace(/[0-9a-f]{32}/, '<table>');
     const res = await fetch(`${this.url}/api/v1/${path}`, {
       method,
       headers: {
+        // A person doesn't share a connection with the next one. Sharing also loses calls now and then: a host may close an idle
+        // connection just as the next call is sent on it.
+        connection: 'close',
         ...(body === undefined ? {} : { 'content-type': 'application/json' }),
         ...(bearer ? { authorization: `Bearer ${bearer}` } : {}),
         ...(this.access.cookie ? { cookie: this.access.cookie } : {}),
       },
       body: body === undefined ? undefined : JSON.stringify(body),
+    }).catch((e: Error) => {
+      throw new HostError(0, `${method} ${shown}: no answer (${(e.cause as { code?: string } | undefined)?.code ?? e.message})`);
     });
     const text = await res.text();
     let answer: any = {};
     try {
       answer = JSON.parse(text);
     } catch {}
-    if (!res.ok) throw new HostError(res.status, `${method} ${path.replace(/[0-9a-f]{32}/, '<table>')}: ${res.status} ${answer.error ?? text.slice(0, 200)}`);
+    if (!res.ok) throw new HostError(res.status, `${method} ${shown}: ${res.status} ${answer.error ?? text.slice(0, 200)}`);
     return answer;
   }
 
