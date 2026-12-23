@@ -97,6 +97,14 @@ body { font-family: var(--bgc-font); background: var(--bgc-surface); color: var(
 .mirror-target { -webkit-tap-highlight-color: transparent; }
 /* A painted table shows what is under the pointer itself. */
 .table[data-surface] .mirror-target[data-legal=true]:hover { background: none; }
+/* What a lesson points at: the focus ring's two colours, broken, so the two never look alike. */
+.pointed { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
+.pointed > span { position: absolute; translate: -50% -50%; border-radius: 12px; outline: 3px dashed var(--bgc-focus-ring, #ffd400); outline-offset: 3px; box-shadow: 0 0 0 8px rgb(0 0 0 / 0.55); }
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-motion=off]) .pointed > span { animation: point 1.2s ease-in-out 3; }
+  @keyframes point { 50% { outline-offset: 8px; } }
+}
+@media (forced-colors: active) { .pointed > span { outline-color: Highlight; } }
 .mirror-zone[data-over] { outline: 3px dashed #f0c060; outline-offset: -6px; }
 
 .tray { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--bgc-space-2); }

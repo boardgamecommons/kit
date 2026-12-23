@@ -261,6 +261,7 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean, local: str
       won: false,
       select,
       move,
+      about: cardPoints(c) ? `Whoever takes this card scores ${pts(cardPoints(c))}.` : 'No points. The highest card of the suit led takes the trick.',
       moveIndex,
       selected: isStaged || (v.phase === 'play' && chosenCard === c),
       pressed: isPicked || undefined,

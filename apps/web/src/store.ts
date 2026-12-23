@@ -347,6 +347,7 @@ export type OpenTableListing = {
 };
 
 let localPlay = false;
+export const playsLocally = () => localPlay;
 /** Whether a table for one person and bots starts on this device. */
 export function setLocalPlay(on: boolean) {
   localPlay = on;

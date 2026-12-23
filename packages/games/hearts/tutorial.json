@@ -1,0 +1,95 @@
+{
+  "seats": 4,
+  "seed": "learn-hearts-1226",
+  "steps": [
+    {
+      "text": "Hearts is about not winning. Every heart you take costs 1 point and the Queen of spades costs 13. The lowest score wins.",
+      "point": ["hand:2H", "hand:4H", "hand:QH", "hand:QS"]
+    },
+    {
+      "text": "First, pass three cards to the player on your left. The Queen is dangerous, and so are the King and Ace that can catch her. Pass all three spades.",
+      "point": ["hand:QS", "hand:KS", "hand:AS"],
+      "moves": [{ "kind": "pass", "cards": ["QS", "KS", "AS"] }],
+      "instead": "Pass the three high spades: the Queen, King and Ace."
+    },
+    {
+      "text": "Three cards came to you from the right. You have no spades left now, and that will help.",
+      "others": [
+        { "seat": "s1", "move": { "kind": "pass", "cards": ["AC", "7H", "AH"] } },
+        { "seat": "s2", "move": { "kind": "pass", "cards": ["AD", "6H", "JH"] } },
+        { "seat": "s3", "move": { "kind": "pass", "cards": ["9H", "10H", "KH"] } }
+      ],
+      "point": ["hand:9H", "hand:10H", "hand:KH"]
+    },
+    {
+      "text": "The Two of clubs always leads. You must follow the suit that was led, and the highest card of that suit takes the trick. The Ace is winning, so shed your highest club.",
+      "others": [
+        { "seat": "s1", "move": { "kind": "play", "card": "2C" } },
+        { "seat": "s2", "move": { "kind": "play", "card": "AC" } },
+        { "seat": "s3", "move": { "kind": "play", "card": "7C" } }
+      ],
+      "point": ["hand:10C"],
+      "moves": [{ "kind": "play", "card": "10C" }],
+      "instead": "Any club is safe here, so use up your highest one: the Ten."
+    },
+    {
+      "text": "Spades were led and you have none, so you may play anything. Give away your worst card.",
+      "others": [{ "seat": "s2", "move": { "kind": "play", "card": "3S" } }, { "seat": "s3", "move": { "kind": "play", "card": "4S" } }],
+      "point": ["hand:KH"],
+      "moves": [{ "kind": "play", "card": "KH" }],
+      "instead": "You can do better: give away the King of hearts."
+    },
+    {
+      "text": "Someone else took your King of hearts, for 1 point. Hearts are now broken. Until that happens, nobody may lead a heart.",
+      "others": [{ "seat": "s1", "move": { "kind": "play", "card": "2S" } }],
+      "point": ["seat:s3"]
+    },
+    {
+      "text": "Diamonds, and you have two. Follow with either.",
+      "others": [{ "seat": "s3", "move": { "kind": "play", "card": "2D" } }],
+      "point": ["hand:3D", "hand:4D"],
+      "moves": [{ "kind": "play", "card": "3D" }, { "kind": "play", "card": "4D" }],
+      "instead": "You hold diamonds, so you must play one."
+    },
+    {
+      "text": "The Eight of clubs is winning, with two hearts on it. Stay under it, with your highest club that can’t win.",
+      "others": [
+        { "seat": "s1", "move": { "kind": "play", "card": "9D" } },
+        { "seat": "s2", "move": { "kind": "play", "card": "8D" } },
+        { "seat": "s1", "move": { "kind": "play", "card": "8C" } },
+        { "seat": "s2", "move": { "kind": "play", "card": "AH" } },
+        { "seat": "s3", "move": { "kind": "play", "card": "JH" } }
+      ],
+      "point": ["trick:s1", "hand:6C"],
+      "moves": [{ "kind": "play", "card": "6C" }],
+      "instead": "That stays under too, but keep your lowest clubs for later. Play the Six."
+    },
+    {
+      "text": "Bot 1 took 2 points and you took none. Play your last diamond.",
+      "others": [
+        { "seat": "s1", "move": { "kind": "play", "card": "QD" } },
+        { "seat": "s2", "move": { "kind": "play", "card": "JD" } },
+        { "seat": "s3", "move": { "kind": "play", "card": "KD" } }
+      ],
+      "point": ["hand:3D", "hand:4D"],
+      "moves": [{ "kind": "play", "card": "3D" }, { "kind": "play", "card": "4D" }],
+      "instead": "Follow suit with your last diamond."
+    },
+    {
+      "text": "Now you have no diamonds either. Bot 3 is winning this trick. What will you give them?",
+      "others": [{ "seat": "s3", "move": { "kind": "play", "card": "AD" } }],
+      "point": ["trick:s3", "hand:QH"],
+      "moves": [{ "kind": "play", "card": "QH" }],
+      "instead": "Give away your highest heart: the Queen."
+    },
+    {
+      "text": "Bot 1 had no diamonds left either, and dropped the Queen of spades on it. That trick cost Bot 3 14 points.",
+      "others": [{ "seat": "s1", "move": { "kind": "play", "card": "QS" } }, { "seat": "s2", "move": { "kind": "play", "card": "6D" } }],
+      "point": ["seat:s3"]
+    },
+    {
+      "text": "You have taken nothing. Hands go on until someone reaches 100. One warning: a player who takes every heart and the Queen gives everyone else 26.",
+      "point": ["seat:s0"]
+    }
+  ]
+}
