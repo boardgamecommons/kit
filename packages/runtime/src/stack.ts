@@ -17,6 +17,7 @@ import { holdDataDir, openCatalog } from './catalog-node.ts';
 import { LOCAL_GAME, localGame } from './local.ts';
 import { COMPATIBILITY_DATE, bundleStorage, bundleWorker, catalogFile, loadLocalDep, roomStorage } from './miniflare.ts';
 import { dispatchPushForTable, type PushRuntime } from './push.ts';
+import { keepDaysProblem, setKeepDays, sweepBatch, type KeepDays } from './retention.ts';
 import { shellSecurityHeaders } from './security.ts';
 
 export { exportHost, importHost, type HostBackup } from './backup.ts';
@@ -28,6 +29,8 @@ const packedShell = resolve(here, '../shell');
 const webDist = existsSync(packedShell) ? packedShell : resolve(here, '../../../apps/web/dist');
 const HOST = '127.0.0.1';
 const POOL_SIZE = 4;
+const FIRST_SWEEP_MS = 60_000;
+const SWEEP_EVERY_MS = 3_600_000;
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -72,6 +75,8 @@ export interface StackOptions {
   push?: PushRuntime;
   /** Minimum turnSeconds before scheduling a 25% pre-timeout warning alarm (default 3600 s). */
   pushWarningMinSeconds?: number;
+  /** Days to keep each kind of player data, where they differ from the defaults (retention.ts). Saved in the data folder. */
+  keepDays?: Partial<KeepDays>;
 }
 
 export async function startStack(opts: StackOptions) {
@@ -89,7 +94,9 @@ export async function startStack(opts: StackOptions) {
   const analyticsStaleMs = opts.analyticsStaleMs ?? 7 * 86_400_000;
   const ports = { api: 0, sandbox: 0 };
   let urls = { shellUrl: '', sandboxUrl: '' };
-  let running: { stop(): Promise<void> } | null = null;
+  const badDays = opts.keepDays && keepDaysProblem(opts.keepDays);
+  if (badDays) throw new Error(badDays);
+  let running: { stop(): Promise<void>; sweep(now?: number): Promise<void> } | null = null;
 
   async function boot() {
     // What is open so far, so that a host that can't start lets go of its folder.
@@ -109,6 +116,7 @@ export async function startStack(opts: StackOptions) {
     const key = randomBytes(16).toString('hex');
     const catalog = openCatalog(catalogFile(dataDir));
     open.push(() => catalog.close());
+    if (opts.keepDays) setKeepDays(catalog, opts.keepDays);
     const pool: SandboxPool = createSandboxPool({ size: POOL_SIZE });
     open.push(() => pool.close());
     // A slot's first call runs on cold WASM (about 30 ms measured against the 25 ms move cap), so warm them all.
@@ -279,7 +287,29 @@ export async function startStack(opts: StackOptions) {
     ports.sandbox = await listen(frames, ports.sandbox);
     urls = { shellUrl: `http://localhost:${ports.api}`, sandboxUrl: `http://${HOST}:${ports.sandbox}` };
 
-    running = { stop: shut };
+    // The hosted host sweeps from its catalogue's alarm; here the control plane keeps the time.
+    let stopping = false;
+    let sweeping: Promise<void> = Promise.resolve();
+    const sweep = (now?: number) => {
+      const next = sweeping.then(async () => {
+        while (!stopping && !(await sweepBatch({ catalog, room }, now)));
+      });
+      sweeping = next.catch(() => {});
+      return next;
+    };
+    let timer: NodeJS.Timeout;
+    const later = (ms: number) => {
+      timer = setTimeout(() => void sweep().catch((e) => console.error(`sweep failed: ${(e as Error).message}`)).then(() => stopping || later(SWEEP_EVERY_MS)), ms);
+      timer.unref();
+    };
+    later(FIRST_SWEEP_MS);
+    open.push(() => {
+      stopping = true;
+      clearTimeout(timer);
+      return sweeping;
+    });
+
+    running = { stop: shut, sweep };
   }
 
   await boot();
@@ -288,6 +318,10 @@ export async function startStack(opts: StackOptions) {
     get shellUrl() { return urls.shellUrl; },
     get sandboxUrl() { return urls.sandboxUrl; },
     dataDir,
+    /** Deletes what is past its period now, or would be at `now`. It also runs by itself every hour. */
+    async sweep(now?: number) {
+      await running?.sweep(now);
+    },
     /** Stops everything and starts it again on the same ports and storage: every room wakes from SQLite. */
     async restart() {
       await running?.stop();

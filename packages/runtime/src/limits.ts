@@ -20,6 +20,7 @@ const DEFAULTS = {
   /** No game link: `link` counts the whole host. */
   waitlist: { browser: 5, address: 30, link: 200, seconds: 600 },
   recovery: { browser: 20, address: 200, link: 1000, seconds: 900 },
+  forgets: { browser: 60, address: 600, link: 2000, seconds: HOUR },
 } satisfies Record<string, RateLimit>;
 export type RateAction = keyof typeof DEFAULTS;
 
@@ -33,6 +34,7 @@ const TOO_MANY: Record<RateAction, string> = {
   feedback: 'Too many ratings were sent in a short time.',
   waitlist: 'Too many people joined the waitlist in a short time.',
   recovery: 'Too many seat recovery attempts were made in a short time.',
+  forgets: 'Too many requests to forget a player were made in a short time.',
 };
 
 const SETTING = 'rate_limits';

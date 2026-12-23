@@ -5,9 +5,10 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { BOT_DIFFICULTIES, HOST_PROTOCOL_VERSIONS, changedOptions, describeProblem, knownOptions, licenceProblem, manifestProblem, optionRuns, optionsProblem, resolveOptions, type BotDifficulty, type ChatMessage, type GameOption, type OptionRun, type OptionValues } from '@boardgamecommons/core';
 import QRCode from 'qrcode';
 import { gameAnalytics } from './analytics.ts';
-import type { Catalog, Table, TableVisibility } from './catalog.ts';
+import { seatLabel, type Catalog, type Table, type TableVisibility } from './catalog.ts';
 import { addressHash, rateLimits, rateLimitsProblem, seatVisitor, setRateLimits, takeTurn, type RateAction, type Visitor } from './limits.ts';
 import { isRefused } from './filter.ts';
+import { keepDays, keepDaysProblem, lastSweep, setKeepDays } from './retention.ts';
 import { MAX_PUSH_SUBSCRIPTIONS_PER_SEAT, dispatchPushForTable, ensureVapidKeys, validatePushSubscription, type PushRuntime } from './push.ts';
 
 /** An admission problem; the seed and move are missing when the sandbox itself failed. */
@@ -729,7 +730,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
           now,
         }, token());
         catalog.deletePushSubscriptionsForSeat(t.table_id, targetSeat);
-        await ctx.room(t.table_id, 'disconnect', { seat: targetSeat });
+        await ctx.room(t.table_id, 'disconnect', { seat: targetSeat, passedOn: true });
         const reclaimUrl = `${ctx.shellUrl}/t/${encodeURIComponent(t.table_id)}?seat=${encodeURIComponent(reclaimToken)}`;
         return send(200, { seat: targetSeat, nickname: info.nickname, reclaimToken, code, reclaimUrl, expiresAt });
       }
@@ -756,6 +757,20 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         const r = await ctx.room(t.table_id, 'abandon', { seat });
         if (r.status === 200) convertSeatToBot(t.table_id, seat);
         return send(r.status, r.body);
+      }
+      case 'POST tables/:id/forget': {
+        // Works at any table, whatever became of its game version.
+        const t = table(parts[1]);
+        const body = await readJson(req, 10_000);
+        const seatToken = typeof body.token === 'string' ? body.token : bearer;
+        const seat = seatToken ? catalog.seatFor(t.table_id, seatToken) : undefined;
+        if (!seat) throw new HttpError(403, 'Only a player seated at this table can remove their name and chat from it.');
+        limit('forgets', seatVisitor(catalog, t.table_id, seat));
+        catalog.noteHidden(t.table_id, Date.now());
+        const r = await roomOrUndo(t.table_id, 'forget', { seat }, () => {});
+        if (r.status !== 200) throw new HttpError(503, 'The table could not be reached. Please try again shortly.');
+        catalog.noteHidden(t.table_id, Date.now());
+        return send(200, { seat, name: seatLabel(seat), messages: r.body.messages, ...catalog.forgetSeat(t.table_id, seat) });
       }
       case 'GET push/vapid-public-key': {
         const vapid = await ensureVapidKeys(catalog, ctx.push);
@@ -888,20 +903,21 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         // For a deploy to check: the host must speak every protocol its unrevoked bundles declare (ticket 66).
         admin();
         const live = catalog.liveProtocols();
-        return send(200, { protocols: { spoken: HOST_PROTOCOL_VERSIONS, live, missing: live.filter((p) => !HOST_PROTOCOL_VERSIONS.includes(p)) }, monthlyTables: { limit: monthlyTableLimit(), started: catalog.tablesSince(monthStart()) }, testersPerLink: testerLimit(), rates: rateLimits(catalog) });
+        return send(200, { protocols: { spoken: HOST_PROTOCOL_VERSIONS, live, missing: live.filter((p) => !HOST_PROTOCOL_VERSIONS.includes(p)) }, monthlyTables: { limit: monthlyTableLimit(), started: catalog.tablesSince(monthStart()) }, testersPerLink: testerLimit(), rates: rateLimits(catalog), keepDays: keepDays(catalog), lastSweep: lastSweep(catalog) });
       }
       case 'POST limits': {
         admin();
-        const { monthlyTables, testersPerLink, rates } = await readJson(req, 10_000);
-        if (monthlyTables === undefined && testersPerLink === undefined && rates === undefined) throw new HttpError(400, 'Set monthlyTables, testersPerLink or rates.');
+        const { monthlyTables, testersPerLink, rates, keepDays: days } = await readJson(req, 10_000);
+        if (monthlyTables === undefined && testersPerLink === undefined && rates === undefined && days === undefined) throw new HttpError(400, 'Set monthlyTables, testersPerLink, rates or keepDays.');
         for (const [name, value] of Object.entries({ monthlyTables, testersPerLink }))
           if (value !== undefined && (!Number.isSafeInteger(value) || value < 0)) throw new HttpError(400, `${name} must be a whole number, 0 or more.`);
-        const problem = rates === undefined ? null : rateLimitsProblem(rates);
+        const problem = (rates === undefined ? null : rateLimitsProblem(rates)) ?? (days === undefined ? null : keepDaysProblem(days));
         if (problem) throw new HttpError(400, problem);
         if (monthlyTables !== undefined) catalog.setSetting('monthly_table_limit', String(monthlyTables));
         if (testersPerLink !== undefined) catalog.setSetting('testers_per_link', String(testersPerLink));
         if (rates !== undefined) setRateLimits(catalog, rates);
-        return send(200, { monthlyTables: monthlyTableLimit(), testersPerLink: testerLimit(), rates: rateLimits(catalog) });
+        if (days !== undefined) setKeepDays(catalog, days);
+        return send(200, { monthlyTables: monthlyTableLimit(), testersPerLink: testerLimit(), rates: rateLimits(catalog), keepDays: keepDays(catalog) });
       }
       case 'POST designers/:id/withdraw': {
         admin();
