@@ -1,12 +1,12 @@
 // GET health: well only when the catalogue, a room and the rules sandbox all answer.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { handleApi, type ApiCtx } from '../src/api.ts';
+import { ROUTES, handleApi, type ApiCtx } from '../src/api.ts';
 import { openCatalog } from '../src/catalog-node.ts';
-import { fault } from '../src/log.ts';
+import { fault, setLogLevel } from '../src/log.ts';
 import { startStack } from '../src/stack.ts';
 
 const ask = async (room: ApiCtx['room'], catalog = openCatalog(':memory:')) => {
@@ -49,4 +49,27 @@ test('an error is logged by its class, code and place, never its message', () =>
   e.message = 'changed since';
   assert.equal(fault(e).at, undefined);
   assert.deepEqual(fault('QS'), { error: 'unknown' });
+});
+
+test('the log names every route the API has, and no other address', () => {
+  const source = readFileSync(join(import.meta.dirname, '../src/api.ts'), 'utf8');
+  assert.deepEqual([...ROUTES].sort(), [...source.matchAll(/^ +case '([A-Z]+ [^']+)'/gm)].map((m) => m[1]).sort());
+});
+
+test('an answer given again adds nothing to the log', async (t) => {
+  setLogLevel('info');
+  const lines: string[] = [];
+  for (const level of ['info', 'error'] as const) t.mock.method(console, level, (line: string) => lines.push(JSON.parse(line).event));
+  const catalog = openCatalog(':memory:');
+  for (let i = 0; i < 3; i++) await ask(async () => ({ status: 200, body: { rules: false } }), catalog);
+  assert.deepEqual(lines, ['unwell', 'request-failed']);
+});
+
+test('counts are shown for 30 days, even when nothing new is counted', () => {
+  const catalog = openCatalog(':memory:');
+  const day = 86_400_000;
+  const now = Date.UTC(2027, 0, 31, 12);
+  catalog.count({ failedMoves: 2 }, now - 30 * day);
+  assert.equal(catalog.counters(now - day).length, 1);
+  assert.deepEqual(catalog.counters(now), []);
 });

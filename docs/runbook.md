@@ -61,7 +61,8 @@ the API and in the table's room. A socket keeps the id of the request that opene
 
 A line never holds an error's message, because a game's rules can write a player's hand into one. It has the kind of error and where it
 happened. `packages/host/test/logs.test.ts` plays a game that does exactly that and searches the log for every token, seed, card, name
-and chat message. To log something new, add it to `packages/runtime/src/log.ts`; never call `console` in a host.
+and chat message. To log something new, add it to `packages/runtime/src/log.ts`; never call `console` in a host. Never let an exception leave a
+Worker or a Durable Object either: Cloudflare logs it with its message.
 
 **Keep Cloudflare's own invocation logs off** (`observability.logs.invocation_logs: false` in each Worker's settings). They record the address
 of every request, and a socket's address holds its seat token. Cloudflare hides values it recognises, and says that it can miss some.

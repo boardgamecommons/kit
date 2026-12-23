@@ -15,7 +15,7 @@ export type Health = { ok: boolean; catalogue: boolean; room: boolean; rules: bo
 /** Anyone may ask, so an answer stands for this long however often they do. */
 const STANDS_MS = 10_000;
 const GIVE_UP_MS = 5_000;
-const answers = new WeakMap<Catalog, { at: number; health: Promise<Health> }>();
+const answers = new WeakMap<Catalog, { at: number; answer: Promise<Health> }>();
 
 type Ctx = { catalog: Catalog; room(tableId: string, op: string): Promise<{ status: number; body: any }> };
 
@@ -44,10 +44,10 @@ async function check({ catalog, room }: Ctx, request: string): Promise<Health> {
   return health;
 }
 
-export function checkHealth(ctx: Ctx, request: string, now = Date.now()): Promise<Health> {
+export function checkHealth(ctx: Ctx, request: string, now = Date.now()): { fresh: boolean; answer: Promise<Health> } {
   const last = answers.get(ctx.catalog);
-  if (last && now - last.at < STANDS_MS) return last.health;
-  const health = check(ctx, request);
-  answers.set(ctx.catalog, { at: now, health });
-  return health;
+  if (last && now - last.at < STANDS_MS) return { fresh: false, answer: last.answer };
+  const answer = check(ctx, request);
+  answers.set(ctx.catalog, { at: now, answer });
+  return { fresh: true, answer };
 }

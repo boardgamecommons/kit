@@ -192,7 +192,7 @@ export function catalogOn(db: Db) {
       }
     },
     /** By UTC day, newest first. A day on which nothing was counted is not there. */
-    counters: () => all<{ day: string; name: Counter; n: number }>('SELECT day, name, n FROM counters ORDER BY day DESC, name'),
+    counters: (now = Date.now()) => all<{ day: string; name: Counter; n: number }>('SELECT day, name, n FROM counters WHERE day > ? ORDER BY day DESC, name', dayOf(now - COUNTER_DAYS * 86_400_000)),
     /** Counts one call under every key, or, when any key is at its limit, counts nothing and returns the milliseconds until
      * all of them have room (limits.ts). */
     countVisit(counts: { key: string; limit: number }[], windowMs: number, now: number): number | null {

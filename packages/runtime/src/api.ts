@@ -133,6 +133,55 @@ export function digestOf(files: Record<string, Uint8Array>): string {
 
 /** What the log says of a request, filled in as it is handled. */
 type Seen = { route: string; table?: string; reason?: string };
+/** Health answers given again, which are not logged again: anyone could fill the log with them. */
+const repeats = new WeakSet<Seen>();
+/** Every route `answer` knows, for the log: the address of any other could hold anything. A test keeps the two the same. */
+export const ROUTES: ReadonlySet<string> = new Set([
+  'POST publish',
+  'GET versions/:id',
+  'POST versions/:id/revoke',
+  'POST games/:id/listing',
+  'GET tables',
+  'POST tables',
+  'GET links/:id',
+  'GET tables/:id',
+  'POST tables/:id/rematch',
+  'POST tables/:id/join',
+  'POST tables/:id/start',
+  'POST tables/:id/chat-settings',
+  'POST tables/:id/block',
+  'GET blocks',
+  'DELETE blocks/:id',
+  'POST tables/:id/message-reports',
+  'GET message-reports',
+  'POST tables/:id/leave',
+  'POST tables/:id/expel',
+  'POST tables/:id/reclaim-token',
+  'POST tables/:id/reclaim',
+  'POST tables/:id/seats/:seat/reissue',
+  'POST tables/:id/ballot',
+  'POST tables/:id/abandon',
+  'POST tables/:id/forget',
+  'GET push/vapid-public-key',
+  'PUT tables/:id/push-subscription',
+  'POST tables/:id/push-subscription',
+  'DELETE tables/:id/push-subscription',
+  'POST tables/:id/push-test',
+  'GET tables/:id/public-frame',
+  'GET tables/:id/log',
+  'GET tables/:id/replay',
+  'GET tables/:id/replay/frame',
+  'POST tables/:id/feedback',
+  'POST tables/:id/reports',
+  'POST designers',
+  'GET health',
+  'GET status',
+  'POST limits',
+  'POST designers/:id/withdraw',
+  'GET games/:id/analytics',
+  'POST waitlist',
+  'GET qr',
+]);
 /** The ways into a seat. */
 const JOINS = new Set(['POST tables/:id/join', 'POST tables/:id/reclaim']);
 
@@ -140,9 +189,15 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
   const started = Date.now();
   const request = requestId(req.headers);
   const seen: Seen = { route: 'unknown' };
-  const res = await answer(req, { ...ctx, room: (tableId, op, body) => ctx.room(tableId, op, body, request) }, request, seen);
+  const room: ApiCtx['room'] = async (tableId, op, body) => {
+    const r = await ctx.room(tableId, op, body, request);
+    // The room has logged why. Not every caller reads the status, and none may take this for done.
+    if (r.status === 500) throw new HttpError(503, 'The table could not be reached. Please try again shortly.');
+    return r;
+  };
+  const res = await answer(req, { ...ctx, room }, request, seen);
   if (seen.table && res.status >= 400 && JOINS.has(seen.route)) ctx.catalog.count({ refusedJoins: 1 });
-  log(res.status >= 500 ? 'request-failed' : 'request', { request, ...seen, status: res.status, ms: Date.now() - started });
+  if (!repeats.has(seen)) log(res.status >= 500 ? 'request-failed' : 'request', { request, ...seen, status: res.status, ms: Date.now() - started });
   res.headers.set(REQUEST_HEADER, request);
   return res;
 }
@@ -165,7 +220,7 @@ async function answer(req: Request, ctx: ApiCtx, request: string, seen: Seen): P
       : parts[0] === 'push' && parts.length === 2
         ? `${req.method} push/${parts[1]}`
         : `${req.method} ${parts[0]}${parts.length > 1 ? '/:id' : ''}${parts.slice(2).map((p) => `/${p}`).join('')}`;
-    seen.route = route;
+    if (ROUTES.has(route)) seen.route = route;
     const { catalog } = ctx;
     if (parts[0] === 'tables' && parts[1] && catalog.table(parts[1])) seen.table = parts[1];
     const linkOf = (t: string) => `${ctx.shellUrl}/g/${t}`;
@@ -926,7 +981,9 @@ async function answer(req: Request, ctx: ApiCtx, request: string, seen: Seen): P
         return send(201, { designerId, token: secret });
       }
       case 'GET health': {
-        const health = await checkHealth(ctx, request);
+        const { fresh, answer } = checkHealth(ctx, request);
+        if (!fresh) repeats.add(seen);
+        const health = await answer;
         return send(health.ok ? 200 : 503, health);
       }
       case 'GET status': {
@@ -991,7 +1048,6 @@ async function answer(req: Request, ctx: ApiCtx, request: string, seen: Seen): P
         return new Response(await QRCode.toString(data, { type: 'svg', margin: 1 }), { headers: { 'content-type': 'image/svg+xml', 'cache-control': 'no-store' } });
       }
       default:
-        seen.route = 'unknown'; // what was asked for could be anything
         // Includes GET games: Phase 1 has no public index, so unlisted links stay unlisted.
         throw new HttpError(404, 'No such API route.');
     }

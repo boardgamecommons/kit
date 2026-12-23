@@ -18,7 +18,7 @@ const root = resolve(import.meta.dirname, '../../..');
 const ADMIN = 'admin-secret-9f2c';
 const ADDRESS = '203.0.113.77';
 
-type Running = { url: string; output(): string; stop(): Promise<void> };
+type Running = { url: string; output(): string; tailed?(): string; stop(): Promise<void> };
 const collect = (...streams: Readable[]) => {
   let text = '';
   for (const s of streams) s.on('data', (d) => (text += d));
@@ -28,21 +28,36 @@ const collect = (...streams: Readable[]) => {
 const HOSTS: Record<string, (dir: string) => Promise<Running>> = {
   async hosted(dir) {
     let output = () => '';
+    // What Cloudflare itself keeps of each invocation: the lines logged, and any exception nothing caught, with its message.
+    let tailed = '';
     const mf = new Miniflare({
       host: '127.0.0.1',
       port: 0,
-      name: 'bgc-host-api',
-      ...(await workerModules('src/api.ts')),
-      compatibilityDate: '2026-07-01',
-      compatibilityFlags: ['nodejs_compat'],
-      durableObjects: { CATALOG: { className: 'Catalog', useSQLite: true }, ROOMS: { className: 'MatchRoom', useSQLite: true } },
       durableObjectsPersist: dir,
-      r2Buckets: ['BUNDLES'],
-      bindings: { SHELL_URL: 'https://play.test', FRAMES_URL: 'https://frames.test', ADMIN_SECRET: ADMIN },
-      serviceBindings: { TELEMETRY: { name: 'bgc-host-api', entrypoint: 'TelemetryEntrypoint' }, ASSETS: async () => new MfResponse('shell') },
       handleRuntimeStdio: (out: Readable, err: Readable) => void (output = collect(out, err)),
+      workers: [
+        {
+          name: 'bgc-host-api',
+          tails: ['tail'],
+          ...(await workerModules('src/api.ts')),
+          compatibilityDate: '2026-07-01',
+          compatibilityFlags: ['nodejs_compat'],
+          durableObjects: { CATALOG: { className: 'Catalog', useSQLite: true }, ROOMS: { className: 'MatchRoom', useSQLite: true } },
+          r2Buckets: ['BUNDLES'],
+          bindings: { SHELL_URL: 'https://play.test', FRAMES_URL: 'https://frames.test', ADMIN_SECRET: ADMIN },
+          serviceBindings: { TELEMETRY: { name: 'bgc-host-api', entrypoint: 'TelemetryEntrypoint' }, ASSETS: async () => new MfResponse('shell') },
+        },
+        {
+          name: 'tail',
+          modules: true,
+          script: `export default { fetch: () => new Response(), async tail(events, env) {
+            for (const { exceptions, logs } of events) if (exceptions.length || logs.length) await env.KEEP.fetch('http://keep', { method: 'POST', body: JSON.stringify({ exceptions, logs }) });
+          } }`,
+          serviceBindings: { KEEP: async (req: { text(): Promise<string> }) => ((tailed += `${await req.text()}\n`), new MfResponse()) },
+        },
+      ],
     });
-    return { url: String(await mf.ready).replace(/\/$/, ''), output: () => output(), stop: () => mf.dispose() };
+    return { url: String(await mf.ready).replace(/\/$/, ''), output: () => `${output()}\n${tailed}`, tailed: () => tailed, stop: () => mf.dispose() };
   },
   async reference(dir) {
     const child = fork(join(import.meta.dirname, 'fixtures/reference-host.ts'), [dir], { silent: true });
@@ -160,6 +175,19 @@ for (const [kind, start] of Object.entries(HOSTS)) {
       keep(recovery.code, 'a recovery code');
       assert.equal((await call('POST', `tables/${tableId}/reclaim`, { code: 'ZZZZZZ' })).status, 403);
       assert.equal((await call('POST', `tables/${tableId}/reports`, { token: ondine.body.token, category: 'rules', note: keep('my cards were wrong', 'an issue report') })).status, 201);
+
+      // The rules now fail at everything that shows the table, after the move is saved: at the socket, and at each call.
+      back.say({ t: 'move', move: { kind: 'blind' } });
+      assert.match((await back.next('error')).error, /lantern-\d+-moth/);
+      back.say({ t: 'sync' });
+      await back.next('error');
+      const blind = await open(peregrine.body.token);
+      await blind.next('error');
+      assert.equal((await call('GET', `tables/${tableId}/public-frame`)).status, 422);
+      const vote = await call('POST', `tables/${tableId}/ballot`, { key: 'k', votes: [{ token: ondine.body.token, choice: 0 }] });
+      assert.ok(vote.status >= 400 && vote.status < 500, String(vote.status));
+      const left = await call('POST', `tables/${tableId}/leave`, { token: peregrine.body.token });
+      assert.equal(left.status, 422, JSON.stringify(left.body));
       back.ws.close(1000);
       await once(back.ws, 'close');
       if (hosted) {
@@ -179,6 +207,11 @@ for (const [kind, start] of Object.entries(HOSTS)) {
     if (!hosted) counters = Object.fromEntries(rows.filter((r) => r.table === 'counters').map(({ row }) => [row.name, row.n])) as Record<string, number>;
 
     const output = host.output();
+    if (host.tailed) {
+      assert.match(host.tailed(), /move-failed/, 'the tail heard the host');
+      const thrown = host.tailed().split('\n').filter(Boolean).flatMap((l) => JSON.parse(l).exceptions);
+      assert.deepEqual(thrown, [], 'nothing is left for Cloudflare to log in its own words');
+    }
     for (const [value, what] of secrets) assert.ok(!output.toLowerCase().includes(value.toLowerCase()), `the log holds ${what}: ${output.split('\n').find((l) => l.toLowerCase().includes(value.toLowerCase()))}`);
 
     const lines = output.split('\n').filter((l) => l.startsWith('{')).map((l) => JSON.parse(l) as Record<string, any>);
@@ -192,7 +225,8 @@ for (const [kind, start] of Object.entries(HOSTS)) {
     assert.deepEqual([...new Set(upgraded.map((l) => l.event))].sort(), ['bots-stalled', 'move', 'move-failed', 'move-refused', 'rules-failed', 'socket-opened']);
     assert.ok(upgraded.every((l) => l.table === upgraded[0].table && l.table), 'each names its table');
     assert.equal(of('move').length, ARMED);
+    assert.ok(of('rules-failed').some((l) => l.op === 'view'));
     // Counts reach the catalogue at most every ten seconds or as a socket closes.
-    assert.deepEqual(counters, { failedMoves: 1, reconnects: 1, refusedJoins: 3, refusedMoves: 2 });
+    assert.deepEqual(counters, { failedMoves: 2, reconnects: 1, refusedJoins: 3, refusedMoves: 2 });
   });
 }

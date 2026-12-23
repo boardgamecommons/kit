@@ -776,12 +776,29 @@ export class MatchRoom extends DurableObject<Env> {
   private opened(seat: SeatId | null, table: string, request?: string) {
     log('socket-opened', { request, table, reason: seat === null ? 'spectator' : 'player' });
     if (seat === null) return;
-    const before = (this.get('opened') ?? []) as SeatId[];
-    if (before.includes(seat)) this.count('reconnects');
-    else this.put('opened', [...before, seat]);
+    try {
+      const before = (this.get('opened') ?? []) as SeatId[];
+      if (before.includes(seat)) this.count('reconnects');
+      else this.put('opened', [...before, seat]);
+    } catch (e) {
+      log('report-failed', { request, table, op: 'opened', ...fault(e) }); // a count never keeps a player out
+    }
   }
 
+  // Nothing may leave fetch, webSocketMessage or alarm as an exception: Cloudflare logs one with its message, and rules can
+  // write every hand into theirs.
   async fetch(req: Request): Promise<Response> {
+    try {
+      return await this.answer(req);
+    } catch (e) {
+      if (e instanceof RulesError) return refused(e); // logged where the rules were called
+      const [, , table, op] = new URL(req.url).pathname.split('/');
+      log('internal-error', { request: req.headers.get(REQUEST_HEADER) ?? undefined, table, op, ...fault(e) });
+      return Response.json({ error: 'The table could not be reached. Please try again shortly.' }, { status: 500 });
+    }
+  }
+
+  private async answer(req: Request): Promise<Response> {
     const path = new URL(req.url).pathname.split('/'); // /room/<tableId>/<op>
     const op = path.at(-1);
     const request = req.headers.get(REQUEST_HEADER) ?? undefined;
@@ -1200,6 +1217,15 @@ export class MatchRoom extends DurableObject<Env> {
   }
 
   async webSocketMessage(ws: WebSocket, data: string | ArrayBuffer) {
+    try {
+      await this.message(ws, data);
+    } catch (e) {
+      this.log('internal-error', { op: 'message', ...fault(e) });
+      this.send(ws, { t: 'error', error: 'The table could not be reached. Please try again shortly.' });
+    }
+  }
+
+  private async message(ws: WebSocket, data: string | ArrayBuffer) {
     if (frameByteLength(data) > MAX_WS_FRAME_BYTES) {
       return this.send(ws, { t: 'error', error: 'Message exceeds the maximum size limit.' });
     }
@@ -1402,6 +1428,15 @@ export class MatchRoom extends DurableObject<Env> {
 
   /** The turn clock ran out: the game's bot moves for every human seat that was due, logged as a timeout. */
   async alarm() {
+    try {
+      await this.playDueTurns();
+    } catch (e) {
+      this.log('turn-clock-failed', { op: 'alarm', ...fault(e) });
+      throw new Error('The turn clock failed.'); // so that the alarm is tried again
+    }
+  }
+
+  private async playDueTurns() {
     await this.run(async () => {
       const rec = this.load();
       if (!rec || this.meta!.revoked) return;

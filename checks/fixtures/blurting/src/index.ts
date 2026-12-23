@@ -3,8 +3,8 @@
 // past admission's matches (R-7).
 import type { Game, Json } from '@boardgamecommons/core';
 
-type State = { n: number; seats: string[]; hands: Record<string, string[]> };
-type Move = { kind: 'ok' | 'refuse' | 'throw' };
+type State = { n: number; blind?: boolean; seats: string[]; hands: Record<string, string[]> };
+type Move = { kind: 'ok' | 'refuse' | 'throw' | 'blind' };
 
 export const ARMED = 200;
 export const CARDS = Array.from({ length: 24 }, (_, i) => `lantern-${i}-moth`);
@@ -24,13 +24,17 @@ const game: Game<State, Move, Json> = {
   },
   // The last seat is the bot's. It has nothing to do until the rules start to fail.
   activeSeats: (s) => (armed(s) ? s.seats : s.seats.slice(0, 2)),
-  getLegalMoves: (s) => (armed(s) ? (['ok', 'refuse', 'throw'] as const) : (['ok'] as const)).map((kind) => ({ kind })),
+  getLegalMoves: (s) => (armed(s) ? (['ok', 'refuse', 'throw', 'blind'] as const) : (['ok'] as const)).map((kind) => ({ kind })),
   applyMove(state, _seat, move) {
     if (move.kind === 'throw') throw new Error(blurt(state));
     if (move.kind === 'refuse') return { ok: false, error: blurt(state) };
-    return { ok: true, state: { ...state, n: state.n + 1 }, events: [{ type: 'ok' }] };
+    // From here on nobody can be shown the table: every view of it throws.
+    return { ok: true, state: { ...state, n: state.n + 1, ...(move.kind === 'blind' ? { blind: true } : {}) }, events: [{ type: 'ok' }] };
   },
-  projectView: (s, seat) => ({ n: s.n, hand: seat ? s.hands[seat] : [] }),
+  projectView(s, seat) {
+    if (s.blind) throw new Error(blurt(s));
+    return { n: s.n, hand: seat ? s.hands[seat] : [] };
+  },
   computeBotMove(state) {
     if (armed(state)) throw new Error(blurt(state));
     return { kind: 'ok' };
