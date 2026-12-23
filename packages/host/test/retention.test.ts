@@ -33,6 +33,9 @@ test('a sweep killed between a room and the catalogue finishes on its next run',
     const names = async (id: string) => (await call('GET', `tables/${id}`)).body.seats?.map((s: any) => s.nickname);
     const lastSweep = async () => (await call('GET', 'status', undefined, 'admin-secret')).body.lastSweep;
 
+    // The Catalog sets its first alarm itself.
+    for (const end = Date.now() + 10_000; !(await lastSweep())?.finished; await new Promise((r) => setTimeout(r, 100))) assert.ok(Date.now() < end, 'no sweep ran by itself');
+
     const { body: ada } = await call('POST', 'designers', { name: 'Ada' }, 'admin-secret');
     const bundled = await bundleGame(join(root, 'packages/games/hex'));
     const pub = await call('POST', 'publish', {

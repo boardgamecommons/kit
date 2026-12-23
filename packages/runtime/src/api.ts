@@ -730,7 +730,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
           now,
         }, token());
         catalog.deletePushSubscriptionsForSeat(t.table_id, targetSeat);
-        await ctx.room(t.table_id, 'disconnect', { seat: targetSeat });
+        await ctx.room(t.table_id, 'disconnect', { seat: targetSeat, passedOn: true });
         const reclaimUrl = `${ctx.shellUrl}/t/${encodeURIComponent(t.table_id)}?seat=${encodeURIComponent(reclaimToken)}`;
         return send(200, { seat: targetSeat, nickname: info.nickname, reclaimToken, code, reclaimUrl, expiresAt });
       }
@@ -766,8 +766,10 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         const seat = seatToken ? catalog.seatFor(t.table_id, seatToken) : undefined;
         if (!seat) throw new HttpError(403, 'Only a player seated at this table can remove their name and chat from it.');
         limit('forgets', seatVisitor(catalog, t.table_id, seat));
+        catalog.noteHidden(t.table_id, Date.now());
         const r = await roomOrUndo(t.table_id, 'forget', { seat }, () => {});
         if (r.status !== 200) throw new HttpError(503, 'The table could not be reached. Please try again shortly.');
+        catalog.noteHidden(t.table_id, Date.now());
         return send(200, { seat, name: seatLabel(seat), messages: r.body.messages, ...catalog.forgetSeat(t.table_id, seat) });
       }
       case 'GET push/vapid-public-key': {

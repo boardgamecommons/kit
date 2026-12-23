@@ -9,9 +9,11 @@ const DAY = 86_400_000;
 const DEFAULTS = {
   /** Chat, from the end of the game. */
   chat: 30,
+  /** Chat a player took back, from when they did. Nobody sees it, but it can still be reported. */
+  removedChat: 7,
   /** Nicknames and browser ids at a table, from the end of the game. Seats are called Seat 1, Seat 2 and so on afterwards. */
   names: 30,
-  /** A whole unfinished table, from its last move. */
+  /** A whole unfinished table, from its last move or its last new player. */
   unfinishedTables: 180,
   /** A seat recovery link or code, from its use or its expiry. */
   recoveryCodes: 1,
@@ -99,24 +101,28 @@ export async function sweepBatch({ catalog, room }: SweepCtx, now = Date.now()):
     return r.status === 200 ? r.body : null;
   };
   const due = catalog.dueTables(before, progress.after, TABLES);
-  for (const { n, table_id: id, ended } of due) {
+  for (const { n, table_id: id } of due) {
     try {
-      if (ended === null) {
-        // The room may know of a move whose report was lost. It sends that first, and then the table may not be due at all.
+      let parts = catalog.dueParts(id, before);
+      if (parts?.unfinished) {
+        // The room may know of a move, or of the game's end, whose report was lost. Then the table may not be due at all.
         const settled = await ask(id, 'settle');
-        if (catalog.isUnfinishedSince(id, before.unfinishedTables)) {
+        if (settled?.end) catalog.recordLostEnd(id, settled.end);
+        parts = catalog.dueParts(id, before);
+        if (parts?.unfinished) {
           const parent = catalog.rematchOf(id);
           if (parent) await ask(parent, 'unrematch', { tableId: id });
-          if (settled) await ask(id, 'erase', { moves: settled.moves });
+          if (settled) await ask(id, 'erase', { stands: settled.stands });
           const gone = catalog.deleteTable(id);
           count('unfinishedTables', 1);
           for (const [kind, k] of Object.entries(gone)) count(kind, k);
+          parts = null;
         }
-      } else {
-        const { chat, names } = catalog.dueParts(id, before);
-        const cleared = await ask(id, 'clear', { chat, names });
+      }
+      if (parts && (parts.chat || parts.names || parts.hidden)) {
+        const cleared = await ask(id, 'clear', { chat: parts.chat, names: parts.names, hiddenBefore: before.removedChat });
         count('chat', cleared?.messages ?? 0);
-        count('names', catalog.markCleared(id, { chat, names }, now));
+        count('names', catalog.markCleared(id, parts, cleared?.hiddenFrom ?? null, now));
       }
     } catch (e) {
       progress.failed++;

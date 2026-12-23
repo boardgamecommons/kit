@@ -45,8 +45,9 @@ const startedAtOnce = (t: { seats: number; bots: string }, now: number) => (t.se
 /** What a seat is called once its player's name is gone. */
 export const seatLabel = (seat: string) => `Seat ${Number(seat.slice(1)) + 1}`;
 
-/** A finished table drops its chat and its names once each. */
-type Due = { chat: boolean; names: boolean };
+/** What a table is due to lose. A finished one drops its chat and its names once each. */
+export type Due = { unfinished: boolean; chat: boolean; names: boolean; hidden: boolean; forgets: number };
+export type TableCutoffs = { chat: number; names: number; unfinishedTables: number; removedChat: number };
 
 /** The catalogue's queries on any `Db`, creating and migrating its tables first. */
 export function catalogOn(db: Db) {
@@ -127,8 +128,9 @@ export function catalogOn(db: Db) {
   for (const name of ['versions', 'tables'])
     if (!db.all<{ name: string }>(`PRAGMA table_info(${name})`).some((c) => c.name === 'options')) db.exec(`ALTER TABLE ${name} ADD COLUMN options TEXT;`);
   // Issue 95: when a finished table's chat and names were cleared, and how many unfinished tables a version has lost.
-  for (const name of ['chat_cleared', 'names_cleared'])
-    if (!db.all<{ name: string }>('PRAGMA table_info(tables)').some((c) => c.name === name)) db.exec(`ALTER TABLE tables ADD COLUMN ${name} INTEGER;`);
+  // `hidden_from` is when the oldest chat a player took back was hidden; `forgets` tells a sweep that more came while it was busy.
+  for (const column of ['chat_cleared INTEGER', 'names_cleared INTEGER', 'hidden_from INTEGER', 'forgets INTEGER NOT NULL DEFAULT 0'])
+    if (!db.all<{ name: string }>('PRAGMA table_info(tables)').some((c) => c.name === column.split(' ')[0])) db.exec(`ALTER TABLE tables ADD COLUMN ${column};`);
   if (!db.all<{ name: string }>('PRAGMA table_info(versions)').some((c) => c.name === 'lapsed'))
     db.exec('ALTER TABLE versions ADD COLUMN lapsed INTEGER NOT NULL DEFAULT 0;');
   db.exec('CREATE INDEX IF NOT EXISTS idx_tables_rematch ON tables(rematch_table_id);');
@@ -144,8 +146,11 @@ export function catalogOn(db: Db) {
   }
   const { one, all, run } = db;
 
-  // A table that never started counts from when it was made.
-  const UNFINISHED = 'ended IS NULL AND COALESCE(last_move, started, created) <= ?';
+  // A table that never started counts from when it was made, or when its last player sat down.
+  const UNFINISHED = '(ended IS NULL AND COALESCE(last_move, started, created) <= ?1 AND NOT EXISTS (SELECT 1 FROM seats s WHERE s.table_id = tables.table_id AND s.joined > ?1))';
+  const CHAT_DUE = '(ended <= ?2 AND chat_cleared IS NULL)';
+  const NAMES_DUE = '(ended <= ?3 AND names_cleared IS NULL)';
+  const HIDDEN_DUE = '(hidden_from <= ?4)';
 
   return {
     version: (id: string) => one<Version>('SELECT * FROM versions WHERE version_id = ?', id),
@@ -310,8 +315,11 @@ export function catalogOn(db: Db) {
     testers: (linkToken: string) => one<{ n: number }>('SELECT COUNT(DISTINCT COALESCE(tester_id, token)) AS n FROM seats WHERE link_token = ? AND NOT EXISTS (SELECT 1 FROM tables t WHERE t.table_id = seats.table_id AND t.names_cleared IS NOT NULL)', linkToken)!.n,
     hasTester: (linkToken: string, testerId: string) =>
       !!one<{ n: number }>('SELECT 1 AS n FROM seats WHERE link_token = ? AND tester_id = ? LIMIT 1', linkToken, testerId),
-    addSeat: (s: { token: string; table_id: string; seat: string; nickname: string; link_token: string; tester_id?: string | null }) =>
-      run('INSERT INTO seats (token, table_id, seat, nickname, link_token, joined, tester_id) VALUES (?, ?, ?, ?, ?, ?, ?)', s.token, s.table_id, s.seat, s.nickname, s.link_token, Date.now(), s.tester_id ?? null),
+    addSeat(s: { token: string; table_id: string; seat: string; nickname: string; link_token: string; tester_id?: string | null }) {
+      // A seat nobody took can still be taken once the game is over. Its name has to go too.
+      run('UPDATE tables SET names_cleared = NULL WHERE table_id = ? AND names_cleared IS NOT NULL', s.table_id);
+      return run('INSERT INTO seats (token, table_id, seat, nickname, link_token, joined, tester_id) VALUES (?, ?, ?, ?, ?, ?, ?)', s.token, s.table_id, s.seat, s.nickname, s.link_token, Date.now(), s.tester_id ?? null);
+    },
     /** Gives back a seat the room would not confirm, so it can be taken again. */
     dropSeat(tableId: string, seat: string) {
       db.transaction(() => {
@@ -373,14 +381,14 @@ export function catalogOn(db: Db) {
           tableId, hash, now,
         );
         if (!row) return null;
-        const tableRow = one<{ bots: string }>('SELECT bots FROM tables WHERE table_id = ?', tableId);
+        const tableRow = one<{ bots: string; names_cleared: number | null }>('SELECT bots, names_cleared FROM tables WHERE table_id = ?', tableId);
         if (!tableRow) return null;
         const bots: number[] = JSON.parse(tableRow.bots);
         const seatIndex = /^s(\d+)$/.exec(row.seat)?.[1];
         if (seatIndex !== undefined && bots.includes(Number(seatIndex))) return null;
         if (run('UPDATE reclaim_tokens SET redeemed = ? WHERE token_hash = ? AND redeemed IS NULL', now, row.token_hash).changes !== 1) return null;
         run('DELETE FROM reclaim_tokens WHERE table_id = ? AND seat = ? AND redeemed IS NULL', tableId, row.seat);
-        if (run('UPDATE seats SET token = ?, tester_id = COALESCE(?, tester_id) WHERE table_id = ? AND seat = ?', newSeatToken, testerId ?? null, tableId, row.seat).changes !== 1) return null;
+        if (run('UPDATE seats SET token = ?, tester_id = COALESCE(?, tester_id) WHERE table_id = ? AND seat = ?', newSeatToken, tableRow.names_cleared === null ? testerId ?? null : null, tableId, row.seat).changes !== 1) return null;
         const seatRow = one<{ nickname: string }>('SELECT nickname FROM seats WHERE table_id = ? AND seat = ?', tableId, row.seat);
         if (!seatRow) return null;
         return { seat: row.seat, nickname: seatRow.nickname, token: newSeatToken };
@@ -435,6 +443,9 @@ export function catalogOn(db: Db) {
         run('UPDATE seats SET nickname = ? WHERE table_id = ? AND seat = ?', seatLabel(seat), tableId, seat);
         return { subscriptions: run('DELETE FROM push_subscriptions WHERE table_id = ? AND seat = ?', tableId, seat).changes };
       }),
+    /** Notes that chat at this table was hidden, for the sweep to delete. Called on both sides of the room's work, so a stop in
+     * between leaves the note. */
+    noteHidden: (tableId: string, now: number) => run('UPDATE tables SET hidden_from = COALESCE(hidden_from, ?), forgets = forgets + 1 WHERE table_id = ?', now, tableId),
     /** Deletes at most `limit` rows of each kind that stands on its own, and says how many. `before` holds the last moment
      * each kind is too old at. */
     deleteOldRows(before: { recoveryCodes: number; comments: number; issueReports: number; messageReports: number; blocks: number; waitlist: number }, now: number, limit: number) {
@@ -454,18 +465,24 @@ export function catalogOn(db: Db) {
       }));
     },
     /** The next tables with something to delete, after row `after`. */
-    dueTables: (before: { chat: number; names: number; unfinishedTables: number }, after: number, limit: number) =>
-      all<{ n: number; table_id: string; ended: number | null }>(
-        `SELECT rowid AS n, table_id, ended FROM tables WHERE rowid > ? AND ((${UNFINISHED}) OR (ended <= ? AND chat_cleared IS NULL) OR (ended <= ? AND names_cleared IS NULL)) ORDER BY rowid LIMIT ?`,
-        after, before.unfinishedTables, before.chat, before.names, limit),
-    isUnfinishedSince: (id: string, since: number) => !!one(`SELECT 1 AS n FROM tables WHERE table_id = ? AND ${UNFINISHED}`, id, since),
-    dueParts(id: string, before: { chat: number; names: number }): Due {
-      const t = one<{ ended: number; chat_cleared: number | null; names_cleared: number | null }>('SELECT ended, chat_cleared, names_cleared FROM tables WHERE table_id = ?', id)!;
-      return { chat: t.chat_cleared === null && t.ended <= before.chat, names: t.names_cleared === null && t.ended <= before.names };
+    dueTables: (before: TableCutoffs, after: number, limit: number) =>
+      all<{ n: number; table_id: string }>(
+        `SELECT rowid AS n, table_id FROM tables WHERE rowid > ?5 AND (${UNFINISHED} OR ${CHAT_DUE} OR ${NAMES_DUE} OR ${HIDDEN_DUE}) ORDER BY rowid LIMIT ?6`,
+        before.unfinishedTables, before.chat, before.names, before.removedChat, after, limit),
+    dueParts(id: string, before: TableCutoffs): Due | null {
+      const t = one<Record<'unfinished' | 'chat' | 'names' | 'hidden', number | null> & { forgets: number }>(
+        `SELECT ${UNFINISHED} AS unfinished, ${CHAT_DUE} AS chat, ${NAMES_DUE} AS names, ${HIDDEN_DUE} AS hidden, forgets FROM tables WHERE table_id = ?5`,
+        before.unfinishedTables, before.chat, before.names, before.removedChat, id);
+      return t ? { unfinished: !!t.unfinished, chat: !!t.chat, names: !!t.names, hidden: !!t.hidden, forgets: t.forgets } : null;
     },
-    /** Records that a finished table's room has dropped these, and drops the catalogue's own names. Returns how many names. */
-    markCleared: (id: string, { chat, names }: Due, now: number) =>
+    /** A game the room says is over, whose end the catalogue never heard. It ended with its last move. */
+    recordLostEnd: (id: string, end: { moves: number; winners: string[]; scores: Record<string, number> | null }) =>
+      run('UPDATE tables SET moves = ?, ended = COALESCE(last_move, started, created), winners = ?, scores = ? WHERE table_id = ? AND ended IS NULL', end.moves, JSON.stringify(end.winners), end.scores && JSON.stringify(end.scores), id),
+    /** Records what a table's room has dropped, and drops the catalogue's own names. `hiddenFrom` is the oldest hidden chat the
+     * room still has. Returns how many names went. */
+    markCleared: (id: string, { chat, names, forgets }: Due, hiddenFrom: number | null, now: number) =>
       db.transaction(() => {
+        run('UPDATE tables SET hidden_from = ? WHERE table_id = ? AND forgets = ?', hiddenFrom, id, forgets);
         if (chat) run('UPDATE tables SET chat_cleared = ? WHERE table_id = ?', now, id);
         if (!names) return 0;
         run('UPDATE tables SET names_cleared = ? WHERE table_id = ?', now, id);

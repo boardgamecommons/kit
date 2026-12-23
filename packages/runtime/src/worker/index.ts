@@ -36,6 +36,8 @@ type Meta = {
   chat?: RoomChat;
   /** The game ended long ago and its chat was deleted (retention.ts), so nobody can start it again. */
   chatClosed?: boolean;
+  /** The last chat row from before the host passed a seat on. Whoever has the seat now can't take that chat back. */
+  passedOn?: Record<SeatId, number>;
   /** Log positions an undo has replaced: a reader who stopped between `from` and `to` may hold entries that are gone. */
   rewritten?: { from: number; to: number };
   /** A commit report the catalogue has not accepted yet. */
@@ -47,6 +49,8 @@ type PendingLobby = { version: string; seats: SeatId[]; bots: SeatId[]; botDiffi
 
 const DEFAULT_CHAT: RoomChat = { strangers: true, filter: true, reactionsOnly: false };
 const NAME_REFUSED = { error: 'That name has a word this table doesn’t allow. Choose another.', code: 'NAME_REFUSED' };
+/** Chat its writer took back is kept for reports (retention.ts), at most this much of it. */
+const HIDDEN_LIMIT = 1000;
 /** A reported message comes with this many before it. */
 const REPORT_CONTEXT = 10;
 const BOT_CPU_MS = 1000;
@@ -109,7 +113,9 @@ export class MatchRoom extends DurableObject<Env> {
   private createTables() {
     this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS actions (n INTEGER PRIMARY KEY AUTOINCREMENT, seq INTEGER NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS chat (n INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, seat TEXT NOT NULL, text TEXT NOT NULL, ts INTEGER NOT NULL);`);
+      CREATE TABLE IF NOT EXISTS chat (n INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, seat TEXT NOT NULL, text TEXT NOT NULL, ts INTEGER NOT NULL, hidden INTEGER);`);
+    if (!this.ctx.storage.sql.exec('PRAGMA table_info(chat)').toArray().some((c) => c.name === 'hidden'))
+      this.ctx.storage.sql.exec('ALTER TABLE chat ADD COLUMN hidden INTEGER');
   }
 
   /** Room work runs one job at a time: sandbox calls are awaits, and two moves must not interleave. */
@@ -563,12 +569,19 @@ export class MatchRoom extends DurableObject<Env> {
     this.invalidatePublicFrame();
   }
 
-  /** Deletes chat, one seat's or everyone's, and returns how many messages that was. */
-  private dropChat(seat?: SeatId): number {
+  /** Hides what this seat's player has said, and returns how many messages that was. */
+  private hideChat(seat: SeatId): number {
     const { sql } = this.ctx.storage;
-    const n = Number(sql.exec('SELECT COUNT(*) AS n FROM chat WHERE ? IS NULL OR seat = ?', seat ?? null, seat ?? null).toArray()[0].n);
-    if (n) sql.exec('DELETE FROM chat WHERE ? IS NULL OR seat = ?', seat ?? null, seat ?? null);
+    const from = this.meta?.passedOn?.[seat] ?? 0;
+    const n = Number(sql.exec('SELECT COUNT(*) AS n FROM chat WHERE seat = ? AND n > ? AND hidden IS NULL', seat, from).toArray()[0].n);
+    if (n) sql.exec('UPDATE chat SET hidden = ? WHERE seat = ? AND n > ? AND hidden IS NULL', Date.now(), seat, from);
     return n;
+  }
+
+  /** What stands at this table. The sweep erases it only if this has not changed since it asked. */
+  private stands(): string {
+    const { bots, seats } = this.rec ?? this.lobby!;
+    return JSON.stringify([!!this.rec, this.rec?.seq, this.rec?.log.length, bots, seats.filter((s) => this.meta?.seatNames?.[s])]);
   }
 
   /** Shows everyone here the names and chat as they now stand. */
@@ -654,7 +667,7 @@ export class MatchRoom extends DurableObject<Env> {
 
   chatHistory(): ChatMessage[] {
     return this.ctx.storage.sql
-      .exec(`SELECT id, seat, text, ts FROM (SELECT n, id, seat, text, ts FROM chat ORDER BY n DESC LIMIT ?) ORDER BY n ASC`, CHAT_HISTORY_LIMIT)
+      .exec(`SELECT id, seat, text, ts FROM (SELECT n, id, seat, text, ts FROM chat WHERE hidden IS NULL ORDER BY n DESC LIMIT ?) ORDER BY n ASC`, CHAT_HISTORY_LIMIT)
       .toArray()
       .map((r: any) => ({ id: String(r.id), seat: String(r.seat), text: String(r.text), ts: Number(r.ts) }));
   }
@@ -827,35 +840,44 @@ export class MatchRoom extends DurableObject<Env> {
       }
       if (!rec && !this.lobby) return Response.json({ error: 'No such table.' }, { status: 404 });
       // The sweep asks this first, and `run` has just sent any report the catalogue was still owed.
-      if (op === 'settle')
-        return this.meta!.unreported
-          ? Response.json({ error: 'The catalogue has not heard of the last move yet.' }, { status: 503 })
-          : Response.json({ moves: rec?.log.length ?? 0 });
+      if (op === 'settle') {
+        if (this.meta!.unreported) return Response.json({ error: 'The catalogue has not heard of the last move yet.' }, { status: 503 });
+        const stands = this.stands();
+        if (!rec) return Response.json({ stands });
+        try {
+          const { outcome } = await this.host(rec.version).status(rec.state);
+          return Response.json({ stands, ...(outcome ? { end: { moves: rec.log.length, winners: outcome.winners, scores: outcome.scores ?? null } } : {}) });
+        } catch (e) {
+          return refused(e); // it may be a finished game, so it is kept
+        }
+      }
       if (op === 'erase') {
-        const { moves } = (await req.json()) as { moves: number };
-        if (moves !== (rec?.log.length ?? 0)) return Response.json({ error: 'Someone has just moved.' }, { status: 409 });
+        const { stands } = (await req.json()) as { stands: string };
+        if (stands !== this.stands()) return Response.json({ error: 'Someone has just moved or sat down.' }, { status: 409 });
         await this.erase();
         return Response.json({ ok: true });
       }
       if (op === 'clear') {
-        const { chat, names } = (await req.json()) as { chat: boolean; names: boolean };
-        let messages = 0;
+        const { chat, names, hiddenBefore } = (await req.json()) as { chat: boolean; names: boolean; hiddenBefore: number };
+        const { sql } = this.ctx.storage;
+        const messages = () => Number(sql.exec('SELECT COUNT(*) AS n FROM chat').toArray()[0].n);
+        const had = messages();
         this.ctx.storage.transactionSync(() => {
           if (chat) {
-            messages = this.dropChat();
+            sql.exec('DELETE FROM chat');
             this.meta = { ...this.meta, chatClosed: true };
             this.put('meta', this.meta);
-          }
+          } else sql.exec('DELETE FROM chat WHERE hidden <= ?', hiddenBefore);
           if (names) this.dropNames(Object.keys(this.meta?.seatNames ?? {}));
         });
-        await this.showForgotten(rec);
-        return Response.json({ messages });
+        if (chat || names) await this.showForgotten(rec);
+        return Response.json({ messages: had - messages(), hiddenFrom: sql.exec('SELECT MIN(hidden) AS at FROM chat').toArray()[0].at });
       }
       if (op === 'forget') {
         const { seat } = (await req.json()) as { seat: SeatId };
         let messages = 0;
         this.ctx.storage.transactionSync(() => {
-          messages = this.dropChat(seat);
+          messages = this.hideChat(seat);
           this.dropNames([seat]);
         });
         await this.showForgotten(rec);
@@ -870,7 +892,7 @@ export class MatchRoom extends DurableObject<Env> {
         return Response.json({ ok: true });
       }
       if (op === 'disconnect') {
-        const { seat } = (await req.json()) as { seat: SeatId };
+        const { seat, passedOn } = (await req.json()) as { seat: SeatId; passedOn?: boolean };
         let closed = 0;
         for (const ws of this.ctx.getWebSockets() as WebSocket[]) {
           const att = (ws as any).deserializeAttachment() as { seat?: SeatId } | null;
@@ -880,6 +902,11 @@ export class MatchRoom extends DurableObject<Env> {
               closed++;
             } catch {}
           }
+        }
+        if (passedOn) {
+          const last = Number(this.ctx.storage.sql.exec('SELECT COALESCE(MAX(n), 0) AS n FROM chat').toArray()[0].n);
+          this.meta = { ...this.meta, passedOn: { ...this.meta!.passedOn, [seat]: last } };
+          this.put('meta', this.meta);
         }
         return Response.json({ ok: true, closed });
       }
@@ -1211,8 +1238,9 @@ export class MatchRoom extends DurableObject<Env> {
           return this.send(ws, { t: 'error', error: `Chat messages must be ${CHAT_MAX_LENGTH} characters or fewer.`, clientMessageId });
         }
         const sql = this.ctx.storage.sql;
-        const existing = sql.exec('SELECT id, seat, text, ts FROM chat WHERE id = ?', clientMessageId).toArray()[0] as any;
+        const existing = sql.exec('SELECT id, seat, text, ts, hidden FROM chat WHERE id = ?', clientMessageId).toArray()[0] as any;
         if (existing) {
+          if (existing.hidden !== null) return this.send(ws, { t: 'error', error: 'That message was removed.', clientMessageId });
           return this.send(ws, {
             t: 'chat',
             message: { id: String(existing.id), seat: String(existing.seat), text: String(existing.text), ts: Number(existing.ts) },
@@ -1229,7 +1257,8 @@ export class MatchRoom extends DurableObject<Env> {
         const over = await this.overLimit(ws, 'chat');
         if (over) return this.send(ws, { t: 'error', error: over, clientMessageId });
         sql.exec('INSERT INTO chat (id, seat, text, ts) VALUES (?, ?, ?, ?)', clientMessageId, seat, text, now);
-        sql.exec('DELETE FROM chat WHERE n NOT IN (SELECT n FROM chat ORDER BY n DESC LIMIT ?)', CHAT_HISTORY_LIMIT);
+        sql.exec('DELETE FROM chat WHERE hidden IS NULL AND n NOT IN (SELECT n FROM chat WHERE hidden IS NULL ORDER BY n DESC LIMIT ?)', CHAT_HISTORY_LIMIT);
+        sql.exec('DELETE FROM chat WHERE hidden IS NOT NULL AND n NOT IN (SELECT n FROM chat WHERE hidden IS NOT NULL ORDER BY n DESC LIMIT ?)', HIDDEN_LIMIT);
         const message: ChatMessage = { id: clientMessageId, seat, text, ts: now };
         this.broadcastMessage({ t: 'chat', message });
         return;

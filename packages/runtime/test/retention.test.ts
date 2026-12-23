@@ -27,7 +27,7 @@ function fixture() {
   let answer: (tableId: string, op: string) => { status: number; body: any } | void = () => {};
   const room = async (tableId: string, op: string) => {
     asked.push(`${op} ${tableId}`);
-    return answer(tableId, op) ?? { status: 200, body: { moves: 3, messages: 2 } };
+    return answer(tableId, op) ?? { status: 200, body: { stands: 'x', messages: 2, hiddenFrom: null } };
   };
   const table = (id: string) => {
     catalog.addTable({ table_id: id, version_id: 'v', link_token: 'link', seats: 2, bots: '[]', turn_seconds: null });
@@ -134,6 +134,11 @@ test('an unfinished table goes after 180 days without a move, and the results st
   catalog.recordMoves('before', 3, ['s0'], T0 + 170 * DAY);
   f.db.run("UPDATE tables SET rematch_table_id = 'waiting' WHERE table_id = 'before'");
   catalog.addMessageReport({ table_id: 'waiting', seat: 's0', reported_seat: 's1', message_id: 'm', messages: '[]', seq: 1 }, T0 + 179 * DAY);
+  catalog.addIssueReport({ table_id: 'waiting', seat: 's0', category: 'rules', note: 'It got stuck', seq: 1, submitted: T0 + 179 * DAY });
+  catalog.addReclaimToken({ token_hash: 'h', code_hash: 'c', table_id: 'waiting', seat: 's0', expires: T0 + 180 * DAY });
+  catalog.recordReclaimAttempt('waiting', T0 + 180 * DAY - 1);
+  catalog.addFeedback({ table_id: 'waiting', seat: 's0', rating: 5, comment: null });
+  catalog.upsertPushSubscription({ table_id: 'waiting', seat: 's0', endpoint: 'https://fcm.googleapis.com/x', p256dh: 'p', auth: 'a' });
 
   await f.sweep(T0 + 180 * DAY - 1000);
   assert.deepEqual(f.asked, []);
@@ -141,6 +146,8 @@ test('an unfinished table goes after 180 days without a move, and the results st
   assert.deepEqual(f.asked, ['settle waiting', 'unrematch before', 'erase waiting'], 'the room is emptied before the catalogue forgets it');
   assert.deepEqual([removed.unfinishedTables, removed.names], [1, 2]);
   assert.equal(catalog.table('waiting'), undefined);
+  for (const rows of ['seats', 'issue_reports', 'reclaim_tokens', 'reclaim_attempts', 'feedback', 'push_subscriptions'])
+    assert.equal(f.db.one<{ n: number }>(`SELECT COUNT(*) AS n FROM ${rows} WHERE table_id = 'waiting'`)!.n, 0, rows);
   assert.equal(catalog.table('before')!.rematch_table_id, null, 'no link to a table that is gone');
   assert.equal(catalog.messageReports().length, 1, 'a reported message keeps its own period');
   assert.ok(catalog.table('played'), 'its last move was a day later');
@@ -170,12 +177,88 @@ test('a table is kept when its room knows of a newer move, when someone moves me
   assert.deepEqual(['moving', 'down'].map((id) => !!f.catalog.table(id)), [false, false], 'tried again next time');
 });
 
+test('a game that ended without the catalogue hearing of it is kept as finished', async () => {
+  using f = fixture();
+  f.table('t');
+  f.catalog.recordMoves('t', 8, null, T0 + DAY);
+  f.answers((_, op) => (op === 'settle' ? { status: 200, body: { stands: 'x', end: { moves: 9, winners: ['s1'], scores: { s0: 1, s1: 2 } } } } : undefined));
+  const { removed } = await f.sweep(T0 + 200 * DAY);
+  assert.deepEqual(f.asked, ['settle t', 'clear t'], 'its chat and names were long due');
+  const t = f.catalog.table('t')!;
+  assert.deepEqual([t.ended, t.moves, t.winners, t.scores], [T0 + DAY, 9, '["s1"]', '{"s0":1,"s1":2}']);
+  assert.equal(removed.unfinishedTables, undefined);
+});
+
+test('someone who has just sat down keeps a waiting table', async () => {
+  using f = fixture();
+  f.table('t');
+  mock.timers.setTime(T0 + 179 * DAY);
+  f.catalog.dropSeat('t', 's1');
+  f.catalog.addSeat({ token: 'new', table_id: 't', seat: 's1', nickname: 'Ana', link_token: 'link' });
+  await f.sweep(T0 + 200 * DAY);
+  assert.deepEqual(f.asked, []);
+  assert.equal((await f.sweep(T0 + 359 * DAY)).removed.unfinishedTables, 1);
+});
+
+test('nothing that names a player comes back once a table’s names are gone', async () => {
+  using f = fixture();
+  const { catalog } = f;
+  f.table('t');
+  catalog.dropSeat('t', 's1');
+  catalog.recordMoves('t', 9, ['s1'], T0);
+  const now = T0 + 40 * DAY;
+  await f.sweep(now);
+  mock.timers.setTime(now);
+  catalog.addReclaimToken({ token_hash: 'h', code_hash: 'c', table_id: 't', seat: 's0', expires: now + 1000 });
+  assert.equal(catalog.redeemReclaimToken('t', 'h', 'token', now, 'again', 'browser-Maya')!.nickname, 'Seat 1');
+  assert.equal(catalog.testerAt('t', 's0'), null, 'a recovered seat');
+  catalog.addSeat({ token: 'late', table_id: 't', seat: 's1', nickname: 'Ana', link_token: 'link', tester_id: 'browser-Ana' });
+  await f.sweep(now + 1);
+  assert.deepEqual([catalog.seatInfoBySeat('t', 's1')!.nickname, catalog.testerAt('t', 's1')], ['Seat 2', null], 'a seat first taken after the end');
+});
+
+test('chat a player took back goes after 7 days, and more taken back during a sweep is not lost', async () => {
+  using f = fixture();
+  const { catalog } = f;
+  f.table('t');
+  catalog.recordMoves('t', 1, null, T0);
+  catalog.noteHidden('t', T0);
+  await f.sweep(T0 + 7 * DAY - 1000);
+  assert.deepEqual(f.asked, []);
+  f.answers(() => void catalog.noteHidden('t', T0 + 7 * DAY)); // while the room was at work
+  assert.equal((await f.sweep(T0 + 7 * DAY)).removed.chat, 2);
+  f.answers(() => {});
+  await f.sweep(T0 + 7 * DAY + 1);
+  assert.deepEqual(f.asked, ['clear t'], 'asked again');
+  await f.sweep(T0 + 30 * DAY);
+  assert.deepEqual(f.asked, [], 'and then no more');
+});
+
+test('forgetting a player takes their alerts, and a host that stops halfway still knows there is chat to delete', async () => {
+  using f = fixture();
+  f.table('t');
+  for (const seat of ['s0', 's1']) f.catalog.upsertPushSubscription({ table_id: 't', seat, endpoint: 'https://fcm.googleapis.com/x', p256dh: 'p', auth: 'a' });
+  let up = false;
+  const ctx = { catalog: f.catalog, room: async () => { if (!up) throw new Error('down'); return { status: 200, body: { messages: 1 } }; }, shellUrl: 'https://s.example', sandboxUrl: 'https://f.example' } as unknown as ApiCtx;
+  const forget = async () => {
+    const res = await handleApi(new Request('https://s.example/api/v1/tables/t/forget', { method: 'POST', body: JSON.stringify({ token: 't-0' }) }), ctx);
+    return { status: res.status, body: (await res.json()) as any };
+  };
+  mock.method(console, 'error', () => {});
+  assert.equal((await forget()).status, 503);
+  mock.restoreAll();
+  assert.ok(f.catalog.dueParts('t', { chat: 0, names: 0, unfinishedTables: 0, removedChat: T0 })!.hidden);
+  up = true;
+  assert.deepEqual((await forget()).body, { seat: 's0', name: 'Seat 1', messages: 1, subscriptions: 1 });
+  assert.deepEqual(['s0', 's1'].map((seat) => f.catalog.pushSubscriptionsForSeat('t', seat).length), [0, 1]);
+});
+
 test('a sweep works in bounded batches', async () => {
   using f = fixture();
   for (let i = 0; i < 25; i++) f.table(`t${i}`);
   for (let i = 0; i < 1200; i++) f.db.run('INSERT INTO blocks (block_id, blocker, blocked, nickname, created) VALUES (?, ?, ?, ?, ?)', `b${i}`, `x${i}`, 'y', 'Y', T0);
   const now = T0 + 800 * DAY;
-  const room = async () => ({ status: 200, body: { moves: 0 } });
+  const room = async () => ({ status: 200, body: {} });
   const left = () => [f.catalog.tableCount(), f.db.one<{ n: number }>('SELECT COUNT(*) AS n FROM blocks')!.n];
   assert.equal(await sweepBatch({ catalog: f.catalog, room }, now), false);
   assert.deepEqual(left(), [15, 700]);
@@ -235,9 +318,11 @@ async function play({ s0, s1 }: Pair, most = 200) {
   }
 }
 
+const roomFiles = (dataDir: string) => readdirSync(roomsDir(dataDir)).filter((f) => /^[0-9a-f]{64}\.sqlite$/.test(f)).map((f) => pathJoin(roomsDir(dataDir), f));
+
 /** Every value a stopped host has on disk, in its catalogue and its rooms. */
 function onDisk(dataDir: string): string {
-  const files = [pathJoin(dataDir, 'catalog.sqlite'), ...readdirSync(roomsDir(dataDir)).filter((f) => /^[0-9a-f]{64}\.sqlite$/.test(f)).map((f) => pathJoin(roomsDir(dataDir), f))];
+  const files = [pathJoin(dataDir, 'catalog.sqlite'), ...roomFiles(dataDir)];
   return files.map((file) => {
     const db = new DatabaseSync(file, { readOnly: true });
     try {
@@ -289,6 +374,11 @@ test('a finished game replays to the same final state once its names and chat ar
     const catalog = openCatalog(pathJoin(dataDir, 'catalog.sqlite'));
     catalog.recordMoves(live.tableId, 4, null, Date.now() + 100 * DAY);
     catalog.close();
+    for (const file of roomFiles(dataDir)) { // as rooms were before chat could be taken back
+      const db = new DatabaseSync(file);
+      if (db.prepare('PRAGMA table_info(chat)').all().some((c) => c.name === 'hidden')) db.exec('ALTER TABLE chat DROP COLUMN hidden');
+      db.close();
+    }
     await stack.restart();
     const open = new Seat(stack, stale.tableId, stale.s0.token);
     await open.connect();
@@ -337,8 +427,42 @@ test('a player can have their own name, chat and alerts removed from a table at 
     assert.deepEqual((await renamed as any).frame.seatNames, { s0: 'Seat 1', s1: 'Ptolemy' });
     assert.deepEqual((await api(stack, 'GET', `/api/v1/tables/${tableId}`)).body.seats.map((s: any) => s.nickname), ['Seat 1', 'Ptolemy']);
     assert.equal((await forget(tableId, s0.token)).body.messages, 0, 'asking twice is harmless');
+
+    // Nobody sees it any more, but it can still be reported, and comes with a report of what followed it.
+    assert.equal((await post(stack, `/tables/${tableId}/message-reports`, { token: s1.token, messageId: 'marmalade' })).status, 201);
+    assert.equal((await post(stack, `/tables/${tableId}/message-reports`, { token: s0.token, messageId: 'periwinkle' })).body.sent, 2);
+    const synced = s1.next(history);
+    s1.send({ t: 'sync' });
+    assert.deepEqual((await synced as any).messages.map((m: any) => m.text), ['periwinkle']);
+    const refused = s0.next((m) => m.t === 'error');
+    s0.send({ t: 'chat', text: 'marmalade', clientMessageId: 'marmalade' });
+    assert.match((await refused as any).error, /was removed/);
+
+    // The host passes Ptolemy's seat to themself. That doesn't make what Ptolemy said theirs to take back.
+    const link = (await post(stack, `/tables/${tableId}/seats/s1/reissue`, { token: s0.token })).body.reclaimToken;
+    const taken = (await post(stack, `/tables/${tableId}/reclaim`, { token: link })).body.token;
+    assert.equal((await forget(tableId, taken)).body.messages, 0);
+    const again = new Seat(stack, tableId, taken);
+    const kept = again.next(history);
+    await again.connect();
+    assert.deepEqual((await kept as any).messages.map((m: any) => m.text), ['periwinkle']);
+    const said = again.next((m) => m.t === 'chat');
+    again.send({ t: 'chat', text: 'mine', clientMessageId: 'mine' });
+    await said;
+    assert.equal((await forget(tableId, taken)).body.messages, 1, 'but what they say from now on is');
+    // Moving one's own seat to another device changes nothing.
+    const own = (await post(stack, `/tables/${tableId}/reclaim-token`, { token: s0.token })).body.reclaimToken;
+    const back = s0.next((m) => m.t === 'chat');
+    s0.send({ t: 'chat', text: 'tangerine', clientMessageId: 'tangerine' });
+    await back;
+    const moved = (await post(stack, `/tables/${tableId}/reclaim`, { token: own })).body.token;
+    assert.equal((await forget(tableId, moved)).body.messages, 1);
+
+    pair.close();
+    [pair.s0, pair.s1] = [new Seat(stack, tableId, moved), again];
+    await pair.s0.connect();
     await play(pair); // and the game goes on, with the same seat
-    assert.ok(s0.latestFrame()!.outcome);
+    assert.ok(pair.s0.latestFrame()!.outcome);
     pair.close();
 
     // While a table still waits, the seat stays taken.
@@ -347,4 +471,30 @@ test('a player can have their own name, chat and alerts removed from a table at 
     assert.equal((await forget(waiting.tableId, token)).status, 200);
     assert.equal((await join(stack, waiting.tableId, 'Ptolemy')).seat, 's1');
   });
+});
+
+test('the Reference host sweeps by itself, a minute after it starts and every hour after that', async () => {
+  const { startStack } = await import('../src/stack.ts');
+  const dataDir = mkdtempSync(pathJoin(tmpdir(), 'bgc-retention-'));
+  const real = globalThis.setTimeout;
+  const waits: number[] = [];
+  let swept = () => {};
+  const hourly = new Promise<void>((done) => (swept = done));
+  globalThis.setTimeout = Object.assign((fn: (...args: any[]) => void, ms?: number, ...args: any[]) => {
+    if (ms === 60_000 && !waits.length) return waits.push(ms), real(fn, 0, ...args);
+    if (ms === 3_600_000) waits.push(ms), swept();
+    return real(fn, ms, ...args);
+  }, real) as typeof setTimeout;
+  try {
+    const stack = await startStack({ dataDir });
+    await hourly;
+    await stack.stop();
+    const db = nodeDb(pathJoin(dataDir, 'catalog.sqlite'));
+    assert.ok(lastSweep(catalogOn(db))?.finished);
+    db.close();
+    assert.deepEqual(waits, [60_000, 3_600_000]);
+  } finally {
+    globalThis.setTimeout = real;
+    rmSync(dataDir, { recursive: true, force: true, maxRetries: 5 });
+  }
 });
