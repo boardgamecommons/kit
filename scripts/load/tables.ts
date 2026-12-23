@@ -31,7 +31,7 @@ const THINK_MS = [1000, 3000];
 const DROPS = 0.06;
 const AWAY_MS = [200, 1500];
 const ANSWER_MS = 20_000;
-/** Once everybody is seated. A quiet laptop core takes about 50 ms; past this, moves are queueing. */
+/** Once everybody is seated. A four-core cloud machine takes about 50 ms; past this, moves are queueing. */
 const MOVE_P95_MS = 500;
 
 function refuseIfBusy() {
