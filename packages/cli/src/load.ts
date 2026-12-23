@@ -16,10 +16,15 @@ const sdk: Record<string, string> = {
 // The two Kit imports resolve to the copies this CLI uses (the workspace, or its npm install), as `push` does.
 registerHooks({ resolve: (specifier, context, next) => (sdk[specifier] ? { url: sdk[specifier], shortCircuit: true } : next(specifier, context)) });
 
+/** The folder a game argument names. */
+export function gameDir(arg: string): string {
+  const local = resolve(arg);
+  return existsSync(join(local, 'bgc.json')) ? local : join(repo, 'packages/games', arg);
+}
+
 export async function loadGame(arg: string | undefined): Promise<Game> {
   if (!arg) throw new Error(inKit ? 'Name a game: one in packages/games (hearts) or a folder with a bgc.json.' : 'Name a game folder, the one with bgc.json in it, such as . or my-game.');
-  const local = resolve(arg);
-  const dir = existsSync(join(local, 'bgc.json')) ? local : join(repo, 'packages/games', arg);
+  const dir = gameDir(arg);
   if (!existsSync(join(dir, 'bgc.json'))) throw new Error(inKit ? `There is no game "${arg}": no folder with a bgc.json there, and none in packages/games.` : `There is no game at "${arg}": that folder has no bgc.json.`);
   const { rules } = readManifest(dir);
   const game = (await import(pathToFileURL(join(dir, rules)).href)).default;

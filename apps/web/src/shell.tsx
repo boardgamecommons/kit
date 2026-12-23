@@ -3,10 +3,10 @@
 // @boardgamecommons/shell (ticket 62): a host mounts <Shell />; the Reference host's own page is main.tsx.
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { BOT_DIFFICULTIES, SEAT_SHAPES, applySettings, type BotDifficulty, type Frame, type GameOption, type OptionValues, type Platform, type ServerMessage, type Settings } from '@boardgamecommons/core';
-import { SEAT_LOST, api, asTester, clearHotSeats, lastNickname, loadHotSeats, openSocket, pushWarnLowTime, removeSeat, request, saveHotSeats, saveSeat, saveSettings, seats, setApiBase, setLocalPlay, setPushWarnLowTime, settings, startTable, testerId, updateSeatMeta, type ApiError, type LocalSeat, type OpenTableListing, type TableVisibility } from './store.ts';
+import { SEAT_LOST, api, asTester, clearHotSeats, lastNickname, loadHotSeats, openSocket, playsLocally, pushWarnLowTime, removeSeat, request, saveHotSeats, saveSeat, saveSettings, seats, setApiBase, setLocalPlay, setPushWarnLowTime, settings, startTable, testerId, updateSeatMeta, type ApiError, type LocalSeat, type OpenTableListing, type TableVisibility } from './store.ts';
 import { TURN_TIMER_PRESETS, computeSkewMs, formatCountdown, isLowTime, remainingTurnMs } from './turn-clock.ts';
 import { disablePushSubscriptions, ensurePushSubscription, getExistingPushSubscription, getPushSupport, pushSupportMessage, removeSeatPushSubscription, sendTestPushAlert, syncAllSeatPushSubscriptions, syncSeatPushSubscription } from './push.ts';
-import { deleteLocalTable, isLocal, shortId as shortTableId, type TableSocket } from './local/room.ts';
+import { TOKEN as LOCAL_TOKEN, deleteLocalTable, hasLesson, isLesson, isLocal, shortId as shortTableId, type TableSocket } from './local/room.ts';
 import { BlockedPlayers } from './people.tsx';
 import { Dashboard } from './dashboard.tsx';
 import { isCapError, RecoveryPanel } from './recovery.tsx';
@@ -16,6 +16,7 @@ import { computeMatchResult, formatCompletionDate, outcomeLabel, type MatchOutco
 import { ModalShell } from './modal-shell.tsx';
 import { SharedBallot } from './shared-ballot.tsx';
 import { Arrival } from './arrival.tsx';
+import { LearnPage } from './lesson.tsx';
 import { OptionsFold, optionsText, optionsToSend } from './options.tsx';
 import { GameArt, KnownTable, Table, type TableInfo } from './table.tsx';
 
@@ -55,6 +56,7 @@ function App() {
   let m: RegExpMatchArray | null;
   const page = (m = path.match(/^\/t\/([^/]+)/)) ? (new URLSearchParams(location.search).has('shared') ? <SharedTablePage tableId={m[1]} /> : <TablePage tableId={m[1]} />)
     : (m = path.match(/^\/g\/([^/]+)\/dashboard/)) ? <DashboardPage linkToken={m[1]} />
+    : (m = path.match(/^\/g\/([^/]+)\/learn/)) ? <LearnPage linkToken={m[1]} />
     : (m = path.match(/^\/g\/([^/]+)/)) ? <Landing linkToken={m[1]} />
     : path === '/queue' ? <Queue />
     : <Home />;
@@ -263,7 +265,7 @@ function TablePage({ tableId }: { tableId: string }) {
     }
     return t;
   });
-  const [seat, setSeat] = useState(() => (reclaimToken ? undefined : seats()[tableId]));
+  const [seat, setSeat] = useState(() => (reclaimToken ? undefined : isLesson(tableId) ? { token: LOCAL_TOKEN, nickname: '' } : seats()[tableId]));
   const [watching, setWatching] = useState(() => {
     const p = new URLSearchParams(location.search).get('watch');
     return p === '1' || p === 'true';
@@ -491,6 +493,7 @@ function Landing({ linkToken }: { linkToken: string }) {
   const [nickname, setNickname] = useState(lastNickname);
   const [game, setGame] = useState<{ name: string; minSeats: number; maxSeats: number; botDifficulty?: boolean; options?: GameOption[]; publicListed?: boolean; openTables?: OpenTableListing[] } | null>(null);
   const [players, setPlayers] = useState(0);
+  const [learnable, setLearnable] = useState(false);
   const [botSeats, setBotSeats] = useState<number[]>([]);
   const [botDifficulty, setBotDifficulty] = useState<BotDifficulty>('normal');
   const [options, setOptions] = useState<OptionValues>({});
@@ -511,6 +514,7 @@ function Landing({ linkToken }: { linkToken: string }) {
     api('GET', `/links/${linkToken}`, undefined, asTester()).then((r: any) => {
       if (r && typeof r.minSeats === 'number') {
         setGame(r);
+        if (playsLocally()) void hasLesson(linkToken).then(setLearnable);
         setPlayers(r.minSeats);
         setBotSeats([]);
         setVisibility('private');
@@ -629,6 +633,7 @@ function Landing({ linkToken }: { linkToken: string }) {
       )}
       <section className="card landing-card">
         <h1>{game ? `Start a table of ${game.name}` : 'Start a table'}</h1>
+        {learnable && <p className="landing-learn"><a className="btn secondary" data-testid="learn-link" href={`/g/${linkToken}/learn`}>Learn {game?.name}</a></p>}
         <p className="landing-helper" data-testid="landing-helper">
           {game ? landingSeatSummary(players, effectiveBotCount) : error ? 'Choose a valid game link to start a table.' : 'Loading game details…'}
         </p>

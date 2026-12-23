@@ -340,7 +340,7 @@ async function serveShell(req: IncomingMessage, res: ServerResponse, catalog: Ca
   const url = parseUrl(req.url, 'http://x');
   const path = url ? decodeUri(url.pathname) : null;
   if (path === null) return void res.writeHead(400, { ...headers, 'content-type': 'text/plain' }).end('Bad request');
-  const link = path.match(/^\/g\/([^/]+)(?:\/dashboard)?\/?$/);
+  const link = path.match(/^\/g\/([^/]+)(?:\/dashboard|\/learn)?\/?$/);
   const spa = path === '/' || path === '/queue' || /^\/t\/[^/]+\/?$/.test(path) || (link && catalog.gameByLink(link[1]));
   if (link && !spa) return void res.writeHead(404, { ...headers, 'content-type': 'text/plain' }).end('That private link does not exist.');
   const file = await fileIn(webDist, spa ? 'index.html' : path.slice(1));

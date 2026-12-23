@@ -1,9 +1,9 @@
 // Turns a game package directory into the files a version is made of:
 //   rules.js     one script for the sandbox; evaluating it sets globalThis.__bgc(op, argsJson)
 //   ui/**        the game-frame UI: ui/main.ts (and the .tsx and audio it imports) bundled to ui/main.js (and its lazy chunks), other files copied
-//   assets/**    copied as-is (card images and the like)
+//   assets/**    copied as-is (card images and the like), and the game's tutorial.json, so it comes with the files a device keeps
 //   bgc.json
-import { HOST_PROTOCOL_VERSIONS, manifestProblem } from '@boardgamecommons/core';
+import { HOST_PROTOCOL_VERSIONS, TUTORIAL_FILE, manifestProblem } from '@boardgamecommons/core';
 import { build } from 'esbuild';
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { dirname, join, relative, resolve } from 'node:path';
@@ -119,5 +119,7 @@ globalThis.__bgc = (op, a) => JSON.stringify(callGame(game, op, JSON.parse(a)));
   }
   const assets = join(dir, 'assets');
   if (existsSync(assets)) for (const f of walk(assets)) files[`assets/${relative(assets, f).replaceAll('\\', '/')}`] = readFileSync(f);
+  const tutorial = join(dir, 'tutorial.json');
+  if (existsSync(tutorial)) files[TUTORIAL_FILE] = readFileSync(tutorial);
   return { manifest, files };
 }

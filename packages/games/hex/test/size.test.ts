@@ -44,6 +44,9 @@ for (const size of [7, 9, 11, 13]) {
         const [dx, dy] = [Math.max(p.x - x, 0, x - p.x - p.w), Math.max(p.y - y, 0, y - p.y - p.h)];
         assert.ok(Math.hypot(dx, dy) > scene.radius * 0.8, `${c.id} is clear of ${p.id}`);
       }
+      // A name of ten letters shows whole; a longer one ends in an ellipsis, never as its first few letters alone.
+      const name = scene.labels.find((l: any) => l.id === 'name:1');
+      assert.ok(name.fit >= 10 * 0.56 * name.size && name.short === undefined);
       assert.match(cells.at(-1).label, new RegExp(`Hex ${'GIKM'[(size - 7) / 2]}${size},`));
       assert.equal(coord(size - 1, 0), `${'GIKM'[(size - 7) / 2]}1`);
     });
