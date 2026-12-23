@@ -1,4 +1,4 @@
-// Runs every package's, reference game's and app's own tests.
+// Runs every package's, reference game's and app's own tests, and the load scripts'.
 // Tests that hold the sandbox and the turn clock to real time run first and alone: beside a dozen browsers they would measure the machine
 // instead. The rest share half the cores, because each browser suite keeps about two busy.
 // Usage: node scripts/test.ts   (npm run check runs it)
@@ -13,7 +13,7 @@ const TIMED = ['packages/sandbox/test/', 'packages/runtime/test/turn-clock.test.
 const TEST_TIMEOUT_MS = 10 * 60_000;
 
 const cwd = resolve(import.meta.dirname, '..');
-const files = globSync(['packages/*/test/**/*.test.ts', 'packages/games/*/test/**/*.test.ts', 'apps/*/test/**/*.test.ts'], { cwd }).map((f) => f.split(sep).join('/')).sort();
+const files = globSync(['packages/*/test/**/*.test.ts', 'packages/games/*/test/**/*.test.ts', 'apps/*/test/**/*.test.ts', 'scripts/*/test/*.test.ts'], { cwd }).map((f) => f.split(sep).join('/')).sort();
 const timed = files.filter((f) => TIMED.some((t) => f.startsWith(t)));
 for (const t of TIMED) if (!timed.some((f) => f.startsWith(t))) throw new Error(`scripts/test.ts: nothing matches ${t}; update TIMED.`);
 
