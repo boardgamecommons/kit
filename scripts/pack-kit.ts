@@ -33,7 +33,7 @@ const EXTRA: Partial<Record<(typeof KIT)[number], string[]>> = { cli: ['skills',
 // Unexported files omitted when staging source folders (shell exports ./dist/app.css; runtime exports ./dist/stack.js; sandbox exports ./dist/index.js & ./dist/worker.js).
 const EXCLUDE_SRC: Partial<Record<(typeof KIT)[number], string[]>> = {
   shell: ['src/app.css'],
-  runtime: ['src/stack.ts', 'src/catalog-node.ts'],
+  runtime: ['src/stack.ts', 'src/catalog-node.ts', 'src/backup.ts', 'src/miniflare.ts'],
   sandbox: ['src/index.ts', 'src/worker.ts'],
 };
 

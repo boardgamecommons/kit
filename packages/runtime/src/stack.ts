@@ -13,11 +13,13 @@ import { admit, type GameHost, type OptionRun } from '@boardgamecommons/core';
 import type { SandboxPool } from '@boardgamecommons/sandbox';
 import { handleApi, type Budget } from './api.ts';
 import type { Catalog } from './catalog.ts';
-import { openCatalog } from './catalog-node.ts';
+import { holdDataDir, openCatalog } from './catalog-node.ts';
 import { LOCAL_GAME, localGame } from './local.ts';
+import { COMPATIBILITY_DATE, bundleStorage, bundleWorker, catalogFile, loadLocalDep, roomStorage } from './miniflare.ts';
 import { dispatchPushForTable, type PushRuntime } from './push.ts';
 import { shellSecurityHeaders } from './security.ts';
 
+export { exportHost, importHost, type HostBackup } from './backup.ts';
 export { shellSecurityHeaders };
 
 const here = import.meta.dirname;
@@ -33,31 +35,6 @@ const TYPES: Record<string, string> = {
   '.webp': 'image/webp', '.ico': 'image/x-icon', '.woff2': 'font/woff2', '.txt': 'text/plain; charset=utf-8', '.csv': 'text/csv; charset=utf-8', '.wasm': 'application/wasm',
 };
 const typeOf = (p: string) => TYPES[extname(p).toLowerCase()] ?? 'application/octet-stream';
-
-async function loadLocalDep<T>(pkg: string, load: () => Promise<T>): Promise<T> {
-  try {
-    return await load();
-  } catch (e) {
-    const code = (e as NodeJS.ErrnoException)?.code;
-    if (code === 'ERR_MODULE_NOT_FOUND' || code === 'MODULE_NOT_FOUND') {
-      throw new Error(`startStack requires the optional package "${pkg}". Install it (e.g. npm install ${pkg}) to run the local Reference host.`, { cause: e });
-    }
-    throw e;
-  }
-}
-
-let workerScript: Promise<string> | undefined;
-const bundleWorker = (build: typeof import('esbuild').build) =>
-  (workerScript ??= build({
-    entryPoints: [resolve(here, '../src/worker/index.ts')], // src/ ships in the npm package too
-    bundle: true,
-    write: false,
-    format: 'esm',
-    platform: 'browser',
-    target: 'es2022',
-    external: ['cloudflare:workers'],
-    logLevel: 'silent',
-  }).then((r) => r.outputFiles[0].text));
 
 /** A file under `root`, or null; never a path that escapes it. */
 async function fileIn(root: string, rel: string): Promise<string | null> {
@@ -115,9 +92,25 @@ export async function startStack(opts: StackOptions) {
   let running: { stop(): Promise<void> } | null = null;
 
   async function boot() {
+    // What is open so far, so that a host that can't start lets go of its folder.
+    const open: (() => unknown)[] = [holdDataDir(dataDir)];
+    const shut = async () => {
+      while (open.length) await open.pop()!();
+    };
+    try {
+      await start(open, shut);
+    } catch (e) {
+      await shut();
+      throw e;
+    }
+  }
+
+  async function start(open: (() => unknown)[], shut: () => Promise<void>) {
     const key = randomBytes(16).toString('hex');
-    const catalog = openCatalog(join(dataDir, 'catalog.sqlite'));
+    const catalog = openCatalog(catalogFile(dataDir));
+    open.push(() => catalog.close());
     const pool: SandboxPool = createSandboxPool({ size: POOL_SIZE });
+    open.push(() => pool.close());
     // A slot's first call runs on cold WASM (about 30 ms measured against the 25 ms move cap), so warm them all.
     const warm = 'var s=0;for(var i=0;i<20000;i++)s+=JSON.stringify([i]).length;globalThis.__bgc=function(){return String(s)}';
     await Promise.all(Array.from({ length: POOL_SIZE * 2 }, () => pool.run(warm, 'warm', '{}', { cpuMs: 2000 })));
@@ -125,14 +118,12 @@ export async function startStack(opts: StackOptions) {
     let bucket: any;
     const mf = new Miniflare({
       modules: true,
-      script: await bundleWorker(build),
-      compatibilityDate: '2026-07-01',
+      script: await bundleWorker(build, 'index.ts'),
+      compatibilityDate: COMPATIBILITY_DATE,
       host: HOST,
       port: 0,
-      durableObjects: { ROOMS: { className: 'MatchRoom', useSQLite: true } },
-      durableObjectsPersist: join(dataDir, 'do'),
-      r2Buckets: ['BUNDLES'],
-      r2Persist: join(dataDir, 'r2'),
+      ...roomStorage(dataDir),
+      ...bundleStorage(dataDir),
       bindings: {
         INTERNAL_KEY: key,
         ...(opts.pushWarningMinSeconds !== undefined ? { PUSH_WARNING_MIN_SECONDS: String(opts.pushWarningMinSeconds) } : {}),
@@ -174,6 +165,7 @@ export async function startStack(opts: StackOptions) {
         },
       },
     });
+    open.push(() => mf.dispose());
     const mfUrl = await mf.ready;
     bucket = await mf.getR2Bucket('BUNDLES');
 
@@ -276,22 +268,18 @@ export async function startStack(opts: StackOptions) {
         else res.destroy();
       })
     );
+    open.push(async () => {
+      for (const s of sockets) s.destroy();
+      for (const server of [shell, frames]) {
+        server.closeAllConnections();
+        if (server.listening) await new Promise((done) => server.close(done));
+      }
+    });
     ports.api = await listen(shell, ports.api);
     ports.sandbox = await listen(frames, ports.sandbox);
     urls = { shellUrl: `http://localhost:${ports.api}`, sandboxUrl: `http://${HOST}:${ports.sandbox}` };
 
-    running = {
-      async stop() {
-        for (const s of sockets) s.destroy();
-        for (const server of [shell, frames]) {
-          server.closeAllConnections();
-          await new Promise((done) => server.close(done));
-        }
-        await mf.dispose();
-        await pool.close();
-        catalog.close();
-      },
-    };
+    running = { stop: shut };
   }
 
   await boot();
@@ -303,6 +291,7 @@ export async function startStack(opts: StackOptions) {
     /** Stops everything and starts it again on the same ports and storage: every room wakes from SQLite. */
     async restart() {
       await running?.stop();
+      running = null;
       await boot();
     },
     async stop() {
