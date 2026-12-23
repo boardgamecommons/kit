@@ -79,6 +79,9 @@ body { font-family: var(--bgc-font); background: var(--bgc-surface); color: var(
   .stage { min-width: var(--min-width, var(--min-width-fine, 0)); }
 }
 .mirror-zone { pointer-events: none; }
+.mirror-handle { position: absolute; translate: -50% -50%; border-radius: 12px; touch-action: none; }
+[data-drag] { cursor: grab; }
+.mirror[data-holding], .mirror[data-holding] * { cursor: grabbing; }
 /* Two-colour focus ring (WCAG C40 / G195): dark inner and outer halo paired with a high-contrast ring. */
 .mirror-target:focus-visible {
   z-index: 2;
@@ -105,7 +108,11 @@ body { font-family: var(--bgc-font); background: var(--bgc-surface); color: var(
   @keyframes point { 50% { outline-offset: 8px; } }
 }
 @media (forced-colors: active) { .pointed > span { outline-color: Highlight; } }
-.mirror-zone[data-over] { outline: 3px dashed #f0c060; outline-offset: -6px; }
+/* Where the piece in the hand may lie. A dashed line and a solid one, so the two never differ by colour alone. */
+.landing { position: absolute; inset: 0; pointer-events: none; }
+.landing > span { position: absolute; translate: -50% -50%; border-radius: 10px; outline: 2px dashed rgb(240 192 96 / 0.7); outline-offset: 1px; }
+.landing > span[data-over] { outline: 3px solid #f0c060; box-shadow: 0 0 0 5px rgb(0 0 0 / 0.35); }
+@media (forced-colors: active) { .landing > span { outline-color: Highlight; } }
 
 .tray { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--bgc-space-2); }
 .tray:empty { display: none; }

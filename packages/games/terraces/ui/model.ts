@@ -21,8 +21,10 @@ export type Thing =
   /** A square of the garden. `offer` is the tile that would go here, with its points and the sides it would join. */
   | (Item & { kind: 'cell'; taken: boolean; legal: boolean; offer: TileKind | null; points: number; joins: number })
   /** A tile, in your rack or in the garden. `joins` has a bit per side that meets its own kind (1 up, 2 right, 4 down, 8 left). */
-  | (Item & { kind: 'tile'; tile: TileKind; joins: number; laid: boolean; bed: string[] })
+  | (Item & { kind: 'tile'; tile: TileKind; joins: number; laid: boolean; bed: string[]; back?: boolean })
   | (Item & { kind: 'bag'; count: number })
+  /** Where a tile from the bag may be let go. */
+  | (Item & { kind: 'zone' })
   | (Item & { kind: 'seat'; tiles: number; active: boolean; back: number });
 export type GardenScene = Scene<Thing> & {
   garden: { x: number; y: number; size: number; across: number; rail: number };
@@ -178,6 +180,7 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean, local: str
       selected: h.tile === tile,
       raise: waiting ? 6 : 12,
       draggable: !waiting && v.phase === 'place' && f.seat !== null && f.activeSeats.includes(f.seat),
+      side: 'face',
       tile: h.kind,
       joins: 0,
       laid: false,
@@ -188,6 +191,13 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean, local: str
 
   const drawMove = { kind: 'draw' } as const;
   const sack = wide ? { x: 990, y: 350, w: 150, h: 176 } : { x: 272, y: 508, w: 108, h: 126 };
+  // The tile you are about to draw, face down and out of sight behind the bag until a hand takes it.
+  const drawIndex = indexOf(f.legalMoves, drawMove);
+  if (v.bag > 0 && f.seat !== null) {
+    const free = { x: spot.x + v.hand.length * (spot.size + 4), y: spot.y, w: spot.size, h: spot.size };
+    if (drawIndex !== undefined) items.push({ id: 'rack', kind: 'zone', x: rack.x - rack.w * 0.15, y: rack.y - rack.h * 0.25, w: rack.w * 1.3, h: rack.h * 1.5, label: '', dropTarget: true, rest: free });
+    items.push({ id: 'next', kind: 'tile', x: sack.x + (sack.w - spot.size) / 2, y: sack.y + (sack.h - spot.size) / 2, w: spot.size, h: spot.size, label: '', side: 'back', back: true, unseen: true, tile: 'herb', joins: 0, laid: false, bed: [], onto: ['rack'], draggable: drawIndex !== undefined });
+  }
   items.push({
     id: 'bag',
     kind: 'bag',
@@ -195,7 +205,8 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean, local: str
     label: v.bag > 0 ? `Bag, ${v.bag} tiles. Draw one` : 'Bag, empty. End your turn',
     move: f.seat === null ? undefined : drawMove,
     about: v.bag > 0 ? 'Drawing refills your rack and ends your turn.' : 'With the bag empty, this only ends your turn.',
-    moveIndex: indexOf(f.legalMoves, drawMove),
+    moveIndex: drawIndex,
+    brings: drawIndex !== undefined && v.bag > 0 ? 'next' : undefined,
     selected: p?.kind === 'draw',
     count: v.bag,
     data: { action: 'draw' },

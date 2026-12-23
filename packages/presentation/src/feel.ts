@@ -2,11 +2,8 @@
 // every game answers a finger the same way. Many players never feel the vibration: Firefox on Android and every iPhone browser have none.
 // A moment therefore always has a sound and a movement too, and never tells a player anything by vibration alone.
 import { Howler } from 'howler';
-import { pulses, type Moment } from './pulses.ts';
+import { pulses, type Moment, type Stuff } from './pulses.ts';
 import { isMuted, sound } from './sound.ts';
-
-/** What the piece is made of. */
-export type Stuff = 'card' | 'stone' | 'tile';
 
 let hiss: AudioBuffer | null = null;
 

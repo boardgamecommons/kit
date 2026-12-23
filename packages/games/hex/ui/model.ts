@@ -172,6 +172,8 @@ export function model({ frame: f, pending }: ToGame, narrow = false): HexScene {
         about: take ? 'Taking this stone swaps your sides.' : owner !== null ? 'Stones never move.' : 'A stone here joins your stones on the six cells around it.',
         selected: take ? swapping : selected,
         short: coord(q, r),
+        dropTarget: owner === null && moveIndex !== undefined,
+        brings: owner === null && moveIndex !== undefined ? 'supply' : undefined,
         preview: owner === null && (moveIndex !== undefined || selected) ? { light: group(v, q, r, v.seats[mine]) } : undefined,
         data: { cell: `${q},${r}` },
       });
@@ -223,6 +225,15 @@ export function model({ frame: f, pending }: ToGame, narrow = false): HexScene {
       { id: `goal:${i}`, x: narrow ? x + 10 : tx, y: y + plate.h * 0.72, text: goal, size: narrow ? 13 : 16, align: 'start', fit: x + plate.w - (narrow ? x + 10 : tx) - 6, short: owner === 0 ? '↕' : '↔' },
     );
   });
+
+  // Your stones, in a heap by your name. The top one is the one you take.
+  if (f.seat !== null && !v.winner) {
+    const size = radius * 1.5 * (narrow ? 1.5 : 1.25);
+    const [x, y] = [narrow ? 10 : 34, H - plate.h - (narrow ? 14 : 40)];
+    const yours = f.activeSeats.includes(f.seat);
+    for (const [id, dx, dy] of [['heap:0', 1.02, 0.12], ['heap:1', 0.5, -0.62], ['supply', 0, 0]] as const)
+      stones.push({ id, kind: 'stone', x: x + (0.3 + dx) * size, y: y + (dy - 1.25) * size, w: size, h: size, label: '', owner: mine, last: false, won: false, stuff: 'stone', draggable: yours && id === 'supply' });
+  }
 
   return {
     width: W,

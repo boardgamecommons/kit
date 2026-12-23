@@ -1,0 +1,196 @@
+// Every Reference game played by dragging, with a finger and with a mouse, on the real shell: a drop is the whole move.
+import assert from 'node:assert/strict';
+import { existsSync } from 'node:fs';
+import { test } from 'node:test';
+import { firefox, webkit, type Frame, type Page } from 'playwright-core';
+import { browser, confirmMove, createTable, push, root, waitSeq, waitYourTurn, withStack, type GameName, type Stack } from '../../../checks/lib.ts';
+
+type At = { x: number; y: number };
+interface Finger { down(p: At): Promise<void>; to(p: At, steps?: number): Promise<void>; up(): Promise<void>; cancel?(): Promise<void> }
+
+async function table(stack: Stack, page: Page, name: GameName, seats: number): Promise<Frame> {
+  const link = (await push(stack, `${root}/packages/games/${name}`)).linkToken;
+  const { joinUrl } = await createTable(stack, link, seats, Array.from({ length: seats - 1 }, (_, i) => i + 1));
+  // `deaf` makes the shell miss what the frame sends, as when it refuses a move or is slow.
+  await page.addInitScript(() => {
+    const Channel = window.MessageChannel;
+    window.MessageChannel = class extends Channel {
+      constructor() {
+        super();
+        this.port1.addEventListener('message', (e) => (window as any).deaf && e.stopImmediatePropagation());
+      }
+    };
+  });
+  await page.goto(joinUrl);
+  await page.locator('input[name=nickname]').fill('drag-test');
+  await page.locator('[data-testid=join]').click();
+  await waitYourTurn(page);
+  const game = page.frames().find((f) => f !== page.mainFrame())!;
+  await game.locator('.mirror').waitFor();
+  return game;
+}
+
+const seq = async (page: Page) => Number(await page.locator('[data-testid=seat-view]').getAttribute('data-seq'));
+const spot = async (game: Frame, selector: string, fx = 0.5, fy = 0.5): Promise<At> => {
+  const b = (await game.locator(selector).first().boundingBox())!;
+  return { x: b.x + b.width * fx, y: b.y + b.height * fy };
+};
+/** A point of the stage, by its share of the width and height. */
+const stage = (game: Frame, fx: number, fy: number) => spot(game, '.mirror', fx, fy);
+
+function mouse(page: Page): Finger {
+  return {
+    down: async (p) => (await page.mouse.move(p.x, p.y), page.mouse.down()),
+    to: (p, steps = 12) => page.mouse.move(p.x, p.y, { steps }),
+    up: () => page.mouse.up(),
+  };
+}
+
+async function finger(page: Page): Promise<Finger> {
+  const cdp = await page.context().newCDPSession(page);
+  let at: At = { x: 0, y: 0 };
+  const send = (type: 'touchStart' | 'touchMove' | 'touchEnd' | 'touchCancel', p?: At) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: p ? [p] : [] });
+  return {
+    down: async (p) => void (await send('touchStart', (at = p))),
+    async to(p, steps = 12) {
+      const from = at;
+      for (let i = 1; i <= steps; i++) await send('touchMove', (at = { x: from.x + ((p.x - from.x) * i) / steps, y: from.y + ((p.y - from.y) * i) / steps }));
+    },
+    up: async () => void (await send('touchEnd')),
+    cancel: async () => void (await send('touchCancel')),
+  };
+}
+
+async function drag(page: Page, f: Finger, from: At, to: At, hold = 250) {
+  await f.down(from);
+  await f.to(to);
+  await page.waitForTimeout(hold);
+  await f.up();
+}
+
+type Play = (stack: Stack, page: Page, f: Finger, small: boolean) => Promise<void>;
+
+/** How far below a place a finger must be for a piece it holds to be over it. A mouse holds a piece where it is. */
+const under = (small: boolean, w: number) => (!small ? 0 : w < 76 ? 34 + w * 0.725 : w * 0.28);
+const shot = (page: Page, name: string) => process.env.SHOTS && page.screenshot({ path: `${process.env.SHOTS}/${name}.png` });
+
+/** A stone from the heap, one brought to an empty space, and two drags that are called off. */
+const hex: Play = async (stack, page, f, small) => {
+  const game = await table(stack, page, 'hex', 2);
+  const heap = '.mirror-handle[data-drag]';
+  const clear = under(small, (await game.locator(heap).boundingBox())!.width);
+  const below = async (cell: string) => {
+    const p = await spot(game, `[data-cell="${cell}"]`);
+    return { x: p.x, y: p.y + clear };
+  };
+  const label = (cell: string) => game.locator(`[data-cell="${cell}"]`).getAttribute('aria-label');
+  const at = await seq(page);
+  // A phone takes the finger away for a call or its own Back gesture; a mouse has Esc.
+  await f.down(await spot(game, heap));
+  await f.to(await below('5,5'));
+  await page.waitForTimeout(250);
+  if (f.cancel) await f.cancel();
+  else await page.keyboard.press('Escape').then(() => f.up());
+  // Let go beside the board, it goes home.
+  await drag(page, f, await spot(game, heap), await stage(game, 0.1, small ? 0.97 : 0.3));
+  await page.waitForTimeout(400);
+  assert.equal(await seq(page), at, 'a drag that is called off plays nothing');
+  assert.equal(await game.locator('.mirror[data-holding]').count(), 0);
+  // A drop the shell never took is not a confirmation of the tap that comes after it.
+  await page.evaluate(() => ((window as any).deaf = true));
+  await drag(page, f, await spot(game, heap), await below('5,5'));
+  // The browser answers for a finger before the frame has seen it lift.
+  await page.waitForTimeout(300);
+  await page.evaluate(() => ((window as any).deaf = false));
+  await game.locator('[data-cell="5,5"]').click();
+  await page.locator('[data-testid=confirm-move]:not([disabled])').waitFor();
+  await page.waitForTimeout(400);
+  assert.equal(await seq(page), at, 'the tap still asks for Confirm');
+  await confirmMove(page);
+  await waitSeq(page, at + 1, at + 2);
+  assert.match((await label('5,5'))!, /occupied by/);
+  await waitYourTurn(page);
+  const then = await seq(page);
+  const cells = await game.locator('[data-cell][aria-label*="empty, legal"]').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.cell!));
+  const [start, to] = [cells.includes('3,7') ? '3,7' : '2,7', cells.includes('7,3') ? '7,3' : '8,3'];
+  await f.down(await spot(game, `[data-cell="${start}"]`));
+  await f.to(await below(to));
+  await page.waitForTimeout(250);
+  await shot(page, `hex-${small ? 'finger' : 'mouse'}`);
+  await f.up();
+  await waitSeq(page, then + 1, then + 2);
+  assert.match((await label(to))!, /occupied by/);
+};
+
+const terraces: Play = async (stack, page, f, small) => {
+  const game = await table(stack, page, 'terraces', 2);
+  const at = await seq(page);
+  const cell = await spot(game, '[data-cell][data-legal=true]');
+  const w = (await game.locator('[data-tile]').first().boundingBox())!.width;
+  await drag(page, f, await spot(game, '[data-tile]'), { x: cell.x, y: cell.y + under(small, w) });
+  await waitSeq(page, at + 1);
+  await game.locator('[data-action=draw][data-legal=true]').waitFor();
+  await f.down(await spot(game, '[data-action=draw]'));
+  await f.to(small ? await stage(game, 0.3, 0.85) : await stage(game, 0.9, 0.3));
+  await page.waitForTimeout(250);
+  await shot(page, `terraces-${small ? 'finger' : 'mouse'}`);
+  await f.up();
+  await waitSeq(page, at + 2, at + 9);
+  assert.equal(await game.locator('[data-tile]').count(), 2, 'the rack is full again');
+};
+
+/** Three cards to pass, one of them taken back, then a card the rules refuse and one they allow. */
+const hearts: Play = async (stack, page, f, small) => {
+  const game = await table(stack, page, 'hearts', 4);
+  const cloth = await stage(game, 0.5, 0.35);
+  const names = await Promise.all([0, 4, 8].map((n) => game.locator('[data-card]').nth(n).getAttribute('data-card')));
+  const staged = (n: number) => game.waitForFunction((n) => document.querySelectorAll('[data-card][aria-pressed=true]').length === n, n);
+  const take = async (selector: string) => {
+    // A card slides along the hand as others leave it.
+    await page.waitForTimeout(100);
+    return spot(game, selector, 0.2, 0.2);
+  };
+  for (const [i, c] of names.entries()) {
+    await drag(page, f, await take(`[data-card="${c}"]`), cloth);
+    await staged(i + 1);
+  }
+  await drag(page, f, await take(`[data-card="${names[1]}"]`), await stage(game, 0.5, 0.85));
+  await staged(2);
+  await drag(page, f, await take(`[data-card="${names[1]}"]`), cloth);
+  await staged(3);
+  await confirmMove(page);
+  await game.locator('[data-card][data-legal=false]').first().waitFor();
+  await waitYourTurn(page);
+  await game.locator('[data-card][data-legal=true]').first().waitFor();
+  const at = await seq(page);
+  await drag(page, f, await take('[data-card][data-legal=false]'), cloth);
+  await page.locator('[data-testid=message]').filter({ hasText: /\w/ }).waitFor();
+  assert.equal(await seq(page), at, 'a card the rules refuse is not played');
+  await f.down(await take('[data-card][data-legal=true]'));
+  await f.to(cloth);
+  await game.locator('.landing [data-over]').waitFor();
+  await shot(page, `hearts-${small ? 'finger' : 'mouse'}`);
+  await f.up();
+  await waitSeq(page, at + 1, at + 9);
+};
+
+const PHONE = { viewport: { width: 412, height: 860 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 };
+const WIDE = { viewport: { width: 1280, height: 800 } };
+
+for (const [name, small, engine] of [['a finger', true, null], ['a mouse', false, null], ['a mouse in Firefox', false, firefox], ['a mouse in WebKit', false, webkit]] as const) {
+  const skip = engine !== null && !process.env.CI && !existsSync(engine.executablePath()) && `${engine.name()} is not installed: npx playwright-core install ${engine.name()}`;
+  test(`every Reference game is played by dragging with ${name}`, { timeout: 180_000, skip }, async () => {
+    await withStack(async (stack) => {
+      const b = engine ? await engine.launch({ headless: true }) : await browser();
+      try {
+        const run = async (play: Play) => {
+          const page = await (await b.newContext(small ? PHONE : WIDE)).newPage();
+          await play(stack, page, small ? await finger(page) : mouse(page), small);
+        };
+        for (const play of [hex, terraces, hearts]) await run(play);
+      } finally {
+        await b.close();
+      }
+    });
+  });
+}

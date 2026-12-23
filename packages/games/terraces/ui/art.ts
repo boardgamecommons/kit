@@ -253,12 +253,14 @@ export const art: TableArt<GardenScene> = {
           g.stroke();
         }
       }
+    } else if (t.kind === 'tile' && t.back) {
+      tile(g, t.w, t.h, { colour: '#a8683f', radius: t.w * 0.14, side: 3 }, p);
     } else if (t.kind === 'tile') {
       garden(g, t, p);
       if (t.selected) outline(g, t.w, t.h, { radius: t.w * 0.13, state: 'chosen' }, p);
     } else if (t.kind === 'bag') {
       bag(g, t.w, t.h, { full: t.count > 0, state: t.moveIndex === undefined ? undefined : 'chosen' }, p);
-    } else {
+    } else if (t.kind === 'seat') {
       // A seat: a limestone plate with its hidden tiles face down.
       g.beginPath();
       g.roundRect(0, 0, t.w, t.h, 12);
@@ -286,11 +288,11 @@ export const art: TableArt<GardenScene> = {
 
   look: (t) => {
     if (t.kind === 'cell') return `cell:${t.w}:${t.legal}:${t.taken}:${t.offer}:${t.points}:${t.joins}`;
-    if (t.kind === 'tile') return `tile:${t.w}:${t.tile}:${t.joins}:${Boolean(t.selected)}`;
+    if (t.kind === 'tile') return `tile:${t.w}:${t.back ? 'back' : t.tile}:${t.joins}:${Boolean(t.selected)}`;
     if (t.kind === 'bag') return `bag:${t.w}:${t.count > 0}:${t.moveIndex !== undefined}:${Boolean(t.selected)}`;
-    return `seat:${t.w}:${t.active}:${t.tiles}`;
+    return t.kind === 'zone' ? 'zone' : `seat:${t.w}:${t.active}:${t.tiles}`;
   },
-  height: (t) => ({ cell: 0, tile: 2.4, bag: 4, seat: 1.2 })[t.kind],
+  height: (t) => ({ cell: 0, tile: 2.4, bag: 4, seat: 1.2, zone: 0 })[t.kind],
 
   cut: (t) => t.kind === 'bag',
 

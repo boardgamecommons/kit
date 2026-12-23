@@ -49,6 +49,8 @@ export type Thing =
   | (Item & { kind: 'seat'; cards: number; active: boolean; you: boolean })
   /** The tricks a player has taken this hand, face down. */
   | (Item & { kind: 'taken'; tricks: number })
+  /** Where a dragged card may be let go: the cloth, or your hand for taking one back. */
+  | (Item & { kind: 'zone' })
   | (Item & { kind: 'sheet' });
 export interface HeartsScene extends Scene<Thing> {
   holding: boolean;
@@ -223,6 +225,13 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean, local: str
   const lay = handLayout(kept.length, narrow ? { x: W / 2, bottom: H - 6, width: W - 6, card, perRow: 7, peek: 66, step: 56 } : { x: W / 2 + 74, bottom: H - 6, width: 900, card, step: 70, arc: 16, spread: 7 });
   const came = received(f, v.seats);
   const north = `seat:${around[2]}`;
+  // Anywhere above your hand counts as the table, so a card needs only a short pull.
+  const top = Math.min(...lay.map((l) => l.y), H - card.h);
+  const cloth = top - card.h * 0.1;
+  const next = v.phase === 'pass' ? slots[staged.length] : spots[0];
+  const handing = mine && !holding;
+  if (handing && v.phase !== 'over' && next) items.push({ id: 'table', kind: 'zone', x: 0, y: 0, w: W, h: cloth, label: '', dropTarget: true, rest: { ...next, ...card } });
+  if (staged.length) items.push({ id: 'hand', kind: 'zone', x: 0, y: top - card.h * 0.3, w: W, h: H - top + card.h * 0.3, label: '', dropTarget: true });
   const chosenCard = (pending as { card?: string } | null)?.card;
   for (const c of v.hand) {
     const slot = passing.indexOf(c);
@@ -263,6 +272,9 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean, local: str
       move,
       about: cardPoints(c) ? `Whoever takes this card scores ${pts(cardPoints(c))}.` : 'No points. The highest card of the suit led takes the trick.',
       moveIndex,
+      draggable: handing && (move !== undefined || select !== undefined) && !isPicked,
+      onto: [isStaged ? 'hand' : 'table'],
+      swing: true,
       selected: isStaged || (v.phase === 'play' && chosenCard === c),
       pressed: isPicked || undefined,
       raise: slot >= 0 ? 5 : narrow ? 18 : 26,

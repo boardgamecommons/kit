@@ -77,7 +77,14 @@ finished board reads well with no seat of its own.
 - Every item a player can try gets `move` (and `moveIndex` when legal). The mirror turns it into a real button over the
   stage, at least 44 px, with `data-move-index`; the shell explains a refused move. Set `minWidth` on the `Scene` when
   small targets would otherwise shrink below 44 px on a phone.
-- Every drag has a tap: set `draggable` and `dropTarget`, never make drag the only way.
+- Every drag has a tap: set `draggable` and `dropTarget`, never make drag the only way. The Kit does the holding, the pull
+  into a place, the outline, the sound and the vibration.
+  - A drop plays the whole move at once, the piece's own `move` or the place's. If that item also has a `select`, the drop
+    only chooses, as a tap does.
+  - `onto` limits a piece to some places. `rest` on a large area says where a piece dropped anywhere in it lies, such as
+    the next place in a trick.
+  - `swing: true` for a card: it hangs from the finger, and a flick throws it.
+  - `brings` on a space or a bag names the piece a finger there picks up. An `unseen` piece shows only in the hand.
 - The game frame's CSP has no `unsafe-eval`, no `connect-src` and no `media-src`:
   - never `fetch` a picture: `p.image('../assets/a.webp')` gives it, or null until it arrives, and the piece is painted
     again then;
