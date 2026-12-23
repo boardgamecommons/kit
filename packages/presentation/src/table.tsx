@@ -9,8 +9,9 @@ import { createRoot } from 'react-dom/client';
 import { LiveAnnouncerProvider } from './live-announcer.ts';
 import { Labels } from './labels.tsx';
 import { isDarkSurface, paintSurface, surfaceColour, type Surface } from './materials.ts';
-import { Mirror, type Aim, type Drag } from './mirror.tsx';
+import { Mirror, place, type Aim, type Drag } from './mirror.tsx';
 import type { Draw, StageProps } from './pixi-stage.tsx';
+import { Pointed, pointFocus, type Point } from './point.tsx';
 import { makePointer, type Pointer } from './pointer.ts';
 import { detectTier, TIERS, type Tier } from './quality.ts';
 import { minWidthFine, type Item, type Scene } from './scene.ts';
@@ -148,11 +149,12 @@ function Table<S extends Scene>({
   toolClosed,
   displayOpen,
   onCloseDisplay,
+  point,
 }: {
   ui: GameUi<S>;
   Stage: Stage<S>;
   msg: ToGame;
-  propose: (m: Json) => void;
+  propose: (m: Json, about?: string) => void;
   cancel: () => void;
   confirm: () => void;
   keep: (seq: number) => void;
@@ -161,6 +163,7 @@ function Table<S extends Scene>({
   toolClosed: (id: string) => void;
   displayOpen: boolean;
   onCloseDisplay: () => void;
+  point: Point;
 }) {
   const decision = ui.decision?.(sent.frame);
   const was = useRef<Decision>(undefined);
@@ -246,12 +249,16 @@ function Table<S extends Scene>({
   const pick = (i: Item) => {
     if (i.select !== undefined) {
       setLocal(i.select);
-      if (i.move !== undefined) propose(i.move);
+      if (i.move !== undefined) propose(i.move, i.about);
       else if (msg.pending !== null) cancel();
     } else if (i.move !== undefined) {
-      propose(i.move);
+      propose(i.move, i.about);
     }
   };
+  useEffect(() => {
+    const to = point.focus ? pointFocus(scene.items, point.ids) : undefined;
+    if (to) tableRef.current!.querySelector<HTMLElement>(`[data-item="${CSS.escape(to.id)}"]`)?.focus();
+  }, [point.focus]);
   const fineMinWidth = minWidthFine(scene);
   return (
     <LiveAnnouncerProvider>
@@ -277,6 +284,7 @@ function Table<S extends Scene>({
             )}
             {scene.labels && <Labels scene={scene} labels={scene.labels} pointer={pointer} textScale={textScale} />}
             <Mirror scene={scene} label={ui.board} onPick={pick} onConfirm={msg.pending === null ? undefined : confirm} onDrag={setDrag} onAim={setAim} pointer={pointer} />
+            {point.ids.length > 0 && <Pointed scene={scene} ids={point.ids} place={place} />}
             {aim && ui.Lens && <ui.Lens scene={scene} aim={aim} contrast={contrast} textScale={textScale} />}
           </div>
         </div>
@@ -295,7 +303,8 @@ export function mount<S extends Scene>(ui: GameUi<S>): void {
   let shell: ShellBridge | null = null;
   let lastMsg: ToGame | null = null;
   let displayOpen = false;
-  const propose = (m: Json) => shell?.propose(m);
+  let point: Point = { ids: [], focus: 0 };
+  const propose = (m: Json, about?: string) => shell?.propose(m, about);
   const cancel = () => shell?.cancel();
   const confirm = () => shell?.confirm();
   const keep = (seq: number) => shell?.keep(seq);
@@ -322,6 +331,7 @@ export function mount<S extends Scene>(ui: GameUi<S>): void {
             displayOpen = false;
             render();
           }}
+          point={point}
         />,
       ),
     );
@@ -336,6 +346,10 @@ export function mount<S extends Scene>(ui: GameUi<S>): void {
     shell = s;
     onMutePersist((muted) => s.saveAudio({ muted }));
     if (document.documentElement.dataset.muted === 'true') setMuted(true);
+    s.onPoint((ids, focus) => {
+      point = { ids, focus: point.focus + (focus ? 1 : 0) };
+      render();
+    });
     s.onTool((id) => {
       if (id === 'display') {
         displayOpen = !displayOpen;

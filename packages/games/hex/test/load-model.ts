@@ -1,10 +1,12 @@
-// The game's ui/model.ts, bundled for Node, for the tests beside this file.
+// A file from a game's ui/, bundled for Node: importing the shared table UI needs a bundler.
 import { join } from 'node:path';
 import { build } from 'esbuild';
 
-export async function loadModel() {
+export const loadModel = () => loadUi(join(import.meta.dirname, '../ui/model.ts'));
+
+export async function loadUi(file: string) {
   const res = await build({
-    entryPoints: [join(import.meta.dirname, '../ui/model.ts')],
+    entryPoints: [file],
     bundle: true,
     format: 'esm',
     platform: 'node',

@@ -75,6 +75,15 @@ Something a table may change about a **Game** when it is set up, such as Hex's b
 default. A table that changes nothing plays the game as it comes, and one that changes something says so.
 _Avoid_: variant, setting (settings belong to the player), house rule.
 
+**Tutorial**:
+What teaches a **Game** by playing it: a fixed seed, scripted moves for the other seats, and steps that each say one thing.
+Data beside the game, in `tutorial.json`.
+_Avoid_: walkthrough, onboarding, tour
+
+**Lesson**:
+A **Tutorial** being played on a player's own device. It keeps its place, and players open it with `Learn`.
+_Avoid_: practice game, demo
+
 **Reference game**:
 A first-party **Game** that shows the **Kit** in use; original **Games** come from **Designers**.
 _Avoid_: sample, demo

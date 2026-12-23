@@ -52,12 +52,16 @@ export type ToFrame =
   | { t: 'settings'; settings: Settings }
   | { t: 'platform'; platform: Platform }
   | { t: 'panel-open'; open: boolean }
-  | { t: 'tool'; id: string };
+  | { t: 'tool'; id: string }
+  /** What a lesson is talking about, by the ids the game gives the things on its table. An empty list points at nothing. `focus` also
+   * moves the keyboard to the first of them. */
+  | { t: 'point'; ids: string[]; focus?: boolean };
 /** Game frame to shell. The shell checks `move` against the frame's legal moves; anything else goes to the
  * server, whose refusal carries the rules' own plain-text reason (T-4). */
 /** `shown` acknowledges that the UI has drawn frame `seq`, so the shell offers the turn only on a board the player sees. */
 export type ToShell =
-  | { t: 'propose'; move: Json }
+  /** `about` says what the thing tried is, in a sentence. The shell shows it beside the rules' reason when they refuse the move. */
+  | { t: 'propose'; move: Json; about?: string }
   | { t: 'cancel' }
   | { t: 'keep'; seq: number }
   | { t: 'confirm' }
@@ -85,7 +89,7 @@ export function agreeProtocol(ours: readonly number[], theirs: readonly number[]
 }
 
 export type ShellBridge = {
-  propose(move: Json): void;
+  propose(move: Json, about?: string): void;
   cancel(): void;
   /** Keeps the lapsed move offered with frame `seq`. The shell ignores it once the player has done anything else. */
   keep(seq: number): void;
@@ -94,6 +98,8 @@ export type ShellBridge = {
   hud(hud: HudInfo): void;
   toolClosed(id: string): void;
   onTool(handler: (id: string) => void): () => void;
+  /** Calls `handler` with what a lesson points at, now and on each change. `focus` asks for the keyboard to go to the first. */
+  onPoint(handler: (ids: string[], focus: boolean) => void): () => void;
   setContrast(contrast: 'more' | 'standard'): void;
   saveAudio(audio: AudioSettings): void;
   saveGraphics(graphics: GraphicsTier): void;
@@ -108,6 +114,8 @@ export function connectToShell(onFrame: (msg: ToGame) => void): Promise<ShellBri
       const port = e.ports[0];
       const send = (msg: ToShell) => port.postMessage(msg);
       const toolListeners = new Set<(id: string) => void>();
+      const pointListeners = new Set<(ids: string[], focus: boolean) => void>();
+      let pointed: string[] = [];
       // A full-height body keeps its box when its content spills past it, so overflow counts too, measured after each frame and settings change.
       const body = document.body;
       const report = () => send({ t: 'size', viewport: innerHeight, height: Math.max(document.documentElement.scrollHeight, Math.ceil(body.getBoundingClientRect().bottom + parseFloat(getComputedStyle(body).marginBottom))) });
@@ -120,6 +128,9 @@ export function connectToShell(onFrame: (msg: ToGame) => void): Promise<ShellBri
         else if (msg?.t === 'panel-open') document.documentElement.dataset.shellPanelOpen = msg.open ? 'true' : 'false';
         else if (msg?.t === 'tool') {
           for (const listener of toolListeners) listener(msg.id);
+        } else if (msg?.t === 'point') {
+          pointed = msg.ids;
+          for (const listener of pointListeners) listener(pointed, msg.focus === true);
         } else if (msg?.t === 'frame') {
           onFrame(msg); // a game UI draws synchronously here
           send({ t: 'shown', seq: msg.frame.seq });
@@ -131,7 +142,7 @@ export function connectToShell(onFrame: (msg: ToGame) => void): Promise<ShellBri
       // A game laid out for its viewport reports its frame height and keeps the full-viewport table (ADR 0005 (b)5); one whose content is taller gets the flow layout, sized to the content.
       new ResizeObserver(report).observe(document.body);
       resolve({
-        propose: (move) => send({ t: 'propose', move }),
+        propose: (move, about) => send({ t: 'propose', move, ...(about ? { about } : {}) }),
         cancel: () => send({ t: 'cancel' }),
         keep: (seq) => send({ t: 'keep', seq }),
         confirm: () => send({ t: 'confirm' }),
@@ -141,6 +152,11 @@ export function connectToShell(onFrame: (msg: ToGame) => void): Promise<ShellBri
         onTool: (handler) => {
           toolListeners.add(handler);
           return () => toolListeners.delete(handler);
+        },
+        onPoint: (handler) => {
+          pointListeners.add(handler);
+          handler(pointed, false);
+          return () => pointListeners.delete(handler);
         },
         setContrast: (contrast) => send({ t: 'contrast', contrast }),
         saveAudio: (audio) => send({ t: 'audio', audio }),

@@ -1,0 +1,95 @@
+{
+  "seats": 2,
+  "seed": "learn-terraces-38",
+  "options": {
+    "length": "short"
+  },
+  "steps": [
+    {
+      "text": "Grow the biggest garden beds. The highest score wins when the garden is full.",
+      "point": ["seat:s0", "seat:s1"]
+    },
+    {
+      "text": "These two tiles are yours, and only you can see them. Place a Bloom on the middle square.",
+      "point": ["tile:t-17", "tile:t-25", "cell:2,2"],
+      "moves": [{ "kind": "place", "x": 2, "y": 2 }],
+      "instead": "It could go anywhere, but start in the middle."
+    },
+    {
+      "text": "A tile on its own scores 1. Now draw from the bag, which ends your turn.",
+      "point": ["bag"],
+      "moves": [{ "kind": "draw" }]
+    },
+    {
+      "text": "Every tile after the first must touch one already down, side to side. Place your next Bloom right beside the first.",
+      "others": [
+        { "seat": "s1", "move": { "kind": "place", "tile": "t-12", "x": 2, "y": 1 } },
+        { "seat": "s1", "move": { "kind": "draw" } }
+      ],
+      "point": ["cell:3,2"],
+      "moves": [{ "kind": "place", "x": 3, "y": 2 }],
+      "instead": "That is allowed, but place it to the right of your Bloom to see how beds score."
+    },
+    {
+      "text": "Two Blooms in one bed, so you scored 2. You score the whole bed each time you add to it.",
+      "point": ["laid:2,2", "laid:3,2", "seat:s0"]
+    },
+    {
+      "text": "Draw to end your turn.",
+      "point": ["bag"],
+      "moves": [{ "kind": "draw" }]
+    },
+    {
+      "text": "Your rival joined the same bed and scored 3. Beds belong to nobody.",
+      "others": [
+        { "seat": "s1", "move": { "kind": "place", "tile": "t-21", "x": 1, "y": 2 } },
+        { "seat": "s1", "move": { "kind": "draw" } }
+      ],
+      "point": ["laid:1,2", "seat:s1"]
+    },
+    {
+      "text": "Take it back. Choose your Bloom, then a square under the bed.",
+      "point": ["tile:t-17", "tile:t-25", "tile:t-13", "cell:1,3", "cell:2,3", "cell:3,3"],
+      "moves": [
+        { "kind": "place", "tile": "t-17", "x": 1, "y": 3 },
+        { "kind": "place", "tile": "t-17", "x": 2, "y": 3 },
+        { "kind": "place", "tile": "t-17", "x": 3, "y": 3 },
+        { "kind": "place", "tile": "t-25", "x": 1, "y": 3 },
+        { "kind": "place", "tile": "t-25", "x": 2, "y": 3 },
+        { "kind": "place", "tile": "t-25", "x": 3, "y": 3 },
+        { "kind": "place", "tile": "t-13", "x": 1, "y": 3 },
+        { "kind": "place", "tile": "t-13", "x": 2, "y": 3 },
+        { "kind": "place", "tile": "t-13", "x": 3, "y": 3 }
+      ],
+      "instead": "Use the Bloom, on one of the three squares under the bed."
+    },
+    {
+      "text": "That was worth 4. In a full game you can undo a tile until you draw, but not after. Draw now.",
+      "point": ["bag"],
+      "moves": [{ "kind": "draw" }]
+    },
+    {
+      "text": "Now your Herb. Only sides count, not corners. Find a square that joins the Herb already down.",
+      "others": [
+        { "seat": "s1", "move": { "kind": "place", "tile": "t-10", "x": 2, "y": 0 } },
+        { "seat": "s1", "move": { "kind": "draw" } }
+      ],
+      "point": ["tile:t-8", "laid:2,1"],
+      "moves": [{ "kind": "place", "tile": "t-8", "x": 1, "y": 1 }, { "kind": "place", "tile": "t-8", "x": 3, "y": 1 }],
+      "instead": "Use the Herb, on a square to the left or right of the other Herb."
+    },
+    {
+      "text": "2 more points. Draw to end your turn.",
+      "point": ["bag"],
+      "moves": [{ "kind": "draw" }]
+    },
+    {
+      "text": "You lead 9 to 6. In a full game, watch what you leave behind: a big bed with room beside it is your rival’s next score.",
+      "others": [
+        { "seat": "s1", "move": { "kind": "place", "tile": "t-19", "x": 3, "y": 0 } },
+        { "seat": "s1", "move": { "kind": "draw" } }
+      ],
+      "point": ["seat:s0", "seat:s1"]
+    }
+  ]
+}

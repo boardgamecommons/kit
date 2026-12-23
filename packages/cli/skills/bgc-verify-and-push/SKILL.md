@@ -12,6 +12,7 @@ bgc rules check <game folder> --json        # "ok":true, "locked":true, "unresol
 bgc fuzz <game folder> --seeds 20 --json    # {"leaks":0,"nondeterministic":0}
 bgc sim <game folder> --seed 1 --json       # an outcome
 bgc bots <game folder> --matches 20 --json  # completed equals matches, deadlocks 0
+bgc tutorial check <game folder> --json     # "ok":true, when there is a tutorial.json (bgc-tutorial writes one)
 bgc push <game folder> --registry <url> --json
 ```
 

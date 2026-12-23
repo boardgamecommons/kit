@@ -1,0 +1,72 @@
+{
+  "seats": 2,
+  "you": "s1",
+  "seed": "learn-hex",
+  "options": { "size": 7 },
+  "steps": [
+    {
+      "text": "Join your two edges with one unbroken chain of stones. Yours are the left and the right.",
+      "point": ["rail:left", "rail:right"]
+    },
+    {
+      "others": [{ "seat": "s0", "move": { "kind": "place", "q": 3, "r": 3 } }],
+      "text": "Your opponent opened in the middle, the best place on the board. On your first turn you may take that stone instead of placing one. Take it.",
+      "point": ["cell:3,3"],
+      "moves": [{ "kind": "swap" }],
+      "instead": "You could place a stone, but the one in the middle is worth more. Take it."
+    },
+    {
+      "others": [{ "seat": "s0", "move": { "kind": "place", "q": 5, "r": 3 } }],
+      "text": "Your opponent blocks the way right. Don’t crawl along one cell at a time: jump ahead to F3.",
+      "point": ["cell:5,2"],
+      "moves": [{ "kind": "place", "q": 5, "r": 2 }],
+      "instead": "That works too slowly here. Jump to F3."
+    },
+    {
+      "text": "That is a bridge. Two empty cells join your stones, and your opponent can only fill one of them.",
+      "point": ["cell:3,3", "cell:4,2", "cell:4,3", "cell:5,2"]
+    },
+    {
+      "others": [{ "seat": "s0", "move": { "kind": "place", "q": 4, "r": 3 } }],
+      "text": "They filled one. Fill the other, and the bridge holds.",
+      "point": ["cell:4,2"],
+      "moves": [{ "kind": "place", "q": 4, "r": 2 }],
+      "instead": "Not yet: your bridge is about to be cut. Fill E3."
+    },
+    {
+      "text": "An edge works the same way. F3 touches two empty cells on the right edge, so that side is already safe.",
+      "point": ["cell:6,1", "cell:6,2", "rail:right"]
+    },
+    {
+      "others": [{ "seat": "s0", "move": { "kind": "place", "q": 1, "r": 3 } }],
+      "text": "Now the left. Bridge past the block to B5.",
+      "point": ["cell:1,4"],
+      "moves": [{ "kind": "place", "q": 1, "r": 4 }],
+      "instead": "Look for the bridge: B5 shares two empty cells with your stone in the middle."
+    },
+    {
+      "others": [{ "seat": "s0", "move": { "kind": "place", "q": 2, "r": 3 } }],
+      "text": "Another cut. Where does your bridge still hold?",
+      "point": ["cell:1,4", "cell:3,3"],
+      "moves": [{ "kind": "place", "q": 2, "r": 4 }],
+      "instead": "Fill the empty cell that touches both of your stones: C5."
+    },
+    {
+      "others": [{ "seat": "s0", "move": { "kind": "place", "q": 0, "r": 4 } }],
+      "text": "They took one way to the left edge. Take the other.",
+      "point": ["rail:left"],
+      "moves": [{ "kind": "place", "q": 0, "r": 5 }],
+      "instead": "B5 still touches one empty cell on the left edge: A6."
+    },
+    {
+      "others": [{ "seat": "s0", "move": { "kind": "place", "q": 6, "r": 2 } }],
+      "text": "One more stone wins it.",
+      "point": ["rail:right"],
+      "moves": [{ "kind": "place", "q": 6, "r": 1 }],
+      "instead": "F3 still touches one empty cell on the right edge: G2."
+    },
+    {
+      "text": "Your edges are joined, so you win. Hex can’t end in a draw: blocking them for good means joining your own."
+    }
+  ]
+}
