@@ -1,5 +1,5 @@
 // The shell's only persistent state, in localStorage: this browser's seat tokens, one per table, and its settings.
-import type { BotDifficulty, Settings } from '@boardgamecommons/core';
+import type { BotDifficulty, ChangedOption, OptionValues, Settings } from '@boardgamecommons/core';
 import type { MatchOutcomeResult } from './match-summary.ts';
 
 export type SeatEntry = {
@@ -296,15 +296,16 @@ export type OpenTableListing = {
   openHumanSeats: number;
   hostNickname: string | null;
   turnSeconds: number | null;
+  changedOptions?: ChangedOption[];
   created: number;
   joinUrl: string;
   visibility?: TableVisibility;
 };
 
 /** Starts a table on a private link with bots in `bots`, seats this browser, and returns the table id. */
-export async function startTable(linkToken: string, seatCount: number, bots: number[], nickname: string, turnSeconds?: number, botDifficulty?: BotDifficulty, visibility: TableVisibility = 'private') {
+export async function startTable(linkToken: string, seatCount: number, bots: number[], nickname: string, turnSeconds?: number, botDifficulty?: BotDifficulty, visibility: TableVisibility = 'private', options?: OptionValues) {
   const id = testerId();
-  const t = await api('POST', '/tables', { linkToken, seats: seatCount, bots, ...(botDifficulty ? { botDifficulty } : {}), turnSeconds, testerId: id, visibility });
+  const t = await api('POST', '/tables', { linkToken, seats: seatCount, bots, ...(botDifficulty ? { botDifficulty } : {}), ...(options ? { options } : {}), turnSeconds, testerId: id, visibility });
   if (t.error) return t as ApiError;
   const j = await joinTable(t.tableId, nickname);
   if ('error' in j) return j;

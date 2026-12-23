@@ -29,7 +29,7 @@ export function describeEvent(event: GameEvent, seatNames: Record<SeatId, string
       const scores = event.scores && typeof event.scores === 'object' && !Array.isArray(event.scores) ? (event.scores as Record<string, unknown>) : {};
       const moon = typeof event.moon === 'string' ? event.moon : null;
       const breakdown = Object.entries(points)
-        .map(([s, p]) => `${who(s)} +${Number(p)}${typeof scores[s] === 'number' ? ` (${scores[s]})` : ''}`)
+        .map(([s, p]) => `${who(s)} ${Number(p) < 0 ? '−' : '+'}${Math.abs(Number(p))}${typeof scores[s] === 'number' ? ` (${scores[s]})` : ''}`)
         .join(', ');
       const moonNote = moon ? ` (${who(moon)} shot the moon!)` : '';
       return breakdown ? `Hand ${hand} scored${moonNote} — ${breakdown}` : `Hand ${hand} scored${moonNote}`;

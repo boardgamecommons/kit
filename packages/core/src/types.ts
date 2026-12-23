@@ -26,10 +26,31 @@ export interface Rng {
   shuffle<T>(items: readonly T[]): T[];
 }
 
+export type OptionValue = boolean | number | string;
+/** An option's value by its id. */
+export type OptionValues = { [id: string]: OptionValue };
+
+/** A choice a table makes before it starts. Labels are what players read, so keep them to a name. */
+export type GameOption = {
+  id: string;
+  label: string;
+  /** The seat counts that may change it, such as `[7, 8]`. Omitted means all of them. */
+  seats?: number[];
+} & (
+  | { kind: 'switch'; default: boolean }
+  /** Whole numbers from `min` to `max`, `step` apart (1 when omitted). */
+  | { kind: 'range'; min: number; max: number; step?: number; default: number }
+  | { kind: 'choice'; choices: { value: string; label: string }[]; default: string }
+);
+
+/** An option a table changed from its default. `text` is the value as players read it. */
+export type ChangedOption = { id: string; label: string; value: OptionValue; text: string };
+
 export interface SetupCtx {
   seats: readonly SeatId[];
   rng: Rng;
-  options?: Json;
+  /** Every option in `Game.options`, checked, with defaults filled in. Absent when the game declares none. */
+  options?: OptionValues;
 }
 
 export type MoveResult<S> =
@@ -54,6 +75,8 @@ export interface Game<S extends Json = Json, M extends Json = Json, V extends Js
   name: string;
   minSeats: number;
   maxSeats: number;
+  /** What a table may choose before it starts. The kernel checks the choices and hands them to `setup`. */
+  options?: GameOption[];
   /** Set false when the seed or action log must stay private after the match ends. */
   publicReplay?: boolean;
   /** Public choices for a simultaneous ballot, or null outside the voting phase. */
@@ -99,7 +122,8 @@ export interface MatchRecord {
   bots: SeatId[];
   botDifficulty?: BotDifficulty;
   seed: string; // server secret, 256-bit hex
-  options?: Json;
+  /** Every option's value. Absent for a game with no options, and at tables older than options. */
+  options?: OptionValues;
   seq: number;
   state: Json;
   log: LogEntry[];

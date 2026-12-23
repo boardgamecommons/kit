@@ -10,7 +10,7 @@ const score = (v: unknown, seat: string | null) => (seat ? ((v as { scores: Reco
 mount({
   model,
   ...painted(art),
-  board: 'Garden terrace 6 by 6 board',
+  board: 'Garden terrace board',
   describeEvent,
   onFrame(next, prev) {
     if (!prev) return;

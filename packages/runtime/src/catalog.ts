@@ -22,8 +22,8 @@ const FIRST_PARTY_LISTED: Record<string, string> = { hearts: 'Hearts', hex: 'Hex
 /** A public table nobody has filled in this long is no longer offered to strangers. */
 const PUBLIC_TABLE_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 
-export type Version = { version_id: string; game_id: string; semver: string; name: string; digest: string; ui: string | null; min_seats: number; max_seats: number; ai: string | null; host_protocol: number; bot_difficulty: number; revoked: string | null; created: number };
-export type Table = { table_id: string; version_id: string; link_token: string; seats: number; bots: string; bot_difficulty: string | null; turn_seconds: number | null; visibility: TableVisibility; created: number;
+export type Version = { version_id: string; game_id: string; semver: string; name: string; digest: string; ui: string | null; min_seats: number; max_seats: number; ai: string | null; host_protocol: number; bot_difficulty: number; /** The declared `Game.options` (JSON), or null for none. */ options: string | null; revoked: string | null; created: number };
+export type Table = { table_id: string; version_id: string; link_token: string; seats: number; bots: string; bot_difficulty: string | null; /** Every option's value (JSON), or null when the version declares none. */ options: string | null; turn_seconds: number | null; visibility: TableVisibility; created: number;
   /** `started` is null while a table waits for its players.
    * Playtest results (R-6, ADR 0003): the room reports each commit; `ended`, `winners` (JSON), and optional `scores` (JSON) once it has an outcome. */
   moves: number; last_move: number | null; started: number | null; ended: number | null; winners: string | null; scores: string | null;
@@ -108,6 +108,9 @@ export function catalogOn(db: Db) {
   db.exec('CREATE INDEX IF NOT EXISTS idx_tables_visibility_ended_created ON tables(visibility, ended, created);');
   if (!db.all<{ name: string }>('PRAGMA table_info(tables)').some((c) => c.name === 'bot_difficulty'))
     db.exec('ALTER TABLE tables ADD COLUMN bot_difficulty TEXT;');
+  // Issue 116: what a version lets a table choose, and what each table chose. Older rows have none.
+  for (const name of ['versions', 'tables'])
+    if (!db.all<{ name: string }>(`PRAGMA table_info(${name})`).some((c) => c.name === 'options')) db.exec(`ALTER TABLE ${name} ADD COLUMN options TEXT;`);
   // Waitlist deduplication: normalise existing contacts to lowercase, drop duplicates, and enforce UNIQUE(contact, tier).
   if (!db.all<{ name: string }>('PRAGMA index_list(waitlist)').some((i) => i.name === 'idx_waitlist_contact_tier')) {
     db.transaction(() => {
@@ -128,10 +131,10 @@ export function catalogOn(db: Db) {
     /** Clears a game for the public directory under this exact name; null takes it off. */
     setListedName: (gameId: string, name: string | null) => run('UPDATE games SET listed_name = ? WHERE game_id = ?', name, gameId).changes === 1,
     /** Adds a version and moves the game's link to it, creating the link on a first publish. */
-    addVersion(v: Omit<Version, 'revoked' | 'created' | 'host_protocol' | 'bot_difficulty'> & { host_protocol?: number; bot_difficulty?: number }, newLinkToken: string, owner: string | null = null) {
+    addVersion(v: Omit<Version, 'revoked' | 'created' | 'host_protocol' | 'bot_difficulty' | 'options'> & { host_protocol?: number; bot_difficulty?: number; options?: string | null }, newLinkToken: string, owner: string | null = null) {
       const listedName = owner === null ? FIRST_PARTY_LISTED[v.game_id] ?? null : null;
       db.transaction(() => {
-        run('INSERT INTO versions (version_id, game_id, semver, name, digest, ui, min_seats, max_seats, ai, host_protocol, bot_difficulty, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', v.version_id, v.game_id, v.semver, v.name, v.digest, v.ui, v.min_seats, v.max_seats, v.ai, v.host_protocol ?? 1, v.bot_difficulty ?? 0, Date.now());
+        run('INSERT INTO versions (version_id, game_id, semver, name, digest, ui, min_seats, max_seats, ai, host_protocol, bot_difficulty, options, created) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', v.version_id, v.game_id, v.semver, v.name, v.digest, v.ui, v.min_seats, v.max_seats, v.ai, v.host_protocol ?? 1, v.bot_difficulty ?? 0, v.options ?? null, Date.now());
         run('INSERT INTO games (game_id, link_token, latest, owner, listed_name) VALUES (?, ?, ?, ?, ?) ON CONFLICT (game_id) DO UPDATE SET latest = excluded.latest', v.game_id, newLinkToken, v.version_id, owner, listedName);
       });
     },
@@ -168,9 +171,9 @@ export function catalogOn(db: Db) {
         return { publicKey, privateKeyJwk };
       });
     },
-    addTable: (t: Omit<Table, 'created' | 'moves' | 'last_move' | 'started' | 'ended' | 'winners' | 'scores' | 'rematch_table_id' | 'bot_difficulty' | 'visibility'> & { bot_difficulty?: string | null; visibility?: TableVisibility }) => {
+    addTable: (t: Omit<Table, 'created' | 'moves' | 'last_move' | 'started' | 'ended' | 'winners' | 'scores' | 'rematch_table_id' | 'bot_difficulty' | 'options' | 'visibility'> & { bot_difficulty?: string | null; options?: string | null; visibility?: TableVisibility }) => {
       const now = Date.now();
-      return run('INSERT INTO tables (table_id, version_id, link_token, seats, bots, bot_difficulty, turn_seconds, visibility, created, started) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', t.table_id, t.version_id, t.link_token, t.seats, t.bots, t.bot_difficulty ?? null, t.turn_seconds, t.visibility ?? 'private', now, startedAtOnce(t, now));
+      return run('INSERT INTO tables (table_id, version_id, link_token, seats, bots, bot_difficulty, options, turn_seconds, visibility, created, started) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', t.table_id, t.version_id, t.link_token, t.seats, t.bots, t.bot_difficulty ?? null, t.options ?? null, t.turn_seconds, t.visibility ?? 'private', now, startedAtOnce(t, now));
     },
     markStarted: (id: string, now = Date.now()) => run('UPDATE tables SET started = COALESCE(started, ?) WHERE table_id = ?', now, id),
     dropTable: (id: string) => run('DELETE FROM tables WHERE table_id = ?', id),
@@ -182,8 +185,8 @@ export function catalogOn(db: Db) {
         if (current.rematch_table_id) return { tableId: current.rematch_table_id, created: false as const, table: current };
         beforeCreate?.();
         const now = Date.now();
-        run('INSERT INTO tables (table_id, version_id, link_token, seats, bots, bot_difficulty, turn_seconds, visibility, created, started) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-          candidateId, current.version_id, current.link_token, current.seats, current.bots, current.bot_difficulty ?? null, current.turn_seconds, current.visibility === 'private' ? 'private' : 'unlisted', now, startedAtOnce(current, now));
+        run('INSERT INTO tables (table_id, version_id, link_token, seats, bots, bot_difficulty, options, turn_seconds, visibility, created, started) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          candidateId, current.version_id, current.link_token, current.seats, current.bots, current.bot_difficulty ?? null, current.options, current.turn_seconds, current.visibility === 'private' ? 'private' : 'unlisted', now, startedAtOnce(current, now));
         run('UPDATE tables SET rematch_table_id = ? WHERE table_id = ? AND rematch_table_id IS NULL', candidateId, tableId);
         return { tableId: candidateId, created: true as const, table: current };
       });

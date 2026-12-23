@@ -3,13 +3,13 @@
   "sizeHeadroomPct": 5,
   "perfHeadroomMultiplier": 4,
   "tarballs": {
-    "core": { "bytes": 17431, "budgetBytes": 18303 },
+    "core": { "bytes": 20977, "budgetBytes": 22026 },
     "tabletop": { "bytes": 3887, "budgetBytes": 4082 },
     "sandbox": { "bytes": 7600, "budgetBytes": 7980 },
-    "runtime": { "bytes": 200334, "budgetBytes": 210351 },
+    "runtime": { "bytes": 212078, "budgetBytes": 222682 },
     "cli": { "bytes": 366419, "budgetBytes": 384740 },
     "presentation": { "bytes": 55101, "budgetBytes": 57857 },
-    "shell": { "bytes": 87336, "budgetBytes": 91703 },
+    "shell": { "bytes": 91896, "budgetBytes": 96491 },
     "host": { "bytes": 245951, "budgetBytes": 258249 }
   },
   "tarballsTotal": { "bytes": 984059, "budgetBytes": 1033262 },

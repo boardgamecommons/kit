@@ -33,7 +33,8 @@ test('bgc push refuses a bad AI disclosure and publishes nothing', async () => {
       assert.match(run.stderr, message, label);
     }
     write(good);
-    assert.match((await push(stack, dir)).versionId, /^hex@1\.0\.0\+/, 'the same semver is still free after the refusals');
+    const { version } = JSON.parse(readFileSync(join(dir, 'bgc.json'), 'utf8'));
+    assert.ok((await push(stack, dir)).versionId.startsWith(`hex@${version}+`), 'the same semver is still free after the refusals');
   });
 });
 

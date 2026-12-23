@@ -28,7 +28,7 @@ export const HARBOUR_WATCH_RULES_SPEC = {
   status: 'locked',
   state: [
     { name: 'seats', initial: 'The seats in join order.' },
-    { name: 'roles', initial: "One role id each, shuffled: 2 Smugglers (x1, x2) at 5-6 seats, 3 at 7-8; the rest Wardens (w1...). Smugglers also see each other's." },
+    { name: 'roles', initial: "One role id each, shuffled: 2 Smugglers (x1, x2) at 5-6 seats, 3 at 7-8 (2 if the table sets the Smugglers option to Two); the rest Wardens (w1...). Smugglers also see each other's, unless the table turns that option off." },
     { name: 'master', initial: 'A random seat, by the match rng.' },
     { name: 'deck', initial: 'All 26 crates from cards.csv (16 clean, 10 contraband), shuffled, less those dealt.' },
     { name: 'discard', initial: 'Empty; reshuffled into the deck when it holds fewer than 5.' },
@@ -50,7 +50,7 @@ export const HARBOUR_WATCH_RULES_SPEC = {
     { kind: 'detain', phases: ['detain'], params: { seat: 'Another free seat.' }, revealsHidden: true },
   ],
   invariants: [
-    { id: 'roles-stay-hidden', rule: "A Warden never sees another seat's role until it is detained or the game ends; a Smuggler sees only the other Smugglers'." },
+    { id: 'roles-stay-hidden', rule: "A Warden never sees another seat's role until it is detained or the game ends; a Smuggler sees only the other Smugglers', and not even those when the crew option is off." },
     { id: 'stamps-anonymous', rule: 'A pending vote or stamp is in no frame; a revealed inspection lists its crates sorted, never by seat.' },
     { id: 'crates-conserved', rule: 'Deck plus hands plus pending stamps plus discard always holds all 26 crates.' },
     { id: 'game-ends', rule: 'Every third round at the latest moves a track, and a track at 5 ends the game.' },
@@ -87,6 +87,7 @@ function buildHarbourWatchRulebook(): GameRulebook {
         summary: 'Played with 5–8 players and a 26-crate deck (16 clean, 10 contraband).',
         bullets: [
           { term: 'Roles', text: 'Roles are dealt secretly at the start: 2 Smugglers with 5–6 players or 3 with 7–8 players, and the rest Wardens. Smugglers know who the other Smugglers are.' },
+          { term: 'Table options', text: 'A table can keep the Smugglers from knowing each other, and 7 or 8 players can play against 2 Smugglers instead of 3.' },
           { term: 'Deck', text: 'The 26-crate deck (16 clean, 10 contraband) is shuffled at the start of the match.' },
           { term: 'Hands', text: 'Each player starts with 2 crates in hand.' },
           { term: 'First Harbourmaster', text: 'One player is chosen at random to start as Harbourmaster.' },
@@ -147,7 +148,10 @@ export const SHELL_RULEBOOKS: Record<string, GameRulebook> = {
         id: 'roles-setup',
         label: 'Roles & Setup',
         summary: '13 cards dealt to each seat. Pass 3 cards before tricks begin (left, right, across, hold).',
-        bullets: [{ term: 'Opening lead', text: 'The holder of the 2 of Clubs leads trick 1.' }],
+        bullets: [
+          { term: 'Opening lead', text: 'The holder of the 2 of Clubs leads trick 1.' },
+          { term: 'Passing cards off', text: 'Every hand is kept as dealt.' },
+        ],
       },
       {
         id: 'turn-phases',
@@ -161,7 +165,7 @@ export const SHELL_RULEBOOKS: Record<string, GameRulebook> = {
         summary: 'Select cards to pass or play one legal card on your turn.',
         bullets: [{ term: 'Pass / Play', text: 'Confirm your selection in the turn bar to lock it in.' }],
       },
-      { id: 'win-conditions', label: 'Win Conditions', badge: 'Core', summary: 'Lowest score wins once any player reaches 100 points. Taking all 26 penalty points gives 0 to you and +26 to opponents.' },
+      { id: 'win-conditions', label: 'Win Conditions', badge: 'Core', summary: 'Lowest score wins once any player reaches 100 points. Taking all 26 penalty points shoots the moon.', bullets: [{ term: 'Shooting the moon', text: 'Opponents take 26 each. At a table set to “Shooter −26”, you lose 26 instead.' }] },
     ],
   },
   hex: {
@@ -169,8 +173,8 @@ export const SHELL_RULEBOOKS: Record<string, GameRulebook> = {
     title: 'Hex',
     seats: '2 players',
     sections: [
-      { id: 'overview', label: 'Overview', badge: '2P', summary: 'Two-player connection duel on an 11×11 rhombus board with no draws.' },
-      { id: 'roles-setup', label: 'Roles & Setup', summary: 'Each player owns one pair of opposite borders on an initially empty grid.' },
+      { id: 'overview', label: 'Overview', badge: '2P', summary: 'Two-player connection duel on a rhombus board with no draws.' },
+      { id: 'roles-setup', label: 'Roles & Setup', summary: 'Each player owns one pair of opposite borders on an initially empty grid.', bullets: [{ term: 'Board size', text: '11×11, or 7×7, 9×9 or 13×13.' }] },
       {
         id: 'turn-phases',
         label: 'Turn Phases',
@@ -190,13 +194,14 @@ export const SHELL_RULEBOOKS: Record<string, GameRulebook> = {
         id: 'overview',
         label: 'Overview',
         badge: '2–4P',
-        summary: 'Build connected garden beds on a 6×6 terrace grid using a 40-tile bag of herb, bloom, vine, and pond tiles.',
+        summary: 'Build connected garden beds on a shared terrace grid using a bag of herb, bloom, vine, and pond tiles.',
       },
       {
         id: 'roles-setup',
         label: 'Roles & Setup',
-        summary: 'Played with 2–4 players on an empty 6×6 grid and a shuffled 40-tile bag (10 each of herb, bloom, vine, and pond).',
+        summary: 'Played with 2–4 players on an empty grid and a shuffled bag, with equal numbers of herb, bloom, vine, and pond.',
         bullets: [
+          { term: 'Length', text: 'Standard is 6×6 with a 40-tile bag, Short 5×5 with 28 tiles, and Long 7×7 with 56.' },
           { term: 'Starting hand', text: 'Each player draws 2 tiles and keeps them hidden from everyone else.' },
           { term: 'Tile bag', text: 'Remaining tiles stay hidden in the bag and are drawn one at a time at the end of each turn.' },
         ],

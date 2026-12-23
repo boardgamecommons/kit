@@ -1,6 +1,6 @@
 // sim, bots and fuzz: headless matches through the same kernel the rooms run.
-import { act, admit, botMove, createRng, describeProblem, hostOf, mcts, replay, sha256Hex, startMatch, stateHash } from '@boardgamecommons/core';
-import type { Game, GameHost, Json, MatchRecord, Outcome, SeatId } from '@boardgamecommons/core';
+import { act, admit, botMove, createRng, describeOptions, describeProblem, hostOf, mcts, optionChoices, optionRuns, replay, resolveOptions, sha256Hex, startMatch, stateHash } from '@boardgamecommons/core';
+import type { Game, GameHost, Json, MatchRecord, OptionRun, OptionValue, OptionValues, Outcome, SeatId } from '@boardgamecommons/core';
 
 const MOVE_CAP = 20_000;
 const MCTS_ITERATIONS = 50;
@@ -11,12 +11,35 @@ export function seatsFor(game: Game, wanted?: number): SeatId[] {
   return Array.from({ length: n }, (_, i) => `s${i}`);
 }
 
+/** `--option size=13` as the values a game takes. Whatever it can't read stays text, for the game's own refusal to name. */
+export function parseOptions(game: Game, given: string[] | undefined, seats: number): OptionValues | undefined {
+  if (!given?.length) return undefined;
+  const values: Record<string, OptionValue> = {};
+  for (const text of given) {
+    const at = text.indexOf('=');
+    if (at < 1) throw new Error(`--option takes a name and a value, such as size=13, not "${text}".`);
+    const [id, raw] = [text.slice(0, at), text.slice(at + 1)];
+    const option = game.options?.find((o) => o.id === id);
+    values[id] = (option ? optionChoices(option).find((c) => String(c.value) === raw)?.value : undefined) ?? raw;
+  }
+  const res = resolveOptions(game.options ?? [], values, seats);
+  if (!res.ok) throw new Error(res.error);
+  return res.values;
+}
+
+/** The setups to play: one fixed by --option, else every pair of the game's options, at `seatCount` seats or as many as each allows. */
+function setupsFor(game: Game, seatCount?: number, options?: OptionValues): OptionRun[] {
+  const seats = seatsFor(game, seatCount).length;
+  if (options) return [{ seats, options, changes: describeOptions(game.options, options) }];
+  return optionRuns(seatCount === undefined ? game : { ...game, minSeats: seats, maxSeats: seats }).runs;
+}
+
 type Pick = (rec: MatchRecord, seat: SeatId, moves: Json[]) => Json | Promise<Json>;
 type Played = { rec: MatchRecord; outcome: Outcome | null; problem?: string };
 
 /** Moves for every seat until the game ends. A game that is not over but cannot move, or that passes the cap, is a deadlock. */
-async function playMatch(game: Game, host: GameHost, seats: SeatId[], seed: string, pick: Pick): Promise<Played> {
-  let rec = await startMatch(host, { version: `${game.id}@0.0.0+cli`, seats, bots: [], seed });
+async function playMatch(game: Game, host: GameHost, seats: SeatId[], seed: string, pick: Pick, options?: OptionValues): Promise<Played> {
+  let rec = await startMatch(host, { version: `${game.id}@0.0.0+cli`, seats, bots: [], seed, options });
   for (let i = 0; i < MOVE_CAP; i++) {
     const status = await host.status(rec.state);
     if (status.outcome) return { rec, outcome: status.outcome };
@@ -38,42 +61,47 @@ async function playMatch(game: Game, host: GameHost, seats: SeatId[], seed: stri
   return { rec, outcome: null, problem: `still going after ${MOVE_CAP} moves` };
 }
 
-export async function sim(game: Game, seed: string, seatCount?: number, host: GameHost = hostOf(game)) {
-  const played = await playMatch(game, host, seatsFor(game, seatCount), seed, (rec, seat) => botMove(host, rec, seat));
+export async function sim(game: Game, seed: string, seatCount?: number, host: GameHost = hostOf(game), options?: OptionValues) {
+  const played = await playMatch(game, host, seatsFor(game, seatCount), seed, (rec, seat) => botMove(host, rec, seat), options);
   if (!played.outcome) throw new Error(`The match did not finish: ${played.problem}.`);
   return { outcome: played.outcome, hash: stateHash(played.rec.state), moves: played.rec.log.length };
 }
 
-export async function bots(game: Game, matches: number, bot: 'random' | 'mcts' | undefined, seatCount?: number) {
+/** At least one match for each setup, so `matches` is a minimum for a game with options. */
+export async function bots(game: Game, wanted: number, bot: 'random' | 'mcts' | undefined, seatCount?: number, options?: OptionValues) {
   const host = hostOf(game);
-  const seats = seatsFor(game, seatCount);
+  const setups = setupsFor(game, seatCount, options);
+  const matches = game.options?.length ? Math.max(wanted, setups.length) : wanted;
   const started = Date.now();
   let completed = 0;
   const problems: string[] = [];
   for (let m = 0; m < matches; m++) {
     const seed = sha256Hex(`bots:${m}`);
+    const setup = setups[m % setups.length];
     const pick: Pick = (rec, seat, moves) => {
       const rng = createRng(`${seed}:pick:${rec.seq}`);
       if (bot === 'random') return moves[rng.int(moves.length)];
       if (bot === 'mcts') return mcts(game, rec.state as any, seat, rng, { iterations: MCTS_ITERATIONS });
       return botMove(host, rec, seat);
     };
-    const played = await playMatch(game, host, seats, seed, pick).catch((e: Error) => ({ outcome: null, problem: e.message }));
+    const played = await playMatch(game, host, seatsFor(game, setup.seats), seed, pick, setup.options).catch((e: Error) => ({ outcome: null, problem: e.message }));
     if (played.outcome) completed++;
-    else problems.push(`match ${m}: ${played.problem}`);
+    else problems.push(`match ${m}${setup.changes ? `, with ${setup.changes}` : ''}: ${played.problem}`);
   }
   return { result: { matches, completed, deadlocks: matches - completed, ms: Date.now() - started }, problems };
 }
 
-/** The runtime's admission checks (R-7, ADR 0004), run locally over whole games: `seeds` matches to the end. */
-/** Admission's seeded matches; `first` with one seed plays a single match again, as a problem's seed names it. */
-export async function fuzz(game: Game, seeds: number, seatCount?: number, first = 0) {
-  const { problems } = await admit(hostOf(game), seatsFor(game, seatCount), { matches: seeds, moves: MOVE_CAP, first });
+/** The runtime's admission checks (R-7, ADR 0004), run locally over whole games: `seeds` matches to the end, and at least
+ * one for each setup. `only` plays a single match again, as a problem's seed names it. */
+export async function fuzz(game: Game, seeds: number, seatCount?: number, only?: number, options?: OptionValues) {
+  const runs = setupsFor(game, seatCount, options);
+  const matches = only !== undefined ? 1 : game.options?.length ? Math.max(seeds, runs.length) : seeds;
+  const { problems } = await admit(hostOf(game), seatsFor(game, seatCount), { matches, moves: MOVE_CAP, first: only ?? 0, runs });
   const stuck = problems.find((p) => p.kind === 'stuck');
   if (stuck) throw new Error(`The game is stuck at ${describeProblem(stuck)}.`);
   const leaks = problems.filter((p) => p.kind === 'leak').length;
   const nondeterministic = problems.filter((p) => p.kind === 'nondeterministic').length;
-  return { result: { leaks, nondeterministic }, notes: problems.map(describeProblem) };
+  return { result: { leaks, nondeterministic }, matches, notes: problems.map(describeProblem) };
 }
 
 const isHttpUrl = (url: URL) => url.protocol === 'http:' || url.protocol === 'https:';
@@ -123,7 +151,7 @@ export async function replayTable(game: Game, tableUrl: string, registry?: strin
   }
   const sendToken = Boolean(token && shouldSendReplayToken(requestUrl, trustedRegistry ?? registry));
   const res = await fetch(requestUrl, sendToken ? { headers: { authorization: `Bearer ${token}` }, redirect: 'error' } : {});
-  const body = (await res.json().catch(() => ({}))) as { error?: string; version: string; seats: SeatId[]; bots: SeatId[]; seed: string; log: MatchRecord['log']; finalHash: string };
+  const body = (await res.json().catch(() => ({}))) as { error?: string; version: string; seats: SeatId[]; bots: SeatId[]; seed: string; options?: OptionValues; log: MatchRecord['log']; finalHash: string };
   if (!res.ok) {
     const detail = body.error ?? `The host answered ${res.status}.`;
     if (res.status === 410 && token && !sendToken) {
