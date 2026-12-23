@@ -3,7 +3,6 @@
 import { mount, painted, play } from '@boardgamecommons/presentation';
 import { art } from './art.ts';
 import { describeEvent } from './events.ts';
-import { story } from './story.ts';
 import { model } from './model.ts';
 
 const stones = (v: unknown) => (v as { board: { cells: (string | null)[] } }).board.cells.filter(Boolean).length;
@@ -13,7 +12,7 @@ mount({
   ...painted(art),
   board: 'Hex board',
   describeEvent,
-  story,
+  story: async (frame) => (await import('./story.ts')).story(frame), // only at the end of a game
   onFrame(next, prev) {
     if (prev && stones(next.frame.view) > stones(prev.frame.view)) play(stones(next.frame.view) % 5);
   },

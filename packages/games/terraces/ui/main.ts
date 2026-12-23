@@ -3,7 +3,6 @@
 import { mount, painted, play } from '@boardgamecommons/presentation';
 import { art } from './art.ts';
 import { describeEvent } from './events.ts';
-import { story } from './story.ts';
 import { model } from './model.ts';
 
 const score = (v: unknown, seat: string | null) => (seat ? ((v as { scores: Record<string, number> }).scores[seat] ?? 0) : 0);
@@ -13,7 +12,7 @@ mount({
   ...painted(art),
   board: 'Garden terrace board',
   describeEvent,
-  story,
+  story: async (frame) => (await import('./story.ts')).story(frame), // only at the end of a game
   onFrame(next, prev) {
     if (!prev) return;
     const gained = score(next.frame.view, next.frame.seat) - score(prev.frame.view, prev.frame.seat);
