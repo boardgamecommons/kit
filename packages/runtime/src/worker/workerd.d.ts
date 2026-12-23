@@ -9,6 +9,7 @@ declare module 'cloudflare:workers' {
       setAlarm(at: number): Promise<void>;
       deleteAlarm(): Promise<void>;
       getAlarm(): Promise<number | null>;
+      deleteAll(): Promise<void>;
       transactionSync<T>(fn: () => T): T;
     };
     acceptWebSocket(ws: WebSocket): void;

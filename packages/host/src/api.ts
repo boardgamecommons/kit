@@ -7,6 +7,7 @@ import { HttpError, handleApi } from '@boardgamecommons/runtime/api';
 import { catalogOn, type Db } from '@boardgamecommons/runtime/catalog';
 import { addressHash, isRateAction, seatVisitor, takeTurn } from '@boardgamecommons/runtime/limits';
 import { dispatchPushForTable, type PushRuntime } from '@boardgamecommons/runtime/push';
+import { sweepBatch } from '@boardgamecommons/runtime/retention';
 import { MatchRoom as Room } from '@boardgamecommons/runtime/room';
 import { shellSecurityHeaders } from '@boardgamecommons/runtime/security';
 import { queue } from './queue.ts';
@@ -32,6 +33,9 @@ export interface Env {
 }
 
 const DAY = 86_400_000;
+const SWEEP_EVERY_MS = 3_600_000;
+/** Between batches, so players' calls get their turn. */
+const SWEEP_PAUSE_MS = 1000;
 /** What one invocation may spend on rules. Cloudflare ends it at 5 minutes of CPU (wrangler.api.jsonc), and the
  * slowest rules take about three times their fuel. */
 const INVOCATION_MS = 90_000;
@@ -80,6 +84,32 @@ export class Catalog extends DurableObject<Env> {
   catalog = catalogOn(sqlDb(this.ctx));
   /** One publish at a time: each holds its files and an engine in memory. A waiting one's body is still unread. */
   publishing = queue(PUBLISH_TURN_MS);
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    super(ctx, env);
+    void ctx.storage.getAlarm()
+      .then((at) => (at === null ? ctx.storage.setAlarm(Date.now() + SWEEP_PAUSE_MS) : undefined))
+      .catch((e) => console.error(`sweep not scheduled: ${(e as Error).message}`));
+  }
+
+  protected async room(tableId: string, op: string, body?: unknown): Promise<{ status: number; body: any }> {
+    const { ROOMS } = this.env;
+    const res = await ROOMS.get(ROOMS.idFromName(tableId)).fetch(`http://room/room/${tableId}/${op}`, {
+      method: body === undefined ? 'GET' : 'POST',
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    return { status: res.status, body: await res.json() };
+  }
+
+  /** Deletes a batch of what is past its period (retention.ts). The next sweep is set first, so one that dies is taken up again. */
+  async alarm() {
+    await this.ctx.storage.setAlarm(Date.now() + SWEEP_EVERY_MS);
+    try {
+      if (!(await sweepBatch({ catalog: this.catalog, room: (...args) => this.room(...args) }))) await this.ctx.storage.setAlarm(Date.now() + SWEEP_PAUSE_MS);
+    } catch (e) {
+      console.error(`sweep failed: ${(e as Error).message}`);
+    }
+  }
 
   async fetch(req: Request): Promise<Response> {
     const url = new URL(req.url);
@@ -175,13 +205,7 @@ export class Catalog extends DurableObject<Env> {
     const handle = () => handleApi(req, {
       catalog,
       bucket: env.BUNDLES,
-      room: async (tableId, op, body) => {
-        const res = await env.ROOMS.get(env.ROOMS.idFromName(tableId)).fetch(`http://room/room/${tableId}/${op}`, {
-          method: body === undefined ? 'GET' : 'POST',
-          body: body === undefined ? undefined : JSON.stringify(body),
-        });
-        return { status: res.status, body: await res.json() };
-      },
+      room: (...args) => this.room(...args),
       // Sent as bytes: a string with one character outside Latin-1 doubles in size, past what a call may carry.
       admit: (rules, seats, runs) =>
         (this.ctx as unknown as { exports: { Admission: Admission } }).exports.Admission.admit(new TextEncoder().encode(rules), seats, runs).catch((e: Error) => {
