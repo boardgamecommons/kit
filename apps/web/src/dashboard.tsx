@@ -59,7 +59,7 @@ export function Dashboard({ linkToken, onGameName }: { linkToken: string; onGame
   const tablesStatus = meterLabel(tablesState);
   const capReachedError: ApiError | null =
     testersState === 'limit'
-      ? { error: 'This private link already has its 50 testers.', status: 403, code: 'TESTER_CAP_REACHED', resetsAt: data.resetsAt }
+      ? { error: `This private link already has its ${data.testersLimit} testers.`, status: 403, code: 'TESTER_CAP_REACHED', resetsAt: data.resetsAt }
       : tablesState === 'limit'
         ? { error: 'This host has reached its monthly table limit.', status: 429, code: 'MONTHLY_TABLE_CAP_REACHED', resetsAt: data.resetsAt }
         : null;

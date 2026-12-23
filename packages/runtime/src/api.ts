@@ -49,8 +49,8 @@ export class HttpError extends Error {
 const token = () => randomBytes(16).toString('hex');
 const pendingRematches = new Map<string, Promise<void>>();
 const sha256 = (s: string) => createHash('sha256').update(s).digest();
-/** Phase 1 private-link distinct tester limit (R-4). */
-const TESTER_LIMIT = 50;
+/** Distinct testers a private link admits (R-4) until the host admin sets another number. */
+const TESTERS_PER_LINK = 50;
 const RECLAIM_TTL_MS = 15 * 60 * 1000;
 const RECLAIM_RATE_LIMIT = 10;
 const RECLAIM_WINDOW_MS = 15 * 60 * 1000;
@@ -181,6 +181,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
       return catalog.designerByHash(sha256(bearer).toString('hex')) ?? (() => { throw new HttpError(403, 'That Designer token is not valid here.'); })();
     };
     const monthlyTableLimit = () => Number(catalog.setting('monthly_table_limit') ?? MONTHLY_TABLES);
+    const testerLimit = () => Number(catalog.setting('testers_per_link') ?? TESTERS_PER_LINK);
     const findOpenTable = (linkToken: string, excludeTableId?: string): string | null => {
       for (const candidate of catalog.openTablesForLink(linkToken)) {
         if (candidate.table_id === excludeTableId) continue;
@@ -227,7 +228,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
       const started = catalog.tablesSince(monthStart());
       return {
         testersUsed: catalog.testers(linkToken),
-        testersLimit: TESTER_LIMIT,
+        testersLimit: testerLimit(),
         monthlyTablesRemaining: Math.max(0, limit - started),
         monthlyTablesLimit: limit,
         resetsAt: nextMonthStart(),
@@ -344,8 +345,8 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
           throw new HttpError(400, 'turnSeconds must be a positive number of seconds, at most 30 days.');
         const testerId = parseTesterId(rawTesterId);
         // Validate tester-cap eligibility before creating a table so a 403 never leaves an orphaned table or consumes monthly quota.
-        if (catalog.testers(linkToken) >= TESTER_LIMIT && (!testerId || !catalog.hasTester(linkToken, testerId))) {
-          throw new HttpError(403, 'This private link has reached its 50-tester invite limit.', {
+        if (catalog.testers(linkToken) >= testerLimit() && (!testerId || !catalog.hasTester(linkToken, testerId))) {
+          throw new HttpError(403, `This private link has reached its ${testerLimit()}-tester invite limit.`, {
             code: 'TESTER_CAP_REACHED',
             resetsAt: nextMonthStart(),
             openTableId: findOpenTable(linkToken),
@@ -483,8 +484,8 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         const name = typeof nickname === 'string' ? nickname.trim().slice(0, 40) : '';
         if (!name) throw new HttpError(400, 'Choose a nickname to join.');
         const testerId = parseTesterId(rawTesterId);
-        if (catalog.testers(t.link_token) >= TESTER_LIMIT && (!testerId || !catalog.hasTester(t.link_token, testerId))) {
-          throw new HttpError(403, 'This private link has reached its 50-tester invite limit.', {
+        if (catalog.testers(t.link_token) >= testerLimit() && (!testerId || !catalog.hasTester(t.link_token, testerId))) {
+          throw new HttpError(403, `This private link has reached its ${testerLimit()}-tester invite limit.`, {
             code: 'TESTER_CAP_REACHED',
             resetsAt: nextMonthStart(),
             openTableId: openTableLike(t),
@@ -776,14 +777,17 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         // For a deploy to check: the host must speak every protocol its unrevoked bundles declare (ticket 66).
         admin();
         const live = catalog.liveProtocols();
-        return send(200, { protocols: { spoken: HOST_PROTOCOL_VERSIONS, live, missing: live.filter((p) => !HOST_PROTOCOL_VERSIONS.includes(p)) }, monthlyTables: { limit: monthlyTableLimit(), started: catalog.tablesSince(monthStart()) } });
+        return send(200, { protocols: { spoken: HOST_PROTOCOL_VERSIONS, live, missing: live.filter((p) => !HOST_PROTOCOL_VERSIONS.includes(p)) }, monthlyTables: { limit: monthlyTableLimit(), started: catalog.tablesSince(monthStart()) }, testersPerLink: testerLimit() });
       }
       case 'POST limits': {
         admin();
-        const { monthlyTables } = await readJson(req, 10_000);
-        if (!Number.isSafeInteger(monthlyTables) || monthlyTables < 0) throw new HttpError(400, 'monthlyTables must be a whole number, 0 or more.');
-        catalog.setSetting('monthly_table_limit', String(monthlyTables));
-        return send(200, { monthlyTables });
+        const { monthlyTables, testersPerLink } = await readJson(req, 10_000);
+        if (monthlyTables === undefined && testersPerLink === undefined) throw new HttpError(400, 'Set monthlyTables, testersPerLink or both.');
+        for (const [name, value] of Object.entries({ monthlyTables, testersPerLink }))
+          if (value !== undefined && (!Number.isSafeInteger(value) || value < 0)) throw new HttpError(400, `${name} must be a whole number, 0 or more.`);
+        if (monthlyTables !== undefined) catalog.setSetting('monthly_table_limit', String(monthlyTables));
+        if (testersPerLink !== undefined) catalog.setSetting('testers_per_link', String(testersPerLink));
+        return send(200, { monthlyTables: monthlyTableLimit(), testersPerLink: testerLimit() });
       }
       case 'POST designers/:id/withdraw': {
         admin();

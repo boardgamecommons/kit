@@ -76,7 +76,7 @@ export function RecoveryPanel({
       : 'Table is full';
 
   const explanation = isTesterCap
-    ? 'This private link has reached its 50-tester invite limit. Returning testers can keep playing.'
+    ? 'This private link has reached its tester limit. Returning testers can keep playing.'
     : isTableCap
       ? `This host has reached its monthly table limit. New tables unlock on ${resetDate}${countdown ? ` (${countdown})` : ''}.`
       : 'All seats are occupied. Returning players can restore their seat below.';
