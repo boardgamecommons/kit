@@ -1,6 +1,7 @@
 // Turn clock helpers: presets, server clock skew adjustment, formatting, low-time thresholds,
 // short Web Audio chimes (paired with visual cues per BGA Studio Guidelines D.4), and opt-in notifications.
 import type { Settings } from '@boardgamecommons/core';
+import { shortId } from './local/room.ts';
 
 export type TurnTimerPreset = { value: string; label: string; seconds?: number };
 
@@ -114,7 +115,7 @@ export function notifyTurn(tableId: string, gameName: string, s: Settings): bool
   try {
     const label = gameName ? `${gameName.charAt(0).toUpperCase()}${gameName.slice(1)}` : 'Board Game Commons';
     const n = new Notification(`Your turn — ${label}`, {
-      body: `It is your turn at table ${tableId.slice(0, 6)}.`,
+      body: `It is your turn at table ${shortId(tableId)}.`,
       tag: `bgc-turn-${tableId}`,
     });
     n.onclick = () => {

@@ -3,9 +3,10 @@
 // @boardgamecommons/shell (ticket 62): a host mounts <Shell />; the Reference host's own page is main.tsx.
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { BOT_DIFFICULTIES, SEAT_SHAPES, applySettings, type BotDifficulty, type Frame, type GameOption, type OptionValues, type Platform, type ServerMessage, type Settings } from '@boardgamecommons/core';
-import { SEAT_LOST, api, apiUrl, asTester, clearHotSeats, lastNickname, loadHotSeats, pushWarnLowTime, removeSeat, saveHotSeats, saveSeat, saveSettings, seats, setApiBase, setPushWarnLowTime, settings, startTable, testerId, updateSeatMeta, wsUrl, type ApiError, type LocalSeat, type OpenTableListing, type TableVisibility } from './store.ts';
+import { SEAT_LOST, api, asTester, clearHotSeats, lastNickname, loadHotSeats, openSocket, pushWarnLowTime, removeSeat, request, saveHotSeats, saveSeat, saveSettings, seats, setApiBase, setLocalPlay, setPushWarnLowTime, settings, startTable, testerId, updateSeatMeta, type ApiError, type LocalSeat, type OpenTableListing, type TableVisibility } from './store.ts';
 import { TURN_TIMER_PRESETS, computeSkewMs, formatCountdown, isLowTime, remainingTurnMs } from './turn-clock.ts';
 import { disablePushSubscriptions, ensurePushSubscription, getExistingPushSubscription, getPushSupport, pushSupportMessage, removeSeatPushSubscription, sendTestPushAlert, syncAllSeatPushSubscriptions, syncSeatPushSubscription } from './push.ts';
+import { deleteLocalTable, isLocal, shortId as shortTableId, type TableSocket } from './local/room.ts';
 import { BlockedPlayers } from './people.tsx';
 import { Dashboard } from './dashboard.tsx';
 import { isCapError, RecoveryPanel } from './recovery.tsx';
@@ -270,7 +271,7 @@ function TablePage({ tableId }: { tableId: string }) {
   const [reclaiming, setReclaiming] = useState(Boolean(reclaimToken));
   const [reclaimError, setReclaimError] = useState('');
   const [gameName, setGameName] = useState<string | null>(null);
-  const shortId = tableId.slice(0, 6);
+  const shortId = shortTableId(tableId);
   const arriving = !seat && !watching && !reclaiming;
   useDocumentTitle(arriving ? null : formatShellTitle(gameName ? `${gameName} — Table ${shortId}` : `Table ${shortId}`));
 
@@ -308,7 +309,7 @@ function TablePage({ tableId }: { tableId: string }) {
       nickname={seat?.nickname ?? ''}
       onTakeSeat={() => setWatching(false)}
       onGameName={setGameName}
-      arrival={!arriving ? undefined : (info) => (
+      arrival={!arriving || isLocal(tableId) ? undefined : (info) => (
         <Arrival tableId={tableId} info={info} onSeated={setSeat} onWatch={() => setWatching(true)} initialError={reclaimError} />
       )}
     />
@@ -362,7 +363,7 @@ function SharedTablePage({ tableId }: { tableId: string }) {
   const [persistSeats, setPersistSeats] = useState<boolean>(initial.persisted);
   const [mode, setMode] = useState<SharedMode>({ kind: 'public' });
   const [gameName, setGameName] = useState<string | null>(null);
-  const shortId = tableId.slice(0, 6);
+  const shortId = shortTableId(tableId);
   useDocumentTitle(formatShellTitle(gameName ? `${gameName} — Table ${shortId}` : `Table ${shortId}`));
   const showPublic = () => setMode({ kind: 'public' });
   const isCover = mode.kind === 'join' || mode.kind === 'choose' || mode.kind === 'covered';
@@ -824,7 +825,7 @@ const FLUSH_COALESCE_MS = 150;
 
 /** One look at a table: open its socket, read the first frame, close. Times out within 3s and checks 404 on early close. */
 function peek(tableId: string, token: string): { promise: Promise<PeekResult>; cancel: () => void } {
-  let ws: WebSocket | null = null;
+  let ws: TableSocket | null = null;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let abortCtrl: AbortController | null = null;
   let finished = false;
@@ -855,7 +856,7 @@ function peek(tableId: string, token: string): { promise: Promise<PeekResult>; c
     timer = setTimeout(() => finish(unknown), PEEK_TIMEOUT_MS);
 
     try {
-      ws = new WebSocket(wsUrl(tableId, token));
+      ws = openSocket(tableId, token);
     } catch {
       finish(unknown);
       return;
@@ -866,7 +867,7 @@ function peek(tableId: string, token: string): { promise: Promise<PeekResult>; c
       const remaining = deadline - Date.now();
       if (remaining < 150) return finish(unknown);
       abortCtrl = new AbortController();
-      fetch(apiUrl(`/tables/${tableId}`), { signal: abortCtrl.signal, headers: { authorization: `Bearer ${token}` } })
+      request(`/tables/${tableId}`, { signal: abortCtrl.signal, headers: { authorization: `Bearer ${token}` } })
         .then(async (res) => {
           if (res.status === 404) return finish({ missing: true });
           if (res.ok) {
@@ -961,7 +962,7 @@ function peek(tableId: string, token: string): { promise: Promise<PeekResult>; c
           return;
         }
         abortCtrl = new AbortController();
-        fetch(apiUrl(`/tables/${tableId}`), { signal: abortCtrl.signal })
+        request(`/tables/${tableId}`, { signal: abortCtrl.signal })
           .then(async (res) => {
             if (!res.ok) return doneWithEndedAt(undefined);
             const json = await res.json().catch(() => null);
@@ -1098,6 +1099,7 @@ function Queue() {
     probesRef.current.delete(tableId);
     pendingUpdatesRef.current.delete(tableId);
     removeSeat(tableId);
+    if (isLocal(tableId)) void deleteLocalTable(tableId);
     setConfirmingId((cur) => (cur === tableId ? null : cur));
     setLeaveError((cur) => (cur?.tableId === tableId ? null : cur));
     setItems((prev) => prev.filter((i) => i.tableId !== tableId));
@@ -1146,7 +1148,7 @@ function Queue() {
         : 'Nothing waits on you right now.';
 
   const renderRow = (i: Item) => {
-    const shortId = i.tableId.slice(0, 6);
+    const shortId = shortTableId(i.tableId);
     const rem = typeof i.turnDeadlineMs === 'number' ? remainingTurnMs(i.turnDeadlineMs, nowMs, i.skewMs ?? 0) : null;
     const low = rem !== null && isLowTime(rem);
     const timeText = rem !== null ? formatCountdown(rem) : null;
@@ -1252,7 +1254,7 @@ function Queue() {
             }}
           >
             <p className="queue-confirm-copy">
-              Leaving gives your seat to a bot. Removing keeps the seat, but this device forgets it.
+              {isLocal(i.tableId) ? 'This deletes the game.' : 'Leaving gives your seat to a bot. Removing keeps the seat, but this device forgets it.'}
             </p>
             {rowError && (
               <p className="queue-confirm-error" role="alert" data-testid={`queue-error-${i.tableId}`}>
@@ -1270,15 +1272,17 @@ function Queue() {
               >
                 Leave table
               </button>
-              <button
-                type="button"
-                className="secondary queue-btn"
-                data-testid={`queue-remove-local-${i.tableId}`}
-                disabled={isLeaving}
-                onClick={() => dismiss(i.tableId)}
-              >
-                Remove from this device
-              </button>
+              {!isLocal(i.tableId) && (
+                <button
+                  type="button"
+                  className="secondary queue-btn"
+                  data-testid={`queue-remove-local-${i.tableId}`}
+                  disabled={isLeaving}
+                  onClick={() => dismiss(i.tableId)}
+                >
+                  Remove from this device
+                </button>
+              )}
               <button
                 type="button"
                 className="quiet queue-btn"
@@ -1629,8 +1633,10 @@ const noArt = () => null;
 
 /** The table shell. `apiBase` is where /api/v1 lives: this origin unless a host names another. data-bgc-shell marks
  * the root that High Contrast always reaches, whatever theme the host sets (ticket 70). */
-export function Shell({ apiBase = '', gameArt = noArt, table = null }: {
+export function Shell({ apiBase = '', gameArt = noArt, table = null, localPlay = false }: {
   apiBase?: string;
+  /** Start a table for one person and bots on this device, where it plays with no connection. */
+  localPlay?: boolean;
   /** A picture of a game's table, by game id. It fills the stage until the game has drawn. */
   gameArt?: (gameId: string) => ReactNode;
   /** What `GET /api/v1/tables/:id` said about the table at this address, if the host asked while serving the page. The
@@ -1638,6 +1644,7 @@ export function Shell({ apiBase = '', gameArt = noArt, table = null }: {
   table?: TableInfo | null;
 }) {
   setApiBase(apiBase);
+  setLocalPlay(localPlay);
   return (
     <GameArt value={gameArt}>
       <KnownTable value={table}>

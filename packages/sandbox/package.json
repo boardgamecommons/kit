@@ -9,6 +9,7 @@
   },
   "dependencies": {
     "quickjs-emscripten-core": "*",
-    "@jitl/quickjs-wasmfile-release-sync": "*"
+    "@jitl/quickjs-wasmfile-release-sync": "*",
+    "@boardgamecommons/core": "*"
   }
 }

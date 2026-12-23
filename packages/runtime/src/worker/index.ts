@@ -5,7 +5,7 @@
 import { DurableObject } from 'cloudflare:workers';
 import { CHAT_HISTORY_LIMIT, CHAT_MAX_LENGTH, REACTION_IDS, act, botMove, frameFor, frameFromView, playBotsWithStatus, startMatch, stateHash } from '@boardgamecommons/core';
 import type { Action, BotDifficulty, ChatMessage, ChatSettings, ClientMessage, Frame, GameEvent, GameHost, Json, LobbyState, MatchRecord, OptionValues, ReactionId, SeatId, ServerMessage, Status } from '@boardgamecommons/core';
-import { createRoomReplay, type RoomReplay } from './replay.ts';
+import { createRoomReplay, type RoomReplay } from '@boardgamecommons/core/room';
 import { isRefused } from '../filter.ts';
 import { PRE_TIMEOUT_MIN_SECONDS, computeAlarmSchedule } from '../push.ts';
 

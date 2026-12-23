@@ -1,5 +1,6 @@
 // The shell's only persistent state, in localStorage: this browser's seat tokens, one per table, and its settings.
 import type { BotDifficulty, ChangedOption, OptionValues, Settings } from '@boardgamecommons/core';
+import { LocalSocket, isLocal, localApi, startLocalTable, type TableSocket } from './local/room.ts';
 import type { MatchOutcomeResult } from './match-summary.ts';
 
 export type SeatEntry = {
@@ -21,7 +22,7 @@ export function isStorageFailed() {
   return storageFailed;
 }
 
-function markStorageFailed() {
+export function markStorageFailed() {
   if (!storageFailed) {
     storageFailed = true;
     try {
@@ -40,7 +41,8 @@ export function seats(): Seats {
   return { ...stored, ...memorySeats };
 }
 
-export function saveSeat(tableId: string, token: string, nickname: string, game?: string) {
+/** `remember` offers the nickname again at the next table. */
+export function saveSeat(tableId: string, token: string, nickname: string, game?: string, remember = true) {
   const prev = seats();
   const entry: SeatEntry = {
     token,
@@ -51,7 +53,7 @@ export function saveSeat(tableId: string, token: string, nickname: string, game?
   const all = { ...prev, [tableId]: entry };
   try {
     localStorage.setItem('bgc:seats', JSON.stringify(all));
-    localStorage.setItem('bgc:nickname', nickname);
+    if (remember) rememberNickname(nickname);
   } catch {
     markStorageFailed();
   }
@@ -164,6 +166,8 @@ export function removeSeat(tableId: string) {
   }
 }
 
+const rememberNickname = (nickname: string) => localStorage.setItem('bgc:nickname', nickname);
+
 export const lastNickname = () => {
   try {
     return localStorage.getItem('bgc:nickname') ?? '';
@@ -250,10 +254,18 @@ export function setPushWarnLowTime(enabled: boolean) {
   } catch {}
 }
 
+/** Asks whoever holds a table: the host, or this device for a table that lives here. */
+export function request(path: string, init: RequestInit = {}): Promise<Response> {
+  return isLocal(path.split('/')[2] ?? '') ? localApi(init.method ?? 'GET', path) : fetch(apiUrl(path), init);
+}
+
+export const openSocket = (tableId: string, token: string | null): TableSocket =>
+  isLocal(tableId) ? new LocalSocket(tableId) : (new WebSocket(wsUrl(tableId, token)) as TableSocket);
+
 /** JSON from the runtime API, or `{error, status, code?, resetsAt?, openTableId?}` with a sentence a player can read. */
 export async function api(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<any> {
   try {
-    const res = await fetch(`${base}/api/v1${path}`, {
+    const res = await request(path, {
       method,
       headers: body === undefined ? headers : { ...headers, 'content-type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
@@ -334,8 +346,25 @@ export type OpenTableListing = {
   visibility?: TableVisibility;
 };
 
+let localPlay = false;
+/** Whether a table for one person and bots starts on this device. */
+export function setLocalPlay(on: boolean) {
+  localPlay = on;
+}
+
 /** Starts a table on a private link with bots in `bots`, seats this browser, and returns the table id. */
 export async function startTable(linkToken: string, seatCount: number, bots: number[], nickname: string, turnSeconds?: number, botDifficulty?: BotDifficulty, visibility: TableVisibility = 'private', options?: OptionValues) {
+  if (localPlay && bots.length === seatCount - 1 && !turnSeconds && visibility === 'private') {
+    const here = await startLocalTable({ linkToken, seats: seatCount, bots, nickname, botDifficulty, options });
+    // A browser that can't run or keep the game still plays it at a host's table.
+    if (!('error' in here)) {
+      try {
+        rememberNickname(nickname);
+      } catch {}
+      return here;
+    }
+    if (navigator.onLine === false) return here;
+  }
   const id = testerId();
   const t = await api('POST', '/tables', { linkToken, seats: seatCount, bots, ...(botDifficulty ? { botDifficulty } : {}), ...(options ? { options } : {}), turnSeconds, testerId: id, visibility, nickname });
   if (t.error) return t as ApiError;

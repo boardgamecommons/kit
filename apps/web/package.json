@@ -5,7 +5,8 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./shell.css": "./dist/app.css"
+    "./shell.css": "./dist/app.css",
+    "./local": "./src/local/index.ts"
   },
   "dependencies": {
     "@boardgamecommons/core": "*"

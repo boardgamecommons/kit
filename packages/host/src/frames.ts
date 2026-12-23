@@ -1,10 +1,12 @@
 // The hosted host's frame Worker (ticket 58): a game version's ui/ and assets/ from R2, on a hostname of its own.
 // The CSP lets the frame talk only to its parent shell, and CORS headers let a game load its own art into WebGL,
 // so games need no data: URIs. A game with no UI of its own gets the shell's generic game UI from this Worker's assets.
+import { LOCAL_GAME, localGame } from '@boardgamecommons/runtime/local';
+
 type Fetcher = { fetch(input: string | Request, init?: RequestInit): Promise<Response> };
 interface Env {
   CATALOG: { idFromName(name: string): unknown; get(id: unknown): Fetcher };
-  BUNDLES: { get(key: string): Promise<{ arrayBuffer(): Promise<ArrayBuffer> } | null> };
+  BUNDLES: Omit<Parameters<typeof localGame>[0], 'get'> & { get(key: string): Promise<{ text(): Promise<string>; arrayBuffer(): Promise<ArrayBuffer> } | null> };
   ASSETS: Fetcher;
   SHELL_URL: string;
   FRAMES_URL: string;
@@ -46,7 +48,7 @@ export default {
     const text = (status: number, body: string) => new Response(body, { status, headers: { ...headers, 'content-type': 'text/plain; charset=utf-8' } });
     const url = parseUrl(req.url);
     if (!url) return text(400, 'Bad request');
-    const m = url.pathname.match(/^\/bundle\/([^/]+)\/((?:ui|assets)\/.+)$/);
+    const m = url.pathname.match(/^\/bundle\/([^/]+)\/((?:ui|assets)\/.+|local\.json)$/);
     if (!m || req.method !== 'GET') return text(404, 'Not found');
     const versionId = decodeUri(m[1]);
     const rel = decodeUri(m[2]);
@@ -58,6 +60,14 @@ export default {
     const v = (await (await catalog.fetch(`http://catalog/internal/version?${new URLSearchParams({ id: versionId })}`)).json()) as { ui: string | null; revoked: string | null } | null;
     if (!v) return text(404, 'Not found');
     if (v.revoked) return text(410, 'This game version was withdrawn.');
+    if (rel === LOCAL_GAME) {
+      const game = await localGame(env.BUNDLES, versionId, v.ui, async () => {
+        const page = await env.ASSETS.fetch(new Request(new URL('/generic-game/index.html', url)));
+        return page.ok ? page.text() : null;
+      });
+      if (!game) return text(404, 'Not found');
+      return new Response(JSON.stringify(game), { headers: { ...headers, 'content-type': TYPES.json, 'cache-control': v.ui ? 'public, max-age=31536000, immutable' : 'no-cache' } });
+    }
     if (!v.ui && rel.startsWith('ui/')) {
       // The generic UI changes with the shell, so it is not cached for good.
       const encodedRel = rel.slice(3).split('/').map(encodeURIComponent).join('/');
