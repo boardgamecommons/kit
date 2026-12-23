@@ -3,6 +3,7 @@
 // what screen readers, keyboards and the checks use; items with nothing to press become the group's description. Dragging (@dnd-kit) is an extra: every drag has a tap.
 import { DndContext, PointerSensor, useDraggable, useDroppable, useSensor, useSensors, type DragEndEvent, type DragMoveEvent, type DragStartEvent } from '@dnd-kit/core';
 import { useRef, type CSSProperties, type MouseEvent, type PointerEvent } from 'react';
+import { pressable } from './point.ts';
 import type { Pointer } from './pointer.ts';
 import { LIFT, targetAriaLabel, type Item, type Scene } from './scene.ts';
 
@@ -10,7 +11,7 @@ import { LIFT, targetAriaLabel, type Item, type Scene } from './scene.ts';
 export interface Aim { id: string; x: number; y: number; width: number }
 export type Drag = { id: string; dx: number; dy: number } | null;
 
-const place = (s: Scene, i: Item): CSSProperties => ({
+export const place = (s: Scene, i: Item): CSSProperties => ({
   left: `${((i.x + i.w / 2) / s.width) * 100}%`,
   // The target goes up with a chosen piece, and over its neighbours.
   top: `${((i.y + i.h / 2 - (i.selected ? (i.raise ?? LIFT) : 0)) / s.height) * 100}%`,
@@ -38,6 +39,7 @@ function Target({ scene, item, onPick, onConfirm, pointer }: { scene: Scene; ite
       style={place(scene, item)}
       aria-label={targetAriaLabel(item.label, item.tag)}
       aria-pressed={Boolean(item.selected || item.pressed)}
+      data-item={item.id}
       data-move-index={item.moveIndex}
       data-legal={item.moveIndex !== undefined}
       data-over={drop.isOver || undefined}
@@ -86,7 +88,6 @@ export function Mirror({ scene, label, onPick, onConfirm, onDrag, onAim, pointer
     const item = scene.items.find((i) => i.id === e.active.id);
     if (item && onlyChoice(item) && !item.selected) onPick(item);
   };
-  const pressable = (i: Item) => i.move !== undefined || i.select !== undefined;
   const targets = scene.items.filter((i) => pressable(i) || i.dropTarget);
   // Aiming goes by whose centre is nearest, never by which 44 px button happens to lie on top.
   const aiming = useRef<{ item: Item | null; finger: number } | null>(null);

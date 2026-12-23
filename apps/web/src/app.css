@@ -790,6 +790,19 @@ html.immersive .settings-body select, html.shared-cover .settings-body select {
   .stagebox:has(> .dock) { grid-template: minmax(0, 1fr) / minmax(0, 1fr) 21rem; }
   .dock { grid-area: 1 / 2; align-content: safe center; padding-inline: var(--bgc-space-6); border-top: 0; border-left: 1px solid var(--bgc-line); }
 }
+/* A lesson keeps most of a phone for the board: a few lines and one button under it. */
+.lesson { gap: var(--bgc-space-2); }
+.lesson-head { display: flex; align-items: center; gap: var(--bgc-space-3); min-height: var(--bgc-target); }
+.lesson-count { color: var(--bgc-ink-soft); font-size: var(--bgc-text-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.lesson progress { flex: 1; min-width: 0; height: 6px; appearance: none; border: 0; border-radius: 3px; overflow: hidden; background: var(--bgc-line); }
+.lesson progress::-webkit-progress-bar { background: var(--bgc-line); }
+.lesson progress::-webkit-progress-value { background: var(--bgc-accent); }
+.lesson progress::-moz-progress-bar { background: var(--bgc-accent); }
+.lesson-text { margin: 0; font-size: var(--bgc-text-lg, 1.125rem); line-height: 1.45; text-wrap: pretty; }
+/* Under the board, every step takes the same room, so the board stays still as the text changes. */
+@media (max-width: 719px) and (min-height: 501px) { .lesson-text { min-height: calc(4 * 1.45em); } }
+.lesson-actions { margin-top: var(--bgc-space-2); display: flex; flex-wrap: wrap; align-items: center; gap: var(--bgc-space-2); }
+.lesson-actions > .primary { flex: 1 1 auto; margin: 0; }
 .table.flow .stagebox { flex: none; }
 .table.flow .stagebox .game { position: static; }
 .load-error-wrap {

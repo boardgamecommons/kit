@@ -169,6 +169,7 @@ export function model({ frame: f, pending }: ToGame, narrow = false): HexScene {
         label: take ? `Hex ${coord(q, r)}, take this stone and swap sides` : `Hex ${coord(q, r)}, ${at ? `occupied by ${formatSeat(f, at)}` : selected ? 'selected' : moveIndex !== undefined ? 'empty, legal move' : 'empty'}`,
         move: take ? swapMove : move,
         moveIndex: take ? swapIndex : moveIndex,
+        about: take ? 'Taking this stone swaps your sides.' : owner !== null ? 'Stones never move.' : 'A stone here joins your stones on the six cells around it.',
         selected: take ? swapping : selected,
         short: coord(q, r),
         preview: owner === null && (moveIndex !== undefined || selected) ? { light: group(v, q, r, v.seats[mine]) } : undefined,

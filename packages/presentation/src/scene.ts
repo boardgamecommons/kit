@@ -30,6 +30,9 @@ export interface Item {
   move?: Json;
   /** A choice that is not a move yet, such as which tile to place: a tap hands it to the model as `local`. */
   select?: string;
+  /** What this card or space does, in one short sentence. The shell says it when a player tries it, beside the rules' reason if they can't
+   * play it now. */
+  about?: string;
   /** Index in frame.legalMoves when the move is legal. Becomes data-move-index. */
   moveIndex?: number;
   /** The shell's pending move: chosen, waiting for Confirm. */
