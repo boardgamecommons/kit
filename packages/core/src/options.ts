@@ -142,7 +142,8 @@ export function optionRuns(game: { minSeats: number; maxSeats: number; options?:
   };
   for (const k of keysIn(defaults())) pairs.delete(k);
 
-  const unseen = new Map(options.map((o) => [o, worthPlaying(o).slice(1)]));
+  // An option that no seat count here allows keeps its default: `bgc fuzz --seats 5` on a game whose option needs 7.
+  const unseen = new Map(options.map((o) => [o, seatsFor(o) === null ? [] : worthPlaying(o).slice(1)]));
   for (let next; (next = options.find((o) => unseen.get(o)!.length)); ) {
     const seats = seatsFor(next)!;
     const values = defaults();
