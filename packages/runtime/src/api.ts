@@ -8,6 +8,8 @@ import { gameAnalytics } from './analytics.ts';
 import { seatLabel, type Catalog, type Table, type TableVisibility } from './catalog.ts';
 import { addressHash, rateLimits, rateLimitsProblem, seatVisitor, setRateLimits, takeTurn, type RateAction, type Visitor } from './limits.ts';
 import { isRefused } from './filter.ts';
+import { checkHealth } from './health.ts';
+import { REQUEST_HEADER, fault, log, requestId, type Counts } from './log.ts';
 import { keepDays, keepDaysProblem, lastSweep, setKeepDays } from './retention.ts';
 import { MAX_PUSH_SUBSCRIPTIONS_PER_SEAT, dispatchPushForTable, ensureVapidKeys, validatePushSubscription, type PushRuntime } from './push.ts';
 
@@ -18,7 +20,8 @@ export type Budget = { maxRooms: number; maxBundleBytes: number };
 export type ApiCtx = {
   catalog: Catalog;
   bucket: { put(key: string, value: Uint8Array): Promise<unknown> };
-  room(tableId: string, op: string, body?: unknown): Promise<{ status: number; body: any }>;
+  /** `request` is the id to send with it, in REQUEST_HEADER. */
+  room(tableId: string, op: string, body?: unknown, request?: string): Promise<{ status: number; body: any }>;
   /** Plays the rules through admission (R-7) in the sandbox; any problem refuses the version. */
   admit(rules: string, seats: string[], runs: OptionRun[]): Promise<{ problems: Problem[]; moves: number; matches: number }>;
   shellUrl: string;
@@ -55,6 +58,11 @@ export class HttpError extends Error {
   }
 }
 
+const countersByDay = (catalog: Catalog) => {
+  const days: Record<string, Counts> = {};
+  for (const { day, name, n } of catalog.counters()) (days[day] ??= {})[name] = n;
+  return days;
+};
 const token = () => randomBytes(16).toString('hex');
 const pendingRematches = new Map<string, Promise<void>>();
 const sha256 = (s: string) => createHash('sha256').update(s).digest();
@@ -123,7 +131,23 @@ export function digestOf(files: Record<string, Uint8Array>): string {
   return h.digest('hex');
 }
 
+/** What the log says of a request, filled in as it is handled. */
+type Seen = { route: string; table?: string; reason?: string };
+/** The ways into a seat. */
+const JOINS = new Set(['POST tables/:id/join', 'POST tables/:id/reclaim']);
+
 export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
+  const started = Date.now();
+  const request = requestId(req.headers);
+  const seen: Seen = { route: 'unknown' };
+  const res = await answer(req, { ...ctx, room: (tableId, op, body) => ctx.room(tableId, op, body, request) }, request, seen);
+  if (seen.table && res.status >= 400 && JOINS.has(seen.route)) ctx.catalog.count({ refusedJoins: 1 });
+  log(res.status >= 500 ? 'request-failed' : 'request', { request, ...seen, status: res.status, ms: Date.now() - started });
+  res.headers.set(REQUEST_HEADER, request);
+  return res;
+}
+
+async function answer(req: Request, ctx: ApiCtx, request: string, seen: Seen): Promise<Response> {
   const send = (status: number, body: unknown, headers: Record<string, string> = {}) =>
     new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store', ...headers } });
   try {
@@ -141,7 +165,9 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
       : parts[0] === 'push' && parts.length === 2
         ? `${req.method} push/${parts[1]}`
         : `${req.method} ${parts[0]}${parts.length > 1 ? '/:id' : ''}${parts.slice(2).map((p) => `/${p}`).join('')}`;
+    seen.route = route;
     const { catalog } = ctx;
+    if (parts[0] === 'tables' && parts[1] && catalog.table(parts[1])) seen.table = parts[1];
     const linkOf = (t: string) => `${ctx.shellUrl}/g/${t}`;
     const frameUrl = (versionId: string) => `${ctx.sandboxUrl}/bundle/${encodeURIComponent(versionId)}/${catalog.version(versionId)?.ui ?? 'ui/index.html'}`;
     const liveVersion = (versionId: string) => {
@@ -182,7 +208,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         return await ctx.room(tableId, op, body);
       } catch (e) {
         undo();
-        console.error(`room ${op} failed: ${(e as Error).message}`);
+        log('room-unreachable', { request, table: tableId, op, ...fault(e) });
         throw new HttpError(503, 'The table could not be reached. Please try again shortly.');
       }
     };
@@ -509,7 +535,7 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
             }
             // The rematch exists now, whether or not the old table hears of it: its players also find it by reloading.
             await ctx.room(t.table_id, 'rematch', { tableId: nextTableId, initiatedBy: seat.nickname, playersOnly: t.visibility !== 'private' })
-              .catch((e) => console.error(`rematch not announced: ${(e as Error).message}`));
+              .catch((e) => log('rematch-not-announced', { request, table: t.table_id, ...fault(e) }));
           })();
           pendingRematches.set(t.table_id, work);
           try {
@@ -899,11 +925,15 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         catalog.addDesigner(designerId, name.trim().slice(0, 100), sha256(secret).toString('hex'));
         return send(201, { designerId, token: secret });
       }
+      case 'GET health': {
+        const health = await checkHealth(ctx, request);
+        return send(health.ok ? 200 : 503, health);
+      }
       case 'GET status': {
         // For a deploy to check: the host must speak every protocol its unrevoked bundles declare (ticket 66).
         admin();
         const live = catalog.liveProtocols();
-        return send(200, { protocols: { spoken: HOST_PROTOCOL_VERSIONS, live, missing: live.filter((p) => !HOST_PROTOCOL_VERSIONS.includes(p)) }, monthlyTables: { limit: monthlyTableLimit(), started: catalog.tablesSince(monthStart()) }, testersPerLink: testerLimit(), rates: rateLimits(catalog), keepDays: keepDays(catalog), lastSweep: lastSweep(catalog) });
+        return send(200, { protocols: { spoken: HOST_PROTOCOL_VERSIONS, live, missing: live.filter((p) => !HOST_PROTOCOL_VERSIONS.includes(p)) }, monthlyTables: { limit: monthlyTableLimit(), started: catalog.tablesSince(monthStart()) }, testersPerLink: testerLimit(), rates: rateLimits(catalog), keepDays: keepDays(catalog), lastSweep: lastSweep(catalog), counters: countersByDay(catalog) });
       }
       case 'POST limits': {
         admin();
@@ -961,18 +991,19 @@ export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
         return new Response(await QRCode.toString(data, { type: 'svg', margin: 1 }), { headers: { 'content-type': 'image/svg+xml', 'cache-control': 'no-store' } });
       }
       default:
+        seen.route = 'unknown'; // what was asked for could be anything
         // Includes GET games: Phase 1 has no public index, so unlisted links stay unlisted.
         throw new HttpError(404, 'No such API route.');
     }
   } catch (e) {
     if (e instanceof HttpError) {
       const payload: Record<string, unknown> = { error: e.message };
-      if (e.code) payload.code = e.code;
+      if (e.code) seen.reason = payload.code = e.code;
       if (e.resetsAt) payload.resetsAt = e.resetsAt;
       if (e.openTableId) payload.openTableId = e.openTableId;
       return send(e.status, payload, e.retryAfter ? { 'retry-after': String(e.retryAfter) } : {});
     }
-    console.error(e);
+    log('internal-error', { request, route: seen.route, table: seen.table, ...fault(e) });
     return send(500, { error: 'The runtime hit an internal error.' });
   }
 }

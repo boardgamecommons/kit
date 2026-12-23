@@ -5,6 +5,64 @@ runs on one computer, and the hosted host on Cloudflare.
 
 Never paste a seat token, a game link token, a seed or a line of a backup into a chat, an issue or a log. Name a table by its id.
 
+## Is it well?
+
+`GET /api/v1/health` answers 200 and `{"ok": true, …}` when a table could be played right now, and 503 when it couldn't. It
+needs no token, so any uptime service can ask it every minute. An answer stands for 10 seconds, so asking more often costs nothing.
+
+| Part | What was tried | When it is false |
+| ---- | -------------- | ---------------- |
+| `catalogue` | A read | No table can be made, joined or found. See [failure 3](#3-every-game-breaks-at-once) |
+| `room` | A room kept for this saved a row | Tables can't save a move. On a Reference host, look for a full disk first |
+| `rules` | The sandbox ran one line of rules. Null when the room didn't answer | Every game is stuck, whoever made it |
+
+It doesn't read a game's files, so one broken game or a store that has lost its files doesn't show here. See failure 2 for those.
+
+`GET /api/v1/status` (hosted host, admin only) has `counters`: for each UTC day of the last 30, how often each of these happened. A day or
+a name that isn't there means none.
+
+| Counter | Counts | Worry when |
+| ------- | ------ | ---------- |
+| `failedMoves` | Moves the rules, the room or the host could not finish | It is more than a handful. Look for `move-failed` |
+| `refusedMoves` | Moves the rules said no to, such as one sent just after the turn passed | It jumps after a new version of a game |
+| `slowMoves` | Moves that took over 2 seconds, with the wait for earlier moves and the bots' answers | It grows from one day to the next. Look for `slow-move` |
+| `reconnects` | A seat's socket opened again: a reload, a new device or a lost connection | It jumps with no more players than usual |
+| `refusedJoins` | A full table, a wrong seat link, a visitor over a limit | It jumps. Look at the `status` of the `join` requests |
+
+A room sends its counts at most every 10 seconds and can lose a few when it goes to sleep, so read them as "about". The log has every one.
+
+## Read the log
+
+Each line is one JSON object with a `time`, a `level` and an `event`. On the hosted host, search it in Cloudflare under the Worker's
+Observability tab, which keeps lines for 7 days on the paid plan (checked December 2026). A Reference host writes to its terminal,
+and only warnings and errors unless it is started with `startStack({ dataDir, logLevel: 'info' })`.
+
+**Follow one request.** Every answer has an `x-bgc-request` header, and each line about that request has the same id in `request`, in
+the API and in the table's room. A socket keeps the id of the request that opened it, so all of that player's moves carry it.
+**Follow one table** with `table`.
+
+| `event` | Level | Means |
+| ------- | ----- | ----- |
+| `request`, `socket-opened`, `move` | info | Something was asked and answered. `ms` is how long it took |
+| `move-refused`, `socket-refused` | info | The rules, or the seat check, said no |
+| `slow-move` | warn | Over 2 seconds. `botMoves` says how many bot moves were part of it |
+| `rules-failed` | warn | A game's rules broke. `reason` is `cpu`, `memory` or `stack` for a limit, `turn` for too long in one turn, `missing` for lost files, `error` for a fault of the game's own, `host` for one of ours. `version` names the game |
+| `move-failed` | warn | A player's move was lost with it, and they were told. `reason` is `rules`, `host`, or `busy` when too much was waiting |
+| `bots-stalled`, `turn-clock-failed` | warn | The table waits: a bot could not move, or a turn that ran out could not be played |
+| `frames-not-sent` | warn | A change was saved but not everyone saw it. A reload shows it |
+| `report-failed` | warn | The room could not tell the catalogue something. A move's report is sent again |
+| `push-failed`, `rematch-not-announced`, `sweep-left-table` | warn | That one thing was missed. Play goes on |
+| `request-failed` | error | An answer of 500 or more. The line with the same `request` before it says why |
+| `internal-error` | error | A fault in the host itself. `at` is the place in the code |
+| `catalogue-unreachable`, `room-unreachable`, `rules-unavailable` | error | Part of the host did not answer. See failure 3 |
+| `admission-failed` | error | A publish could not be checked. Nothing was published |
+| `sweep-failed` | error | Old data was not deleted this hour. The next sweep tries again |
+| `unwell` | error | The health check failed. `op` names the part |
+
+A line never holds an error's message, because a game's rules can write a player's hand into one. It has the kind of error and where it
+happened. `packages/host/test/logs.test.ts` plays a game that does exactly that and searches the log for every token, seed, card, name
+and chat message. To log something new, add it to `packages/runtime/src/log.ts`; never call `console` in a host.
+
 ## Back up and restore a Reference host
 
 Everything a Reference host knows is in its data folder, the `dataDir` given to `startStack`. `bgc dev` uses a temporary
@@ -68,7 +126,7 @@ many unfinished tables each version lost.
   `startStack({ dataDir, keepDays: { chat: 7 } })`. A shorter period takes effect at the next sweep and can't be undone.
 - `GET /api/v1/status` shows the periods and what the last sweep removed. `failed` counts tables whose room did not answer; the
   next sweep tries them again. An unfinished table is also kept, and counted here, while its rules fail, because nobody can say
-  whether its game is over. If it stays above 0, look for `sweep left table …` in the log.
+  whether its game is over. If it stays above 0, look for `sweep-left-table` in the log.
 - `POST /api/v1/tables/:id/forget` takes one player's name, chat and alerts off one table at once.
 - **Copies outlive the original.** A backup still holds what was deleted after it was made, and Cloudflare can restore a Durable
   Object to any point in the last 30 days. After a restore the next sweep deletes again what is past its period, but not what a
@@ -118,12 +176,12 @@ Judged from how the host is built. None has happened in public yet, so correct t
 
 ### 2. One game breaks at every table
 
-**Looks like:** moves are refused with an error about the rules, or the log says `bots stalled at seq …` or
-`alarm failed at seq …`. Other games are fine.
+**Looks like:** moves are refused with an error about the rules, or the log has `rules-failed`,
+`bots-stalled` or `turn-clock-failed` lines with one `version`. Other games are fine, and the health check is well.
 
 **Do:**
 
-1. "The rules for … are missing" means the version's files are gone from storage. Restore them from a copy.
+1. "The rules for … are missing", or `rules-failed` with the reason `missing`, means the version's files are gone from storage. Restore them from a copy.
 2. Otherwise it is a fault in that version. Run `bgc fuzz` on its source to find it.
 3. Publish a fixed version. New tables use it, and tables in play stay on the old one.
 4. If the old version leaks hidden cards or can't be played at all, withdraw it with `POST /api/v1/versions/:versionId/revoke`.
@@ -132,12 +190,14 @@ Judged from how the host is built. None has happened in public yet, so correct t
 ### 3. Every game breaks at once
 
 **Looks like:** "The host could not load this game. Try again.", "The table could not be reached. Please try again shortly."
-or a 503 at tables of different games. The log says `rules for … did not run` or `room … failed`.
+or a 503 at tables of different games. The health check answers 503 and names the part, and the log has `rules-unavailable`,
+`room-unreachable` or `catalogue-unreachable`.
 
 **Do:**
 
-1. If it began with a deploy, roll that deploy back ([Cloudflare's guide](https://developers.cloudflare.com/workers/versions-and-deployments/rollbacks/)).
-   A rollback changes code, never saved games, and Cloudflare blocks one that crosses a change to the Durable Object classes.
+1. If it began with a deploy, fix the code and deploy again. Don't roll the host back: the new one may already have changed what its
+   rooms save, and the old one would not understand it. The website alone can be rolled back. To stop new tables meanwhile, set
+   `monthlyTables` to 0 with `POST /api/v1/limits`, if the host still answers.
 2. If not, look at [Cloudflare's status page](https://www.cloudflarestatus.com/). Moves are saved before they are shown, so
    tables come back at the last move they showed.
 3. On a Reference host, look for a full disk first, then restart it. Every table wakes from its own file.
@@ -160,7 +220,7 @@ Never look a token up in the database to send it.
 
 **Do:**
 
-1. Stop writing. Stop a Reference host. On the hosted host, roll back the deploy that did it.
+1. Stop writing. Stop a Reference host. On the hosted host, set `monthlyTables` to 0 and deploy a fix; don't roll it back (failure 3).
 2. Copy what is there before you repair it, even if it is damaged.
 3. Choose the copy with the table above, and restore it.
 4. Open one table of each game and compare it with what its players saw. Then tell players which move they went back to.

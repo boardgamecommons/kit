@@ -8,6 +8,8 @@ import type { Action, BotDifficulty, ChatMessage, ChatSettings, ClientMessage, F
 import { createRoomReplay, type RoomReplay } from '@boardgamecommons/core/room';
 import { seatLabel } from '../catalog.ts';
 import { isRefused } from '../filter.ts';
+import { HEALTH, HEALTH_VALUE } from '../health.ts';
+import { REQUEST_HEADER, fault, log, setLogLevel, type Counter, type Counts, type LogEvent, type LogFields, type LogLevel } from '../log.ts';
 import { PRE_TIMEOUT_MIN_SECONDS, computeAlarmSchedule } from '../push.ts';
 
 interface Env {
@@ -16,6 +18,7 @@ interface Env {
   TELEMETRY: { fetch(url: string, init: object): Promise<Response> };
   INTERNAL_KEY: string;
   PUSH_WARNING_MIN_SECONDS?: string;
+  LOG_LEVEL?: LogLevel;
 }
 type Meta = {
   tableId?: string;
@@ -54,6 +57,10 @@ const HIDDEN_LIMIT = 1000;
 /** A reported message comes with this many before it. */
 const REPORT_CONTEXT = 10;
 const BOT_CPU_MS = 1000;
+/** A move that took this long, with its wait for the moves before it and the bots' answers, is a slow one. */
+const SLOW_MOVE_MS = 2000;
+/** Counts go to the catalogue together, at most this often. */
+const COUNTS_EVERY_MS = 10_000;
 const BOT_HOLDS_SEAT = 'The match started without you, and a bot has that seat.';
 // One room action may chain this many bot moves; a game whose bots never yield stalls instead of hogging the room.
 const MAX_BOT_MOVES = 5000;
@@ -85,6 +92,7 @@ class RulesError extends Error {
   status: number;
   constructor(message: string, status: number) {
     super(message);
+    this.name = 'RulesError';
     this.status = status;
   }
 }
@@ -103,11 +111,39 @@ export class MatchRoom extends DurableObject<Env> {
   private publicFrameCache: { seq: number; frame: Frame } | null = null;
   private pendingPublicFrame: Promise<{ rec: MatchRecord | null; revoked: boolean; frame: Frame | null }> | null = null;
   private erased = false;
+  /** The request whose job is running, for the log. Jobs run one at a time. */
+  private request: string | undefined;
+  private counts: Counts = {};
+  private countsSent = 0;
   private replayCache: { version: string; seq: number; engine: RoomReplay } | null = null;
 
   constructor(ctx: any, env: Env) {
     super(ctx, env);
+    if (env.LOG_LEVEL) setLogLevel(env.LOG_LEVEL);
     this.createTables();
+  }
+
+  private log(event: LogEvent, fields: LogFields = {}) {
+    log(event, { request: this.request, table: this.meta?.tableId, ...fields });
+  }
+
+  /** Adds to the host's counts. A few can be lost when the room sleeps between two sends; the log has every one. */
+  private count(name: Counter) {
+    this.counts[name] = (this.counts[name] ?? 0) + 1;
+    if (Date.now() - this.countsSent >= COUNTS_EVERY_MS) this.sendCounts();
+  }
+
+  private sendCounts() {
+    if (!Object.keys(this.counts).length) return;
+    const { request } = this;
+    const body = JSON.stringify(this.counts);
+    this.counts = {};
+    this.countsSent = Date.now();
+    this.ctx.waitUntil(this.env.TELEMETRY.fetch('http://telemetry/counts', { method: 'POST', body })
+      .then((res) => {
+        if (!res.ok) this.log('report-failed', { request, op: 'counts', status: res.status });
+      })
+      .catch((e) => this.log('report-failed', { request, op: 'counts', ...fault(e) })));
   }
 
   private createTables() {
@@ -119,13 +155,15 @@ export class MatchRoom extends DurableObject<Env> {
   }
 
   /** Room work runs one job at a time: sandbox calls are awaits, and two moves must not interleave. */
-  run<T>(job: () => Promise<T>): Promise<T> {
+  run<T>(job: () => Promise<T>, request?: string): Promise<T> {
     this.pendingJobs++;
     const p = this.chain.then(async () => {
+      this.request = request;
       try {
         await this.reportAgain();
         return await job();
       } finally {
+        this.request = undefined;
         this.pendingJobs--;
       }
     });
@@ -224,7 +262,7 @@ export class MatchRoom extends DurableObject<Env> {
       await this.broadcast(host, null, settled.rec);
     } catch (e) {
       if (!this.rec) return { ok: false, refusal: refused(e) };
-      console.error(`the match started, but not everyone was told: ${(e as Error).message}`);
+      this.log('frames-not-sent', { op: 'start', ...fault(e) });
       // Whoever missed the first frame still shows the waiting table; a client that reconnects gets its frame.
       for (const ws of this.ctx.getWebSockets() as WebSocket[]) {
         try {
@@ -261,7 +299,8 @@ export class MatchRoom extends DurableObject<Env> {
   host(version: string): GameHost {
     const call = async (op: string, args: object, cpuMs?: number): Promise<any> => {
       const res = await this.env.SANDBOX.fetch('http://sandbox/run', { method: 'POST', body: JSON.stringify({ version, op, args: JSON.stringify(args), cpuMs }) });
-      const body = (await res.json()) as { value?: string; error?: string };
+      const body = (await res.json()) as { value?: string; error?: string; code?: string };
+      if (!res.ok) this.log('rules-failed', { version, op, status: res.status, reason: body.code });
       if (!res.ok) throw new RulesError(body.error ?? `The rules sandbox answered ${res.status}.`, res.status);
       return JSON.parse(body.value!);
     };
@@ -281,7 +320,7 @@ export class MatchRoom extends DurableObject<Env> {
     try {
       return await playBotsWithStatus(host, rec, MAX_BOT_MOVES, initialStatus);
     } catch (e) {
-      console.error(`bots stalled at seq ${rec.seq}: ${(e as Error).message}`);
+      this.log('bots-stalled', { seq: rec.seq, ...fault(e) });
       return { rec, status: initialStatus };
     }
   }
@@ -397,7 +436,7 @@ export class MatchRoom extends DurableObject<Env> {
               this.notifyPush('turn', newlyActive);
             }
           } catch (e) {
-            console.error(`turn push dispatch failed: ${(e as Error).message}`);
+            this.log('push-failed', { op: 'turn', ...fault(e) });
           }
         }
       }
@@ -411,9 +450,9 @@ export class MatchRoom extends DurableObject<Env> {
     try {
       const res = await this.env.TELEMETRY.fetch('http://telemetry/commit', { method: 'POST', body });
       sent = res.ok;
-      if (!sent) console.error(`commit report refused: ${res.status}`);
+      if (!sent) this.log('report-failed', { op: 'commit', status: res.status });
     } catch (e) {
-      console.error(`commit report failed: ${(e as Error).message}`);
+      this.log('report-failed', { op: 'commit', ...fault(e) });
     }
     const unreported = sent ? undefined : body;
     if (this.meta!.unreported === unreported) return;
@@ -438,12 +477,13 @@ export class MatchRoom extends DurableObject<Env> {
   notifyPush(kind: 'turn' | 'low-time', seats: SeatId[], remainingMs?: number): void {
     if (!seats.length || !this.meta?.tableId) return;
     const body = JSON.stringify({ tableId: this.meta.tableId, kind, seats, ...(remainingMs !== undefined ? { remainingMs } : {}) });
+    const { request } = this;
     const work = this.env.TELEMETRY.fetch('http://telemetry/push', { method: 'POST', body })
       .then((res) => {
-        if (!res.ok) console.error(`push dispatch refused: ${res.status}`);
+        if (!res.ok) this.log('push-failed', { request, op: kind, status: res.status });
       })
       .catch((e) => {
-        console.error(`push dispatch failed: ${(e as Error).message}`);
+        this.log('push-failed', { request, op: kind, ...fault(e) });
       });
     this.ctx.waitUntil?.(work);
   }
@@ -589,7 +629,7 @@ export class MatchRoom extends DurableObject<Env> {
     if (this.meta!.revoked) return;
     this.broadcastMessage({ t: 'chat-history', messages: this.chatHistory() });
     if (!rec) return this.broadcastLobby();
-    await this.broadcast(this.host(rec.version), rec, rec).catch((e) => console.error(`names not sent: ${(e as Error).message}`)); // the rules may be failing
+    await this.broadcast(this.host(rec.version), rec, rec).catch((e) => this.log('frames-not-sent', { op: 'names', ...fault(e) })); // the rules may be failing
   }
 
   /** Deletes everything this room holds. */
@@ -724,9 +764,28 @@ export class MatchRoom extends DurableObject<Env> {
       : null;
   }
 
+  /** For the room kept for `GET health` (health.ts). It saves one row and runs one call, as a move would. */
+  private async health(): Promise<Response> {
+    this.put(HEALTH, Date.now());
+    const res = await this.env.SANDBOX.fetch('http://sandbox/run', { method: 'POST', body: JSON.stringify({ version: HEALTH, op: HEALTH, args: '{}' }) });
+    const { value } = (await res.json()) as { value?: string };
+    return Response.json({ rules: res.ok && value === HEALTH_VALUE });
+  }
+
+  /** Notes that a socket opened. A seat that had one before has come back: a reload, a new device or a lost connection. */
+  private opened(seat: SeatId | null, table: string, request?: string) {
+    log('socket-opened', { request, table, reason: seat === null ? 'spectator' : 'player' });
+    if (seat === null) return;
+    const before = (this.get('opened') ?? []) as SeatId[];
+    if (before.includes(seat)) this.count('reconnects');
+    else this.put('opened', [...before, seat]);
+  }
+
   async fetch(req: Request): Promise<Response> {
     const path = new URL(req.url).pathname.split('/'); // /room/<tableId>/<op>
     const op = path.at(-1);
+    const request = req.headers.get(REQUEST_HEADER) ?? undefined;
+    if (op === HEALTH) return this.health();
     if (this.erased) {
       this.createTables();
       this.erased = false;
@@ -735,6 +794,8 @@ export class MatchRoom extends DurableObject<Env> {
       const seat = req.headers.get('x-bgc-seat') || null;
       if (seat === null) {
         if (this.countSpectators() >= MAX_SPECTATORS) {
+          log('socket-refused', { request, table: path[2], status: 429 });
+          this.count('refusedJoins');
           return Response.json({ error: 'This table has reached its spectator limit.' }, { status: 429 });
         }
         const cached = this.getCachedPublicFrame();
@@ -745,6 +806,7 @@ export class MatchRoom extends DurableObject<Env> {
         const [client, server] = Object.values(pair);
         this.ctx.acceptWebSocket(server);
         (server as any).serializeAttachment({ seat: null });
+        this.opened(null, path[2], request);
         if (!this.load() && this.lobby && !this.meta!.revoked) {
           this.sendLobby(server, null);
         } else if (cached) {
@@ -775,7 +837,8 @@ export class MatchRoom extends DurableObject<Env> {
       const [client, server] = Object.values(pair);
       this.ctx.acceptWebSocket(server);
       const visitor = req.headers.get('x-bgc-visitor');
-      (server as any).serializeAttachment({ seat, ...(visitor ? { visitor } : {}) });
+      (server as any).serializeAttachment({ seat, ...(visitor ? { visitor } : {}), ...(request ? { request } : {}) });
+      this.opened(seat, path[2], request);
       void this.run(async () => {
         const rec = this.load();
         if (!rec && !this.lobby) return server.close(1011, 'no match');
@@ -800,7 +863,7 @@ export class MatchRoom extends DurableObject<Env> {
         if (rematch) this.send(server, rematch);
         const history = this.chatHistory();
         if (history.length > 0) this.send(server, { t: 'chat-history', messages: history });
-      }).catch((e) => this.send(server, { t: 'error', error: (e as Error).message }));
+      }, request).catch((e) => this.send(server, { t: 'error', error: (e as Error).message }));
       return new Response(null, { status: 101, webSocket: client } as ResponseInit);
     }
     // Which seats bots hold, as last committed. Not queued: it reads one saved fact and must never wait behind a move.
@@ -1117,7 +1180,7 @@ export class MatchRoom extends DurableObject<Env> {
         return Response.json({ ok: true });
       }
       return Response.json({ error: 'Unknown room operation.' }, { status: 404 });
-    });
+    }, request);
   }
 
   /** Asks the catalogue whether this seat's visitor has reached a limit across every table (limits.ts), and returns the
@@ -1129,9 +1192,9 @@ export class MatchRoom extends DurableObject<Env> {
     try {
       const res = await this.env.TELEMETRY.fetch('http://telemetry/visit', { method: 'POST', body: JSON.stringify({ action, tableId: this.meta!.tableId, seat, address: visitor }) });
       if (res.ok) return ((await res.json()) as { message?: string }).message ?? null;
-      console.error(`visit not counted: ${res.status}`);
+      this.log('report-failed', { op: 'visit', status: res.status });
     } catch (e) {
-      console.error(`visit not counted: ${(e as Error).message}`);
+      this.log('report-failed', { op: 'visit', ...fault(e) });
     }
     return null;
   }
@@ -1140,7 +1203,7 @@ export class MatchRoom extends DurableObject<Env> {
     if (frameByteLength(data) > MAX_WS_FRAME_BYTES) {
       return this.send(ws, { t: 'error', error: 'Message exceeds the maximum size limit.' });
     }
-    const { seat } = (ws as any).deserializeAttachment() as { seat: SeatId | null };
+    const { seat, request } = (ws as any).deserializeAttachment() as { seat: SeatId | null; request?: string };
     const now = Date.now();
     const cutoff = now - WS_RATE_WINDOW_MS;
     if (seat === null) {
@@ -1192,6 +1255,7 @@ export class MatchRoom extends DurableObject<Env> {
       return this.send(ws, { t: 'error', error: 'Too many messages. Please slow down and try again.' });
     }
     if (this.pendingJobs >= MAX_PENDING_JOBS) {
+      this.moveFailed('busy', request);
       return this.send(ws, { t: 'error', error: 'The room is busy. Please try again shortly.' });
     }
     recent.push(now);
@@ -1300,18 +1364,36 @@ export class MatchRoom extends DurableObject<Env> {
       try {
         res = await act(host, rec, seat, action);
       } catch (e) {
+        this.moveFailed(e instanceof RulesError && e.status !== 503 ? 'rules' : 'host', request, { seq: rec.seq, ...(e instanceof RulesError ? {} : fault(e)) });
         return this.send(ws, { t: 'error', error: (e as Error).message, clientMoveId });
       }
-      if (!res.ok) return this.send(ws, { t: 'error', error: res.error, clientMoveId });
+      if (!res.ok) {
+        this.log('move-refused', { op: action.kind, seq: rec.seq });
+        this.count('refusedMoves');
+        return this.send(ws, { t: 'error', error: res.error, clientMoveId });
+      }
       if (res.duplicate) return this.send(ws, { t: 'frame', frame: await this.makeFrame(host, rec, seat) });
       const timeoutUpdates = action.kind === 'move' ? { clear: [seat] } : undefined;
       const settled = await this.bots(host, res.rec);
       await this.commitWithTimeouts(host, rec, settled.rec, settled.status, undefined, timeoutUpdates);
       await this.broadcast(host, rec, settled.rec);
-    }).catch((e) => this.send(ws, { t: 'error', error: (e as Error).message, clientMoveId }));
+      const ms = Date.now() - now;
+      const slow = ms > SLOW_MOVE_MS;
+      this.log(slow ? 'slow-move' : 'move', { op: action.kind, seq: settled.rec.seq, botMoves: settled.rec.log.length - res.rec.log.length, ms });
+      if (slow) this.count('slowMoves');
+    }, request).catch((e) => {
+      if (msg?.t === 'move' || msg?.t === 'undo') this.moveFailed('host', request, fault(e));
+      this.send(ws, { t: 'error', error: (e as Error).message, clientMoveId });
+    });
+  }
+
+  private moveFailed(why: 'busy' | 'rules' | 'host', request?: string, fields: LogFields = {}) {
+    this.log('move-failed', { request, reason: why, ...fields });
+    this.count('failedMoves');
   }
 
   async webSocketClose(ws: WebSocket, code: number, reason: string) {
+    this.sendCounts(); // the room may sleep now
     this.spectatorMessageTimes.delete(ws);
     try {
       ws.close(code, reason);
@@ -1365,7 +1447,7 @@ export class MatchRoom extends DurableObject<Env> {
               status = undefined;
             }
           } catch (e) {
-            console.error(`alarm bot move failed for ${seat} at seq ${next.seq}: ${(e as Error).message}`);
+            this.log('turn-clock-failed', { op: 'bot', seq: next.seq, ...fault(e) });
           }
         }
         const settled = await this.bots(host, next, status);
@@ -1377,7 +1459,7 @@ export class MatchRoom extends DurableObject<Env> {
         await this.commitWithTimeouts(host, rec, settled.rec, settled.status, initialStatus, { record: recordedTimeouts });
         await this.broadcast(host, rec, settled.rec);
       } catch (e) {
-        console.error(`alarm failed at seq ${rec.seq}: ${(e as Error).message}`);
+        this.log('turn-clock-failed', { seq: rec.seq, ...fault(e) });
         if (!this.meta?.revoked) {
           const seconds = this.meta?.timerSeconds !== undefined ? this.meta.timerSeconds : (effectiveTurnSeconds ?? this.meta?.turnSeconds ?? null);
           const currentAlarm = await this.ctx.storage.getAlarm();

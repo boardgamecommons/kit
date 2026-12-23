@@ -6,6 +6,8 @@
 import { newQuickJSWASMModuleFromVariant, newVariant } from 'quickjs-emscripten-core';
 import quickjs from '@jitl/quickjs-wasmfile-release-sync';
 import { createRealms, limitMessage, type Outcome, type RealmCall, type Realms } from '@boardgamecommons/sandbox/realm';
+import { HEALTH, HEALTH_RULES } from '@boardgamecommons/runtime/health';
+import { fault, log } from '@boardgamecommons/runtime/log';
 import { queue } from './queue.ts';
 import metered from './quickjs-metered.wasm';
 
@@ -144,6 +146,7 @@ const texts = new Map<string, string>();
 
 /** A version's rules text. Only a text that arrived is kept, so a storage failure is never remembered. */
 async function rulesText(bundles: Bundles, version: string): Promise<string | null> {
+  if (version === HEALTH) return HEALTH_RULES;
   let text = texts.get(version) ?? null;
   for (let attempt = 1; text === null; attempt++) {
     try {
@@ -177,20 +180,20 @@ export function rulesSandbox(bundles: Bundles): RulesSandbox {
     },
     async fetch(_url, init) {
       const { version, op, args, cpuMs = MOVE_MS } = JSON.parse(init.body) as { version: string; op: string; args: string; cpuMs?: number };
-      if (allowed <= 0) return Response.json({ error: "The game's rules took too long over one turn and were stopped." }, { status: 422 });
+      if (allowed <= 0) return Response.json({ error: "The game's rules took too long over one turn and were stopped.", code: 'turn' }, { status: 422 });
       let outcome: Outcome;
       try {
         const bundle = await rulesText(bundles, version);
-        if (bundle === null) return Response.json({ error: `The rules for ${version} are missing.` }, { status: 422 });
+        if (bundle === null) return Response.json({ error: `The rules for ${version} are missing.`, code: 'missing' }, { status: 422 });
         const result = await runRules({ digest: version, bundle, op, argsJson: args, cpuMs });
         allowed -= result.ms;
         outcome = result.outcome;
       } catch (e) {
         // Storage or the engine itself: whatever the rules do wrong is an outcome, never thrown.
-        console.error(`rules for ${version} did not run: ${(e as Error).message}`);
-        return Response.json({ error: 'The host could not load this game. Try again.' }, { status: 503 });
+        log('rules-unavailable', { version, op, ...fault(e) });
+        return Response.json({ error: 'The host could not load this game. Try again.', code: 'host' }, { status: 503 });
       }
-      return outcome.ok ? Response.json({ value: outcome.value }) : Response.json({ error: outcome.message }, { status: 422 });
+      return outcome.ok ? Response.json({ value: outcome.value }) : Response.json({ error: outcome.message, code: outcome.code }, { status: 422 });
     },
   };
 }
