@@ -194,7 +194,7 @@ test('initial JS+CSS for a seated table is measured, and interactions stay under
       // its own script and no script in the long animation frame. Settled first, the same click measures under 16 ms
       // and is still counted below (docs/decisions.tsv, A-1 flake).
       await page.waitForLoadState('load');
-      await page.locator('iframe[data-testid=game-frame]:not([data-loading])').waitFor();
+      await page.locator('[data-testid=game-holder]:not([data-loading])').waitFor();
       await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
       await page.locator('input[name=nickname]').fill('perf');
       await page.evaluate(() => ((window as any).__step = 'join'));

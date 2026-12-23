@@ -17,7 +17,7 @@ export function GameFrame({ frameRef, src, page, onLoad, loading, inert, style }
 }) {
   const [root, setRoot] = useState<ShadowRoot | null>(null);
   const holder = useCallback((el: HTMLDivElement | null) => {
-    if (el) setRoot(el.shadowRoot ?? el.attachShadow({ mode: 'open' }));
+    if (el) setRoot(el.shadowRoot ?? el.attachShadow({ mode: 'open', delegatesFocus: true }));
   }, []);
   return (
     <div ref={holder} className="game" data-testid="game-holder" data-loading={loading} inert={inert} style={style}>

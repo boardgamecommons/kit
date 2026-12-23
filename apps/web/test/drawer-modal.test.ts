@@ -229,3 +229,28 @@ test('overlay table drawer is modal with inert game frame below 1024px and side-
     }
   });
 });
+
+test('help opened from the board gives the keyboard back to the board', async () => {
+  await withStack(async (stack) => {
+    const { linkToken } = await push(stack, `${root}/packages/games/hex`);
+    const table = await createTable(stack, linkToken, 2, [1]);
+    const b = await browser();
+    try {
+      const page = await b.newPage({ viewport: { width: 390, height: 844 } });
+      page.setDefaultTimeout(15_000);
+      await joinTable(page, table.joinUrl, 'Ada');
+      const inBoard = () => page.frameLocator('iframe[data-testid=game-frame]').locator('body').evaluate(() => document.hasFocus());
+      await page.locator('[data-testid=game-holder]:not([data-loading])').waitFor();
+      await page.locator('iframe[data-testid=game-frame]').focus();
+      assert.equal(await inBoard(), true);
+      await page.evaluate(() => window.dispatchEvent(new CustomEvent('bgc:open-help', { detail: {} })));
+      await page.waitForFunction(() => document.getElementById('table-drawer')?.contains(document.activeElement));
+      assert.equal(await inBoard(), false);
+      await page.keyboard.press('Escape');
+      await page.waitForFunction(() => document.activeElement?.getAttribute('data-testid') === 'game-holder');
+      assert.equal(await inBoard(), true);
+    } finally {
+      await b.close();
+    }
+  });
+});
