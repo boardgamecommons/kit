@@ -105,3 +105,22 @@ test('bot difficulty tiers produce legal deterministic moves within budget', () 
     assert.ok(elapsed < 1000, `hex ${tier} move took ${elapsed.toFixed(1)} ms (budget 1000 ms)`);
   }
 });
+
+// The seeds are fixed, so this cannot flake. `node scripts/bot-levels.ts hex` plays the thousand games behind it.
+test('each level beats the one below', () => {
+  for (const [high, low] of [['normal', 'easy'], ['hard', 'normal']] as const) {
+    let wins = 0;
+    for (let g = 0; g < 30; g++) {
+      const rng = createRng(`levels:${g}`);
+      const strong = S[g % 2];
+      let s = start();
+      while (!hex.outcome(s)) {
+        const seat = hex.activeSeats(s)[0];
+        s = play(s, seat, hex.computeBotMove(s, seat, rng, seat === strong ? high : low));
+      }
+      if (hex.outcome(s)!.winners[0] === strong) wins++;
+    }
+    console.log(`${high} beats ${low} ${wins}/30`);
+    assert.ok(wins >= 18, `${high} won only ${wins}/30 against ${low}`);
+  }
+});
