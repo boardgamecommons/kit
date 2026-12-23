@@ -283,6 +283,11 @@ test('rules that never answer are stopped, a withdrawn game closes its table, an
       await fetch(`${stack.apiUrl}/api/v1/versions/${encodeURIComponent(versionId)}/revoke`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ linkToken, reason: 'A card was wrong' }) });
       await page.reload();
       await page.getByText('Withdrawn: A card was wrong').first().waitFor();
+      await withKit(page);
+      const tableId = new URL(page.url()).pathname.split('/')[2];
+      for (const path of ['log', 'replay', 'replay/frame?move=0']) {
+        assert.deepEqual(await kit(page, 'localApi', 'GET', `/tables/${tableId}/${path}`), { status: 410, error: 'This game version was withdrawn: A card was wrong' }, path);
+      }
 
       await page.evaluate(() => new Promise((done) => { indexedDB.deleteDatabase('bgc:local').onsuccess = done; }));
       await page.reload();

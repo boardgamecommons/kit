@@ -45,7 +45,7 @@ test('tables, chat and reactions are limited per visitor across tables, by the a
         ws.addEventListener('message', (e) => inbox.push(JSON.parse(String(e.data))));
         ws.accept();
         /** Sends, and resolves with what this seat hears back of that kind. */
-        return async (msg: { t: string }) => {
+        return Object.assign(async (msg: { t: string }) => {
           inbox.length = 0;
           ws.send(JSON.stringify(msg));
           for (const end = Date.now() + 5000; Date.now() < end; await new Promise((r) => setTimeout(r, 10))) {
@@ -53,7 +53,7 @@ test('tables, chat and reactions are limited per visitor across tables, by the a
             if (got) return got;
           }
           throw new Error(`no answer to ${JSON.stringify(msg)}`);
-        };
+        }, { token, tableId });
       };
       return { maya: await open('maya', '192.0.2.1'), leo: await open('leo', '192.0.2.2') };
     };
@@ -85,6 +85,20 @@ test('tables, chat and reactions are limited per visitor across tables, by the a
     assert.equal((await call('192.0.2.9', 'limits', { rates: { chat: { browser: 100, address: 2 } } }, 'admin-secret')).status, 200);
     assert.match((await one.maya(say('m4'))).error, /^Too many messages/);
     assert.equal((await one.leo(say('l2'))).t, 'chat');
+
+    // A reported message reaches the host admin with what came before it, and nobody else (boardgamecommons#98).
+    const { token: reporter, tableId } = one.maya;
+    const report = await call('192.0.2.1', `tables/${tableId}/message-reports`, { token: reporter, messageId: 'l2' });
+    assert.equal(report.status, 201, JSON.stringify(report.body));
+    const read = async (bearer: string) => {
+      const res = await mf.dispatchFetch('https://play.test/api/v1/message-reports', { headers: { authorization: `Bearer ${bearer}` } });
+      return { status: res.status, body: (await res.json()) as any };
+    };
+    assert.equal((await read(ada.token)).status, 403, 'a Designer does not read players\' chat');
+    const { reports } = (await read('admin-secret')).body;
+    assert.equal(reports.length, 1);
+    assert.deepEqual([reports[0].tableId, reports[0].by, reports[0].reported, reports[0].messages.at(-1).id], [tableId, 's0', 's1', 'l2']);
+    assert.deepEqual(reports[0].seatNames, { s0: 'maya', s1: 'leo' });
   } finally {
     await mf.dispose();
   }

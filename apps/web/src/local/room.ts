@@ -345,6 +345,8 @@ export async function localApi(method: string, path: string): Promise<Response> 
     const game = await gameOf(rec.version);
     if (!game) return no(404, 'This game is not on this device any more.');
     if (op === 'GET') return Response.json(describe(t, game));
+    // As on a host, a withdrawn version's logs and replays stop being served.
+    if (t.withdrawn && /^GET (log|replay)/.test(op)) return no(410, `This game version was withdrawn: ${t.withdrawn}`);
     if (op === 'GET log') {
       const open = (events: GameEvent[]) => events.filter((e) => !e.visibleTo);
       return Response.json({ log: rec.log.map((e) => ({ seq: e.seq, seat: e.seat, events: open(e.events), clientMoveId: e.clientMoveId })) });
