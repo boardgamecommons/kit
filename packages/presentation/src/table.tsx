@@ -113,6 +113,11 @@ function DisplayDialog({ choice, tier, onChoice, onClose }: { choice: Tier | 'au
   );
 }
 
+/** The figures load once the table is up; a table without them still plays. */
+const Figures = lazy((): Promise<{ default: ComponentType<{ scene: Scene; frame: Frame }> }> =>
+  import('./figures/layer.tsx').then((m) => ({ default: m.Figures }), () => ({ default: () => null })),
+);
+
 function Unavailable({ onSlower }: { onSlower: (t: Tier) => void }) {
   useEffect(() => onSlower('compatibility'), []);
   return null;
@@ -288,6 +293,7 @@ function Table<S extends Scene>({
                 </Suspense>
               </>
             )}
+            {scene.figures && <Suspense fallback={null}><Figures scene={scene} frame={msg.frame} /></Suspense>}
             {scene.labels && <Labels scene={scene} labels={scene.labels} pointer={pointer} textScale={textScale} />}
             <Mirror scene={scene} label={ui.board} onPick={pick} onConfirm={msg.pending === null ? undefined : confirm} onDrag={setDrag} onAim={setAim} pointer={pointer} />
             {point.ids.length > 0 && <Pointed scene={scene} ids={point.ids} place={place} />}

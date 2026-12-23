@@ -15,5 +15,7 @@ export * from './choose.ts';
 export { scaleFontSize, useTextScale } from './text-scale.ts';
 export type { Pointer } from './pointer.ts';
 export { play } from './sound.ts';
+export { perform } from './figures/seats.ts';
+export type { ActId, FigureState } from './figures/rig.ts';
 export type { Drag } from './mirror.tsx';
 export type { Draw, DrawContext } from './pixi-stage.tsx';

@@ -1,7 +1,7 @@
 // Hearts' semantic presentation model: three opponents holding fans of cards, the trick or the pass in the middle, and your
 // hand. Both renderers (through art.ts) and the mirror read it. A card is one piece wherever it lies, so it travels.
 import { SEAT_SHAPES, type Frame, type Json, type ToGame } from '@boardgamecommons/core';
-import { formatSeat, handLayout, indexOf, type Item, type Label, type Scene, type Suit } from '@boardgamecommons/presentation';
+import { formatSeat, handLayout, indexOf, type FigureSpot, type Item, type Label, type Scene, type Suit } from '@boardgamecommons/presentation';
 
 export interface LastTrick {
   cards: { seat: string; card: string }[];
@@ -141,10 +141,11 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean, local: str
 
   // The other players hold their cards along the top on a phone, and round the table on a wide screen.
   const fan = narrow ? { w: 128, h: 66 } : { w: 236, h: 104 };
-  const fans = narrow ? [null, { x: 8, y: 30 }, { x: 146, y: 8 }, { x: 284, y: 30 }] : [null, { x: 52, y: 214 }, { x: 482, y: 6 }, { x: 912, y: 214 }];
+  const fans = narrow ? [null, { x: 8, y: 66 }, { x: 146, y: 46 }, { x: 284, y: 66 }] : [null, { x: 52, y: 214 }, { x: 482, y: 34 }, { x: 912, y: 214 }];
   const plate = narrow ? { x: 135, y: 430, w: 150, h: 36 } : { x: 28, y: 580, w: 150, h: 88 };
   const won = tricks(f, holding);
   const heap = narrow ? { w: 24, h: 34 } : { w: 50, h: 71 };
+  const figures: FigureSpot[] = [];
   around.forEach((seat, k) => {
     const name = formatSeat(f, seat);
     const score = v.scores[seat] ?? 0;
@@ -155,11 +156,13 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean, local: str
     const at = fans[k] ? { ...fans[k], ...fan } : plate;
     const chosen = k === 0 && batchPass ? staged.length : (v.picked[seat] ?? 0);
     items.push({ id: `seat:${seat}`, kind: 'seat', ...at, cards: k === 0 ? 0 : cards, you: k === 0, active, label: `${name}: ${score} points${v.phase === 'over' ? '' : v.phase === 'pass' ? `, ${chosen}/3 chosen` : `, ${cards} cards, +${taken} this hand`}` });
+    // The others stand in front of their fans, and you beside your plate.
+    figures.push(k === 0 ? (narrow ? { seat, x: 96, y: 470, size: 88 } : { seat, x: 68, y: 572, size: 128 }) : { seat, x: at.x + at.w / 2, y: at.y + at.h - (narrow ? 10 : 14), size: narrow ? 84 : 128 });
     // North's words sit beside the fan on a wide table, where there is room; everyone else's go under it.
     const beside = !narrow && k === 2;
     const [x, y] = k === 0 ? (narrow ? [W / 2, plate.y + plate.h / 2] : [plate.x + plate.w / 2, plate.y + 30]) : beside ? [at.x + at.w + 22, at.y + 38] : [at.x + at.w / 2, at.y + at.h + (narrow ? 12 : 22)];
     // Beside the name, clear of the hand and of a score as wide as "102 +26".
-    const pile = k === 0 ? (narrow ? { x: plate.x + plate.w + 12, y: plate.y + 1 } : { x: plate.x + 50, y: plate.y - heap.h - 14 }) : beside ? { x: x + 142, y: at.y + 14 } : { x: at.x + (narrow ? 6 : -14), y: at.y + at.h + (narrow ? 2 : 6) };
+    const pile = k === 0 ? (narrow ? { x: plate.x + plate.w + 12, y: plate.y + 1 } : { x: plate.x + 100, y: plate.y - heap.h - 14 }) : beside ? { x: x + 142, y: at.y + 14 } : { x: at.x + (narrow ? 6 : -14), y: at.y + at.h + (narrow ? 2 : 6) };
     items.push({ id: `taken:${seat}`, kind: 'taken', ...pile, ...heap, tricks: won[seat] ?? 0, label: won[seat] ? `${name} took ${won[seat]} trick${won[seat] === 1 ? '' : 's'}` : '' });
     const shape = SEAT_SHAPES[v.seats.indexOf(seat) % SEAT_SHAPES.length];
     const points = `${score}${taken ? `\u2002+${taken}` : ''}`;
@@ -280,6 +283,7 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean, local: str
     holding,
     items,
     labels,
+    figures,
     places: v.phase === 'pass' ? slots : v.phase === 'play' ? spots : [],
     card,
     taken: holding ? { by: `trick:${v.lastTrick!.winner}`, points: v.lastTrick!.points, queen: v.lastTrick!.cards.some((c) => c.card === 'QS') } : null,

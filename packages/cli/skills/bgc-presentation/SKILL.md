@@ -45,6 +45,10 @@ animation code and no PixiJS code.
   `socket`, `frame`, `outline`, and `p.material('felt' | 'walnut' | 'slate' | ...)`.
 - `height` says how thick a piece is (0 printed on the table, 1 a card, 3 a chunky stone). `cut` gives a figure or a round
   piece a shadow of its own shape.
+- **Give every player a figure.** The Scene's `figures` says where each seat's character stands: its feet at `x, y`, and a `size`. The Kit draws
+  it on the seat's shape and colour, puts a key on a bot, and has it wait for its turn, play, win and lose from the frame. Keep it
+  clear of every face-up card, space, score and name. `perform(seat, 'laugh')` asks for something more. A game whose seats have
+  portraits of their own leaves `figures` out.
 - Lay hands out with `handLayout`, boards with `hexLayout`.
 
 ## Help the player decide
