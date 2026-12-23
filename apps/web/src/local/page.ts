@@ -158,7 +158,8 @@ const LOADER = String.raw`((game) => {
     document.dispatchEvent(new Event('DOMContentLoaded', { bubbles: true }));
     dispatchEvent(new Event('load'));
     entered = true;
-    if (init) dispatchEvent(new MessageEvent('message', { data: init.data, ports: [...init.ports], source: parent }));
+    // Firefox makes no event whose source is another origin's window, and Chromium does not deliver a stopped event again.
+    if (init) dispatchEvent(Object.defineProperty(new MessageEvent('message', { data: init.data, ports: [...init.ports] }), 'source', { value: parent }));
   };
   addEventListener('load', () => start().catch((e) => console.error(e)), { once: true });
 })`;
