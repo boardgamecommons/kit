@@ -8,6 +8,7 @@ Four players in two pairs, who sit across from each other. Gold is the first and
 - The player to the dealer's left bids first, then leads first. Each player bids once, from 1 to 13, or nil for no tricks.
 - Follow the suit led if you can. The highest spade takes the trick, or the highest card of the suit led when no spade is played.
 - Nobody may lead a spade until one has been played to another suit, unless spades are all they hold.
+- A bid or a card can't be taken back, since your partner has seen it.
 
 ## Score
 

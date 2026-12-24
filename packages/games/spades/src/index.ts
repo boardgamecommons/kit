@@ -107,7 +107,7 @@ function parse(move: unknown): Move | string {
 const fail = (error: string): MoveResult<State> => ({ ok: false, error });
 const takenBy = (st: State) => record(st.seats, (s) => st.zones[W(s)].length / 4);
 
-function scoreHand(st: State, events: GameEvent[], rng: Rng): { state: State; reveal: boolean } {
+function scoreHand(st: State, events: GameEvent[], rng: Rng): State {
   const [side, taken] = [sides(st), takenBy(st)];
   const result = record(TEAMS, (t) => {
     const pair = st.seats.filter((s) => side[s] === t);
@@ -122,26 +122,25 @@ function scoreHand(st: State, events: GameEvent[], rng: Rng): { state: State; re
   if (a !== b && (Math.max(a, b) >= target || Math.min(a, b) <= -target)) {
     const won = a > b ? TEAMS[0] : TEAMS[1];
     events.push({ type: 'spades.game-over', team: won, scores });
-    return { state: { ...st, phase: 'over', scores, bags, lastHand: result }, reveal: false };
+    return { ...st, phase: 'over', scores, bags, lastHand: result };
   }
   const next = deal({ seats: st.seats, house: st.house, handNo: st.handNo + 1, scores, bags, lastHand: result }, rng);
   events.push({ type: 'spades.deal', hand: next.handNo + 1, dealer: dealerOf(next) });
-  return { state: next, reveal: true };
+  return next;
 }
 
 function playCard(st: State, seat: SeatId, card: string, rng: Rng): MoveResult<State> {
   let z = zones.move(st.zones, card, 'trick');
   let next: State = { ...st, zones: z, broken: st.broken || suit(card) === 'S' };
   const events: GameEvent[] = [{ type: 'spades.play', seat, card }];
-  if (z.trick.length < 4) return { ok: true, state: next, events };
+  // A card or a bid taken back would tell a partner what no bid or play may, so none can be.
+  if (z.trick.length < 4) return { ok: true, state: next, events, reveal: true };
   const cards = tricks.plays(st.seats, st.leader, z.trick);
   const winner = cards[tricks.winner(z.trick, CARDS)].seat;
   for (const { card: c } of cards) z = zones.move(z, c, W(winner));
   next = { ...next, zones: z, leader: winner, tricksDone: st.tricksDone + 1, lastTrick: { cards, winner } };
   events.push({ type: 'spades.trick-won', seat: winner, cards: cards.map((c) => c.card) });
-  if (next.tricksDone < 13) return { ok: true, state: next, events };
-  const scored = scoreHand(next, events, rng);
-  return { ok: true, state: scored.state, events, reveal: scored.reveal };
+  return { ok: true, state: next.tricksDone < 13 ? next : scoreHand(next, events, rng), events, reveal: true };
 }
 
 function legalMoves(st: State, seat: SeatId): Move[] {
@@ -190,7 +189,7 @@ const spades: Game<State, Move, View> = {
     const err = bidError(st, seat, m.tricks);
     if (err) return fail(err);
     const bids = { ...st.bids, [seat]: m.tricks };
-    return { ok: true, state: { ...st, bids, phase: st.seats.every((s) => bids[s] !== null) ? 'play' : 'bid' }, events: [{ type: 'spades.bid', seat, tricks: m.tricks }] };
+    return { ok: true, state: { ...st, bids, phase: st.seats.every((s) => bids[s] !== null) ? 'play' : 'bid' }, events: [{ type: 'spades.bid', seat, tricks: m.tricks }], reveal: true };
   },
   projectView(st, seat) {
     // Named one by one, so nothing added to the state is shown by accident.

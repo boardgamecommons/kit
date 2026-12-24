@@ -10,6 +10,7 @@ The first side to 121 wins at once, whatever is still to be counted.
 2. **Cut.** The starter is drawn from the cards nobody holds, once the crib is full. A jack gives the dealer 2 (his heels).
 3. **Play to 31.** From the dealer's left, players add cards to a running count that can't pass 31. Aces are 1 and court cards 10. A player who can't play
    says go, which the table does for them, and the others play on. When nobody can play, the count starts again to the left of the last card.
+   A card played can't be taken back.
 4. **Count.** Each hand is counted with the starter, from the dealer's left round to the dealer, then the crib for the dealer.
 
 ## Score
@@ -40,8 +41,8 @@ A flush in the crib needs all five cards.
 | Muggins | Off | On: players count for themselves, as below |
 
 With **muggins** the owner of each hand says what it is worth, and scores that. If it is too many, the claim is put right and the difference goes to the next side to the
-left. Otherwise every opponent answers in secret with the same number or a higher one. The highest answer that is not more than the hand is worth takes the points that were
-missed. Two equal answers go to the player nearer the owner's left. The Kit's own rule here is the penalty for claiming too many, and the secret answers: around a real
+left. Otherwise every opponent answers in secret with the same number or a higher one. The highest answer that is not more than the hand is worth takes the difference between
+it and the claim. Two equal answers go to the player nearer the owner's left. The Kit's own rule here is the penalty for claiming too many, and the secret answers: around a real
 table the first to speak takes the points.
 
 ## Checked against a second method

@@ -96,7 +96,8 @@ test('undo barriers: randomized undo restores stateHash before reveals and is re
       assert.equal(replayed.hash, stateHash(rec.state), failCtx(game.id, seed, rec.seq, 'replay diverged after undo fuzzing'));
     }
 
-    assert.ok(sawAcceptedUndo, failCtx(game.id, 0, 0, 'never exercised an accepted undo'));
+    // In Spades every bid and card tells a partner something, so none can be taken back.
+    assert.equal(sawAcceptedUndo, game.id !== 'spades', failCtx(game.id, 0, 0, 'exercised an accepted undo'));
     // Hex, Go and Reversi hide nothing.
     if (!['hex', 'go', 'reversi'].includes(game.id)) assert.ok(sawRevealBarrier, failCtx(game.id, 0, 0, 'never encountered a reveal barrier'));
   }

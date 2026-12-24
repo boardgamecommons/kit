@@ -129,6 +129,18 @@ test('the game ends when a pair reaches the target or sinks as far below nothing
   assert.match(refused(sunk, 's0', card('2C')), /over/);
 });
 
+test('no bid and no card can be taken back, so a partner never sees one that was not meant', () => {
+  let st = fresh();
+  const r = createRng('no-undo');
+  for (let i = 0; i < 70 && !spades.outcome(st); i++) {
+    const [seat] = spades.activeSeats(st);
+    const legal = spades.getLegalMoves(st, seat);
+    const res = ok(st, seat, legal[r.int(legal.length)]);
+    assert.equal(res.reveal, true, `move ${i}`);
+    st = res.state;
+  }
+});
+
 test('a host accepts the options as declared', () => assert.equal(optionsProblem(spades.options, spades.minSeats, spades.maxSeats), null));
 
 test('every malformed move is refused with a reason and never throws', () => {

@@ -113,6 +113,13 @@ test('go is said for a player who cannot play, and the last card scores one', ()
   assert.ok(!res.events.some((e) => (e as { as?: string }).as === 'last'), 'and not one more for the last card');
 });
 
+test('a card that makes another player say go cannot be taken back', () => {
+  const res = ok(playing(['KH QH', '9C 2C'], { pile: [{ seat: 's0', card: 'KS' }, { seat: 's1', card: '5S' }] }), 's1', { kind: 'play', card: '9C' });
+  assert.ok(res.events.some((e) => e.type === 'cribbage.go' && e.seat === 's0'));
+  assert.equal(res.reveal, true);
+  assert.equal(ok(playing(['KH QH', '9C 2C']), 's1', { kind: 'play', card: '2C' }).reveal, true, 'nor any other');
+});
+
 test('a card may not take the count past 31', () => {
   const st = run(playing(['KH 5H', 'QC 9C AC'], {}), 's1 QC, s0 KH, s1 9C').state;
   assert.equal(view(st, null).count, 29);
@@ -195,6 +202,18 @@ test('muggins: a claim of too many is put right, and the difference goes to the 
   assert.deepEqual(state.scores, { s0: 0, s1: 9, s2: 3 });
   assert.deepEqual(state.counts[0].muggins, { seat: 's2', points: 3 });
   assert.equal(state.phase, 'claim', 'and the next hand is up');
+});
+
+test('muggins: a claim of the crib that wins the game leaves it on show', () => {
+  let st = claiming();
+  while (!view(st, null).showing!.crib) st = ok(st, cribbage.activeSeats(st)[0], st.phase === 'claim' ? said(0) : call(0)).state;
+  const worth = 29;
+  const res = ok({ ...st, scores: { ...st.scores, s0: 120 } }, 's0', said(worth));
+  assert.equal(res.state.phase, 'over');
+  assert.equal(res.state.claim, null);
+  assert.ok(res.state.counts.at(-1)!.crib);
+  assert.equal(view(res.state, 's1').crib!.length, 4);
+  assert.ok(res.events.some((e) => e.type === 'cribbage.counted'));
 });
 
 test('muggins: nobody learns that a claim was short, or what another player answered, until all have', () => {

@@ -260,7 +260,8 @@ function applyMove(st: State, seat: SeatId, move: unknown, rng: Rng): MoveResult
     events.push({ type: 'cribbage.play', seat, card: m.card, count: sum(run) });
     next = peg(next, seat, playSteps(run), events, 'play');
     if (next.phase !== 'over') next = pass(next, seat, events);
-    return { ok: true, state: next, events, ...(cribOpen(next) ? { reveal: true } : {}) };
+    // What happens next can say what others hold, such as who has to say go, and a card taken back would tell a partner about yours.
+    return { ok: true, state: next, events, reveal: true };
   }
 
   if (m.kind === 'claim') {
@@ -268,7 +269,7 @@ function applyMove(st: State, seat: SeatId, move: unknown, rng: Rng): MoveResult
     const worth = pointsOf(countSteps(cardsOf(st, at), st.starter!, at.crib));
     events.push({ type: 'cribbage.claimed', ...at, points: m.points });
     let next = peg({ ...st, claim: m.points }, seat, [], events, at.crib ? 'crib' : 'hand', Math.min(m.points, worth));
-    if (next.phase === 'over') return { ok: true, state: { ...next, claim: null }, events };
+    if (next.phase === 'over') return { ok: true, state: { ...settle({ ...next, phase: 'claim' }, m.points, null, events), phase: 'over' }, events, reveal: true };
     // Too many is put right at once, and the difference goes to the next side round. Whether it was too few stays unsaid until all have answered.
     if (m.points > worth) next = settle(next, m.points, { seat: callersOf(next)[0], points: m.points - worth }, events);
     else next = { ...next, phase: 'call', calls: record(callersOf(next), () => null) };
