@@ -5,7 +5,7 @@ import { DndContext, PointerSensor, useDraggable, useSensor, useSensors, type Dr
 import { useEffect, useRef, useSyncExternalStore, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent, type PointerEvent } from 'react';
 import { restOn, targetsOf, type Hand } from './hand.ts';
 import { motionOff } from './paint.ts';
-import { pressable } from './point.ts';
+import { ARROWS, pressable, towards } from './point.ts';
 import type { Pointer } from './pointer.ts';
 import { LIFT, targetAriaLabel, type Item, type Scene } from './scene.ts';
 
@@ -63,25 +63,6 @@ function Target({ scene, item, onPick, onConfirm, pointer }: { scene: Scene; ite
 
 /** A tap on it chooses something, and does not yet play it. */
 const onlyChoice = (i: Item) => i.select !== undefined && i.move === undefined;
-
-const ARROWS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
-
-/** The thing an arrow key goes to from `from`: the nearest one that way, straight ahead before off to a side. Tab still visits every one. */
-export function towards(items: Item[], from: Item, key: string): Item | null {
-  const way = ARROWS[key];
-  if (!way) return null;
-  const [x, y] = [from.x + from.w / 2, from.y + from.h / 2];
-  let [found, best]: [Item | null, number] = [null, Infinity];
-  for (const i of items) {
-    if (i.id === from.id || !pressable(i)) continue;
-    const [dx, dy] = [i.x + i.w / 2 - x, i.y + i.h / 2 - y];
-    const ahead = dx * way[0] + dy * way[1];
-    const aside = Math.abs(dx * way[1]) + Math.abs(dy * way[0]);
-    if (ahead <= 1 || aside > ahead * 2) continue;
-    if (ahead + aside * 2 < best) [found, best] = [i, ahead + aside * 2];
-  }
-  return found;
-}
 
 /** The status line already says what a drag did, so the drag library adds nothing for a screen reader. */
 const QUIET = { onDragStart: () => undefined, onDragOver: () => undefined, onDragEnd: () => undefined, onDragCancel: () => undefined };

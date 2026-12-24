@@ -1,14 +1,14 @@
 // C-3: tabletop primitives (deck, hand, zones, counters, square grid, hex grid, graph map);
-// three reference games built only from them.
+// every reference game built only from them.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { GAMES, core, loadGame, root, tabletop } from './lib.ts';
+import { EVERY_GAME, core, loadGame, root, tabletop } from './lib.ts';
 
 const PRIMITIVES = ['deck', 'hand', 'zones', 'counters', 'squareGrid', 'hexGrid', 'graphMap'];
-const USES: Record<string, string[]> = { hearts: ['deck', 'hand', 'zones'], hex: ['hexGrid'], terraces: ['squareGrid', 'counters'] };
+const USES: Record<string, string[]> = { hearts: ['deck', 'hand', 'zones'], hex: ['hexGrid'], terraces: ['squareGrid', 'counters'], go: ['squareGrid'], reversi: ['squareGrid'] };
 
 const files = (dir: string): string[] =>
   readdirSync(dir).flatMap((f) => (statSync(join(dir, f)).isDirectory() ? files(join(dir, f)) : /\.tsx?$/.test(f) ? [join(dir, f)] : []));
@@ -20,7 +20,7 @@ test('@boardgamecommons/tabletop exports every primitive and its own tests pass'
   assert.equal(run.status, 0, run.stdout + run.stderr);
 });
 
-for (const name of GAMES) {
+for (const name of EVERY_GAME) {
   test(`${name} rules import only @boardgamecommons/core, @boardgamecommons/tabletop and their own files, use ${USES[name]}, and finish a match`, async () => {
     const src = files(join(root, 'packages/games', name, 'src'));
     assert.ok(src.length > 0);

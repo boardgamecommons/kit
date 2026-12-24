@@ -17,6 +17,8 @@ export type GameRulebook = {
   gameId: string;
   title: string;
   seats: string;
+  /** False for a game that is not on Home: Help offers its rules only at its own table. */
+  listed?: false;
   sections: RuleSection[];
 };
 
@@ -183,6 +185,67 @@ export const SHELL_RULEBOOKS: Record<string, GameRulebook> = {
       },
       { id: 'actions', label: 'Actions', summary: 'Place a stone on any empty hex, or swap on turn 2.' },
       { id: 'win-conditions', label: 'Win Conditions', badge: 'Core', summary: 'First player to connect their two opposite edges with an unbroken chain wins.' },
+    ],
+  },
+  go: {
+    gameId: 'go',
+    title: 'Go',
+    seats: '2 players',
+    listed: false,
+    sections: [
+      { id: 'overview', label: 'Overview', badge: '2P', summary: 'Surround more of the board than your opponent, with stones that never move.' },
+      {
+        id: 'roles-setup',
+        label: 'Roles & Setup',
+        summary: 'Black plays first on an empty board. White gets komi, extra points for going second.',
+        bullets: [
+          { term: 'Board', text: '9×9, 13×13 or 19×19.' },
+          { term: 'Black’s handicap', text: '2 to 9 black stones start on the board, and White plays first.' },
+          { term: 'White’s komi', text: '7½ points, or ½ with a handicap, unless the table sets another number.' },
+        ],
+      },
+      {
+        id: 'turn-phases',
+        label: 'Turn Phases',
+        summary: 'Take turns to place one stone or pass. Two passes in a row begin the count.',
+        steps: ['Place a stone on any empty point, or pass.', 'Take every enemy group left with no empty point beside it.', 'After two passes, both players mark the dead stones and agree.'],
+        footnote: 'If you don’t agree on what is dead, choose Play on. The next two passes then end the game, and every stone on the board counts as alive.',
+      },
+      {
+        id: 'actions',
+        label: 'Actions',
+        summary: 'Place, pass, mark dead stones, agree or play on.',
+        bullets: [
+          { term: 'Liberties', text: 'The empty points next to a group along the lines. A group with none is taken off.' },
+          { term: 'Not allowed', text: 'A stone that would have no liberties and takes nothing, or a move that brings back any earlier position.' },
+        ],
+      },
+      {
+        id: 'win-conditions',
+        label: 'Win Conditions',
+        badge: 'Core',
+        summary: 'One point for each of your stones on the board and each empty point only you surround. White adds komi. The higher score wins.',
+        bullets: [{ term: 'Bots', text: 'The bot is a beginner’s opponent on 9×9 and weaker still on 13×13 and 19×19, at every level.' }],
+      },
+    ],
+  },
+  reversi: {
+    gameId: 'reversi',
+    title: 'Reversi',
+    seats: '2 players',
+    listed: false,
+    sections: [
+      { id: 'overview', label: 'Overview', badge: '2P', summary: 'Trap lines of the other colour to turn them over. Most discs at the end wins.' },
+      { id: 'roles-setup', label: 'Roles & Setup', summary: 'An 8×8 board starts with two discs of each colour crossed in the middle. Black plays first.' },
+      {
+        id: 'turn-phases',
+        label: 'Turn Phases',
+        summary: 'Take turns to place one disc.',
+        steps: ['Place a disc so that a straight line of the other colour lies between it and another of yours.', 'Every disc trapped that way turns over, along rows, columns and diagonals.'],
+        footnote: 'A player with nowhere to play is passed over.',
+      },
+      { id: 'actions', label: 'Actions', summary: 'Place a disc where it turns over at least one.' },
+      { id: 'win-conditions', label: 'Win Conditions', badge: 'Core', summary: 'The game ends when neither player can move. Most discs wins, and equal discs is a draw.' },
     ],
   },
   terraces: {

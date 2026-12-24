@@ -128,7 +128,7 @@ function HelpDialog({ game = 'harbour-watch', open, onClose }: { game?: string; 
             setSection('overview');
           }}
         >
-          {Object.values(SHELL_RULEBOOKS).map((rb) => (
+          {Object.values(SHELL_RULEBOOKS).filter((rb) => rb.listed !== false || rb.gameId === gameId).map((rb) => (
             <option key={rb.gameId} value={rb.gameId}>{rb.title} ({rb.seats})</option>
           ))}
         </select>
