@@ -16,8 +16,9 @@ const INK = ['#1f2430', '#1f2430', '#1f2430', '#1f2430', '#1f2430', '#1f2430', '
 
 export const dominoName = ([a, b]: DominoEnds): string => (a === b ? `double ${a}` : `${Math.max(a, b)} ${Math.min(a, b)}`);
 
-/** Paints a domino along the longer side of its box: the first end on the left, or on top. `null` shows its back. */
-export function domino(g: G, w: number, h: number, ends: DominoEnds | null, p: Paint): void {
+/** Paints a domino along the longer side of its box: the first end on the left, or on top. `null` shows its back, in the two colours of `back`,
+ * lit and in shade. */
+export function domino(g: G, w: number, h: number, ends: DominoEnds | null, p: Paint, back: readonly [string, string] = ['#4a3f38', '#2b2420']): void {
   const across = w > h;
   const [long, short] = across ? [w, h] : [h, w];
   const edge = p.contrast ? 0 : short * 0.09;
@@ -29,15 +30,15 @@ export function domino(g: G, w: number, h: number, ends: DominoEnds | null, p: P
   };
   if (!p.contrast) {
     box(0, 0, w, h);
-    g.fillStyle = darker(ends ? '#efe4cc' : '#2b2420', 0.35);
+    g.fillStyle = darker(ends ? '#efe4cc' : back[1], 0.35);
     g.fill();
   }
   box(0, 0, w, h - edge);
   if (p.contrast) g.fillStyle = ends ? '#ffffff' : '#000000';
   else {
     const lit = g.createLinearGradient(0, 0, w * 0.4, h);
-    lit.addColorStop(0, ends ? '#fffbf0' : '#4a3f38');
-    lit.addColorStop(1, ends ? '#efe4cc' : '#2b2420');
+    lit.addColorStop(0, ends ? '#fffbf0' : back[0]);
+    lit.addColorStop(1, ends ? '#efe4cc' : back[1]);
     g.fillStyle = lit;
   }
   g.fill();
@@ -168,4 +169,22 @@ export function chainLayout(doubles: readonly boolean[], o: { first: number; box
   };
   const end = (e: ChainEnd): ChainEnd => ({ along: set(e.along), across: set(e.across) });
   return { places: l.places.map(set), ends: { left: end(l.ends.left), right: end(l.ends.right) }, unit };
+}
+
+/** Stands `count` dominoes on end in front of their owner, in as few rows as keep each at least `least` wide. A hand too large for that at any
+ * number of rows comes out as large as `width` and `height` allow, so check the size before you count on a finger hitting one. */
+export function dominoRack(count: number, o: { x: number; bottom: number; width: number; height: number; most: number; least: number; gap?: number }): { x: number; y: number; w: number; h: number }[] {
+  const { gap = 4 } = o;
+  let [rows, w] = [1, 0];
+  for (let r = 1; r <= Math.max(1, count); r++) {
+    const size = Math.min(o.most, (o.width + gap) / Math.ceil(count / r) - gap, ((o.height + gap) / r - gap) / 2);
+    if (size > w) [rows, w] = [r, size];
+    if (size >= o.least) break;
+  }
+  const each = Math.ceil(count / rows);
+  return Array.from({ length: count }, (_, i) => {
+    const row = Math.floor(i / each);
+    const n = Math.min(each, count - row * each);
+    return { x: o.x + ((i % each) - n / 2) * (w + gap) + gap / 2, y: o.bottom - (rows - row) * (w * 2 + gap) + gap, w, h: w * 2 };
+  });
 }

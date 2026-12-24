@@ -8,7 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { EVERY_GAME, core, loadGame, root, tabletop } from './lib.ts';
 
 const PRIMITIVES = ['deck', 'hand', 'zones', 'counters', 'squareGrid', 'hexGrid', 'graphMap', 'dice', 'tricks', 'teams'];
-const USES: Record<string, string[]> = { hearts: ['deck', 'hand', 'zones'], hex: ['hexGrid'], terraces: ['squareGrid', 'counters'], go: ['squareGrid'], reversi: ['squareGrid'], backgammon: ['dice'], spades: ['deck', 'hand', 'zones', 'tricks'], cribbage: ['deck', 'hand', 'zones'], 'loaded-words': ['teams'], euchre: ['deck', 'hand', 'zones', 'tricks'], crokinole: [] };
+const USES: Record<string, string[]> = { hearts: ['deck', 'hand', 'zones'], hex: ['hexGrid'], terraces: ['squareGrid', 'counters'], go: ['squareGrid'], reversi: ['squareGrid'], backgammon: ['dice'], spades: ['deck', 'hand', 'zones', 'tricks'], cribbage: ['deck', 'hand', 'zones'], 'loaded-words': ['teams'], euchre: ['deck', 'hand', 'zones', 'tricks'], crokinole: [], dominoes: ['deck', 'hand', 'teams'] };
 
 const files = (dir: string): string[] =>
   readdirSync(dir).flatMap((f) => (statSync(join(dir, f)).isDirectory() ? files(join(dir, f)) : /\.tsx?$/.test(f) ? [join(dir, f)] : []));
