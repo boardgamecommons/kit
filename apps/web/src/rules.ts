@@ -248,6 +248,63 @@ export const SHELL_RULEBOOKS: Record<string, GameRulebook> = {
       { id: 'win-conditions', label: 'Win Conditions', badge: 'Core', summary: 'The game ends when neither player can move. Most discs wins, and equal discs is a draw.' },
     ],
   },
+  spades: {
+    gameId: 'spades',
+    title: 'Spades',
+    seats: '4 players, two pairs',
+    listed: false,
+    sections: [
+      { id: 'overview', label: 'Overview', badge: '4P', summary: 'Partners bid how many tricks they will take, then try to take that many. Spades are always trumps.' },
+      { id: 'roles-setup', label: 'Roles & Setup', summary: 'Partners sit across from each other. Each hand deals 13 cards to every player.' },
+      {
+        id: 'turn-phases',
+        label: 'Turn Phases',
+        summary: 'Bid once each, play 13 tricks, then score.',
+        steps: ['Bid from 1 to 13 tricks, or nil for none. The player to the dealer’s left bids first and leads first.', 'Follow the suit led if you can. The highest spade takes the trick, or the highest card of the suit led.', 'Add the partners’ bids and score them together.'],
+        footnote: 'Spades cannot lead until one has been played to another suit.',
+      },
+      { id: 'actions', label: 'Actions', summary: 'Bid, or play one legal card on your turn.' },
+      {
+        id: 'win-conditions',
+        label: 'Win Conditions',
+        badge: 'Core',
+        summary: 'First pair to 500 wins. A pair at −500 loses.',
+        bullets: [
+          { term: 'Bid made', text: '10 for each trick bid, and 1 for each trick over it, a bag.' },
+          { term: 'Bid missed', text: 'Lose 10 for each trick bid.' },
+          { term: 'Nil', text: '100 for taking no trick, or −100 for taking any.' },
+          { term: 'Bags', text: 'Every tenth bag costs 100.' },
+        ],
+      },
+    ],
+  },
+  cribbage: {
+    gameId: 'cribbage',
+    title: 'Cribbage',
+    seats: '2 to 4 players',
+    listed: false,
+    sections: [
+      { id: 'overview', label: 'Overview', badge: '2–4P', summary: 'Score with fifteens, pairs, runs and flushes, and race your pegs to 121.' },
+      { id: 'roles-setup', label: 'Roles & Setup', summary: 'Two players get six cards and throw two to the dealer’s crib. Three or four get five and throw one. Four play in pairs, across from each other.' },
+      {
+        id: 'turn-phases',
+        label: 'Turn Phases',
+        summary: 'Throw to the crib, play to 31, then count.',
+        steps: ['Everyone throws to the crib at once, then the starter is turned. A jack gives the dealer 2.', 'Take turns to add a card to the count, never past 31.', 'Count each hand with the starter, from the dealer’s left. The dealer counts last, then the crib.'],
+      },
+      {
+        id: 'actions',
+        label: 'Actions',
+        summary: 'Points in play and in the count.',
+        bullets: [
+          { term: 'In play', text: '15 or 31 for 2, a pair for 2, three of a kind for 6, four for 12, a run for 1 a card, and the last card for 1.' },
+          { term: 'In the count', text: 'Each fifteen for 2, pairs and runs as in play, a flush for 4 or 5, and the jack of the starter’s suit for 1.' },
+          { term: 'Muggins', text: 'At a table set to Muggins, you say what your own hand is worth, and others may take what you miss.' },
+        ],
+      },
+      { id: 'win-conditions', label: 'Win Conditions', badge: 'Core', summary: 'The first side to 121 wins at once.' },
+    ],
+  },
   terraces: {
     gameId: 'terraces',
     title: 'Terraces',

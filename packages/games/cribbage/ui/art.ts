@@ -69,8 +69,11 @@ export const art: TableArt<CribbageScene> = {
       [g.lineWidth, g.strokeStyle] = [p.contrast ? 2 : 1, p.contrast ? (p.dark ? '#ffffff' : '#000000') : 'rgba(20, 8, 0, 0.7)'];
       g.stroke();
     } else if (t.kind === 'number') {
-      tile(g, t.w, t.h, { colour: '#efe3c6', radius: 9 }, p);
-      if (t.selected || t.moveIndex !== undefined) outline(g, t.w, t.h, { radius: 9, state: t.selected ? 'chosen' : 'legal' }, p);
+      // A little smaller than the space a finger has for it, on a wide table.
+      const [rim, size] = t.w > 60 ? [7, t.w - 14] : [0, t.w];
+      g.translate(rim, rim);
+      tile(g, size, size, { colour: '#efe3c6', radius: 9 }, p);
+      if (t.selected || t.moveIndex !== undefined) outline(g, size, size, { radius: 9, state: t.selected ? 'chosen' : 'legal' }, p);
     } else if (t.kind === 'tab') {
       const ink = p.contrast ? (p.dark ? '#ffffff' : '#000000') : '#d9b56a';
       g.beginPath();
@@ -87,7 +90,7 @@ export const art: TableArt<CribbageScene> = {
     if (t.kind === 'peg') return `peg:${t.w}:${t.tone}:${t.back}`;
     return `${t.kind}:${t.w}:${Boolean(t.selected)}:${t.moveIndex !== undefined}`;
   },
-  height: (t) => (isCard(t) ? cardArt.height(t) : t.kind === 'peg' || t.kind === 'number' || t.kind === 'deck' ? 2 : 0),
+  height: (t) => (isCard(t) ? cardArt.height(t) : t.kind === 'peg' || t.kind === 'deck' ? 2 : 0),
   cut: (t) => t.kind === 'peg',
 
   moments(next, prev, fx) {

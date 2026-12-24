@@ -83,12 +83,14 @@ const TABLES = [
   { game: 'terraces', seats: 2, bots: [1] },
   { game: 'go', seats: 2, bots: [1] },
   { game: 'reversi', seats: 2, bots: [1] },
+  { game: 'spades', seats: 4, bots: [1, 2, 3] },
+  { game: 'cribbage', seats: 2, bots: [1] },
 ];
 
 test('join page, a seated table of every reference game, and the queue pass Tier A at three viewports', async () => {
   await withStack(async (stack) => {
     const links: Record<string, string> = {};
-    for (const t of TABLES) links[t.game] = (await push(stack, `${root}/packages/games/${t.game}`)).linkToken;
+    await Promise.all(TABLES.map(async (t) => void (links[t.game] = (await push(stack, `${root}/packages/games/${t.game}`)).linkToken)));
     const b = await browser();
     try {
       for (const vp of VIEWPORTS) {

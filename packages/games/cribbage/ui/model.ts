@@ -120,7 +120,8 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean, local: str
     const dy = k ? down : 0;
     const shift = <T extends { y: number }>(p: T): T => ({ ...p, y: p.y + dy });
     // The crib is wider than a pile of tricks, so on a phone it stands clear of the name across.
-    const aside = narrow && k === 2 ? 22 : 0;
+    // On a wide table the right-hand player's lies on their far side, clear of the hand on show.
+    const aside = narrow ? (k === 2 ? 22 : 0) : k === 3 ? at.pile.x + at.pile.w - at.box.x - at.box.w - 14 : 0;
     return { k, box: shift(at.box), figure: shift(at.figure), pile: shift({ ...at.pile, x: at.pile.x - aside }), dy };
   };
 
@@ -165,7 +166,7 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean, local: str
     if (seat !== v.dealer) continue;
     const thrown = v.crib && at !== null && v.counts[at].crib ? 0 : v.showing?.crib && !live ? 0 : v.cribSize;
     items.push({ id: 'crib', kind: 'taken', ...pile, tricks: thrown, label: `${name(seat) === 'You' ? 'Your' : whose(name(seat))} crib: ${plural(thrown, 'card')}` });
-    labels.push({ id: 'crib', x: pile.x + pile.w / 2, y: pile.y + pile.h + (narrow ? 9 : 14), text: 'Crib', size: narrow ? 13 : 16, look: 'badge' });
+    if (thrown || !v.starter) labels.push({ id: 'crib', x: pile.x + pile.w / 2, y: pile.y + pile.h + (narrow ? 9 : 14), text: 'Crib', size: narrow ? 13 : 16, look: 'badge' });
   }
 
   const places: Place[] = [];
@@ -257,20 +258,21 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean, local: str
   const asking = asked && mine && (v.phase === 'claim' || v.phase === 'call');
   if (asking) {
     // Every number a hand can be worth. When answering, only the claim itself or more.
-    const [across, size, gap, top] = narrow ? [8, 48, 4, 482] : [10, 50, 8, 512];
+    // On a phone held sideways a wide table is at half its size, so these are large enough for a finger there.
+    const [across, size, gap, top, middle] = narrow ? [8, 48, 4, 482, centre.x] : [10, 91, 3, 420, 672];
     const from = v.phase === 'call' ? v.claim! : 0;
     for (let p = from; p <= 29; p++) {
       const i = p - from;
       const move: Json = { kind: v.phase, points: p };
-      const box = { x: centre.x + ((i % across) - (across - 1) / 2) * (size + gap) - size / 2, y: top + Math.floor(i / across) * (size + gap) };
+      const box = { x: middle + ((i % across) - (across - 1) / 2) * (size + gap) - size / 2, y: top + Math.floor(i / across) * (size + gap) };
       const agree = v.phase === 'call' && p === v.claim;
       items.push({ id: `number:${p}`, kind: 'number', ...box, w: size, h: size, move, moveIndex: indexOf(f.legalMoves, move), selected: chosen?.kind === v.phase && chosen.points === p, raise: 0, label: v.phase === 'claim' ? `Claim ${p}` : agree ? `Agree with ${p}` : `Call ${p}`, data: { points: String(p) } });
-      labels.push({ id: `number:${p}`, x: box.x + size / 2, y: box.y + size / 2, text: agree ? `✓ ${p}` : String(p), size: agree ? 17 : 22, look: 'strong', colour: '#2a1c10' });
+      labels.push({ id: `number:${p}`, x: box.x + size / 2, y: box.y + size / 2, text: agree ? `✓ ${p}` : String(p), size: (agree ? 17 : 22) * (narrow ? 1 : 1.5), look: 'strong', colour: '#2a1c10' });
     }
   } else if (!finished && counted) {
     // One tab for each hand counted, then the scores of the one being looked at.
     const many = v.counts.length;
-    const [w, h, gap, y] = narrow ? [Math.min(120, (W - 8 - (many - 1) * 4) / many), 48, 4, 484] : [168, 50, 12, 418];
+    const [w, h, gap, y] = narrow ? [Math.min(120, (W - 8 - (many - 1) * 4) / many), 48, 4, 484] : [many > 4 ? 146 : 168, 91, many > 4 ? 8 : 12, 420];
     v.counts.forEach((c, i) => {
       const x = centre.x + (i - (many - 1) / 2) * (w + gap) - w / 2;
       const known = !live || i < live.index ? c.points : i === live.index ? steps.reduce((t, s) => t + s.points, 0) : null;
@@ -281,14 +283,16 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean, local: str
         select: live ? undefined : `show:${v.dealNo}:${i}`,
         label: known === null ? '' : `${name(c.seat) === 'You' ? 'Your' : whose(name(c.seat))} ${c.crib ? 'crib' : 'hand'}: ${known}${!live && c.steps.length ? `, ${c.steps.map((s) => `${stepName(s)} ${s.points}`).join(', ')}` : ''}${fix}`,
       });
-      labels.push({ id: `tab:${i}`, x: x + (narrow ? 8 : 14), y: y + h / 2, text: title, size: narrow ? 14 : 18, align: 'start', fit: w - (narrow ? 38 : 60) }, { id: `worth:${i}`, x: x + w - (narrow ? 8 : 14), y: y + h / 2, text: known === null ? '–' : String(known), size: narrow ? 18 : 24, align: 'end', look: 'strong' });
+      const worth = known === null ? '–' : String(known);
+      if (narrow) labels.push({ id: `tab:${i}`, x: x + 8, y: y + h / 2, text: title, size: 14, align: 'start', fit: w - 38 }, { id: `worth:${i}`, x: x + w - 8, y: y + h / 2, text: worth, size: 18, align: 'end', look: 'strong' });
+      else labels.push({ id: `tab:${i}`, x: x + w / 2, y: y + 27, text: title, size: 19, fit: w - 24 }, { id: `worth:${i}`, x: x + w / 2, y: y + 62, text: worth, size: 32, look: 'strong' });
     });
     if (open) {
       const lines = steps.reduce<{ text: string; total: number }[]>((all, s) => [...all, { text: stepName(s), total: (all.at(-1)?.total ?? 0) + s.points }], []);
       if (!live && open.muggins) lines.push({ text: `${name(open.muggins.seat)}: muggins`, total: open.muggins.points });
       if (!live && !open.steps.length) lines.push({ text: 'Nothing', total: 0 });
       const rows = Math.max(3, Math.ceil(lines.length / 2));
-      const [top, tall, wide] = narrow ? [548, 27, 196] : [500, 36, 250];
+      const [top, tall, wide] = narrow ? [548, 27, 196] : [540, 33, 250];
       lines.forEach((l, i) => {
         const two = lines.length > 3;
         const x = centre.x + (two ? (i < rows ? -wide - 6 : 6) : -wide / 2);
