@@ -31,7 +31,7 @@ export type State = {
   marks: { [team: string]: string };
   trays: { [team: string]: string[] };
   pile: string[];
-  /** Words that have been weighed or found, oldest first. */
+  /** Words that have been weighed or found, for the next pile. */
   used: string[];
   sides: { [team: string]: Side };
   votes: { [seat: string]: string };
@@ -56,9 +56,10 @@ function roles(st: { teams: Teams; seats: string[] }, team: string, done: number
   return { weigher, loader: rest[(round - 1) % rest.length] };
 }
 
-/** Takes the next word, going back to the oldest used one when the pile is out. */
-function draw(pile: string[], used: string[]): string {
-  return (pile.length ? pile : used).shift()!;
+/** Takes the next word. When the pile is out the used words are shuffled into a new one: everybody has seen the order they were played in. */
+function draw(pile: string[], used: string[], rng: Rng): string {
+  if (!pile.length) pile.push(...rng.shuffle(used.splice(0)));
+  return pile.shift()!;
 }
 
 /** A secret for `team`: any word on the table but the other team's. */
@@ -115,16 +116,16 @@ function endRound(st: State, events: GameEvent[], rng: Rng): State {
   const finished = TEAMS.filter((t) => last[t].word !== null);
   const gone = finished.map((t) => last[t].word!);
   const board = st.board.map(({ word, off }) => {
-    if (gone.includes(word)) return { word: draw(pile, used), off: [] };
+    if (gone.includes(word)) return { word: draw(pile, used, rng), off: [] };
     // A team that starts on a new secret starts with every word open.
     const still = off.filter((t) => !finished.includes(t as (typeof TEAMS)[number]));
     const wrong = TEAMS.filter((t) => last[t].word === null && last[t].named === word);
     return { word, off: [...still, ...wrong] };
   });
-  used.push(...gone);
-  for (const t of finished) used.push(...st.sides[t].weighings.flatMap((w) => [w.load, w.answer]));
   const trays = both((t) => [...st.trays[t]]);
-  for (const t of TEAMS) while (trays[t].length < TRAY) trays[t].push(draw(pile, used));
+  for (const t of TEAMS) while (trays[t].length < TRAY) trays[t].push(draw(pile, used, rng));
+  // After the trays are filled, so that a word still on show as this round's answer is never in one.
+  used.push(...gone, ...finished.flatMap((t) => st.sides[t].weighings.flatMap((w) => [w.load, w.answer])));
   const marks = { ...st.marks };
   for (const t of finished) marks[t] = mark(board, t, marks[other(t)].slice(other(t).length + 1), rng);
   const done = both((t) => st.done[t] + Number(last[t].word !== null));

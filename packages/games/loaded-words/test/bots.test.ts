@@ -39,6 +39,23 @@ test('a bot’s weighing helps, and does not always give the word away', () => {
   assert.ok(careful < 0.95, `bots find ${careful.toFixed(2)}`);
 });
 
+test('one weighing by a bot does not settle the word, even for someone who can run the same bot', () => {
+  let several = 0;
+  for (let k = 0; k < 40; k++) {
+    let st = game.setup({ seats: ['s0', 's1', 's2', 's3'], rng: createRng(`waver-${k}`), options: { words: 'mixed', spelling: 'au' } });
+    for (let n = 0; n < 2; n++) st = (game.applyMove(st, game.activeSeats(st)[0], game.computeBotMove(st, game.activeSeats(st)[0], createRng('load')), createRng('load')) as { state: State }).state;
+    const seat = game.activeSeats(st)[0];
+    const team = st.teams[seat];
+    const real = JSON.stringify(game.computeBotMove(st, seat, createRng(`real-${k}`)));
+    // Would the bot have weighed the same for another word on the table?
+    const others = st.board.map((c) => c.word).filter((w) => `${team}:${w}` !== st.marks[team]);
+    const fits = (word: string) => Array.from({ length: 60 }, (_, i) => i).some((i) => JSON.stringify(game.computeBotMove({ ...st, marks: { ...st.marks, [team]: `${team}:${word}` } }, seat, createRng(`try-${i}`))) === real);
+    if (others.some(fits)) several++;
+  }
+  console.log(`${several} of 40 weighings fitted another word too`);
+  assert.ok(several >= 30, `${several} of 40 weighings fitted more than one word`);
+});
+
 test('a bot chooses from its own view: what it can’t see changes nothing', () => {
   for (let k = 0; k < 30; k++) {
     let st = game.setup({ seats: ['s0', 's1', 's2', 's3'], rng: createRng(`view-${k}`), options: { words: 'mixed', spelling: 'au' } });

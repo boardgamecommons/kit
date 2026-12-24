@@ -168,13 +168,49 @@ test('everybody weighs before anybody weighs twice, and loading goes round', () 
   assert.ok(loaded.size >= 3);
 });
 
-test('the words never run out: used ones come back, oldest first', () => {
+test('the words never run out: used ones come back', () => {
   let st = start(4, { words: 'easy' });
   for (let i = 0; i < 60; i++) {
     st = { ...round(st, { Brass: i % 2 === 0, Slate: i % 3 === 0 }), scores: { Brass: 0, Slate: 0 } };
     const out = [...st.board.map((c) => c.word), ...st.trays.Brass, ...st.trays.Slate, ...TEAMS.flatMap((t) => st.sides[t].weighings.flatMap((w) => [w.load, w.answer]))];
     assert.equal(new Set(out).size, out.length, 'no word is in two places');
     assert.equal(st.pile.length + st.used.length + out.length, wordsFor('easy').length, 'no word is lost');
+  }
+});
+
+test('used words come back in an order nobody can work out from the game so far', () => {
+  const st = { ...toNaming(start()), pile: [], used: wordsFor('hard').slice(-60).map((id) => wordAt(id, 'au')) };
+  const next = (seed: string) => {
+    let at: State = st;
+    for (const s of game.activeSeats(st)) {
+      const res = game.applyMove(at, s, { kind: 'name', word: secret(st, st.teams[s]) }, createRng(seed));
+      assert.ok(res.ok);
+      at = res.state;
+    }
+    return [...at.trays.Brass, ...at.trays.Slate, ...at.pile];
+  };
+  assert.notDeepEqual(next('one'), next('two'));
+});
+
+test('what a player can’t see changes nothing they can: the view, the moves, whose turn it is and who may write to their team', () => {
+  for (const n of [4, 7, 10]) {
+    let st = start(n);
+    const rng = createRng(`swap-${n}`);
+    for (let k = 0; k < 400; k++) {
+      for (const viewer of [...st.seats, null]) {
+        const team = viewer === null ? null : st.teams[viewer];
+        const spare = rng.shuffle([...st.pile, ...st.used]);
+        const marks = Object.fromEntries(TEAMS.map((t) => [t, viewer !== null && st.sides[t].weigher === viewer ? st.marks[t] : `${t}:${rng.shuffle(st.board.map((c) => c.word).filter((w) => w !== secret(st, t)))[0]}`]));
+        const trays = Object.fromEntries(TEAMS.map((t) => [t, t === team ? st.trays[t] : st.trays[t].map(() => spare.shift()!)]));
+        const other: State = { ...st, marks, trays, pile: spare, used: [] };
+        const told = (s: State) => [game.projectView(s, viewer), viewer === null ? [] : game.getLegalMoves(s, viewer), game.activeSeats(s), game.teamChat!(s), game.phaseKey!(s), game.outcome(s)];
+        assert.deepEqual(told(other), told(st), `${viewer ?? 'a spectator'}, step ${k}`);
+      }
+      const seat = rng.shuffle(game.activeSeats(st))[0];
+      if (!seat) break;
+      const legal = game.getLegalMoves(st, seat);
+      st = play(st, seat, legal[rng.int(legal.length)]);
+    }
   }
 });
 

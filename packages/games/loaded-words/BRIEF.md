@@ -34,14 +34,15 @@ The simulation names a word once, from all it has heard. In the game a wrong nam
 
 - On paper, a language model given only the weighings named the secret on its first try 24 times in 100, on its second 19
   and on its third 18. Luck alone finds 33 of 100 in three tries, and this found 61. A second one found 5 of 10.
-- Bots finished 60 games at each of 4, 5, 8 and 10 players. The middle game took 14 to 16 rounds, 16 to 21% of
-  secrets were never found, and Brass won between 38 and 57% of games.
+- Bots finished 60 games at each of 4, 5, 8 and 10 players. The middle game took 15 to 17 rounds, 22 to 27% of
+  secrets were never found, and Brass won between 48 and 57% of games.
 
 ## What the bots are for
 
 **Filling a seat.** A bot knows roughly which words go together, from the numbers in `src/meanings.ts`, and no more. It
 misses jokes, shared history and anything a person would call clever. Each bot leans its own way, so two bots on a team
-don't read each other's minds. When it is a bot's turn to hold the scales it weighs honestly, but a team is better off
+don't read each other's minds. When it is a bot's turn to hold the scales it weighs honestly but not always its best, so
+that nobody can run the bot on each word and see which one fits. Still, a team is better off
 with a person there, and the game is at its best with none.
 
 ## The words
@@ -49,6 +50,12 @@ with a person there, and the game is at its best with none.
 447 words in three grades: 150 things, 141 places, people and doings, and 156 ideas. A word goes in when most
 ten-year-olds should know it and it says nothing unkind about anybody. Every word passes the table's own chat filter in
 both spellings. The grades are a judgement, not a measurement.
+
+## Not for tables with strangers yet
+
+A weigher can't write to their team, but they can still write to the whole table or send a voice note, and only the rules
+ask them not to give the word away. Friends can police that. **Loaded Words must not open to public tables until the host
+can stop a weigher's typed and spoken messages.**
 
 ## The closest known games
 

@@ -72,6 +72,9 @@ export function reading(v: View, team: string, seat: string): { word: string; ch
   return open.map((word, i) => ({ word, chance: p[i] }));
 }
 
+/** How freely a weigher strays from its best weighing. Higher hides the word better from someone who runs this bot, and helps its team less. */
+const WAVER = 0.25;
+
 /** A move from what this seat sees, never from the state. */
 export function chooseMove(v: View, seat: string, rng: Rng): Move {
   const team = v.teams[seat];
@@ -94,8 +97,10 @@ export function chooseMove(v: View, seat: string, rng: Rng): Move {
     const load = v.sides[team].load!;
     const open = v.board.filter((c) => !c.off.includes(team)).map((c) => c.word);
     const so = open.map((w) => v.sides[team].weighings.reduce((n, x) => n + fit(seat, w, x), 0));
+    // Any weighing is possible, only less likely the worse it is, so nobody can try each word on a bot to see which one it would weigh so.
+    const waver = () => -WAVER * Math.log(-Math.log(rng.next() || Number.EPSILON));
     const options = v.tray.flatMap((word) => TIPS.map((tip) => ({ word, tip })));
-    const { word, tip } = best(options, (o) => chances(open.map((w, i) => so[i] + fit(seat, w, { load, answer: o.word, tip: o.tip })))[open.indexOf(secret)]);
+    const { word, tip } = best(options, (o) => Math.log(chances(open.map((w, i) => so[i] + fit(seat, w, { load, answer: o.word, tip: o.tip })))[open.indexOf(secret)]) + waver());
     return { kind: 'weigh', word, tip };
   }
   return { kind: 'name', word: best(reading(v, team, seat), (r) => Math.log(r.chance) + doubt()).word };
