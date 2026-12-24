@@ -2,13 +2,41 @@
 // (apps/web/src/local). Both must treat a game's rules the same way, or the same moves could end differently.
 import { frameFromView, playBotsWithStatus } from './index.ts';
 import type { GameHost, Status } from './index.ts';
-import type { Frame, Json, MatchRecord, SeatId } from './types.ts';
+import type { FigureId } from './figures.ts';
+import type { Frame, HandMoment, Json, MatchRecord, SeatId, Touch } from './types.ts';
 
 /** Runs once in a new realm before a game's rules. It takes away the clock and unseeded chance, and freezes the built-in
  * prototypes and namespaces so one call can't change what the next one sees. */
 export const RULES_PRELUDE = `delete globalThis.Date;
 Math.random = function random() { throw new Error('Math.random is not available to game rules; use the seeded rng from @boardgamecommons/core.'); };
 for (const o of [Object.prototype, Array.prototype, String.prototype, Number.prototype, Boolean.prototype, RegExp.prototype, Map.prototype, Set.prototype, Math, JSON]) Object.freeze(o);`;
+
+/** What a thing on a table is called: its kind, and then a number, a place or a seat, as in `bag`, `crate:3`, `cell:6,-3` and `trick:s1`. No more
+ * than that, so that a name has no room for a message. */
+const THING = /^[a-z]{1,12}(:(s?\d{1,2}|-?\d{1,2},-?\d{1,2}))?$/;
+
+function readTouch(at: unknown): Touch | null {
+  if (typeof at !== 'object' || at === null) return null;
+  const { on, x, y } = at as Record<string, unknown>;
+  if (on !== undefined) return typeof on === 'string' && THING.test(on) ? { on } : null;
+  if (typeof x !== 'number' || typeof y !== 'number' || !(Math.hypot(x, y) <= 1.01)) return null;
+  return { x: Math.round(x * 100) / 100, y: Math.round(y * 100) / 100 };
+}
+
+/** Whether a message is about a hand on the table, well made or not. */
+export const isHand = (msg: unknown): msg is { t: HandMoment['t'] } =>
+  typeof msg === 'object' && msg !== null && ['touch', 'knock', 'wave'].includes((msg as { t?: unknown }).t as string);
+
+/** What a room passes on of a hand message, built again field by field so that nothing else a client put in it reaches anyone. Null when
+ * it isn't well made. */
+export function readHand(msg: unknown): HandMoment | null {
+  if (!isHand(msg)) return null;
+  if (msg.t === 'wave') return { t: 'wave' };
+  const { at } = msg as { at?: unknown };
+  if (msg.t === 'touch' && at === null) return { t: 'touch', at };
+  const touch = readTouch(at);
+  return touch && { t: msg.t, at: touch };
+}
 
 /** A long run of bot moves, such as a table everyone has left, is not worth watching move by move. */
 const MAX_STEPS = 12;
@@ -50,7 +78,7 @@ export interface RoomReplay {
 export function createRoomReplay(
   rec: MatchRecord,
   seatNames?: Record<SeatId, string>,
-  opts?: { checkpointInterval?: number },
+  opts?: { checkpointInterval?: number; figures?: Record<SeatId, FigureId> },
 ): RoomReplay {
   const totalMoves = rec.log.length;
   const checkpointInterval = Math.max(1, Math.floor(opts?.checkpointInterval ?? Math.max(10, Math.ceil(totalMoves / 50))));
@@ -119,7 +147,7 @@ export function createRoomReplay(
       partialRec,
       seat,
       readOnlyView,
-      seatNames && Object.keys(seatNames).length ? { seatNames } : undefined,
+      { seatNames, figures: opts?.figures },
     );
     return {
       moveIndex: clamped,

@@ -1,6 +1,7 @@
 // A busy evening on one host: 200 Hearts tables of four at once, with people who lose their connection halfway through a
-// move, people on slow phones, bots and spectators. Fails on a lost or doubled move, a hidden card at another seat, or any
-// error. It starts its own host on this machine and takes no address: never point load at a host other people use.
+// move, people on slow phones, bots, spectators, and everybody pointing at the table now and then. Fails on a lost or
+// doubled move, a hidden card at another seat, or any error. It starts its own host on this machine and takes no address:
+// never point load at a host other people use.
 //
 // The times are this machine's, with the players running on the same processor. They say nothing about Cloudflare's.
 //
@@ -31,6 +32,8 @@ const THINK_MS = [1000, 3000];
 const DROPS = 0.06;
 const AWAY_MS = [200, 1500];
 const ANSWER_MS = 20_000;
+/** How often a page sends a moving finger. One process passes on about 4,000 hands a second here before moves start to wait. */
+const POINT_MS = 150;
 /** Once everybody is seated. A four-core cloud machine takes about 50 ms; past this, moves are queueing. */
 const MOVE_P95_MS = 500;
 
@@ -126,11 +129,18 @@ try {
   const playedFrom = performance.now();
   const movesBefore = people.reduce((n, p) => n + p.moves.length, 0);
   let memoryPeak = local.memory();
+  // Everybody points at the table for a second in every five, which is still more than people do.
+  const pointing = people.map((p, i) => setInterval(() => {
+    if ((performance.now() / 1000 + i * 1.7) % 5 >= 1) return;
+    const a = performance.now() / 700 + i;
+    p.point(Math.cos(a) / 2, Math.sin(a) / 2);
+  }, POINT_MS));
   while (performance.now() - playedFrom < PLAY_MS) {
     await wait(1000);
     memoryPeak = Math.max(memoryPeak, local.memory());
   }
   playing = false;
+  pointing.forEach(clearInterval);
   lag.disable();
   const perSecond = (people.reduce((n, p) => n + p.moves.length, 0) - movesBefore) / ((performance.now() - playedFrom) / 1000);
   say('play stopped, waiting for the last answers');
@@ -169,6 +179,7 @@ try {
     tables: TABLES,
     people: people.length,
     movesPerSecond: Math.round(perSecond),
+    handsPerSecond: Math.round(people.reduce((n, p) => n + p.hands, 0) / (PLAY_MS / 1000)),
     moves: moves.length,
     dropped: moves.filter((m) => m.dropped).length,
     reconnects: people.reduce((n, p) => n + p.reconnects, 0),
@@ -201,6 +212,7 @@ const failed = [
   ...(report.leaks.length ? [`${report.leaks.length} leaks`] : []),
   ...(report.errors.length ? [`${report.errors.length} errors`] : []),
   ...(report.dropped && report.handsCompared ? [] : ['nobody lost a connection, or no hand was compared, so the run proves nothing']),
+  ...(report.handsPerSecond ? [] : ['nobody saw a hand move']),
   ...(!(report.moveMs.p95 <= MOVE_P95_MS) ? [`a move took ${report.moveMs.p95} ms at p95, over ${MOVE_P95_MS} ms`] : []),
 ];
 if (values.json) console.log(JSON.stringify({ ok: !failed.length, failed, ...report }, null, 2));
@@ -208,6 +220,7 @@ else {
   const ms = (s: { p50: number; p95: number; count: number }) => `p50 ${s.p50} ms, p95 ${s.p95} ms (${s.count})`;
   console.log(`
 ${report.tables} tables, ${report.people} people, ${report.moves} moves, ${report.movesPerSecond} a second
+  hands seen moving    ${report.handsPerSecond} a second
   a move               ${ms(report.moveMs)}
     p95 every 5 s      ${report.moveP95Every5sMs.join(', ')} ms
   a move, slow phone   ${ms(report.slowPhoneMoveMs)}

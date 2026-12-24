@@ -168,6 +168,9 @@ for (const [kind, start] of Object.entries(HOSTS)) {
       await player.next('chat');
       player.say({ t: 'chat', text: keep('the otter answers at dawn', 'chat'), clientMessageId: 'c2' });
       await player.next('chat');
+      player.say({ t: 'touch', at: { on: keep('touched-by-ondine', 'what a player touched') } });
+      player.say({ t: 'knock', at: { on: keep('knocked by ondine', 'what a player touched') } }); // badly made
+      assert.match((await player.next('error')).error, /touch/);
 
       // The same seat again, a second later: a reconnect.
       player.ws.close();
@@ -220,6 +223,8 @@ for (const [kind, start] of Object.entries(HOSTS)) {
     if (!hosted) counters = Object.fromEntries(rows.filter((r) => r.table === 'counters').map(({ row }) => [row.name, row.n])) as Record<string, number>;
 
     const output = host.output();
+    assert.ok(!/(touched|knocked).by.ondine/.test(JSON.stringify(rows)), 'what a player touched was saved');
+    assert.match(JSON.stringify(rows), /the otter answers at dawn/, 'chat is saved, so the line above had something to search');
     if (host.tailed) {
       assert.match(host.tailed(), /move-failed/, 'the tail heard the host');
       const thrown = host.tailed().split('\n').filter(Boolean).flatMap((l) => JSON.parse(l).exceptions);
