@@ -159,7 +159,7 @@ test('each Reference game draws PixiJS on request and Compatibility without WebG
         assert.equal(await frame.locator('.stage').getAttribute('data-renderer'), 'compat', `${game}: software WebGL starts on Compatibility`);
         await page.getByRole('button', { name: 'Display' }).click();
         await frame.getByRole('radio', { name: 'Ultra' }).click();
-        await frame.locator('.stage[data-renderer=pixi] canvas').waitFor();
+        await frame.locator('.stage[data-renderer=pixi] .stage-canvas canvas').waitFor();
         // data-textures is written after a rendered frame, so it proves the stage drew without throwing.
         await frame.waitForFunction(() => document.querySelector('.stage-canvas')?.hasAttribute('data-textures'), null, { timeout: 20_000 });
         assert.ok((await frame.locator('[data-move-index]').count()) > 0, `${game}: the mirror offers the legal moves`);
@@ -203,7 +203,7 @@ test('the grid and bluff starters draw on both renderers, pass axe in High Contr
           }
           await page.getByRole('button', { name: 'Display' }).click();
           await frame.getByRole('radio', { name: 'Ultra' }).click();
-          await frame.locator('.stage[data-renderer=pixi] canvas').waitFor();
+          await frame.locator('.stage[data-renderer=pixi] .stage-canvas canvas').waitFor();
           assert.equal(await frame.locator('[data-legal=true]').count(), 0, `${template}: nothing is a whole move yet`);
           // By keyboard, so the steps never depend on a pointer.
           await frame.locator(piece).first().press('Enter');
