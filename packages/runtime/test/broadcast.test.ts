@@ -296,7 +296,7 @@ test('broadcast propagates RulesError without stalling this.chain', async () => 
   }
 });
 
-test('broadcast sends a full frame when undo is followed by two bot moves', async () => {
+test('an undo followed by two bot moves sends a full frame, then one frame for each bot', async () => {
   let replayBots = false;
   const mf = new Miniflare({
     modules: true,
@@ -353,14 +353,16 @@ test('broadcast sends a full frame when undo is followed by two bot moves', asyn
     // Undo move 2 and trigger two bot moves, advancing seq from 2 to 3 while replacing entry 2.
     replayBots = true;
     ws.send(JSON.stringify({ t: 'undo' }));
-    const afterUndo = await next();
-    assert.equal(afterUndo.t, 'frame');
-    assert.equal(afterUndo.logFromSeq, undefined, 'undo followed by bot replacement must send a full frame');
-    assert.equal(afterUndo.frame.seq, 3);
-    assert.deepEqual(
-      afterUndo.frame.log.map((e: any) => ({ seq: e.seq, seat: e.seat })),
-      [{ seq: 1, seat: 's0' }, { seq: 2, seat: 's1' }, { seq: 3, seat: 's2' }],
-    );
+    const [undone, first, second] = [await next(), await next(), await next()];
+    assert.equal(undone.logFromSeq, undefined, 'an undo sends a full frame');
+    assert.deepEqual(undone.frame.log.map((e: any) => e.seq), [1]);
+    for (const [msg, seq, seat] of [[first, 2, 's1'], [second, 3, 's2']] as const) {
+      assert.equal(msg.logFromSeq, seq - 1);
+      assert.equal(msg.frame.seq, seq);
+      assert.equal(msg.frame.view.seq, seq, 'each frame shows the table as it stood after that bot moved');
+      assert.deepEqual(msg.frame.log.map((e: any) => ({ seq: e.seq, seat: e.seat })), [{ seq, seat }]);
+      assert.equal(msg.frame.legalMoves.length, seq === 3 ? 1 : 0, 'nothing can be played on a table the bots have moved past');
+    }
     ws.close();
   } finally {
     await mf.dispose();

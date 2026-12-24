@@ -1,7 +1,7 @@
 // What every room needs besides the kernel, wherever it runs: a host's MatchRoom, or a table on the player's own device
 // (apps/web/src/local). Both must treat a game's rules the same way, or the same moves could end differently.
-import { frameFromView } from './index.ts';
-import type { GameHost } from './index.ts';
+import { frameFromView, playBotsWithStatus } from './index.ts';
+import type { GameHost, Status } from './index.ts';
 import type { FigureId } from './figures.ts';
 import type { Frame, HandMoment, Json, MatchRecord, SeatId, Touch } from './types.ts';
 
@@ -35,6 +35,25 @@ export function readHand(msg: unknown): HandMoment | null {
   if (msg.t === 'touch' && at === null) return { t: 'touch', at };
   const touch = readTouch(at);
   return touch && { t: msg.t, at: touch };
+}
+
+/** A long run of bot moves, such as a table everyone has left, is not worth watching move by move. */
+const MAX_STEPS = 12;
+
+/** Moves bot seats as playBotsWithStatus does, and also returns the match as it stood before them and after each of their
+ * moves, so a room can send one frame for each. A long run keeps the start and its last moves. */
+export async function playBotsInSteps(host: GameHost, rec: MatchRecord, maxMoves: number, status?: Status): Promise<{ rec: MatchRecord; status: Status; steps: MatchRecord[] }> {
+  const steps = [rec];
+  const settled = await playBotsWithStatus(host, rec, maxMoves, status, (next) => {
+    steps.push(next);
+    if (steps.length > MAX_STEPS) steps.splice(1, 1);
+  });
+  return { ...settled, steps };
+}
+
+/** The frame of a step the match has already moved past: there is nothing to play or take back, and the clock is a later turn's. */
+export function passedFrame({ turnDeadlineMs, serverNowMs, ...frame }: Frame): Frame {
+  return { ...frame, legalMoves: [], canUndo: false };
 }
 
 // Replay: frames of a finished match, rebuilt move by move with checkpoints. Every rules call goes through the room's

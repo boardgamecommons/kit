@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Page } from 'playwright-core';
 import type { Json, Tutorial } from '@boardgamecommons/core';
-import { browser, push, root, withStack, type Stack } from '../../../checks/lib.ts';
+import { browser, push, root, waitKept, withStack, type Stack } from '../../../checks/lib.ts';
 
 type Move = { kind: string; card?: string; cards?: string[]; q?: number; r?: number; tile?: string; x?: number; y?: number };
 /** What a player presses to make a move, in order. */
@@ -110,19 +110,24 @@ test('a lesson keeps its place, refuses other moves with a reason, and can be sk
       assert.equal(await panel(page).getAttribute('data-step'), '2');
       await page.getByTestId('lesson-show').click();
       await cell('3,3').press('Enter');
+      // The answer to a move comes with it: a lesson has no pause before the other player's move, as a table with bots has.
+      await page.evaluate(() => {
+        const view = document.querySelector('[data-testid=seat-view]')!;
+        const seqs: number[] = ((window as any).__seqs = [Number(view.getAttribute('data-seq'))]);
+        new MutationObserver(() => {
+          const seq = Number(view.getAttribute('data-seq'));
+          if (seq > seqs.at(-1)!) seqs.push(seq);
+        }).observe(view, { attributes: true, attributeFilter: ['data-seq'] });
+      });
       await cell('3,3').press('Enter');
       await onStep(page, 3);
+      await page.waitForFunction(() => (window as any).__seqs.at(-1) >= 3);
+      assert.deepEqual(await page.evaluate(() => (window as any).__seqs), [1, 3]);
       await cell('3,3').press('Enter');
       await page.getByTestId('message').getByText('That cell is already taken. Stones never move.').waitFor();
 
       // The link opens it where it was, with the host gone.
-      await page.waitForFunction(() => new Promise<boolean>((done) => {
-        const open = indexedDB.open('bgc:local');
-        open.onsuccess = () => {
-          const all = open.result.transaction('games').objectStore('games').getAll();
-          all.onsuccess = () => (open.result.close(), done(all.result.every((g) => g.complete)));
-        };
-      }), undefined, { polling: 100 });
+      await waitKept(page);
       await ctx.route((url) => url.origin === new URL(stack.sandboxUrl).origin || url.pathname.startsWith('/api/'), (route) => route.abort('internetdisconnected'));
       await page.goto(`${stack.shellUrl}/g/${linkToken}/learn`);
       await onStep(page, 3);
@@ -150,8 +155,17 @@ test("a game's page offers its lesson, and a game without one says so", async ()
       const bare = await push(stack, join(cwd, 'hex'));
 
       const page = await b.newPage();
+      // Whether there is a lesson is known last. Its link must not push the choices out from under a finger.
+      let answer = () => {};
+      const held = new Promise<void>((done) => (answer = done));
+      await page.route('**/local.json', async (route) => (await held, route.continue()));
       await page.goto(`${stack.shellUrl}/g/${linkToken}?local`);
+      const bots = page.getByTestId('mode-bots');
+      const before = await bots.boundingBox();
+      assert.equal(await page.getByTestId('learn-link').count(), 0);
+      answer();
       assert.equal(await page.getByTestId('learn-link').getAttribute('href'), `/g/${linkToken}/learn`);
+      assert.deepEqual(await bots.boundingBox(), before);
       await page.goto(`${stack.shellUrl}/g/${bare.linkToken}/learn`);
       await page.getByTestId('learn').getByText('has no lesson yet').waitFor();
     } finally {

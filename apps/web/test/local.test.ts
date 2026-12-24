@@ -12,7 +12,7 @@ import { createSandboxPool } from '@boardgamecommons/sandbox';
 import { GLOBALS, REALM } from '../src/local/realm.ts';
 import { bundleGame } from '../../../packages/cli/src/bundle.ts';
 import { workerModules } from '../../../packages/host/test/worker.ts';
-import { browser, confirmMove, openDrawer, push, root, waitSeq, waitYourTurn, withStack, type Stack } from '../../../checks/lib.ts';
+import { browser, confirmMove, openDrawer, push, root, waitKept, waitSeq, waitUntil, waitYourTurn, withStack, type Stack } from '../../../checks/lib.ts';
 
 const pool = createSandboxPool({ size: 1 });
 const hosted = new Miniflare({ ...(await workerModules('test/fixtures/probe.ts')), compatibilityDate: '2026-07-01' });
@@ -70,15 +70,6 @@ async function start(page: Page, stack: Stack, linkToken: string): Promise<strin
   return page.url().split('/').at(-1)!;
 }
 
-/** Waits until every file of the game is on the device. */
-const kept = (page: Page) => page.waitForFunction(() => new Promise<boolean>((done) => {
-  const open = indexedDB.open('bgc:local');
-  open.onsuccess = () => {
-    const all = open.result.transaction('games').objectStore('games').getAll();
-    all.onsuccess = () => (open.result.close(), done(all.result.length > 0 && all.result.every((g) => g.complete)));
-  };
-}), undefined, { polling: 100 });
-
 /** Cuts off the host and the frame origin. Only the shell's own page and script still load: keeping those is the job of the
  * site that mounts the shell. Returns what was asked for anyway. */
 async function cutOff(ctx: BrowserContext, stack: Stack): Promise<string[]> {
@@ -108,10 +99,12 @@ test('Hearts against bots plays to the end with no host, through a reload halfwa
     const b = await browser();
     try {
       const ctx = await b.newContext({ viewport: { width: 1280, height: 860 }, reducedMotion: 'reduce' });
+      // A whole game, so nothing waits between the bots' moves: bot-pace.test.ts covers that.
+      await ctx.addInitScript(() => { if (self.origin !== 'null') localStorage.setItem('bgc:settings', JSON.stringify({ text: 100, motion: 'off' })); });
       const page = await ctx.newPage();
       const errors = watch(page);
       const tableId = await start(page, stack, linkToken);
-      await kept(page);
+      await waitKept(page);
       await cutOff(ctx, stack);
       for (let i = 0; i < 20; i++) {
         await waitYourTurn(page);
@@ -227,6 +220,7 @@ for (const engine of [firefox, webkit]) {
           if (game === 'hex') {
             await playOne(page);
             await waitSeq(page, 2, Infinity);
+            await waitKept(page); // a reload in the middle of a download is refused, which WebKit reports as an error
             await page.reload();
             await waitYourTurn(page);
           }
@@ -529,7 +523,7 @@ test("a move is saved before the bots think, a rematch can't bring back a table 
         (globalThis as any).held = navigator.locks.request(`bgc:${id}`, () => new Promise((go) => ((globalThis as any).release = go)));
       }, ended);
       const rematch = kit(page, 'localApi', 'POST', `/tables/${ended}/rematch`);
-      await page.waitForFunction(async (id) => (await navigator.locks.query()).pending!.some((l) => l.name === `bgc:${id}`), ended);
+      await waitUntil(page, 'the rematch to wait for its table', async (id) => (await navigator.locks.query()).pending!.some((l) => l.name === `bgc:${id}`), ended);
       await inStore(page, 'tables', `(tables) => tables.delete('${ended}')`);
       await page.evaluate(() => (globalThis as any).release());
       assert.equal((await rematch).status, 404);
@@ -589,6 +583,25 @@ test('a table on the device plays with the options it was given, as a host does,
       await withKit(page);
       assert.deepEqual((await kit(page, 'localApi', 'GET', `/tables/${old}`)).changedOptions, []);
       assert.deepEqual(errors, []);
+    } finally {
+      await b.close();
+    }
+  });
+});
+
+test("a view that fails after the player's move leaves the bots to move, and the table catches up", async () => {
+  await withStack(async (stack) => {
+    // Only in a browser, as above: the host's own checks let the game in.
+    const { linkToken } = await publish(stack, 'blink', { 'rules.js': rules({ view: `(() => { if (a.state.turn === 1 && typeof new Error().stack !== 'string') throw new Error('no view'); return null; })()` }) });
+    const b = await browser();
+    try {
+      const page = await (await b.newContext()).newPage();
+      const tableId = await start(page, stack, linkToken);
+      await page.frameLocator('iframe[data-testid=game-frame]').getByRole('button').first().click();
+      await confirmMove(page);
+      await waitSeq(page, 2);
+      await waitYourTurn(page);
+      assert.equal(((await stored(page, tableId)).rec as MatchRecord).seq, 2);
     } finally {
       await b.close();
     }

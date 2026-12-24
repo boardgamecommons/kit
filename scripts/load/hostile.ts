@@ -81,7 +81,7 @@ try {
     // The table it was made at still plays.
     attacker.pending = undefined;
     attacker.play({ kind: 'ok' });
-    await attacker.until(`the table to play on after ${name}`, (f) => f.seq > seq);
+    await attacker.until(`the table to play on after ${name}`, (f) => f.seq > seq && f.legalMoves.length > 0);
   }
   const { seq } = attacker.frame!;
   attacker.play({ kind: 'probe' });
