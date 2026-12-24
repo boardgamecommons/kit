@@ -6,6 +6,7 @@ import { BOT_DIFFICULTIES, SEAT_SHAPES, applySettings, type BotDifficulty, type 
 import { SEAT_LOST, api, asTester, clearHotSeats, lastNickname, loadHotSeats, openSocket, playsLocally, pushWarnLowTime, removeSeat, request, saveHotSeats, saveSeat, saveSettings, seats, setApiBase, setLocalPlay, setPushWarnLowTime, settings, startTable, testerId, updateSeatMeta, type ApiError, type LocalSeat, type OpenTableListing, type TableVisibility } from './store.ts';
 import { TURN_TIMER_PRESETS, computeSkewMs, formatCountdown, isLowTime, remainingTurnMs } from './turn-clock.ts';
 import { disablePushSubscriptions, ensurePushSubscription, getExistingPushSubscription, getPushSupport, pushSupportMessage, removeSeatPushSubscription, sendTestPushAlert, syncAllSeatPushSubscriptions, syncSeatPushSubscription } from './push.ts';
+import { goToTable } from './local/games.ts';
 import { TOKEN as LOCAL_TOKEN, deleteLocalTable, hasLesson, isLesson, isLocal, shortId as shortTableId, type TableSocket } from './local/room.ts';
 import { BlockedPlayers } from './people.tsx';
 import { Dashboard } from './dashboard.tsx';
@@ -600,7 +601,7 @@ function Landing({ linkToken }: { linkToken: string }) {
     const turnSeconds = turnTimer ? Number(turnTimer) : undefined;
     const effectiveVisibility: TableVisibility = game?.publicListed ? visibility : 'private';
     const r = await startTable(linkToken, players, effectiveBotSeats, nickname.trim(), turnSeconds, activeDifficulty, effectiveVisibility, optionsToSend(game?.options ?? [], options, players));
-    if ('tableId' in r) return location.assign(`/t/${r.tableId}`);
+    if ('tableId' in r) return goToTable(r.tableId);
     setBusy(false);
     setError(r);
   };

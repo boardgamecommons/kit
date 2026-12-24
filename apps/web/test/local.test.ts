@@ -227,6 +227,7 @@ for (const engine of [firefox, webkit]) {
           if (game === 'hex') {
             await playOne(page);
             await waitSeq(page, 2, Infinity);
+            await kept(page); // a reload in the middle of a download is refused, which WebKit reports as an error
             await page.reload();
             await waitYourTurn(page);
           }
