@@ -233,8 +233,8 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean, local: str
   const cloth = top - card.h * 0.1;
   const next = v.phase === 'pass' ? slots[staged.length] : spots[0];
   const handing = mine && !holding;
-  if (handing && v.phase !== 'over' && next) items.push({ id: 'table', kind: 'zone', x: 0, y: 0, w: W, h: cloth, label: '', dropTarget: true, rest: { ...next, ...card } });
-  if (staged.length) items.push({ id: 'hand', kind: 'zone', x: 0, y: top - card.h * 0.3, w: W, h: H - top + card.h * 0.3, label: '', dropTarget: true });
+  if (handing && v.phase !== 'over' && next) items.push({ id: 'table', kind: 'zone', unseen: true, x: 0, y: 0, w: W, h: cloth, label: '', dropTarget: true, rest: { ...next, ...card } });
+  if (staged.length) items.push({ id: 'hand', kind: 'zone', unseen: true, x: 0, y: top - card.h * 0.3, w: W, h: H - top + card.h * 0.3, label: '', dropTarget: true });
   const chosenCard = (pending as { card?: string } | null)?.card;
   for (const c of v.hand) {
     const slot = passing.indexOf(c);

@@ -238,7 +238,7 @@ export function model({ frame: f, pending }: ToGame, narrow = false): HexScene {
     const [x, y] = [narrow ? 10 : 34, H - plate.h - (narrow ? 14 : 40)];
     const yours = f.activeSeats.includes(f.seat);
     for (const [id, dx, dy] of [['heap:0', 1.02, 0.12], ['heap:1', 0.5, -0.62], ['supply', 0, 0]] as const)
-      stones.push({ id, kind: 'stone', x: x + (0.3 + dx) * size, y: y + (dy - 1.25) * size, w: size, h: size, label: '', owner: mine, last: false, won: false, stuff: 'stone', draggable: yours && id === 'supply' });
+      stones.push({ id, kind: 'stone', x: x + (narrow ? 0.3 + dx : dx * 0.9) * size, y: y + (dy - 1.25) * size, w: size, h: size, label: '', owner: mine, last: false, won: false, stuff: 'stone', draggable: yours && id === 'supply' });
   }
 
   return {

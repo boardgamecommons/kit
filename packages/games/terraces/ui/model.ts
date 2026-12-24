@@ -201,7 +201,7 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean, local: str
   const drawIndex = indexOf(f.legalMoves, drawMove);
   if (v.bag > 0 && f.seat !== null) {
     const free = { x: spot.x + v.hand.length * (spot.size + 4), y: spot.y, w: spot.size, h: spot.size };
-    if (drawIndex !== undefined) items.push({ id: 'rack', kind: 'zone', x: rack.x - rack.w * 0.15, y: rack.y - rack.h * 0.25, w: rack.w * 1.3, h: rack.h * 1.5, label: '', dropTarget: true, rest: free });
+    if (drawIndex !== undefined) items.push({ id: 'rack', kind: 'zone', unseen: true, x: rack.x - rack.w * 0.15, y: rack.y - rack.h * 0.25, w: rack.w * 1.3, h: rack.h * 1.5, label: '', dropTarget: true, rest: free });
     items.push({ id: 'next', kind: 'tile', x: sack.x + (sack.w - spot.size) / 2, y: sack.y + (sack.h - spot.size) / 2, w: spot.size, h: spot.size, label: '', side: 'back', back: true, unseen: true, tile: 'herb', joins: 0, laid: false, bed: [], onto: ['rack'], draggable: drawIndex !== undefined });
   }
   items.push({

@@ -110,6 +110,8 @@ const hex: Play = async (stack, page, f, small) => {
   await waitSeq(page, at + 1, at + 2);
   assert.match((await label('5,5'))!, /occupied by/);
   await waitYourTurn(page);
+  // The shell says whose turn it is before the board has drawn it.
+  await game.locator('[data-cell][aria-label*="empty, legal"]').first().waitFor();
   const then = await seq(page);
   const cells = await game.locator('[data-cell][aria-label*="empty, legal"]').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.cell!));
   const [start, to] = [cells.includes('3,7') ? '3,7' : '2,7', cells.includes('7,3') ? '7,3' : '8,3'];
@@ -177,20 +179,26 @@ const hearts: Play = async (stack, page, f, small) => {
 const PHONE = { viewport: { width: 412, height: 860 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 };
 const WIDE = { viewport: { width: 1280, height: 800 } };
 
-for (const [name, small, engine] of [['a finger', true, null], ['a mouse', false, null], ['a mouse in Firefox', false, firefox], ['a mouse in WebKit', false, webkit]] as const) {
+const GAMES: Record<string, Play> = { Hex: hex, Terraces: terraces, Hearts: hearts };
+
+// Hex has a piece picked up, one brought to a finger and drags called off, so it alone stands for the other two browsers.
+for (const [name, small, engine, games] of [
+  ['a finger', true, null, ['Hex', 'Terraces', 'Hearts']],
+  ['a mouse', false, null, ['Hex', 'Terraces', 'Hearts']],
+  ['a mouse in Firefox', false, firefox, ['Hex']],
+  ['a mouse in WebKit', false, webkit, ['Hex']],
+] as const) {
   const skip = engine !== null && !process.env.CI && !existsSync(engine.executablePath()) && `${engine.name()} is not installed: npx playwright-core install ${engine.name()}`;
-  test(`every Reference game is played by dragging with ${name}`, { timeout: 180_000, skip }, async () => {
-    await withStack(async (stack) => {
-      const b = engine ? await engine.launch({ headless: true }) : await browser();
-      try {
-        const run = async (play: Play) => {
+  for (const game of games)
+    test(`${game} is played by dragging with ${name}`, { timeout: 180_000, skip }, () =>
+      withStack(async (stack) => {
+        const b = engine ? await engine.launch({ headless: true }) : await browser();
+        try {
           const page = await (await b.newContext(small ? PHONE : WIDE)).newPage();
-          await play(stack, page, small ? await finger(page) : mouse(page), small);
-        };
-        for (const play of [hex, terraces, hearts]) await run(play);
-      } finally {
-        await b.close();
-      }
-    });
-  });
+          await GAMES[game](stack, page, small ? await finger(page) : mouse(page), small);
+        } finally {
+          await b.close();
+        }
+      }),
+    );
 }
