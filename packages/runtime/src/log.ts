@@ -31,6 +31,8 @@ const EVENTS = {
   'rematch-not-announced': 'warn',
   'admission-failed': 'error',
   'sweep-left-table': 'warn',
+  'browser-not-closed': 'warn',
+  'player-not-forgotten': 'warn',
   'sweep-failed': 'error',
 } as const satisfies Record<string, LogLevel>;
 export type LogEvent = keyof typeof EVENTS;

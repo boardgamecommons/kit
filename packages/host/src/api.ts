@@ -1,11 +1,12 @@
 // The hosted host's API Worker (ticket 58): the same fetch handlers, MatchRoom and catalogue SQL as the Reference
 // host, on Cloudflare. A singleton Catalog Durable Object holds the catalogue and answers /api/v1; each table is a
 // MatchRoom, reached directly for its WebSocket; bundles live in R2. The shell is this Worker's static assets.
-import { DurableObject, WorkerEntrypoint, type DurableObjectState } from 'cloudflare:workers';
+import { DurableObject, WorkerEntrypoint, waitUntil, type DurableObjectState } from 'cloudflare:workers';
 import { admit, type GameHost, type OptionRun, type Problem, type SeatId } from '@boardgamecommons/core';
 import { HttpError, handleApi } from '@boardgamecommons/runtime/api';
 import { catalogOn, type Db } from '@boardgamecommons/runtime/catalog';
 import { addressHash, isRateAction, seatVisitor, takeTurn } from '@boardgamecommons/runtime/limits';
+import { PLAYER_CALLS, playerCalls, type PlayerCalls } from '@boardgamecommons/runtime/players';
 import { REQUEST_HEADER, countsFrom, fault, log, requestId } from '@boardgamecommons/runtime/log';
 import { dispatchPushForTable, type PushRuntime } from '@boardgamecommons/runtime/push';
 import { sweepBatch } from '@boardgamecommons/runtime/retention';
@@ -133,9 +134,16 @@ export class Catalog extends DurableObject<Env> {
       const tableId = url.searchParams.get('table') ?? '';
       const table = catalog.table(tableId);
       const token = url.searchParams.get('token') ?? '';
-      const seat = table && token ? catalog.seatFor(tableId, token) : null;
+      const { seat, deviceId: device } = (table && token && catalog.players.holder(tableId, token)) || { seat: null, deviceId: null };
       if (table && token && !seat) catalog.count({ refusedJoins: 1 });
-      return Response.json({ exists: Boolean(table), seat: seat ?? null, visitor: seat ? addressHash(catalog, clientAddress(req)) : null, revoked: table ? catalog.version(table.version_id)?.revoked ?? null : null });
+      return Response.json({ exists: Boolean(table), seat, device, visitor: seat ? addressHash(catalog, clientAddress(req)) : null, revoked: table ? catalog.version(table.version_id)?.revoked ?? null : null });
+    }
+    // From PlayersEntrypoint alone. What fails is thrown, so that the Platform knows nothing was promised.
+    if (url.pathname === '/internal/players') {
+      const { call, args } = (await req.json()) as { call: keyof PlayerCalls; args: unknown[] };
+      if (!PLAYER_CALLS.includes(call)) return Response.json({ error: 'No such call.' }, { status: 404 });
+      const calls = playerCalls({ catalog, room: (...a) => this.room(...a) });
+      return Response.json(await (calls[call] as (...a: unknown[]) => Promise<unknown>)(...args));
     }
     if (url.pathname === '/internal/version') {
       const v = catalog.version(url.searchParams.get('id') ?? '');
@@ -314,13 +322,32 @@ export class TelemetryEntrypoint extends WorkerEntrypoint<Env> {
   }
 }
 
+/** The only way to name a player (ADR 0009). A platform with accounts binds it; no public path leads here. */
+export class PlayersEntrypoint extends WorkerEntrypoint<Env> implements PlayerCalls {
+  private async ask<C extends keyof PlayerCalls>(call: C, args: Parameters<PlayerCalls[C]>): Promise<Awaited<ReturnType<PlayerCalls[C]>>> {
+    const res = await catalogOf(this.env).fetch('http://catalog/internal/players', { method: 'POST', body: JSON.stringify({ call, args }) });
+    if (!res.ok) throw new Error(`The host could not finish ${call}.`);
+    return (await res.json()) as Awaited<ReturnType<PlayerCalls[C]>>;
+  }
+  claimSeats(...args: Parameters<PlayerCalls['claimSeats']>) { return this.ask('claimSeats', args); }
+  seatsOf(...args: Parameters<PlayerCalls['seatsOf']>) { return this.ask('seatsOf', args); }
+  openSeat(...args: Parameters<PlayerCalls['openSeat']>) { return this.ask('openSeat', args); }
+  releaseSeat(...args: Parameters<PlayerCalls['releaseSeat']>) { return this.ask('releaseSeat', args); }
+  endDevice(...args: Parameters<PlayerCalls['endDevice']>) { return this.ask('endDevice', args); }
+  forgetPlayer(...args: Parameters<PlayerCalls['forgetPlayer']>) { return this.ask('forgetPlayer', args); }
+  endPasskey(...args: Parameters<PlayerCalls['endPasskey']>) { return this.ask('endPasskey', args); }
+  endedIds(...args: Parameters<PlayerCalls['endedIds']>) { return this.ask('endedIds', args); }
+  linkedPlayers(...args: Parameters<PlayerCalls['linkedPlayers']>) { return this.ask('linkedPlayers', args); }
+  endAllDevices() { return this.ask('endAllDevices', []); }
+}
+
 async function openSocket(req: Request, env: Env, tableId: string, request: string): Promise<Response> {
   if (req.headers.get('upgrade') !== 'websocket') return new Response('Expected a WebSocket upgrade.', { status: 426 });
   const { searchParams } = new URL(req.url);
   const token = searchParams.get('token') ?? '';
   const q = new URLSearchParams({ table: tableId, token });
   const address = clientAddress(req);
-  const { exists, seat, visitor, revoked } = (await (await catalogOf(env).fetch(`http://catalog/internal/seat?${q}`, { headers: address ? { 'cf-connecting-ip': address } : {} })).json()) as { exists: boolean; seat: string | null; visitor: string | null; revoked: string | null };
+  const { exists, seat, device, visitor, revoked } = (await (await catalogOf(env).fetch(`http://catalog/internal/seat?${q}`, { headers: address ? { 'cf-connecting-ip': address } : {} })).json()) as { exists: boolean; seat: string | null; device: string | null; visitor: string | null; revoked: string | null };
   const refusal = !exists ? 404 : token && !seat ? 403 : revoked ? 410 : null;
   if (refusal) {
     log('socket-refused', { request, table: exists ? tableId : undefined, status: refusal });
@@ -329,10 +356,21 @@ async function openSocket(req: Request, env: Env, tableId: string, request: stri
   const headers = new Headers(req.headers);
   headers.set(REQUEST_HEADER, request);
   headers.delete('x-bgc-seat');
+  headers.delete('x-bgc-device');
   headers.delete('x-bgc-visitor');
   if (seat) headers.set('x-bgc-seat', seat);
+  if (device) headers.set('x-bgc-device', device);
   if (visitor) headers.set('x-bgc-visitor', visitor);
-  return env.ROOMS.get(env.ROOMS.idFromName(tableId)).fetch(new Request(`http://room/room/${tableId}/ws`, { headers }));
+  const room = env.ROOMS.get(env.ROOMS.idFromName(tableId));
+  const opened = await room.fetch(new Request(`http://room/room/${tableId}/ws`, { headers }));
+  // The token may have been ended after it was checked and before the room had the connection to close.
+  if (seat && opened.status === 101) {
+    waitUntil((async () => {
+      const now = (await (await catalogOf(env).fetch(`http://catalog/internal/seat?${q}`)).json()) as { seat: string | null; device: string | null };
+      if (now.seat !== seat || now.device !== device) await room.fetch(new Request(`http://room/room/${tableId}/disconnect`, { method: 'POST', body: JSON.stringify({ seat, device: '' }) }));
+    })().catch((e) => log('browser-not-closed', { request, table: tableId, ...fault(e) })));
+  }
+  return opened;
 }
 
 export default {
