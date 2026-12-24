@@ -523,6 +523,47 @@ export const SHELL_RULEBOOKS: Record<string, GameRulebook> = {
       },
     ],
   },
+  dominoes: {
+    gameId: 'dominoes',
+    title: 'Dominoes',
+    seats: '2 to 4 players, or two pairs',
+    listed: false,
+    sections: [
+      { id: 'overview', label: 'Overview', badge: '2–4P', summary: 'Match the ends of the line, and be the first to play all your tiles.' },
+      { id: 'roles-setup', label: 'Roles & Setup', summary: 'Two players take seven tiles each, and three or four take five. Partners take seven. The rest are the boneyard. With a double nine set everyone takes more.' },
+      {
+        id: 'turn-phases',
+        label: 'Turn Phases',
+        summary: 'Join one tile to the line, or draw.',
+        steps: [
+          'The highest double begins the first hand. After that, whoever went out begins with any tile.',
+          'Join a tile to either end, so that the numbers that touch are the same. If one fits, you must play.',
+          'If none fits, draw until one does. The last two tiles stay in the boneyard, and then you pass.',
+        ],
+      },
+      {
+        id: 'actions',
+        label: 'Actions',
+        summary: 'Play, draw or pass.',
+        bullets: [
+          { term: 'Block', text: 'Nobody draws. Pass if nothing fits.' },
+          { term: 'Fives', text: 'When the two ends add up to a multiple of five, score that many at once. A double at an end counts both halves.' },
+          { term: 'Partners', text: 'You may not tell your partner what you hold.' },
+        ],
+      },
+      {
+        id: 'win-conditions',
+        label: 'Win Conditions',
+        badge: 'Core',
+        summary: 'First to 100 wins, or to the total the table chose.',
+        bullets: [
+          { term: 'Going out', text: 'Score the pips left in the other hands. In pairs, your partner’s don’t count.' },
+          { term: 'Blocked', text: 'If nobody can go on, the fewest pips score what the others hold, less their own. If two are level, nobody scores.' },
+          { term: 'In Fives', text: 'Points at the end of a hand are rounded to the nearest five.' },
+        ],
+      },
+    ],
+  },
   terraces: {
     gameId: 'terraces',
     title: 'Terraces',

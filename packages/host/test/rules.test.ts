@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
 import { Miniflare } from 'miniflare';
-import { admit, type GameHost } from '@boardgamecommons/core';
+import { admit, createRng, type GameHost } from '@boardgamecommons/core';
 import { createSandboxPool } from '@boardgamecommons/sandbox';
 import type { Outcome, RealmCall } from '@boardgamecommons/sandbox/realm';
 import { bundleGame } from '../../cli/src/bundle.ts';
@@ -169,7 +169,7 @@ const pool = createSandboxPool({ size: 1 });
 after(() => pool.close());
 const SLOW = new Set(['setup', 'bot']);
 
-for (const [name, seats] of [['hearts', 4], ['hex', 2], ['terraces', 2], ['go', 2], ['reversi', 2], ['chess', 2], ['draughts', 2], ['backgammon', 2], ['spades', 4], ['cribbage', 2], ['loaded-words', 10], ['euchre', 4], ['crokinole', 2]] as const) {
+for (const [name, seats] of [['hearts', 4], ['hex', 2], ['terraces', 2], ['go', 2], ['reversi', 2], ['chess', 2], ['draughts', 2], ['backgammon', 2], ['spades', 4], ['cribbage', 2], ['loaded-words', 10], ['euchre', 4], ['crokinole', 2], ['dominoes', 4]] as const) {
   test(`${name} answers every call the same on both hosts`, async () => {
     const rules = Buffer.from((await bundleGame(join(root, 'packages/games', name))).files['rules.js']).toString();
     const recorded: { call: RealmCall; value: string }[] = [];
@@ -239,6 +239,33 @@ test('Chess stays inside its limits with 218 moves to choose from, and on Hard i
   const thought = await calls(busy.map((state) => ask(state, 'bot', { difficulty: 'hard' })));
   for (const r of [...played, ...thought]) assert.ok(r.outcome.ok, JSON.stringify(r.outcome));
   console.log(`218 moves: a view used ${view.ms.toFixed(1)} and a move ${Math.max(...played.map((r) => r.ms)).toFixed(1)} of 25 ms; Hard used at most ${Math.max(...thought.map((r) => r.ms)).toFixed(0)} of 1000 ms`);
+});
+
+test('the hard Dominoes bot thinks well inside the hosted limit with every set, and the longest hand has time to be shown', async () => {
+  const rules = Buffer.from((await bundleGame(join(root, 'packages/games/dominoes'))).files['rules.js']).toString();
+  const { default: game } = await import('../../games/dominoes/src/index.ts');
+  const list: RealmCall[] = [];
+  const ask = (op: string, args: object, cpuMs: number) => list.push({ digest: 'dominoes-hard', bundle: rules, op, argsJson: JSON.stringify(args), cpuMs });
+  for (const [n, options] of [[2, { rules: 'draw', nine: true }], [2, { rules: 'fives', nine: false }], [4, { rules: 'fives', nine: true }], [4, { rules: 'draw', nine: true, pairs: true }]] as const) {
+    const seats = Array.from({ length: n }, (_, i) => `s${i}`);
+    const rng = createRng(`cost:${JSON.stringify(options)}`);
+    let state = game.setup({ seats, rng, options: { target: 250, ...options } });
+    for (let k = 0; k < 60 && !game.outcome(state); k++) {
+      const seat = game.activeSeats(state)[0];
+      const legal = game.getLegalMoves(state, seat);
+      if (legal.length > 1) ask('bot', { state, seat, rngSeed: `b${k}`, difficulty: 'hard' }, 1000);
+      ask('view', { state, seat }, 25);
+      const res = game.applyMove(state, seat, legal[k % legal.length], rng);
+      assert.ok(res.ok);
+      state = res.state;
+    }
+  }
+  const results = await calls(list);
+  results.forEach((r, i) => assert.ok(r.outcome.ok, `${list[i].op}: ${JSON.stringify(r.outcome).slice(0, 200)}`));
+  // The first call also reads the bundle in.
+  const most = (op: string) => Math.max(...results.filter((_, i) => i > 1 && list[i].op === op).map((r) => r.ms));
+  console.log(`the hard Dominoes bot used ${most('bot').toFixed(0)} of 1000 ms at most, a view ${most('view').toFixed(1)} of 25`);
+  assert.ok(most('bot') < 700 && most('view') < 10);
 });
 
 test('no roll of Backgammon has more ways to play it than the hosted limit has time for', async () => {

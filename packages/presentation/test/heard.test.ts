@@ -52,6 +52,7 @@ const GAMES = [
   { game: 'hearts', seats: 4, moves: 5, said: /Bot \d played \w+ of (clubs|diamonds|spades|hearts)\./ },
   { game: 'spades', seats: 4, moves: 4, said: /Bot \d played \w+ of (clubs|diamonds|spades|hearts)/ },
   { game: 'euchre', seats: 4, moves: 4, said: /Bot \d (passed|ordered up|named|played \w+ of) ?(clubs|diamonds|spades|hearts)?/ },
+  { game: 'dominoes', seats: 2, moves: 4, said: /Bot 1 (played the (double )?\d|drew a tile)/ },
   { game: 'cribbage', seats: 2, moves: 4, said: /Bot 1 played \w+ of (clubs|diamonds|spades|hearts)/ },
 ] as const;
 

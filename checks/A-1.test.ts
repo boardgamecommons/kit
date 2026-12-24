@@ -90,6 +90,7 @@ const TABLES = [
   { game: 'euchre', seats: 4, bots: [1, 2, 3] },
   { game: 'backgammon', seats: 2, bots: [1] },
   { game: 'crokinole', seats: 2, bots: [1] },
+  { game: 'dominoes', seats: 4, bots: [1, 2, 3] },
 ];
 
 test('join page, a seated table of every reference game, and the queue pass Tier A at three viewports', async () => {

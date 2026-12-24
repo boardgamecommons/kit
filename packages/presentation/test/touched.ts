@@ -1,6 +1,8 @@
 // Plays a whole game with bots and presses on everything each player can see, on a wide screen and on a phone. It returns what other players
-// would have been told that they should not have been. `looked` is how many private things and choices it pressed on.
+// would have been told that they should not have been. `looked` is how many private things and choices it pressed on,
+// and `unread` the names a room would drop, so that nobody is shown the touch.
 import { act, botMove, frameFor, hostOf, startMatch, type Frame, type Game, type Json, type SeatId, type ToGame } from '@boardgamecommons/core';
+import { readHand } from '@boardgamecommons/core/room';
 import { spotOf, startsAt, touchAt, type TouchTable } from '../src/hands/touch.ts';
 import type { Scene } from '../src/scene.ts';
 
@@ -16,12 +18,13 @@ export interface TouchedGame {
   moves?: number;
 }
 
-export async function touched(o: TouchedGame): Promise<{ told: string[]; looked: number; shared: Set<string> }> {
+export async function touched(o: TouchedGame): Promise<{ told: string[]; looked: number; shared: Set<string>; unread: Set<string> }> {
   const host = hostOf(o.game as Game);
   const seats = Array.from({ length: o.players }, (_, i) => `s${i}`);
   let rec = await startMatch(host, { version: 'test', seats, bots: seats, seed: o.seed });
   const told: string[] = [];
   const shared = new Set<string>();
+  const unread = new Set<string>();
   let looked = 0;
   for (let n = 0; n < (o.moves ?? 1000); n++) {
     const status = await host.status(rec.state);
@@ -53,6 +56,8 @@ export async function touched(o: TouchedGame): Promise<{ told: string[]; looked:
               const at = touchAt(table, s, x, y);
               if (startsAt(table, s, x, y) && !at) told.push(`${where}: a gesture starts at ${x},${y}, which is private`);
               if (!at) continue;
+              // A room passes on only what it can read, so a name of any other shape would reach nobody.
+              if ('on' in at && !readHand({ t: 'touch', at })) unread.add(at.on);
               if ('on' in at) shared.add(at.on.split(':')[0]);
               // Whatever is shared, everyone else can already see, on a screen of either shape. Bare table never lands on something private
               // or open to choose there, which would look like pointing at a move.
@@ -75,5 +80,5 @@ export async function touched(o: TouchedGame): Promise<{ told: string[]; looked:
     if (!res.ok) throw new Error(res.error);
     rec = res.rec;
   }
-  return { told, looked, shared };
+  return { told, looked, shared, unread };
 }
