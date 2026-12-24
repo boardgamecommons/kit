@@ -1,6 +1,7 @@
 // The Board Game Commons kernel (PRD C-1, C-2): seats, seeds, the action log, undo, projection and replay.
 // Game code never sees a seed or another seat's view; the kernel calls it through a GameHost, which is
 // either in-process (hostOf) or the sandbox (the runtime), so both run the same kernel.
+import type { FigureId } from './figures.ts';
 import { resolveOptions } from './options.ts';
 import { canonicalJson, createRng, jsonEqual, sha256Hex, stateHash } from './rng.ts';
 import type { Action, BotDifficulty, Frame, Game, GameEvent, Json, LogEntry, MatchRecord, MoveResult, OptionValues, Outcome, SeatId, TableBallot } from './types.ts';
@@ -222,7 +223,7 @@ export function frameFromView(
   rec: MatchRecord,
   seat: SeatId | null,
   v: HostView,
-  opts?: { logAfterSeq?: number; turnDeadlineMs?: number; serverNowMs?: number; timedOutSeats?: SeatId[]; seatNames?: Record<SeatId, string> },
+  opts?: { logAfterSeq?: number; turnDeadlineMs?: number; serverNowMs?: number; timedOutSeats?: SeatId[]; seatNames?: Record<SeatId, string>; figures?: Record<SeatId, FigureId> },
 ): Frame {
   const entries = opts?.logAfterSeq === undefined ? rec.log : rec.log.filter((e) => e.seq > opts.logAfterSeq!);
   return {
@@ -233,6 +234,7 @@ export function frameFromView(
     bots: rec.bots,
     ...(rec.botDifficulty ? { botDifficulty: rec.botDifficulty } : {}),
     ...(opts?.seatNames && Object.keys(opts.seatNames).length ? { seatNames: { ...opts.seatNames } } : {}),
+    ...(opts?.figures && Object.keys(opts.figures).length ? { figures: { ...opts.figures } } : {}),
     activeSeats: v.activeSeats,
     ...(opts?.timedOutSeats?.length ? { timedOutSeats: opts.timedOutSeats } : {}),
     view: v.view,
@@ -256,7 +258,7 @@ export async function frameFor(
   host: GameHost,
   rec: MatchRecord,
   seat: SeatId | null,
-  opts?: { logAfterSeq?: number; turnDeadlineMs?: number; serverNowMs?: number; timedOutSeats?: SeatId[]; seatNames?: Record<SeatId, string> },
+  opts?: { logAfterSeq?: number; turnDeadlineMs?: number; serverNowMs?: number; timedOutSeats?: SeatId[]; seatNames?: Record<SeatId, string>; figures?: Record<SeatId, FigureId> },
 ): Promise<Frame> {
   return frameFromView(rec, seat, await host.view(rec.state, seat), opts);
 }
