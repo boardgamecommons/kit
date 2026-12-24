@@ -64,7 +64,7 @@ export const SPILL = 10;
 /** Room round a cut piece's shadow for its blur. */
 export const HAZE = 26;
 
-const QUIET = new Set(['x', 'y', 'id', 'piece', 'rolled', 'from', 'to', 'raise', 'label', 'move', 'moveIndex', 'select', 'data', 'dropTarget', 'draggable', 'onto', 'rest', 'brings', 'lifts', 'swing', 'stuff', 'unseen', 'preview', 'short', 'tilt', 'tag']);
+const QUIET = new Set(['x', 'y', 'id', 'piece', 'track', 'rolled', 'from', 'to', 'raise', 'label', 'move', 'moveIndex', 'select', 'data', 'dropTarget', 'draggable', 'onto', 'rest', 'brings', 'lifts', 'swing', 'stuff', 'unseen', 'preview', 'short', 'tilt', 'tag']);
 /** Everything about an item that can change its painting. Pieces that look alike share one, so 60 stones cost two textures. */
 export const lookOf = (i: Item): string => JSON.stringify(Object.entries(i).filter(([k]) => !QUIET.has(k)));
 

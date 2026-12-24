@@ -2,7 +2,7 @@
 // double and redouble; the winner picks up the kitty, lays as many away, and plays partner's hand from the table. Three play with 32 cards and a
 // joker, a kitty of three, and nobody's hand shown.
 import type { Game, SeatId } from '@boardgamecommons/core';
-import { auction, deck, hand, kitty, playingCards, teams, tricks, trumps, zones, type AuctionRules, type Call, type Play, type Zones } from '@boardgamecommons/tabletop';
+import { bidding, deck, hand, kitty, playingCards, teams, tricks, trumps, zones, type BiddingRules, type Call, type Play, type Zones } from '@boardgamecommons/tabletop';
 import { STRAINS } from './bids.ts';
 
 /** `4-H` and not `4H`, which is a card: the leak check would take a bid for one that is hidden. */
@@ -21,24 +21,24 @@ export type View = Omit<State, 'zones'> & {
 const H = (s: SeatId) => `hand:${s}`;
 const W = (s: SeatId) => `won:${s}`;
 const by = <T>(seats: SeatId[], f: (s: SeatId) => T) => Object.fromEntries(seats.map((s) => [s, f(s)]));
-const rules = (s: Pick<State, 'seats'>): AuctionRules => ({ bids: BIDS, sides: s.seats.length === 4 ? teams.split(s.seats, SIDES) : undefined });
+const rules = (s: Pick<State, 'seats'>): BiddingRules => ({ bids: BIDS, sides: s.seats.length === 4 ? teams.split(s.seats, SIDES) : undefined });
 /** How to read the cards: the joker, then both bowers, then the rest of trumps. */
 export const reading = (strain: string | undefined) => trumps(strain && strain !== 'N' ? { suit: strain, top: ['X', ...playingCards.bowers(strain)] } : { top: ['X'] });
-const cardsOf = (s: State) => reading(auction.standing(s.calls)?.bid.slice(-1));
+const cardsOf = (s: State) => reading(bidding.standing(s.calls)?.bid.slice(-1));
 const dummyOf = (s: State) => (s.seats.length === 4 && s.declarer ? s.seats[(s.seats.indexOf(s.declarer) + 2) % 4] : null);
 /** Dummy goes down once the first card is led. */
 const shown = (s: State) => (s.phase === 'play' && (s.tricksDone || s.zones.trick.length) ? dummyOf(s) : null);
 const playing = (s: State) => tricks.turn(s.seats, s.leader, s.zones.trick.length);
 const turnOf = (s: State): SeatId | null => {
   if (s.phase === 'over') return null;
-  if (s.phase === 'auction') return auction.turn(s.seats, s.seats[0], s.calls, rules(s));
+  if (s.phase === 'auction') return bidding.turn(s.seats, s.seats[0], s.calls, rules(s));
   if (s.phase === 'discard') return s.declarer;
   return playing(s) === dummyOf(s) ? s.declarer : playing(s);
 };
 
 function legal(s: State, seat: SeatId): Move[] {
   if (turnOf(s) !== seat) return [];
-  if (s.phase === 'auction') return auction.legal(s.seats, s.seats[0], s.calls, rules(s), seat).map((call) => ({ kind: 'call', call }));
+  if (s.phase === 'auction') return bidding.legal(s.seats, s.seats[0], s.calls, rules(s), seat).map((call) => ({ kind: 'call', call }));
   const cards = cardsOf(s);
   const from = s.zones[H(s.phase === 'play' ? playing(s) : seat)];
   const led = s.phase === 'play' ? tricks.mustFollow(from, s.zones.trick, cards) : null;
@@ -69,8 +69,8 @@ const game: Game<State, Move, View> = {
       // Others have heard it, so it can't be taken back. Neither can a card once it is played.
       const calls = [...s.calls, { seat, call: move.call }];
       const events = [{ type: 'called', seat, call: move.call }];
-      if (auction.turn(s.seats, s.seats[0], calls, rules(s))) return { ok: true, state: { ...s, calls }, events, reveal: true };
-      const won = auction.standing(calls);
+      if (bidding.turn(s.seats, s.seats[0], calls, rules(s))) return { ok: true, state: { ...s, calls }, events, reveal: true };
+      const won = bidding.standing(calls);
       if (!won) return { ok: true, state: { ...s, calls, phase: 'over' }, events, reveal: true };
       const z = { ...s.zones, [H(won.seat)]: [...s.zones[H(won.seat)], ...s.zones.kitty], kitty: [] };
       return { ok: true, state: { ...s, calls, phase: 'discard', declarer: won.seat, zones: z }, events: [...events, { type: 'won-auction', seat: won.seat }], reveal: true };

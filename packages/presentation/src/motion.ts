@@ -1,10 +1,11 @@
 // The motion engine: compares one Scene with the next and moves the pieces between them. One actor stands for one physical
 // piece (Item.piece, or its id). A piece whose place changed travels; a new one is dealt in from Item.from, or set down; one
-// that left goes to Item.to, or is lifted away; one whose Item.side changed turns over; a die whose Item.rolled changed tumbles. Pure logic with no drawing, so the
+// that left goes to Item.to, or is lifted away; one whose Item.side changed turns over; a die whose Item.rolled changed tumbles; one with
+// an Item.track follows it. Pure logic with no drawing, so the
 // PixiJS stage and the Compatibility renderer show the same motion and node can test it.
 import type { Drag } from './hand.ts';
 import { hop, rollOf, SPIN, tumbling, type Roll } from './roll.ts';
-import { LIFT, type Item, type Scene } from './scene.ts';
+import { along, LIFT, type Item, type Scene, type Track } from './scene.ts';
 import { QUAKE_MS, jolt, type Quake } from './shake.ts';
 
 /** What a renderer draws for one piece, now. Positions are piece centres, in scene units. */
@@ -45,6 +46,9 @@ interface Actor extends Pose {
   journey: Journey | null;
   turning: number | null;
   rolling: Roll | null;
+  /** The track it is on, and the last one it was given. */
+  sliding: { track: Track; age: number } | null;
+  tracked: string;
   leaving: boolean;
   /** How far up the pile being chosen puts it. */
   top: number;
@@ -156,7 +160,7 @@ export class Motion {
         [this.put, this.laid] = [{ id, kind: item.kind, x, y }, mine];
       }
       if (!a || a.leaving) {
-        a = { id, item, next: item, x, y, toX: x, toY: y, tilt, toTilt: tilt, scale: 1, turn: 1, up: 0, lift: 0, liftTo: 0, alpha: 1, z: order, pointed: false, journey: null, turning: null, rolling: null, leaving: false, top: 0, printed: false };
+        a = { id, item, next: item, x, y, toX: x, toY: y, tilt, toTilt: tilt, scale: 1, turn: 1, up: 0, lift: 0, liftTo: 0, alpha: 1, z: order, pointed: false, journey: null, turning: null, rolling: null, sliding: null, tracked: '', leaving: false, top: 0, printed: false };
         this.actors.set(id, a);
         const from = at(item.from);
         if (id === this.next) this.next = '';
@@ -190,6 +194,14 @@ export class Motion {
           }
         }
       }
+      if (item.track?.key !== a.sliding?.track.key) a.sliding = null;
+      if (item.track && item.track.key !== a.tracked) {
+        a.tracked = item.track.key;
+        if (o.move) {
+          a.sliding = { track: item.track, age: 0 };
+          Object.assign(a, along(item.track, 0), { toX: x, toY: y, tilt, scale: 1, alpha: 1, journey: null });
+        }
+      }
       const held = mine && !mine.down ? mine : null;
       if (held) {
         [a.x, a.y] = [x + held.dx, y + held.dy];
@@ -206,7 +218,7 @@ export class Motion {
       if (held?.up !== undefined) a.lift = a.liftTo;
       if (!o.move) {
         a.lift = a.liftTo;
-        a.turning = a.rolling = null;
+        a.turning = a.rolling = a.sliding = null;
         a.turn = 1;
         a.item = item;
       }
@@ -274,6 +286,15 @@ export class Motion {
           if (a.z >= 1e4 && a.z < 1e6) a.z += a.top - 1e4;
           [a.scale, a.alpha] = [1, 1];
         } else this.busy = true;
+      }
+      if (a.sliding) {
+        a.sliding.age += ms;
+        const { track, age } = a.sliding;
+        if (age >= track.at.at(-1)![0]) [a.x, a.y, a.sliding] = [a.toX, a.toY, null];
+        else {
+          Object.assign(a, along(track, age));
+          this.busy = true;
+        }
       }
       if (a.turning !== null) {
         a.turning += ms;

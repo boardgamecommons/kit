@@ -229,6 +229,44 @@ export const SHELL_RULEBOOKS: Record<string, GameRulebook> = {
       },
     ],
   },
+  crokinole: {
+    gameId: 'crokinole',
+    title: 'Crokinole',
+    seats: '2 to 4 players',
+    listed: false,
+    sections: [
+      { id: 'overview', label: 'Overview', badge: '2–4P', summary: 'Flick wooden discs at a hole in the middle of a round board, and knock your rivals’ discs off it.' },
+      {
+        id: 'roles-setup',
+        label: 'Roles & Setup',
+        summary: 'Two sit opposite with 12 discs each, three have 8 each, and four play in pairs, partners opposite, with 6 each.',
+        bullets: [
+          { term: 'Rings', text: '15 inside the pegs, then 10, then 5. The hole is worth 20.' },
+          { term: 'Rounds', text: 'Two, four, six or eight. The start passes to the left each round.' },
+        ],
+      },
+      {
+        id: 'turn-phases',
+        label: 'Turn Phases',
+        summary: 'Put a disc on the outer line in the quarter in front of you, and flick it.',
+        steps: ['With a rival disc on the board, a disc of yours must hit one.', 'With none, yours must reach the 15 ring or drop in the hole.', 'Otherwise the disc you flicked and every disc of yours it moved come off.'],
+        footnote: 'A disc in the hole is a twenty, and is set aside. One in the ditch or on the outer line is out of the round.',
+      },
+      {
+        id: 'actions',
+        label: 'Actions',
+        summary: 'Pull back and let go, harder for a longer pull. Or press where to aim, set the strength, and press your disc.',
+        bullets: [{ term: 'Wobble', text: 'A disc leaves a little off your aim, and further off the harder you flick. It is the same for everybody.' }],
+      },
+      {
+        id: 'win-conditions',
+        label: 'Win Conditions',
+        badge: 'Core',
+        summary: 'After 24 flicks the best score takes 2 points, and sides that share it take 1 each. The most points after the last round wins.',
+        bullets: [{ term: 'On a line', text: 'A disc that touches a line counts for the lower ring.' }],
+      },
+    ],
+  },
   draughts: {
     gameId: 'draughts',
     title: 'Draughts',
@@ -395,6 +433,47 @@ export const SHELL_RULEBOOKS: Record<string, GameRulebook> = {
         bullets: [{ term: 'Weigher', text: 'Say nothing about the word. A word on the scales can’t be taken back.' }],
       },
       { id: 'win-conditions', label: 'Win Conditions', badge: 'Core', summary: 'A right name scores 3 points after one weighing, 2 after two and 1 after three. The first team to 15 wins once the round is finished. If both pass 15 the higher score wins, and level scores play on.' },
+    ],
+  },
+  euchre: {
+    gameId: 'euchre',
+    title: 'Euchre',
+    seats: '4 players, two pairs',
+    listed: false,
+    sections: [
+      { id: 'overview', label: 'Overview', badge: '4P', summary: 'Call the trump suit, then take at least three of the five tricks with your partner.' },
+      { id: 'roles-setup', label: 'Roles & Setup', summary: 'Partners sit across from each other. Each hand deals five cards to every player from a pack of 24, nine to ace, and turns one up.' },
+      {
+        id: 'turn-phases',
+        label: 'Turn Phases',
+        summary: 'Call trumps, play five tricks, then score.',
+        steps: [
+          'From the dealer’s left, order the turned card up to make its suit trumps, or pass. The dealer takes the card and lays one away.',
+          'If all four pass, each may name another suit or pass. If all pass again, the next player deals.',
+          'The player to the dealer’s left leads. Follow the suit led if you can. The highest trump takes the trick, or the highest card of the suit led.',
+        ],
+      },
+      {
+        id: 'actions',
+        label: 'Actions',
+        summary: 'Call, or play one legal card on your turn.',
+        bullets: [
+          { term: 'Right bower', text: 'The jack of trumps is the highest card.' },
+          { term: 'Left bower', text: 'The other jack of that colour is second highest. It is a trump, not a card of its printed suit.' },
+          { term: 'Going alone', text: 'Whoever calls trumps may play without their partner, who sits the hand out.' },
+        ],
+      },
+      {
+        id: 'win-conditions',
+        label: 'Win Conditions',
+        badge: 'Core',
+        summary: 'First pair to 10 wins, or to 5 or 7 if the table says so.',
+        bullets: [
+          { term: 'Three or four tricks', text: '1 for the pair that called trumps.' },
+          { term: 'All five', text: '2, or 4 for a player going alone.' },
+          { term: 'Euchred', text: 'If the callers take fewer than three, the other pair scores 2.' },
+        ],
+      },
     ],
   },
   terraces: {

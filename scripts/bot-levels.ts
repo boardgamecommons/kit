@@ -1,5 +1,5 @@
 // Measures how often each bot level beats the one below, over many games played on every core.
-// Usage: node scripts/bot-levels.ts [hearts|hex|terraces|go|reversi|spades|cribbage] [--games 1000] [--seats n]
+// Usage: node scripts/bot-levels.ts [hearts|hex|terraces|go|reversi|spades|cribbage|euchre] [--games 1000] [--seats n]
 // The two levels share each table: half the seats each, or one seat against the rest at an odd table. A shared win counts by share, and partners
 // always play at the same level.
 import { availableParallelism } from 'node:os';
@@ -24,7 +24,8 @@ function highSeats(n: number, i: number, partners: boolean): number[] {
 async function play({ name, seats: n, high, low, from, to }: Job): Promise<Tally> {
   const game = (await import(join(root, 'packages/games', name, 'src/index.ts'))).default as Game;
   const seats = Array.from({ length: n }, (_, i) => `s${i}`);
-  const partners = Boolean(game.teams?.(game.setup({ seats, rng: createRng('teams') })));
+  // A game for pairs at one table size says {} at the others.
+  const partners = Object.keys(game.teams?.(game.setup({ seats, rng: createRng('teams') })) ?? {}).length > 0;
   let [won, slowest] = [0, 0];
   for (let i = from; i < to; i++) {
     const strong = highSeats(n, i, partners).map((x) => seats[x]);
@@ -51,8 +52,8 @@ if (!isMainThread) {
   const { values, positionals } = parseArgs({ allowPositionals: true, options: { games: { type: 'string', default: '1000' }, seats: { type: 'string' } } });
   const games = Number(values.games);
   const cores = availableParallelism();
-  for (const name of positionals.length ? positionals : ['hearts', 'hex', 'terraces', 'go', 'reversi', 'draughts', 'backgammon', 'spades', 'cribbage']) {
-    const seats = Number(values.seats ?? (name === 'hearts' || name === 'spades' ? 4 : 2));
+  for (const name of positionals.length ? positionals : ['hearts', 'hex', 'terraces', 'go', 'reversi', 'draughts', 'backgammon', 'spades', 'cribbage', 'euchre', 'crokinole']) {
+    const seats = Number(values.seats ?? (['hearts', 'spades', 'euchre'].includes(name) ? 4 : 2));
     const fair = highSeats(seats, 0, false).length / seats;
     for (const [high, low] of STEPS) {
       const parts = await Promise.all(Array.from({ length: cores }, (_, w) => new Promise<Tally>((done, fail) => {

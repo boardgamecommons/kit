@@ -1,5 +1,5 @@
 // C-3: tabletop primitives (deck, hand, zones, counters, square grid, hex grid, graph map, dice);
-// every reference game built only from them.
+// every reference game built only from them, and Crokinole, whose discs lie anywhere, from none.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
@@ -9,7 +9,7 @@ import { EVERY_GAME, core, loadGame, root, tabletop } from './lib.ts';
 
 const PRIMITIVES = ['deck', 'hand', 'zones', 'counters', 'squareGrid', 'hexGrid', 'graphMap', 'dice', 'tricks', 'teams'];
 // Draughts keeps a numbered board of its own, because only half the squares are ever played on.
-const USES: Record<string, string[]> = { hearts: ['deck', 'hand', 'zones'], hex: ['hexGrid'], terraces: ['squareGrid', 'counters'], go: ['squareGrid'], reversi: ['squareGrid'], draughts: ['search'], backgammon: ['dice'], spades: ['deck', 'hand', 'zones', 'tricks'], cribbage: ['deck', 'hand', 'zones'], 'loaded-words': ['teams'] };
+const USES: Record<string, string[]> = { hearts: ['deck', 'hand', 'zones'], hex: ['hexGrid'], terraces: ['squareGrid', 'counters'], go: ['squareGrid'], reversi: ['squareGrid'], draughts: ['search'], backgammon: ['dice'], spades: ['deck', 'hand', 'zones', 'tricks'], cribbage: ['deck', 'hand', 'zones'], 'loaded-words': ['teams'], euchre: ['deck', 'hand', 'zones', 'tricks'], crokinole: [] };
 
 const files = (dir: string): string[] =>
   readdirSync(dir).flatMap((f) => (statSync(join(dir, f)).isDirectory() ? files(join(dir, f)) : /\.tsx?$/.test(f) ? [join(dir, f)] : []));
@@ -22,7 +22,7 @@ test('@boardgamecommons/tabletop exports every primitive and its own tests pass'
 });
 
 for (const name of EVERY_GAME) {
-  test(`${name} rules import only @boardgamecommons/core, @boardgamecommons/tabletop and their own files, use ${USES[name]}, and finish a match`, async () => {
+  test(`${name} rules import only @boardgamecommons/core, @boardgamecommons/tabletop and their own files, use ${USES[name].join(', ') || 'no primitive'}, and finish a match`, async () => {
     const src = files(join(root, 'packages/games', name, 'src'));
     assert.ok(src.length > 0);
     const text = src.map((f) => readFileSync(f, 'utf8')).join('\n');

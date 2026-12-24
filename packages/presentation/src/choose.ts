@@ -65,3 +65,18 @@ export function choose<M extends { [key: string]: Json }>({ frame, pending }: Ch
     },
   };
 }
+
+/** Test a model from a fresh frame. Follow local selections and return legal moves with no matching target. */
+export function unreachableMoves(legal: readonly Json[], itemsAt: (local: string | null) => readonly Pick<Item, 'select' | 'move' | 'moveIndex' | 'unseen'>[]): Json[] {
+  const choices = new Set<string | null>([null]);
+  const found = new Set<number>();
+  for (const local of choices) {
+    for (const item of itemsAt(local)) {
+      if (item.unseen) continue;
+      if (item.select !== undefined && item.move === undefined) choices.add(item.select);
+      if (item.moveIndex !== undefined && item.move !== undefined && same(legal[item.moveIndex], item.move)) found.add(item.moveIndex);
+    }
+    if (found.size === legal.length) break;
+  }
+  return legal.filter((_, i) => !found.has(i));
+}
