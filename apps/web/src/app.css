@@ -712,6 +712,19 @@ html.immersive .top .drawer-toggle { padding: 0 10px; }
   html.immersive .top .spectator-badge { flex: 0 1 auto; min-width: 0; padding: 0; letter-spacing: 0; font-size: 12px; border: 0; background: none; overflow: hidden; text-overflow: ellipsis; }
   html.immersive .top .spectator-badge .live-mark { display: none; }
 }
+/* With the largest text the turn buttons' words can push Settings off the screen of a phone held sideways, so Undo keeps its icon alone, a
+ * chosen move's words are cut short where they don't fit, and below 720 px "Confirm move" is an icon too. */
+@media (max-width: 1023px) {
+  html.immersive .top .banner[data-large-text] ~ .actionbar { flex: 0 1 auto; min-width: 0; }
+  html.immersive .top .banner[data-large-text] ~ .actionbar button { position: relative; min-width: var(--bgc-target); padding: 0 8px; white-space: nowrap; }
+  html.immersive .top .banner[data-large-text] ~ .actionbar .btn-icon { display: block; flex: none; }
+  html.immersive .top .banner[data-large-text] ~ .actionbar .turn-action-label { overflow: hidden; text-overflow: ellipsis; }
+  html.immersive .top .banner[data-large-text] ~ .actionbar .kbd-badge { display: none; }
+  html.immersive .top .banner[data-large-text] ~ .actionbar .undo-btn .turn-action-label { position: absolute; font-size: 1px; clip-path: inset(50%); white-space: nowrap; }
+}
+@media (max-width: 719px) {
+  html.immersive .top .banner[data-large-text] ~ .actionbar button:not([data-custom-label="true"][data-ready="true"]) .turn-action-label { position: absolute; font-size: 1px; clip-path: inset(50%); white-space: nowrap; }
+}
 html.immersive .top .settings summary,
 html.immersive .top .help-nav {
   width: var(--bgc-target); padding: 0;
