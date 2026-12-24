@@ -84,6 +84,8 @@ wiggle waves. Make it with `sceneTouch`, which needs each player's place, the ba
   never sent, named or not.
 - Leave out an empty place where a finger would show what the player is thinking of.
 - `fixed: true` says the board lies the same way up for everyone. Without it, a place is turned to each player's own side.
+- With it come shaking the table, high fives and nudges. A shake rattles every piece whose `height` isn't 0 and leaves each where it was, so
+  a game does nothing for it.
 - Test it: press every private item and every legal choice in a match from a fixed seed, and check that `touchAt` gives null.
 
 ## Tell the story when it ends
@@ -109,6 +111,9 @@ finished board reads well with no seat of its own.
     the next place in a trick.
   - `swing: true` for a card: it hangs from the finger, and a flick throws it.
   - `brings` on a space or a bag names the piece a finger there picks up. An `unseen` piece shows only in the hand.
+  - For a move made in steps, such as several pieces and one Confirm, each place's `select` holds the steps so far and only
+    the last place has the `move` too. Where a tap and a drag on the same place mean different things, `lifts` is the
+    `select` that picking up from it chooses.
 - The game frame's CSP has no `unsafe-eval`, no `connect-src` and no `media-src`:
   - never `fetch` a picture: `p.image('../assets/a.webp')` gives it, or null until it arrives, and the piece is painted
     again then;

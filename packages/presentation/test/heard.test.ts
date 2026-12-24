@@ -72,7 +72,7 @@ test('every Reference game plays by keyboard alone, keeps the keyboard on the bo
           assert.deepEqual(await game.evaluate(() => [...document.querySelectorAll<HTMLElement>('.mirror button')].filter((el) => !el.textContent?.includes(el.ariaLabel!)).map((el) => el.ariaLabel)), [], `${name}: a button with no words in it`);
           await game.evaluate(() => {
             const heard: string[] = ((window as any).heard = []);
-            const region = document.querySelector('[data-live-announcer]')!;
+            const region = document.querySelector('[data-live-announcer=polite]')!;
             new MutationObserver(() => region.textContent && heard.push(region.textContent)).observe(region, { childList: true, characterData: true, subtree: true });
           });
           const on = () => game.evaluate(() => (document.activeElement as HTMLElement).dataset.item);

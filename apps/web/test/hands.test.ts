@@ -72,9 +72,13 @@ test('two people at each game see each other point, knock and wave, and see who 
         if (shots) await ben.screenshot({ path: `${shots}/${name}-point.png` });
         for (const dx of [40, -10, 40, -10, 40]) await ana.mouse.move(x + dx, y, { steps: 3 });
         await sees(ben, 's0:open');
-        await game(ben).getByText('Ana waved').waitFor({ state: 'attached' });
+        await game(ben).locator('[data-live-announcer=hands]', { hasText: 'Ana waved' }).waitFor({ state: 'attached' });
+        const spoken = await game(ben).locator('[data-live-announcer=polite]').textContent();
+        assert.doesNotMatch(spoken ?? '', /waved/, 'what the game says keeps its own place');
         await ana.mouse.up();
         await sees(ben, '');
+        // The first tap on the table counts, even when it takes the focus from a button.
+        await game(ana).locator('button:not([disabled])').first().focus();
         await ana.mouse.click(x, y);
         await sees(ben, 's0:fist');
         await sees(ben, '');
@@ -202,7 +206,7 @@ test('a finger still scrolls a table that is taller than its room, at 200% text'
       const { linkToken } = await push(stack, `${root}/packages/games/hearts`);
       const table = await createTable(stack, linkToken, 4, [1, 2, 3]);
       const { token } = await join(stack, table.tableId, 'Ana');
-      const page = await (await b.newContext({ viewport: { width: 640, height: 360 }, hasTouch: true, isMobile: true })).newPage();
+      const page = await (await b.newContext({ viewport: { width: 640, height: 240 }, hasTouch: true, isMobile: true })).newPage();
       await page.addInitScript(([id, seat]) => {
         if (origin === 'null') return;
         localStorage.setItem('bgc:seats', JSON.stringify({ [id]: JSON.parse(seat) }));
