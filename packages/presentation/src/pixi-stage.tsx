@@ -9,7 +9,7 @@ import { image, imagesReady } from './images.ts';
 import { motionOff, motionSpeed } from './paint.ts';
 import type { Pointer } from './pointer.ts';
 import { DPR, frameWatch, type Tier } from './quality.ts';
-import type { Drag } from './mirror.tsx';
+import type { Drag } from './hand.ts';
 import type { Scene } from './scene.ts';
 
 // The DOM mirror owns accessible input, including on touch devices.
