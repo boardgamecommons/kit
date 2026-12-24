@@ -102,9 +102,9 @@ const TOUCH_LIMIT = { count: 20, ms: 2_000 };
 /** Knocks and waves together. */
 const CALL_LIMIT = { count: 5, ms: 4_000 };
 const FIGURE_LIMIT = { count: 5, ms: 10_000 };
-/** How often one seat's coming and going is told as it happens. Past this, the table hears only how it stands, every PRESENCE_WAIT_MS. */
-const PRESENCE_LIMIT = { count: 8, ms: 10_000 };
-const PRESENCE_WAIT_MS = 2_000;
+/** How often one seat's coming and going is told. Past this, the table hears how it stands with the first message from anyone once there is
+ * room again: a page says its own no more than every two seconds, so only a flood waits. */
+const PRESENCE_LIMIT = { count: 6, ms: 5_000 };
 const BAD_HAND = 'That touch was not one a table can show.';
 /** What a socket carries through the room's sleep. */
 type Attachment = { seat: SeatId | null; visitor?: string; request?: string; away?: true; letGo?: true };
@@ -131,7 +131,8 @@ export class MatchRoom extends DurableObject<Env> {
   reactionTimes = new Map<SeatId, number>();
   private recentTimes = new Map<string, number[]>();
   private handsUp = new Set<SeatId>();
-  private presenceTimer: ReturnType<typeof setTimeout> | undefined;
+  /** The seat whose last change the table has not been told. */
+  private presenceOwed: SeatId | null = null;
   private checker = chatCheckerFrom(this.env as Env);
   private checkTimes = new Map<SeatId, number[]>();
   /** Messages not sent out yet: one is being checked, or an earlier one is. */
@@ -319,18 +320,16 @@ export class MatchRoom extends DurableObject<Env> {
   /** `seat` came, went, or hid its page: tells everyone who is here now, if `before` says otherwise. */
   private presenceChanged(seat: SeatId, before: Record<SeatId, Absence>, except?: WebSocket) {
     if (JSON.stringify(this.absent(this.openSockets())) === JSON.stringify(before)) return;
-    if (this.within('presence', seat, PRESENCE_LIMIT)) return this.tellPresence(except);
-    this.presenceTimer ??= setTimeout(() => {
-      this.presenceTimer = undefined;
-      try {
-        if (!this.erased) this.tellPresence();
-      } catch (e) {
-        this.log('internal-error', { op: 'presence', ...fault(e) });
-      }
-    }, PRESENCE_WAIT_MS);
+    this.presenceOwed = seat;
+    this.payPresence(except);
+  }
+
+  private payPresence(except?: WebSocket) {
+    if (this.presenceOwed !== null && this.within('presence', this.presenceOwed, PRESENCE_LIMIT)) this.tellPresence(except);
   }
 
   private tellPresence(except?: WebSocket) {
+    this.presenceOwed = null;
     this.load();
     if (this.meta!.revoked) return;
     const sockets = this.openSockets();
@@ -1528,6 +1527,7 @@ export class MatchRoom extends DurableObject<Env> {
 
   private async message(ws: WebSocket, data: string | ArrayBuffer) {
     if (this.isLetGo(ws)) return;
+    this.payPresence();
     if (frameByteLength(data) > MAX_WS_FRAME_BYTES) {
       return this.send(ws, { t: 'error', error: 'Message exceeds the maximum size limit.' });
     }
