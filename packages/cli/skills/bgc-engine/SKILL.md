@@ -65,6 +65,8 @@ Use once `bgc rules check <game folder>` passes. `src/index.ts` must default-exp
     have seen it, so it can't be taken back;
   - in a doubled pack a card you hold may also be hidden in another hand. Return `hand.audiences(hands, stock, open)` from `secretAudiences` in
     place of `secretsFor`, and deal the next hand in a move of its own.
+    `fuzz` does not cover a card that lies open while its twin is still hidden, because `open` drops the name. Test that yourself: at every
+    position swap the hidden cards between their places, and check that every view stays the same.
 
 ## Check as you go
 
