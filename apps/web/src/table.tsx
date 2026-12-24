@@ -80,6 +80,8 @@ const USUAL_CHAT: ChatSettings = { filter: true, filterLocked: false, reactionsO
 
 /** How long a connection may say nothing after the page asks, before another is opened. */
 const SILENT_MS = 2500;
+/** The longest the result waits for the table to finish showing the last moves. */
+const SHOWN_MS = 15_000;
 
 /** The seat's live frame. A move stays unacknowledged until the log shows it or the server refuses it,
  * and is resent with the same clientMoveId on every reconnect; the room applies an id once (T-5). */
@@ -789,7 +791,17 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
   const revokedReason = revoked || info?.revoked || '';
   // A finished game keeps its last board, if the page still has it.
   const closed = Boolean(revokedReason) && revokedKind !== 'bot_takeover' && !docked && !(frame?.outcome && ready);
-  const summaryOpen = Boolean(frame?.outcome && !moreToCome && !revokedReason && !summaryDismissed && !drawerOpen && !replayMode && !arriving && !lesson);
+  // The table is still showing how the last move went, such as discs sliding to rest.
+  const sliding = hudInfo?.shownTo !== undefined && !!frame?.outcome && frame.seq > hudInfo.shownTo;
+  const [tooSlow, setTooSlow] = useState(false);
+  useEffect(() => {
+    if (!sliding) return setTooSlow(false);
+    // A game that never says it is done must not hide the result for good.
+    const timer = setTimeout(() => setTooSlow(true), SHOWN_MS);
+    return () => clearTimeout(timer);
+  }, [sliding]);
+  const unshown = moreToCome || (sliding && !tooSlow);
+  const summaryOpen = Boolean(frame?.outcome && !unshown && !revokedReason && !summaryDismissed && !drawerOpen && !replayMode && !arriving && !lesson);
   chatViewStateRef.current = { isHidden: people.isHidden, drawerOpen, drawerTab, chatMuted, mySeat: frame?.seat ?? lobby?.seat ?? null, canReadChat: token !== null };
   useEffect(() => {
     if (token === null || (drawerOpen && drawerTab === 'chat')) setUnreadCount(0);
@@ -1922,7 +1934,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
         </div>
       ))}
       {actionsUp && turnButtons && <div className="actionbar" data-compact-actions={headerActions || undefined} role="toolbar" aria-label="Turn actions">{turnButtons}</div>}
-      {frame?.outcome && !moreToCome && !revokedReason && !lesson && !summaryOpen && (
+      {frame?.outcome && !unshown && !revokedReason && !lesson && !summaryOpen && (
         <button
           ref={viewSummaryRef}
           type="button"
@@ -3089,7 +3101,7 @@ function BugReport({ tableId, token, seq, revoked }: { tableId: string; token: s
 
 /** End-of-match feedback (R-6): one rating per seat, shown once the game is over. */
 function Feedback({ tableId, token, compact, rated, onRated }: { tableId: string; token: string; compact?: boolean; rated?: boolean; onRated?: () => void }) {
-  const [rating, setRating] = useState('5');
+  const [rating, setRating] = useState(''); // starts unset, so pressing send alone never gives a score
   const [comment, setComment] = useState('');
   const [state, setState] = useState<'open' | 'busy' | 'sent'>(rated ? 'sent' : 'open');
   const [error, setError] = useState('');
@@ -3114,11 +3126,12 @@ function Feedback({ tableId, token, compact, rated, onRated }: { tableId: string
       <h3>Rate this game</h3>
       <label htmlFor="feedback-rating">Rating</label>
       <select id="feedback-rating" data-testid="feedback-rating" value={rating} onChange={(e) => setRating(e.target.value)}>
+        <option value="" disabled>Choose</option>
         {['5 – loved it', '4', '3', '2', '1 – did not enjoy it'].map((t) => <option key={t} value={t[0]}>{t}</option>)}
       </select>
       <label htmlFor="feedback-comment">Comment for the creator (optional)</label>
       <textarea id="feedback-comment" data-testid="feedback-comment" maxLength={1000} rows={compact ? 2 : 3} value={comment} onChange={(e) => setComment(e.target.value)} />
-      <button className="primary" data-testid="feedback-submit" disabled={state === 'busy'}>Send rating</button>
+      <button className="primary" data-testid="feedback-submit" disabled={!rating || state === 'busy'}>Send rating</button>
       {error && <p className="msg" role="alert">{error}</p>}
     </form>
   );

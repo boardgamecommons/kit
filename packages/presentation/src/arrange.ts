@@ -10,7 +10,8 @@ export type Placed = Label & { size: number };
 /** `scale` is the player's text setting, 1 for ordinary. `measure` is how wide a label's words are in ems. */
 export function arrange(scene: Pick<Scene, 'width' | 'height'>, labels: Label[], scale: number, measure: (l: Label) => number): Placed[] {
   const boxes = labels.map((full) => {
-    const size = (full.size ?? 16) * scale;
+    const room = full.within ? Math.min(full.within.w / measure(full), full.within.h / ink(full.text)) : Infinity;
+    const size = Math.max(full.size ?? 16, Math.min((full.size ?? 16) * scale, room));
     const l = full.short && measure(full) * size > (full.fit ?? Infinity) ? { ...full, text: full.short } : full;
     const w = Math.min(measure(l) * size, l.fit ?? Infinity);
     const lead = { start: 0, middle: w / 2, end: w }[l.align ?? 'middle'];
@@ -18,8 +19,9 @@ export function arrange(scene: Pick<Scene, 'width' | 'height'>, labels: Label[],
   });
   // Ordinary text is where the model put it, to the unit.
   if (scale > 1) {
-    for (const b of boxes) b.left = Math.max(4, Math.min(scene.width - b.w - 4, b.left));
-    const order = [...boxes].sort((a, b) => a.y - b.y);
+    const loose = boxes.filter((b) => !b.l.within);
+    for (const b of loose) b.left = Math.max(4, Math.min(scene.width - b.w - 4, b.left));
+    const order = [...loose].sort((a, b) => a.y - b.y);
     for (let pass = 0; pass < 12; pass++) {
       for (const [i, a] of order.entries())
         for (const b of order.slice(i + 1)) {
@@ -31,7 +33,7 @@ export function arrange(scene: Pick<Scene, 'width' | 'height'>, labels: Label[],
           b.y += down;
         }
       // Held at the edge each time round, so its neighbours do the moving.
-      for (const b of boxes) b.y = Math.max(b.h / 2, Math.min(scene.height - b.h / 2, b.y));
+      for (const b of loose) b.y = Math.max(b.h / 2, Math.min(scene.height - b.h / 2, b.y));
     }
   }
   return boxes.map((b) => ({ ...b.l, size: b.size, x: b.left + b.lead, y: b.y }));

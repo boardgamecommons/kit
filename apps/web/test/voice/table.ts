@@ -6,11 +6,12 @@ import { createTable, join, type Stack } from '../../../../checks/lib.ts';
 export type Pair = [number, number];
 export interface Sent { token: string; note: { id: string; levels: number[]; screams: Pair[] }; file: Blob }
 
+type Answer = { status?: number; body: object };
 /** One table's voice host. */
 export class Host {
   sent: Sent[] = [];
   /** What it says to each recording, oldest first. With nothing left it takes them. */
-  answers: ((s: Sent) => { status?: number; body: object })[] = [];
+  answers: ((s: Sent) => Answer | Promise<Answer>)[] = [];
   /** Every request for a recording, with the seat's token. */
   asked: string[] = [];
   paths: string[] = [];
@@ -54,9 +55,9 @@ export class Host {
         return route.fulfill(file ? { status: 200, contentType: 'audio/wav', body: file } : { status: 404, body: '{}' });
       }
       const form = await new Response(new Uint8Array(req.postDataBuffer()!), { headers: { 'content-type': req.headers()['content-type'] } }).formData();
-      const s: Sent = { token: String(form.get('token')), note: JSON.parse(String(form.get('note'))), file: form.get('file') as Blob };
+      const s: Sent = { token: (req.headers().authorization ?? '').replace('Bearer ', ''), note: JSON.parse(String(form.get('note'))), file: form.get('file') as Blob };
       this.sent.push(s);
-      const answer = this.answers.shift()?.(s) ?? { body: {} };
+      const answer = (await this.answers.shift()?.(s)) ?? { body: {} };
       await route.fulfill({ status: answer.status ?? 200, json: answer.body });
       if ((answer.status ?? 200) === 200 && !('cut' in answer.body)) {
         const { id, levels, screams } = s.note;
@@ -116,7 +117,7 @@ export async function hold(page: Page, ms = 900) {
 /** Ana and Ben sit first; anyone else at a bigger table only fills it. */
 export async function table(stack: Stack, linkToken: string, seats = 2) {
   const { tableId, joinUrl } = await createTable(stack, linkToken, seats);
-  const ana = await join(stack, tableId, 'Ana'), ben = await join(stack, tableId, 'Ben');
+  const ana = await join(stack, tableId, 'Ana', 'ana-browser'), ben = await join(stack, tableId, 'Ben');
   for (let n = 2; n < seats; n++) await join(stack, tableId, `Guest ${n}`);
   const host = new Host({ [ana.token]: ana.seat, [ben.token]: ben.seat });
   const open = async (b: Browser, who: 'Ana' | 'Ben', { voice = true, before, ...options }: { voice?: boolean; before?: (page: Page) => Promise<unknown> } & Parameters<Browser['newContext']>[0] = {}): Promise<Page> => {

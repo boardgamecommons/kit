@@ -8,7 +8,7 @@ import type { Item } from '../src/scene.ts';
 import { towards } from '../src/keys.ts';
 
 const WAYS: [number, number][] = [[-1, 0], [1, 0], [0, -1], [0, 1]];
-const GAMES = [{ name: 'hex', seats: 2 }, { name: 'terraces', seats: 2 }, { name: 'reversi', seats: 2 }, { name: 'backgammon', seats: 2, options: { cube: true } }, { name: 'go', seats: 2, options: { size: 'small' } }, { name: 'hearts', seats: 4 }, { name: 'spades', seats: 4 }, { name: 'cribbage', seats: 2 }, { name: 'cribbage', seats: 4, options: { muggins: true } }];
+const GAMES = [{ name: 'hex', seats: 2 }, { name: 'terraces', seats: 2 }, { name: 'reversi', seats: 2 }, { name: 'backgammon', seats: 2, options: { cube: true } }, { name: 'go', seats: 2, options: { size: 'small' } }, { name: 'hearts', seats: 4 }, { name: 'spades', seats: 4 }, { name: 'euchre', seats: 4 }, { name: 'cribbage', seats: 2 }, { name: 'cribbage', seats: 4, options: { muggins: true } }, { name: 'loaded-words', seats: 4 }];
 
 for (const { name, seats, options = {} } of GAMES)
   test(`the arrow keys reach every legal move of ${name} for ${seats} from anywhere, through whole games`, async () => {

@@ -38,3 +38,13 @@ test('words that no longer fit give way to their short form', () => {
   assert.equal(arrange(scene, [l], 1, measure)[0].text, 'Greta');
   assert.equal(arrange(scene, [l], 2, measure)[0].text, 'Gr');
 });
+
+test('words printed on a piece grow only as far as it allows, and neither move nor push anything', () => {
+  const bids = ['1', '2'].map((text, i) => ({ id: text, x: 30 + i * 58, y: 200, text: `${text}NT`, size: 16, within: { w: 50, h: 38 } }));
+  const wide = (l: Label) => l.text.length * 0.7;
+  assert.deepEqual(arrange(scene, bids, 1, wide).map((l) => [l.x, l.y, l.size]), [[30, 200, 16], [88, 200, 16]]);
+  const big = arrange(scene, [...bids, { ...name, y: 200 }], 2, wide);
+  assert.deepEqual(big.slice(0, 2).map((l) => [l.x, l.y]), [[30, 200], [88, 200]]);
+  assert.ok(big[0].size > 16 && wide(big[0]) * big[0].size <= 50.01);
+  assert.equal(big[2].y, 200);
+});

@@ -1,12 +1,12 @@
-// A card table for up to four, such as Hearts or Spades: where the players' hands, names, tricks and your own cards go, on a wide table and on
-// a phone, how those pieces are painted, and the pause that lets everyone see a finished trick.
-import type { Frame, SeatId, ToGame } from '@boardgamecommons/core';
-import { useEffect, useRef, useState } from 'react';
+// A card table for three or four, such as Hearts or Spades: where the players' hands, names, tricks and your own cards go, on a wide table and on
+// a phone, with an auction's bids and a hand laid face up; how those pieces are painted, and the pause that lets everyone see a finished trick.
+import { canonicalJson, SEAT_SHAPES, type Frame, type Json, type SeatId, type ToGame } from '@boardgamecommons/core';
+import { useEffect, useState } from 'react';
 import { sceneTouch, type TouchTable } from './hands/touch.ts';
 import { handLayout, type Place } from './layout.ts';
 import type { G, Paint, TableArt } from './paint.ts';
-import { cardBack, cardFan, outline, playingCard, type Suit } from './pieces.ts';
-import { HC_MARK, type FigureSpot, type Item, type Label, type Scene } from './scene.ts';
+import { cardBack, cardFan, outline, playingCard, SUIT_INK, tile, type Suit } from './pieces.ts';
+import { HC_MARK, indexOf, type FigureSpot, type Item, type Label, type Scene } from './scene.ts';
 import { formatSeat } from './seat.ts';
 
 const SIGN: Record<string, string> = { C: '♣', D: '♦', S: '♠', H: '♥' };
@@ -14,13 +14,13 @@ export const SUIT_WORD: Record<string, string> = { C: 'clubs', D: 'diamonds', S:
 const RANK_WORD: Record<string, string> = { J: 'Jack', Q: 'Queen', K: 'King', A: 'Ace' };
 const NUMBER = ['', '', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten'];
 
-/** Words for a card such as `10H` or `QS`. */
+/** Words for a card such as `10H` or `QS`, or for the joker, `X`. */
 export const cardSuit = (card: string): Suit => card.slice(-1) as Suit;
 export const cardRank = (card: string): string => card.slice(0, -1);
 /** `Q♠`, for a log or a small space. */
-export const cardShort = (card: string): string => `${cardRank(card)}${SIGN[cardSuit(card)] ?? cardSuit(card)}`;
+export const cardShort = (card: string): string => card === 'X' ? 'Joker' : `${cardRank(card)}${SIGN[cardSuit(card)] ?? cardSuit(card)}`;
 /** `Queen of spades`, which a screen reader says properly. */
-export const cardName = (card: string): string => `${RANK_WORD[cardRank(card)] ?? NUMBER[Number(cardRank(card))] ?? cardRank(card)} of ${SUIT_WORD[cardSuit(card)] ?? cardSuit(card)}`;
+export const cardName = (card: string): string => card === 'X' ? 'Joker' : `${RANK_WORD[cardRank(card)] ?? NUMBER[Number(cardRank(card))] ?? cardRank(card)} of ${SUIT_WORD[cardSuit(card)] ?? cardSuit(card)}`;
 
 /** The pieces every card table has. A game adds kinds of its own beside them. */
 export type CardThing =
@@ -30,8 +30,14 @@ export type CardThing =
   | (Item & { kind: 'seat'; cards: number; active: boolean; you: boolean })
   /** The tricks a player has taken this hand, face down. */
   | (Item & { kind: 'taken'; tricks: number })
+  /** Cards set aside in the deal, face down. */
+  | (Item & { kind: 'kitty'; count: number })
+  /** Something to say in an auction, or the bid that was won, lying by its bidder. `state` says a bid is too low now, or is the one to beat. */
+  | (Item & { kind: 'call'; state: 'open' | 'gone' | 'stands' })
   /** Where a dragged card may be let go: the cloth, or your hand for taking one back. */
   | (Item & { kind: 'zone' })
+  /** The score plate of a pair, with `of` studs, `lit` of them filled. */
+  | (Item & { kind: 'pair'; ink: string; lit: number; of: number })
   | (Item & { kind: 'sheet' });
 
 export interface CardScene<T extends Item = CardThing> extends Scene<T> {
@@ -49,6 +55,17 @@ export interface CardSeat {
   words: { x: number; y: number; align: 'start' | 'middle' };
   /** The tricks taken, clear of a score as wide as "102 +26". */
   pile: { x: number; y: number; w: number; h: number };
+  /** Where the bid this player won lies while the hand is played. */
+  bid: { x: number; y: number; w: number; h: number };
+}
+
+export interface CardTableOptions {
+  /** How many sit here. Default 4. */
+  players?: 3 | 4;
+  /** Set it during an auction: a wide table then clears its middle for the bids. */
+  auction?: boolean;
+  /** Whose hand lies face up, clockwise from you: 2 is your partner's. It takes the top of the table, and the others make room. */
+  open?: number;
 }
 
 export interface CardTable {
@@ -66,45 +83,85 @@ export interface CardTable {
   row(count: number): Place[];
   /** Your hand. */
   hand(count: number): Place[];
+  /** The hand laid face up, in cards of its own size. `openHand` makes its items. */
+  open(count: number): Place[];
+  openCard: { w: number; h: number };
+  kitty: { x: number; y: number; w: number; h: number };
+  /** Where the bids go, and the calls that are not bids. */
+  bids: { x: number; y: number; w: number; h: number; most: { w: number; h: number } };
+  calls: { x: number; y: number; w: number; h: number };
   /** Everything above your hand, for a card to be dropped on. `rest` is where it then lies. */
   cloth(hand: Place[], rest: Place): Pick<Item, 'x' | 'y' | 'w' | 'h' | 'rest'>;
 }
 
-export function cardTable(narrow: boolean): CardTable {
+export function cardTable(narrow: boolean, { players = 4, auction = false, open = 0 }: CardTableOptions = {}): CardTable {
   const [width, height] = narrow ? [420, 690] : [1200, 700];
   const card = narrow ? { w: 80, h: 114 } : { w: 108, h: 154 };
   // The other players hold their cards along the top on a phone, and round the table on a wide screen.
   const fan = narrow ? { w: 128, h: 66 } : { w: 236, h: 104 };
-  const plate = narrow ? { x: 135, y: 430, w: 150, h: 36 } : { x: 28, y: 580, w: 150, h: 88 };
-  const boxes = [plate, ...(narrow ? [{ x: 8, y: 66 }, { x: 146, y: 46 }, { x: 284, y: 66 }] : [{ x: 52, y: 214 }, { x: 482, y: 34 }, { x: 912, y: 214 }]).map((at) => ({ ...at, ...fan }))];
+  const plate = narrow ? { x: 135, y: auction ? 438 : 430, w: 150, h: 36 } : { x: 28, y: 580, w: 150, h: 88 };
+  const [left, across, right] = (narrow ? [{ x: 8, y: 66 }, { x: 146, y: 46 }, { x: 284, y: 66 }] : [{ x: 52, y: 214 }, { x: 482, y: 34 }, { x: 912, y: 214 }]).map((at) => ({ ...at, ...fan }));
+  // An auction on a wide table needs the whole middle, so the player across keeps only a small fan along the edge.
+  const strip = auction && !narrow;
+  if (strip) [left.x, right.x] = [28, 936], Object.assign(across, { x: 500, y: 4, w: 64, h: 32 });
+  const boxes = [plate, ...(players === 3 ? [left, right] : [left, across, right])];
+  // A hand laid face up takes the top. Whoever is left goes to the sides, in the order they sit.
+  if (open) {
+    const small = narrow ? { y: 146, w: 92, h: 48 } : { y: 224, ...fan };
+    const sides = [{ ...left, ...small, x: narrow ? 6 : 28 }, { ...right, ...small, x: narrow ? 322 : 936 }];
+    const others = boxes.map((_, k) => k).filter((k) => k && k !== open);
+    others.forEach((k, i) => (boxes[k] = sides[others.length > 1 ? i : k === 1 ? 0 : 1]));
+    boxes[open] = narrow ? { x: 7, y: 2, w: 406, h: 130 } : { x: 282, y: 4, w: 636, h: 202 };
+  }
   const heap = narrow ? { w: 24, h: 34 } : { w: 50, h: 71 };
-  const centre = narrow ? { x: width / 2, y: 284 } : { x: width / 2, y: 305 };
-  const reach = narrow ? { x: 100, y: 64 } : { x: 152, y: 86 };
+  const centre = { x: width / 2, y: open ? (narrow ? 308 : 364) : narrow ? 284 : 305 };
+  const reach = narrow ? { x: 100, y: open ? 52 : 64 } : { x: 152, y: open ? 68 : 86 };
+  const token = narrow ? { w: 40, h: 28 } : { w: 64, h: 44 };
   const seat = (k: number): CardSeat => {
     const box = boxes[k];
     if (k === 0)
       return {
         box,
-        figure: narrow ? { x: 96, y: 470, size: 88 } : { x: 68, y: 572, size: 128 },
+        figure: narrow ? (auction ? { x: 108, y: 477, size: 42 } : { x: 96, y: 470, size: 88 }) : { x: 68, y: 572, size: 128 },
         words: { x: narrow ? width / 2 : box.x + box.w / 2, y: box.y + (narrow ? box.h / 2 : 30), align: 'middle' },
         pile: { ...(narrow ? { x: box.x + box.w + 12, y: box.y + 1 } : { x: box.x + 100, y: box.y - heap.h - 14 }), ...heap },
+        bid: { ...(narrow ? { x: box.x + box.w + 48, y: box.y + 4 } : { x: box.x + 93, y: box.y - heap.h - 26 - token.h }), ...token },
       };
+    if (k === open || (strip && players === 4 && k === 2)) {
+      // One line of words: under an open hand, or beside the small fan.
+      const [x, y] = k !== open ? [box.x + box.w + 12, box.y + box.h / 2] : narrow ? [box.x + 146, 148] : [box.x + 82, 230];
+      return {
+        box,
+        figure: k !== open ? { x: box.x - 26, y: 35, size: 32 } : narrow ? { x: box.x + 122, y: 168, size: 40 } : { x: box.x + 40, y: 268, size: 64 },
+        words: { x, y, align: 'start' },
+        pile: { ...(narrow ? { x: 288, y: 140 } : { x: 792, y: 214 }), ...heap },
+        bid: { ...(narrow ? { x: 262, y: 172 } : { x: 854, y: 222 }), ...token },
+      };
+    }
     // The words of the player across sit beside the fan on a wide table, where there is room; everyone else's go under it.
-    const beside = !narrow && k === 2;
+    const beside = !narrow && !open && players === 4 && k === 2;
     const words = beside ? { x: box.x + box.w + 22, y: box.y + 38, align: 'start' as const } : { x: box.x + box.w / 2, y: box.y + box.h + (narrow ? 12 : 22), align: 'middle' as const };
     return {
       box,
       // They stand in front of their fans.
-      figure: { x: box.x + box.w / 2, y: box.y + box.h - (narrow ? 10 : 14), size: narrow ? 84 : 128 },
+      figure: { x: box.x + box.w / 2, y: box.y + box.h - (narrow ? 10 : 14), size: narrow ? (open ? 48 : 84) : 128 },
       words,
       pile: { ...(beside ? { x: words.x + 142, y: box.y + 14 } : { x: box.x + (narrow ? 6 : -14), y: box.y + box.h + (narrow ? 2 : 6) }), ...heap },
+      bid: { ...(beside ? { x: box.x - token.w - 12, y: box.y + 30 } : { x: box.x + box.w - token.w + (narrow ? 0 : 14), y: box.y + box.h + (narrow ? 20 : 12) }), ...token },
     };
   };
   const row = (count: number) => Array.from({ length: count }, (_, i) => ({ x: centre.x + (i - (count - 1) / 2) * (card.w + (narrow ? 14 : 26)) - card.w / 2, y: centre.y - card.h / 2, tilt: 0 }));
+  const openCard = narrow ? { w: 56, h: 80 } : { w: 78, h: 108 };
   return {
-    narrow, width, height, card, centre, seat, row,
+    narrow, width, height, card, centre, seat, row, openCard,
+    // Two rows, each card clear enough of the next to be tapped with a finger, on a phone held sideways too.
+    open: (count) => handLayout(count, narrow ? { x: width / 2, bottom: 130, width: 406, card: openCard, perRow: 7, peek: 48, step: 58 } : { x: width / 2, bottom: 204, width: 640, card: openCard, perRow: 7, peek: 92, step: 92 }),
+    kitty: narrow ? { x: 198, y: 4, ...heap } : { x: 842, y: 4, w: 26, h: 36 },
+    bids: narrow ? { x: 2, y: 178, w: 416, h: 250, most: { w: 84, h: 48 } } : { x: 276, y: 42, w: 648, h: 463, most: { w: 126, h: 91 } },
+    calls: narrow ? { x: 292, y: 432, w: 126, h: 48 } : { x: 936, y: 398, w: 236, h: 91 },
     words(k, id, name, points) {
       const { x, y, align } = seat(k).words;
+      if (align === 'start' && (k === open || strip)) return [{ id: `name:${id}`, x, y, text: `${name}  ${points}`, size: narrow ? 16 : 22, align, look: 'strong' }];
       if (k === 0 && narrow) return [{ id: `name:${id}`, x, y, text: `${name}  ${points}`, size: 17, look: 'strong' }];
       return [
         { id: `name:${id}`, x, y, text: name, size: narrow ? 14 : 20, align, look: 'plain' },
@@ -116,18 +173,29 @@ export function cardTable(narrow: boolean): CardTable {
       { x: centre.x - reach.x, y: centre.y, tilt: 5 },
       { x: centre.x, y: centre.y - reach.y, tilt: 3 },
       { x: centre.x + reach.x, y: centre.y, tilt: -6 },
-    ].map((s) => ({ x: s.x - card.w / 2, y: s.y - card.h / 2, tilt: s.tilt })),
+    ].filter((_, k) => players === 4 || k !== 2).map((s) => ({ x: s.x - card.w / 2, y: s.y - card.h / 2, tilt: s.tilt })),
     hand: (count) => handLayout(count, narrow ? { x: width / 2, bottom: height - 6, width: width - 6, card, perRow: 7, peek: 66, step: 56 } : { x: width / 2 + 74, bottom: height - 6, width: 900, card, step: 70, arc: 16, spread: 7 }),
     // Anywhere above your hand counts as the table, so a card needs only a short pull.
     cloth: (hand, rest) => ({ x: 0, y: 0, w: width, h: Math.min(...hand.map((l) => l.y), height - card.h) - card.h * 0.1, rest: { ...rest, ...card } }),
   };
 }
 
-/** A trick's cards where they lie. `winner` is set while a finished one is being shown: whoever took it then gathers it in. */
-export function trickItems(f: Frame, table: CardTable, around: readonly SeatId[], cards: readonly { seat: SeatId; card: string }[], winner: SeatId | null): CardThing[] {
+/** Names for the cards of one hand, in order, where the pack may hold two of a card: add `copy` to an item's id. `piece` is for `Item.piece` in such a
+ * pack, so that the card played is the one that travels. Neither says which of the two it is. */
+export function copies(cards: readonly string[], owner: SeatId): { card: string; copy: string; piece: string; last: boolean }[] {
+  return cards.map((card, i) => {
+    const n = cards.slice(0, i + 1).filter((c) => c === card).length;
+    const copy = n > 1 ? `:${n}` : '';
+    return { card, copy, piece: `card:${card}:${owner}${copy}`, last: !cards.includes(card, i + 1) };
+  });
+}
+
+/** A trick's cards where they lie. `winner` is set while a finished one is being shown: whoever took it then gathers it in. In a pack with two of
+ * some cards, `left` gives the cards a seat still holds, where you can see them, or an empty list: see `copies`. */
+export function trickItems(f: Frame, table: CardTable, around: readonly SeatId[], cards: readonly { seat: SeatId; card: string }[], winner: SeatId | null, left?: (seat: SeatId) => readonly string[]): CardThing[] {
   return cards.map(({ seat, card }) => ({
     id: `trick:${seat}`,
-    piece: `card:${card}`,
+    piece: left ? copies([...left(seat), card], seat).at(-1)!.piece : `card:${card}`,
     from: `seat:${seat}`,
     to: winner === null ? undefined : `taken:${winner}`,
     kind: 'card',
@@ -138,6 +206,90 @@ export function trickItems(f: Frame, table: CardTable, around: readonly SeatId[]
     won: seat === winner,
     label: `${formatSeat(f, seat)} played ${cardName(card)}${seat === winner ? ', won trick' : seat === cards[0].seat ? ', led' : ''}`,
   }));
+}
+
+/** A hand laid face up for everyone, such as dummy's, at the top of a table made with `open`. Give it cards everyone may see and nothing else.
+ * To let a player play from it, add the move to its items. */
+export function openHand(f: Frame, table: CardTable, seat: SeatId, cards: readonly string[]): (CardThing & { kind: 'card' })[] {
+  const lay = table.open(cards.length);
+  return copies(cards, seat).map(({ card, copy, piece }, i) => ({
+    id: `open:${card}${copy}`, piece, from: `seat:${seat}`, kind: 'card', ...lay[i], ...table.openCard, card, shade: false, won: false, label: `${formatSeat(f, seat)} shows ${cardName(card)}`,
+  }));
+}
+
+/** A kitty lying face down. It is the same for everyone, so it never says what it holds. */
+export const kittyItem = (table: CardTable, count: number): CardThing => ({ id: 'kitty', kind: 'kitty', ...table.kitty, count, label: count ? `Kitty, ${count} card${count === 1 ? '' : 's'}` : '' });
+
+/** One tile of a bid box. */
+export interface Bid {
+  /** What the auction calls it, such as `4H` or `pass`. */
+  call: string;
+  /** Printed on the tile: `4♥`. */
+  text: string;
+  /** Said aloud: `4 hearts`. */
+  name: string;
+  /** The suit it is printed in the colour of. */
+  suit?: Suit;
+  /** True once a higher bid stands. */
+  gone?: boolean;
+  about?: string;
+}
+
+const INK = '#1f2430';
+const sizeOf = (text: string, w: number, h: number) => Math.min(h * 0.46, (w - 10) / (text.length * 0.68));
+
+/** A box of bids to take one from: a tile for each, in rows, with pass and double beside your hand. Every tile stays in its place all through the
+ * auction. A bid that has been made carries its bidder's shape, and the one that stands is brass. On a phone seven to a row and five rows fit, each
+ * large enough for a finger. Lay the table out with `auction` for it. */
+export function bidBox(f: Frame, table: CardTable, o: {
+  rows: readonly (readonly Bid[])[];
+  /** Those that are not bids: pass, and double or redouble. */
+  calls: readonly Bid[];
+  /** Everything said so far, in order. */
+  made: readonly { seat: SeatId; call: string }[];
+  /** The bid that stands. */
+  stands: string | null;
+  move(call: string): Json;
+  pending: Json | null;
+}): { items: CardThing[]; labels: Label[] } {
+  const items: CardThing[] = [];
+  const labels: Label[] = [];
+  const { narrow, bids, calls } = table;
+  const mine = f.seat !== null && f.activeSeats.includes(f.seat);
+  const chosen = o.pending === null ? null : canonicalJson(o.pending);
+  const put = (b: Bid, x: number, y: number, w: number, h: number, by?: SeatId) => {
+    const move = o.move(b.call);
+    const state = b.call === o.stands ? 'stands' : b.gone ? 'gone' : 'open';
+    items.push({
+      id: `call:${b.call}`, kind: 'call', x, y, w, h, state, about: b.about, raise: 0,
+      // Someone who only watches has nothing to say here.
+      ...(f.seat !== null && { move, moveIndex: indexOf(f.legalMoves, move), selected: chosen === canonicalJson(move), draggable: mine, onto: [`seat:${f.seat}`], to: `seat:${f.seat}` }),
+      label: `${b.name}${by === undefined ? '' : `, bid by ${formatSeat(f, by)}`}${state === 'stands' ? ', stands' : ''}`,
+      data: { call: b.call },
+    });
+    // A bid nobody can make any more is dimmed, so its ink stays dark enough to read.
+    const colour = state === 'gone' || !b.suit ? INK : SUIT_INK[b.suit];
+    labels.push({ id: `call:${b.call}`, x: x + w / 2, y: y + h * (by === undefined ? 0.5 : 0.4), text: b.text, size: sizeOf(b.text, w, h), within: { w: w - 6, h: h * (by === undefined ? 0.8 : 0.56) }, look: 'strong', colour });
+    if (by !== undefined) labels.push({ id: `by:${b.call}`, x: x + w / 2, y: y + h * 0.79, text: SEAT_SHAPES[f.seats.indexOf(by) % SEAT_SHAPES.length], size: h * 0.28, within: { w, h: h * 0.28 }, colour: INK });
+  };
+  const gap = 2;
+  const across = Math.max(...o.rows.map((r) => r.length));
+  const w = Math.min(bids.most.w, (bids.w - gap * (across - 1)) / across);
+  const h = Math.min(bids.most.h, (bids.h - gap * (o.rows.length - 1)) / o.rows.length);
+  const [x0, y0] = [bids.x + (bids.w - across * (w + gap) + gap) / 2, bids.y + (bids.h - o.rows.length * (h + gap) + gap) / 2];
+  o.rows.forEach((row, r) => row.forEach((b, c) => put(b, x0 + c * (w + gap), y0 + r * (h + gap), w, h, o.made.find((m) => m.call === b.call)?.seat)));
+  const each = (calls.w - (o.calls.length - 1) * (narrow ? 4 : 8)) / o.calls.length;
+  o.calls.forEach((b, i) => put(b, calls.x + i * (each + (narrow ? 4 : 8)), calls.y, each, calls.h));
+  return { items, labels };
+}
+
+/** The bid that was won, lying by the player who won it for as long as the hand lasts. */
+export function wonBid(f: Frame, table: CardTable, k: number, seat: SeatId, b: Bid): { item: CardThing; label: Label } {
+  const at = table.seat(k).bid;
+  return {
+    item: { id: 'bid', kind: 'call', piece: `call:${b.call}`, from: `seat:${seat}`, ...at, state: 'stands', label: `${formatSeat(f, seat)} plays ${b.name}` },
+    label: { id: 'bid', x: at.x + at.w / 2, y: at.y + at.h / 2, text: b.text, size: sizeOf(b.text, at.w, at.h * 1.3), within: { w: at.w - 6, h: at.h * 0.86 }, look: 'strong', colour: b.suit ? SUIT_INK[b.suit] : INK },
+  };
 }
 
 /** The final scores on a sheet in the middle of the table, best first. `label` is the whole of it in words. */
@@ -152,6 +304,47 @@ export function scoreSheet(table: CardTable, rows: { id: string; name: string; t
       return [{ id: `rank:${r.id}`, x: x + 34, text: `${r.won ? '★ ' : ''}${r.name}`, align: 'start' as const, ...row }, { id: `total:${r.id}`, x: x + sheet.w - 34, text: r.total, align: 'end' as const, ...row }];
     }),
   };
+}
+
+/** The two pairs' scores on plates at the top corners, yours first. Studs count something small towards a mark: bags, or points to win. */
+export function pairPlates(table: CardTable, pairs: { name: string; ink: string; total: string; lit?: number; of?: number; label: string }[]): { items: (CardThing & { kind: 'pair' })[]; labels: Label[] } {
+  const { narrow, width } = table;
+  const plate = narrow ? { w: 150, h: 42, y: 2 } : { w: 236, h: 84, y: 28 };
+  const edge = narrow ? 4 : 28;
+  const at = pairs.map((p, i) => ({ ...p, x: i ? width - plate.w - edge : edge, y: plate.y + plate.h * (p.of ? 0.37 : 0.52) }));
+  return {
+    items: at.map(({ name, x, ink, lit = 0, of = 0, label }) => ({ id: `pair:${name}`, kind: 'pair', ...plate, x, ink, lit, of, label })),
+    labels: at.flatMap(({ name, x, y, ink, total }): Label[] => [
+      { id: `plate:${name}`, x: x + (narrow ? 18 : 26), y, text: name, size: narrow ? 15 : 22, align: 'start', tone: ink },
+      { id: `points:${name}`, x: x + plate.w - (narrow ? 10 : 18), y, text: total, size: narrow ? 20 : 34, align: 'end', look: 'strong' },
+    ]),
+  };
+}
+
+function paintPlate(g: G, t: CardThing & { kind: 'pair' }, p: Paint): void {
+  const ink = p.contrast ? (p.dark ? '#ffffff' : '#000000') : t.ink;
+  g.beginPath();
+  g.roundRect(0, 0, t.w, t.h, 10);
+  g.fillStyle = p.contrast ? (p.dark ? '#000000' : '#ffffff') : 'rgba(0, 0, 0, 0.34)';
+  g.fill();
+  [g.lineWidth, g.strokeStyle] = [p.contrast ? 2 : 1.25, ink];
+  g.stroke();
+  g.beginPath();
+  g.roundRect(6, 7, 4, t.h - 14, 2);
+  g.fillStyle = ink;
+  g.fill();
+  // Ten studs fill the plate, and fewer keep the same spacing.
+  const [from, step, r] = [t.w > 200 ? 32 : 24, (t.w - (t.w > 200 ? 56 : 40)) / 9, t.w > 200 ? 4.5 : 3];
+  for (let i = 0; i < t.of; i++) {
+    g.beginPath();
+    g.arc(from + i * step, t.h * 0.8, r, 0, Math.PI * 2);
+    g.fillStyle = ink;
+    if (i < t.lit) g.fill();
+    g.globalAlpha = i < t.lit || p.contrast ? 1 : 0.55;
+    g.lineWidth = 1.25;
+    g.stroke();
+    g.globalAlpha = 1;
+  }
 }
 
 const GOLD = '#d9b56a';
@@ -198,6 +391,7 @@ export const cardArt = {
   /** `back` paints a card's back. Default: the Kit's burgundy one. */
   piece(g: G, t: CardThing, p: Paint, back: (g: G, w: number, h: number, p: Paint) => void = (g, w, h, p) => cardBack(g, w, h, {}, p)): void {
     if (t.kind === 'zone') return;
+    if (t.kind === 'pair') return paintPlate(g, t, p);
     if (t.kind === 'card') {
       playingCard(g, t.w, t.h, { rank: cardRank(t.card), suit: cardSuit(t.card) }, p);
       const radius = t.w * 0.09;
@@ -208,6 +402,31 @@ export const cardArt = {
         g.fill();
       } else if (t.selected || t.won) outline(g, t.w, t.h, { radius, state: 'chosen' }, p);
       else if (t.moveIndex !== undefined && p.contrast) outline(g, t.w, t.h, { radius, state: 'legal' }, p);
+    } else if (t.kind === 'call') {
+      const radius = Math.min(10, t.h * 0.18);
+      g.save();
+      // Drawn just inside its target, so tiles that touch still look apart.
+      g.translate(1.5, 1.5);
+      const [w, h] = [t.w - 3, t.h - 6];
+      tile(g, w, h, { colour: p.contrast ? (t.state === 'gone' ? '#b4b4b4' : '#ffffff') : t.state === 'stands' ? '#d9b56a' : t.state === 'gone' ? '#9a9c8b' : '#efe3c6', radius, side: 3 }, p);
+      if (p.contrast) {
+        // Every tile has an edge, and the bid that stands a second one inside it.
+        [g.lineWidth, g.strokeStyle] = [2, '#000000'];
+        for (const m of t.state === 'stands' ? [0, 5] : [0]) {
+          g.beginPath();
+          g.roundRect(m, m, w - m * 2, h - m * 2, radius);
+          g.stroke();
+        }
+      }
+      if (t.selected || t.moveIndex !== undefined) outline(g, w, h, { radius, state: t.selected ? 'chosen' : 'legal' }, p);
+      g.restore();
+    } else if (t.kind === 'kitty') {
+      for (let i = 0; i < Math.min(t.count, 8); i++) {
+        g.save();
+        g.translate(i * t.w * 0.05, -i * t.h * 0.045);
+        back(g, t.w, t.h, p);
+        g.restore();
+      }
     } else if (t.kind === 'taken') {
       // Each trick lies across the one before, so they can be counted.
       for (let i = 0; i < Math.min(t.tricks, 13); i++) {
@@ -255,66 +474,48 @@ export const cardArt = {
   look(t: CardThing): string {
     if (t.kind === 'card') return `card:${t.card}:${t.w}:${t.shade}:${Boolean(t.selected || t.won)}:${t.moveIndex !== undefined}`;
     if (t.kind === 'zone') return 'zone';
+    if (t.kind === 'pair') return `pair:${t.ink}:${t.w}:${t.lit}:${t.of}`;
+    if (t.kind === 'call') return `call:${t.w}:${t.h}:${t.state}:${Boolean(t.selected)}:${t.moveIndex !== undefined}`;
+    if (t.kind === 'kitty') return `kitty:${t.w}:${t.count}`;
     if (t.kind === 'taken') return `taken:${t.w}:${t.tricks}`;
     return t.kind === 'seat' ? `seat:${t.w}:${t.cards}:${t.active}:${t.you}` : `sheet:${t.w}`;
   },
 
-  height: (t: CardThing): number => (t.kind === 'card' ? 1 : t.kind === 'sheet' ? 2 : 0),
+  height: (t: CardThing): number => (t.kind === 'card' ? 1 : t.kind === 'sheet' || (t.kind === 'call' && t.move !== undefined) ? 2 : 0),
 } satisfies Pick<TableArt<CardScene>, 'board' | 'look' | 'height'> & { piece: unknown };
 
 /** For `useExtra`: true for a moment after a trick is finished, so that everyone sees it before it is gathered in. The view must say `handNo`,
  * `phase` ('play' while tricks are played), `tricksDone` and `lastTrick`. */
 export function useTrickHold(msg: ToGame): boolean {
   const v = msg.frame.view as { handNo: number; phase: string; tricksDone: number; lastTrick: unknown };
-  const [holding, setHolding] = useState(false);
-  const prev = useRef<{ handNo: number; tricksDone: number } | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
+  const count = v.handNo * 100 + v.tricksDone;
+  /** The tricks that need no showing any more. */
+  const [shown, setShown] = useState(count);
+  const { motion } = document.documentElement.dataset;
+  // Worked out while drawing, so the table never flashes past the trick first.
+  const holding = count > shown && v.phase === 'play' && Boolean(v.lastTrick) && msg.pending === null && motion !== 'off';
   useEffect(() => {
-    const clear = () => {
-      if (timer.current !== null) {
-        clearTimeout(timer.current);
-        timer.current = null;
-      }
-    };
-    const p = prev.current;
-    prev.current = { handNo: v.handNo, tricksDone: v.tricksDone };
-    if (msg.pending !== null || v.phase !== 'play' || !v.lastTrick) {
-      clear();
-      setHolding(false);
-      return;
-    }
-    if (p && p.handNo === v.handNo && v.tricksDone > p.tricksDone) {
-      const motion = document.documentElement.dataset.motion;
-      if (motion === 'off') {
-        clear();
-        setHolding(false);
-        return;
-      }
-      clear();
-      setHolding(true);
-      timer.current = setTimeout(() => {
-        timer.current = null;
-        setHolding(false);
-      }, motion === '2x' ? 600 : 1200);
-    }
-    return clear;
-  }, [v.handNo, v.tricksDone, v.phase, v.lastTrick, msg.pending]);
-
+    if (!holding) return setShown(count);
+    const timer = setTimeout(() => setShown(count), motion === '2x' ? 600 : 1200);
+    return () => clearTimeout(timer);
+  }, [holding, count]);
   return holding;
 }
 
 /** What a player at a card table may be seen touching: whatever `name` names, and the cloth above the hand. Name only what everyone sees, so never
- * a card in the hand, or one laid out and not yet played. */
+ * a card in the hand, or one laid out and not yet played. A tile of the bid box never has a name here, and the cloth is closed while it is out. */
 export function cardTouch<T extends Item>(scene: Scene<T>, f: Frame, name: (item: T) => string | undefined): TouchTable {
   const narrow = scene.width < scene.height;
+  const open = scene.items.some((t) => t.id.startsWith('open:'));
+  const calls = scene.items.some((t) => t.kind === 'call' && t.id !== 'bid');
   const at = (seat: SeatId) => {
     const i = scene.items.find((t) => t.id === `seat:${seat}`)!;
     return seat === (f.seat ?? f.seats[0]) ? { x: scene.width / 2, y: scene.height } : { x: i.x + i.w / 2, y: i.y + i.h / 2 };
   };
   return sceneTouch<T>(scene, {
     seats: Object.fromEntries(f.seats.map((s) => [s, at(s)])),
-    top: narrow ? { x: 210, y: 284, rx: 205, ry: 205 } : { x: 600, y: 305, rx: 540, ry: 205 },
-    name,
+    top: calls ? { x: 0, y: 0, rx: 1, ry: 1 } : open ? (narrow ? { x: 210, y: 308, rx: 205, ry: 172 } : { x: 600, y: 364, rx: 540, ry: 146 }) : narrow ? { x: 210, y: 284, rx: 205, ry: 205 } : { x: 600, y: 305, rx: 540, ry: 205 },
+    // Its owner holds the cards of an open hand as their own, so on every screen a finger on one is a finger on that player.
+    name: (t) => (t.kind === 'call' && t.id !== 'bid' ? undefined : t.id.startsWith('open:') ? t.from : name(t)),
   });
 }

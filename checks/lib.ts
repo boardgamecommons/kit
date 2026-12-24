@@ -12,12 +12,13 @@ import { tmpdir } from 'node:os';
 import { join as pathJoin, resolve } from 'node:path';
 import type { Page } from 'playwright-core';
 import type { ClientMessage, Frame, Game, ServerMessage } from '../packages/core/src/types.ts';
+import type { Transcriber } from '../packages/runtime/src/voice.ts';
 
 export const root = resolve(import.meta.dirname, '..');
 export const GAMES = ['hearts', 'hex', 'terraces', 'reversi'] as const;
 /** The rest too, for the rows that need no push or share one: their options take the Reference host up to a minute to admit. Their tables in
- * a browser are in apps/web/test/go.test.ts and backgammon.test.ts, and packages/presentation/test/drag.test.ts. */
-export const EVERY_GAME = [...GAMES, 'go', 'backgammon', 'spades', 'cribbage'] as const;
+ * a browser are in apps/web/test/go.test.ts, backgammon.test.ts, loaded-words.test.ts and crokinole.test.ts, and packages/presentation/test/drag.test.ts. */
+export const EVERY_GAME = [...GAMES, 'go', 'backgammon', 'spades', 'cribbage', 'loaded-words', 'euchre', 'crokinole'] as const;
 export type GameName = (typeof EVERY_GAME)[number];
 
 export const core = () => import('../packages/core/src/index.ts');
@@ -63,7 +64,7 @@ let webBuilt = false;
 
 export async function withStack<T>(
   fn: (stack: Stack) => Promise<T>,
-  opts: { budget?: { maxRooms?: number; maxBundleBytes?: number }; analyticsStaleMs?: number; chatCheck?: { key: string; url?: string }; paces?: object } = {},
+  opts: { budget?: { maxRooms?: number; maxBundleBytes?: number }; analyticsStaleMs?: number; chatCheck?: { key: string; url?: string }; transcribe?: Transcriber; logLevel?: 'info'; paces?: object } = {},
 ): Promise<T> {
   // Build the shell from source once per test process, so a check never runs against a stale apps/web/dist.
   if (!webBuilt) {
@@ -109,8 +110,8 @@ export async function createTable(stack: Stack, linkToken: string, seats: number
   return res.body as { tableId: string; joinUrl: string };
 }
 
-export async function join(stack: Stack, tableId: string, nickname: string) {
-  const res = await api(stack, 'POST', `/api/v1/tables/${tableId}/join`, { nickname });
+export async function join(stack: Stack, tableId: string, nickname: string, testerId?: string) {
+  const res = await api(stack, 'POST', `/api/v1/tables/${tableId}/join`, { nickname, testerId });
   if (res.status !== 200) throw new Error(`join: ${res.status} ${JSON.stringify(res.body)}`);
   return res.body as { seat: string; token: string };
 }

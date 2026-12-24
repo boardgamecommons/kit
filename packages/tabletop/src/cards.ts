@@ -27,6 +27,15 @@ export const hand = {
     return i < 0 ? [...h] : [...h.slice(0, i), ...h.slice(i + 1)];
   },
   has: (h: Hand, id: string): boolean => h.includes(id),
+  /** For `secretAudiences` in a pack with two of some cards, where a card you hold may also be in a hand you can't see. Says which seats may see
+   * each card that is hidden from anyone. `stock` is what nobody may see, such as an unopened kitty, and `open` what everyone does. */
+  audiences: (hands: { readonly [seat: string]: readonly string[] }, stock: readonly string[] = [], open: readonly string[] = []): Record<string, string[]> => {
+    const out: Record<string, string[]> = {};
+    for (const c of stock) out[c] = [];
+    for (const [seat, cards] of Object.entries(hands)) for (const c of new Set(cards)) (out[c] ??= []).push(seat);
+    for (const c of open) delete out[c];
+    return out;
+  },
 };
 
 export type Zones = { [zone: string]: string[] };
@@ -35,12 +44,12 @@ export const zones = {
   create: (names: readonly string[]): Zones => Object.fromEntries(names.map((n) => [n, []])),
   /** The zone holding `id`, or undefined. */
   where: (z: Zones, id: string): string | undefined => Object.keys(z).find((n) => z[n].includes(id)),
-  /** Moves `id` from whichever zone holds it to the end of `to`. Throws on an unknown zone or an id in no zone. */
-  move: (z: Zones, id: string, to: string): Zones => {
-    const from = zones.where(z, id);
+  /** Moves `id` from whichever zone holds it to the end of `to`. Throws on an unknown zone or an id in no zone. In a pack with two of a card, say
+   * which zone it comes `from`: one copy moves. */
+  move: (z: Zones, id: string, to: string, from: string | undefined = zones.where(z, id)): Zones => {
     if (!(to in z)) throw new Error(`unknown zone ${to}`);
-    if (from === undefined) throw new Error(`${id} is in no zone`);
-    const out: Zones = { ...z, [from]: z[from].filter((x) => x !== id) };
+    if (from === undefined || !z[from]?.includes(id)) throw new Error(`${id} is in no zone`);
+    const out: Zones = { ...z, [from]: hand.remove(z[from], id) };
     out[to] = [...out[to], id];
     return out;
   },

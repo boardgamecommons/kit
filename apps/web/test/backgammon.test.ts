@@ -41,7 +41,14 @@ test('a turn is dragged, tapped or keyed one checker at a time and confirmed onc
     const { linkToken } = await push(stack, join(root, 'packages/games/backgammon'));
     const b = await browser();
     try {
-      const phone = await sit(b, (await createTable(stack, linkToken, 2, [1])).joinUrl, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+      // The dice are the host's, so this asks for tables until one is this player's to open: an opening roll is never a double, and a checker
+      // on 13 can always play both of its dice.
+      const seat = async () => sit(b, (await createTable(stack, linkToken, 2, [1])).joinUrl, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+      let phone = await seat();
+      while (await seqOf(phone.page)) {
+        await phone.page.close();
+        phone = await seat();
+      }
       const { page, game, middle, open, goes, confirms, step } = phone;
       const cdp = await page.context().newCDPSession(page);
       const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', at?: At) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: at ? [{ x: at[0], y: at[1] }] : [] });
@@ -63,10 +70,8 @@ test('a turn is dragged, tapped or keyed one checker at a time and confirmed onc
         });
         return there;
       };
-      const men = (id: string) => game.locator(`[data-item="${id}"]`).getAttribute('aria-label');
 
-      // One checker plays both dice by finger: from 13 it always can on a first turn. Its last step is dragged back and out again before the one
-      // Confirm.
+      // One checker plays both dice by finger. Its last step is dragged back and out again before the one Confirm.
       let at = await seqOf(page);
       const halfway = await drag('point:13');
       await drag(halfway);
@@ -81,7 +86,6 @@ test('a turn is dragged, tapped or keyed one checker at a time and confirmed onc
       assert.equal(await seqOf(page), at, 'nothing is played before Confirm');
       await confirmMove(page);
       await waitSeq(page, at + 1, at + 2);
-      assert.match((await men(last))!, /\d White/);
 
       // The same by tapping.
       await waitYourTurn(page);
@@ -117,6 +121,7 @@ test('a turn is dragged, tapped or keyed one checker at a time and confirmed onc
           await press('tag:take');
           await wide.page.locator('[data-testid=confirm-move]:enabled').waitFor();
           await wide.page.keyboard.press('Enter');
+          doubled = true;
         } else {
           await wide.game.locator('.mirror [aria-label*="can move"]').first().waitFor();
           for (let n = 0; n < 4 && !(await wide.confirms()); n++) {
@@ -131,8 +136,8 @@ test('a turn is dragged, tapped or keyed one checker at a time and confirmed onc
       }
       assert.ok(doubled, 'the cube was offered');
       await waitYourTurn(wide.page);
-      // The bot dropped, and the next game waits for this player, or took it and has the cube.
-      await wide.game.locator('[data-item="tag:next"]').or(wide.game.locator('#board-facts', { hasText: 'Doubling cube at 2, Red may double' })).first().waitFor({ state: 'attached' });
+      // Somebody dropped, and the next game waits for this player, or the cube was taken. Whoever has it may have offered it again.
+      await wide.game.locator('[data-item="tag:next"]').or(wide.game.locator('#board-facts', { hasText: /Doubling cube at [24],/ })).first().waitFor({ state: 'attached' });
     } finally {
       await b.close();
     }

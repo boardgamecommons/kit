@@ -41,8 +41,49 @@ function fade(a: AudioContext, at: number, ms: number, gain: number): GainNode {
   return g;
 }
 
+/** Recorded sounds for one kind of piece. A moment with several plays them in turn, so no two pieces land alike. */
+export type Recorded = Partial<Record<Moment, readonly string[]>>;
+const recordings = new Map<Stuff | 'dice', Recorded>();
+const turns = new Map<string, number>();
+
+/** Gives a kind of piece, or the dice, recorded sounds in place of the built-in ones. They are fetched once the table is up, and until then,
+ * or if they never come, the built-in ones play: `recorded('wood', () => import('@boardgamecommons/presentation/recorded/wood'))`. */
+export function recorded(of: Stuff | 'dice', load: () => Promise<{ default: Recorded }>): void {
+  const fetch = () =>
+    load().then(
+      ({ default: set }) => {
+        // Howler decodes each now, so the first piece down is not late.
+        for (const src of Object.values(set).flat()) sound(src);
+        recordings.set(of, set);
+      },
+      () => {},
+    );
+  if (document.readyState === 'complete') void fetch();
+  else addEventListener('load', () => void fetch(), { once: true });
+}
+
+/** How loud a recording plays, beside the built-in sounds. A tick is a hint, and a gather goes on for longer. */
+const LOUD: Partial<Record<Moment, number>> = { lift: 0.35, tick: 0.12, gather: 0.5, roll: 0.75 };
+
+/** Plays the recording for a moment. False when there is none yet. */
+function replay(m: Moment, of: Stuff, hard: number): boolean {
+  const kind = m === 'roll' ? 'dice' : of;
+  const takes = recordings.get(kind)?.[m];
+  if (!takes?.length) return false;
+  const key = `${kind}:${m}`;
+  const n = turns.get(key) ?? 0;
+  turns.set(key, n + 1);
+  const h = sound(takes[n % takes.length]);
+  if (h.state() !== 'loaded') return false;
+  const id = h.play();
+  h.volume(Math.min(1, (LOUD[m] ?? 0.7) * hard), id);
+  h.rate(0.96 + Math.random() * 0.08, id);
+  return true;
+}
+
 function hear(m: Moment, of: Stuff, hard: number): void {
   if (isMuted()) return;
+  if (replay(m, of, hard)) return;
   // Howler makes its audio context with the first sound, and starts it on the player's first touch.
   sound();
   const a = Howler.ctx;
@@ -67,13 +108,18 @@ function hear(m: Moment, of: Stuff, hard: number): void {
   if (m === 'their-wave') return brush(a, t, 150, 1300, 0.7, 0.07), brush(a, t + 0.2, 150, 1700, 0.7, 0.07);
   // Bone on wood: quick taps that slow down as the dice do.
   if (m === 'roll') return [0, 0.07, 0.16, 0.3, 0.45, 0.56].forEach((d, i) => (knock(a, t + d, 30, 1500 - (i % 3) * 230, 0.12 - i * 0.012), knock(a, t + d, 50, 210, 0.16 - i * 0.018)));
+  // Turned hardwood: a dry, bright click, sharper the harder two discs meet. A peg has rubber on it, and a hole gives back a hollow note.
+  if (m === 'clack') return knock(a, t, 42, 2050 + 500 * hard, 0.16 * hard), knock(a, t, 24, 3300, 0.09 * hard), brush(a, t, 14, 3000, 0.9, 0.16 * hard);
+  if (m === 'post') return knock(a, t, 70, 620, 0.2 * hard), brush(a, t, 20, 1500, 0.8, 0.12 * hard);
+  if (m === 'sink') return knock(a, t, 160, 260, 0.34), knock(a, t + 0.05, 90, 980, 0.12), knock(a, t + 0.11, 60, 840, 0.06);
+  if (m === 'ditch') return knock(a, t, 110, 210, 0.2 * hard), brush(a, t, 120, 700, 0.6, 0.14 * hard), knock(a, t + 0.07, 50, 1300, 0.05 * hard);
   if (of === 'card') {
     if (m === 'lift') brush(a, t, 60, 3200, 0.9, 0.1);
     else if (m === 'tick') brush(a, t, 16, 2600, 1.4, 0.09);
     else brush(a, t, 70, 900, 0.7, 0.3 * hard), knock(a, t, 60, 130, 0.25 * hard);
     return;
   }
-  const [high, higher] = of === 'stone' ? [2300, 3700] : [1450, 2350];
+  const [high, higher] = { stone: [2300, 3700], tile: [1450, 2350], wood: [820, 1370], chip: [3100, 5200] }[of];
   if (m === 'lift') knock(a, t, 26, high, 0.05), brush(a, t, 30, 2400, 1, 0.05);
   else if (m === 'tick') knock(a, t, 12, high, 0.035);
   else knock(a, t, 60, high, 0.13 * hard), knock(a, t, 34, higher, 0.07 * hard), knock(a, t, 80, 170, 0.3 * hard);
@@ -84,7 +130,7 @@ const TICK_GAP = 70;
 let ticked = -Infinity;
 
 /** Plays one moment: its sound, unless the table is muted, and its vibration, where the browser has one and the player has not turned it
- * off. `hard` is how firmly a piece came down, about 0.6 to 1.4. */
+ * off. `hard` is how firmly a piece came down or two met, about 0.6 to 1.4; under 0.3 is heard and not felt. */
 export function feel(m: Moment, of: Stuff = 'card', hard = 1): void {
   if (m === 'tick') {
     const now = performance.now();
@@ -92,6 +138,7 @@ export function feel(m: Moment, of: Stuff = 'card', hard = 1): void {
     ticked = now;
   }
   hear(m, of, hard);
+  if (hard < 0.3) return;
   const p = pulses(m, document.documentElement.dataset.vibration);
   // The browser ignores this until the player has finished one touch inside the frame, and some never vibrate at all.
   if (p) navigator.vibrate?.(p);

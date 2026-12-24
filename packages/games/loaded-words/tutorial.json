@@ -1,0 +1,226 @@
+{
+  "seats": 4,
+  "you": "s0",
+  "seed": "learn-words-763",
+  "options": {
+    "words": "easy"
+  },
+  "steps": [
+    {
+      "text": "You and your partner are Brass. The gold word, pillow, is your team’s secret, and only you can see that. Slate has a different one.",
+      "point": [
+        "word:2"
+      ]
+    },
+    {
+      "text": "You can’t say a thing. All you may do is weigh words, and the other team chooses half of every weighing. Slate has loaded your scales with pineapple.",
+      "point": [
+        "scale:Brass:0"
+      ],
+      "others": [
+        {
+          "seat": "s2",
+          "move": {
+            "kind": "load",
+            "word": "flute"
+          }
+        },
+        {
+          "seat": "s3",
+          "move": {
+            "kind": "load",
+            "word": "pineapple"
+          }
+        }
+      ]
+    },
+    {
+      "text": "Answer with a word from the tray, then tip the scales to the word your secret has more to do with. Choose pyjamas, and tip it hard: pyjamas are much more pillow than pineapple is.",
+      "point": [
+        "tray:pyjamas"
+      ],
+      "moves": [
+        {
+          "kind": "weigh",
+          "word": "pyjamas",
+          "tip": 2
+        }
+      ],
+      "instead": "Pyjamas belong in bed with a pillow. Tip hard to pyjamas."
+    },
+    {
+      "text": "Your partner named pillow after one weighing, so Brass scores 3. After two weighings it is 2 points, and after three it is 1. Slate named nail, and was wrong.",
+      "point": [
+        "team:Brass",
+        "team:Slate"
+      ],
+      "others": [
+        {
+          "seat": "s1",
+          "move": {
+            "kind": "weigh",
+            "word": "crown",
+            "tip": 1
+          }
+        },
+        {
+          "seat": "s2",
+          "move": {
+            "kind": "name",
+            "word": "pillow"
+          }
+        },
+        {
+          "seat": "s3",
+          "move": {
+            "kind": "name",
+            "word": "nail"
+          }
+        }
+      ]
+    },
+    {
+      "text": "The scales pass on with each new secret, so your partner weighs now and you don’t know the word. First, load Slate’s scales with carrot. A word that has nothing to do with the table tells them least.",
+      "point": [
+        "tray:carrot",
+        "scale:Slate:1"
+      ],
+      "moves": [
+        {
+          "kind": "load",
+          "word": "carrot"
+        }
+      ],
+      "instead": "Your partner may want that one. Load carrot."
+    },
+    {
+      "text": "Slate loaded butter, and your partner tipped the scales hard to cloud. Which word is much more cloud than butter? A feather is light and floats, so name feather.",
+      "point": [
+        "scale:Brass:0",
+        "word:5"
+      ],
+      "others": [
+        {
+          "seat": "s3",
+          "move": {
+            "kind": "load",
+            "word": "butter"
+          }
+        },
+        {
+          "seat": "s2",
+          "move": {
+            "kind": "weigh",
+            "word": "cloud",
+            "tip": 2
+          }
+        },
+        {
+          "seat": "s1",
+          "move": {
+            "kind": "weigh",
+            "word": "moon",
+            "tip": -1
+          }
+        }
+      ],
+      "moves": [
+        {
+          "kind": "name",
+          "word": "feather"
+        }
+      ],
+      "instead": "That could be it too, but try feather first."
+    },
+    {
+      "text": "It isn’t feather, so your weight on it is struck out, and your team can’t name it again. The first weighing stays, and you get another for 2 points.",
+      "point": [
+        "word:5",
+        "scale:Brass:1"
+      ],
+      "others": [
+        {
+          "seat": "s3",
+          "move": {
+            "kind": "name",
+            "word": "cake"
+          }
+        }
+      ]
+    },
+    {
+      "text": "Load Slate’s scales again. This time use mud.",
+      "point": [
+        "tray:mud",
+        "scale:Slate:2"
+      ],
+      "moves": [
+        {
+          "kind": "load",
+          "word": "mud"
+        }
+      ],
+      "instead": "Your partner may want that one. Load mud."
+    },
+    {
+      "text": "Now it is also much more bicycle than mirror. Something that goes with a cloud, and that you ride. Name it.",
+      "point": [
+        "scale:Brass:0",
+        "scale:Brass:1"
+      ],
+      "show": [
+        "word:7"
+      ],
+      "others": [
+        {
+          "seat": "s3",
+          "move": {
+            "kind": "load",
+            "word": "mirror"
+          }
+        },
+        {
+          "seat": "s2",
+          "move": {
+            "kind": "weigh",
+            "word": "bicycle",
+            "tip": 2
+          }
+        },
+        {
+          "seat": "s1",
+          "move": {
+            "kind": "weigh",
+            "word": "jigsaw",
+            "tip": -1
+          }
+        }
+      ],
+      "moves": [
+        {
+          "kind": "name",
+          "word": "parachute"
+        }
+      ],
+      "instead": "Does that go with a cloud, and carry you like a bicycle?"
+    },
+    {
+      "text": "Parachute, for 2 points: Brass has 5. The first team to 15 wins, once both teams have named a word that round. In a bigger team everyone but the weigher names one, and the most named counts.",
+      "point": [
+        "team:Brass"
+      ],
+      "others": [
+        {
+          "seat": "s3",
+          "move": {
+            "kind": "name",
+            "word": "chain"
+          }
+        }
+      ]
+    },
+    {
+      "text": "That is the whole game. When you weigh, ask what your team would think of first. When you name, ask what the weigher passed over."
+    }
+  ]
+}

@@ -1,7 +1,7 @@
 // Spades' semantic presentation model: three players round the table with fans of cards, the bids or the trick in the middle, both pairs' scores
 // and your hand. Both renderers (through art.ts) and the mirror read it.
 import { SEAT_SHAPES, type Frame, type Json, type ToGame } from '@boardgamecommons/core';
-import { cardName, cardShort, cardSuit, cardTable, formatSeat, indexOf, scoreSheet, SUIT_WORD, trickItems, type CardScene, type CardThing, type FigureSpot, type Item, type Label } from '@boardgamecommons/presentation';
+import { cardName, cardShort, cardSuit, cardTable, formatSeat, indexOf, pairPlates, scoreSheet, SUIT_WORD, trickItems, type CardScene, type CardThing, type FigureSpot, type Item, type Label } from '@boardgamecommons/presentation';
 import type { View } from '../src/index.ts';
 import { TEAMS } from '../src/score.ts';
 
@@ -9,9 +9,7 @@ export type Pair = (typeof TEAMS)[number];
 export type Thing =
   | CardThing
   /** A number you may bid. */
-  | (Item & { kind: 'bid'; tricks: number })
-  /** A pair's plate. A stud lights for each bag; -1 where this table counts none. */
-  | (Item & { kind: 'pair'; pair: Pair; bags: number });
+  | (Item & { kind: 'bid'; tricks: number });
 export interface SpadesScene extends CardScene<Thing> {
   holding: boolean;
   /** Who took the trick being shown. */
@@ -20,7 +18,7 @@ export interface SpadesScene extends CardScene<Thing> {
   scored: { hand: number; points: Record<Pair, number> } | null;
 }
 
-export const PAIR_INK: Record<Pair, string> = { Gold: '#ffd98a', Silver: '#dfe7ee' };
+const PAIR_INK: Record<Pair, string> = { Gold: '#ffd98a', Silver: '#dfe7ee' };
 
 const signed = (n: number) => `${n < 0 ? '−' : '+'}${Math.abs(n)}`;
 const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
@@ -55,21 +53,15 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean, _local: st
   const mine = f.seat !== null && f.activeSeats.includes(f.seat);
   const chosen = pending as { kind?: string; card?: string; tricks?: number } | null;
 
-  // Your own pair is always on the left.
-  const plate = narrow ? { w: 150, h: 42, y: 2 } : { w: 236, h: 84, y: 28 };
-  [pairOf(around[0]), pairOf(around[1])].forEach((pair, i) => {
-    const x = i ? W - plate.w - (narrow ? 4 : 28) : narrow ? 4 : 28;
-    const total = v.scores[pair];
-    const bags = v.house.bags ? v.bags[pair] : -1;
+  // Your own pair is always on the left. A stud lights for each bag, where this table counts them.
+  const plates = pairPlates(table, [pairOf(around[0]), pairOf(around[1])].map((pair) => {
     const seats = v.seats.filter((s) => pairOf(s) === pair);
     const bid = v.phase === 'play' ? `, bid ${seats.reduce((n, s) => n + (v.bids[s] ?? 0), 0)}, took ${seats.reduce((n, s) => n + v.taken[s], 0)}` : '';
-    items.push({ id: `pair:${pair}`, kind: 'pair', ...plate, x, pair, bags, label: `${pair}, ${seats.map((s) => formatSeat(f, s)).join(' and ')}: ${plural(total, 'point')}${bags < 0 ? '' : `, ${plural(bags, 'bag')}`}${bid}` });
-    const y = plate.y + (bags < 0 ? plate.h * 0.52 : plate.h * 0.37);
-    labels.push(
-      { id: `plate:${pair}`, x: x + (narrow ? 18 : 26), y, text: pair, size: narrow ? 15 : 22, align: 'start', colour: PAIR_INK[pair] },
-      { id: `points:${pair}`, x: x + plate.w - (narrow ? 10 : 18), y, text: score(total), size: narrow ? 20 : 34, align: 'end', look: 'strong' },
-    );
-  });
+    const label = `${pair}, ${seats.map((s) => formatSeat(f, s)).join(' and ')}: ${plural(v.scores[pair], 'point')}${v.house.bags ? `, ${plural(v.bags[pair], 'bag')}` : ''}${bid}`;
+    return { name: pair, ink: PAIR_INK[pair], total: score(v.scores[pair]), label, ...(v.house.bags && { lit: v.bags[pair], of: 10 }) };
+  }));
+  items.push(...plates.items);
+  labels.push(...plates.labels);
 
   const figures: FigureSpot[] = [];
   around.forEach((seat, k) => {
@@ -83,7 +75,7 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean, _local: st
     items.push({ id: `taken:${seat}`, kind: 'taken', ...at.pile, tricks: v.phase === 'over' ? 0 : taken, label: taken && v.phase === 'play' ? `${name} took ${plural(taken, 'trick')}` : '' });
     const shape = SEAT_SHAPES[v.seats.indexOf(seat) % SEAT_SHAPES.length];
     const count = v.phase === 'over' ? '' : bid === null ? '–' : v.phase === 'bid' ? bidWord(bid) : `${taken}/${bidWord(bid)}`;
-    labels.push(...table.words(k, seat, `${shape} ${name}`, count).map((l) => ({ ...l, colour: PAIR_INK[pairOf(seat)] })));
+    labels.push(...table.words(k, seat, `${shape} ${name}`, count).map((l) => ({ ...l, tone: PAIR_INK[pairOf(seat)] })));
   });
 
   if (v.phase === 'over') {

@@ -5,6 +5,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { BOT_DIFFICULTIES, HOST_PROTOCOL_VERSIONS, changedOptions, describeProblem, knownOptions, licenceProblem, manifestProblem, optionRuns, optionsProblem, resolveOptions, type BotDifficulty, type ChatMessage, type GameOption, type OptionRun, type OptionValues, type Pace } from '@boardgamecommons/core';
 import QRCode from 'qrcode';
 import { gameAnalytics } from './analytics.ts';
+import { readBody } from './body.ts';
 import { scoreAt, seatLabel, type Catalog, type Table, type TableVisibility } from './catalog.ts';
 import { addressHash, rateLimits, rateLimitsProblem, seatVisitor, setRateLimits, takeTurn, type RateAction, type Visitor } from './limits.ts';
 import { isRefused } from './filter.ts';
@@ -12,6 +13,7 @@ import { checkHealth } from './health.ts';
 import { REQUEST_HEADER, fault, log, requestId, type Counts } from './log.ts';
 import { HOST_SITS_MS, PACES, isPace, paceOf, type PaceRules, type QuickMatch } from './quick-match.ts';
 import { keepDays, keepDaysProblem, lastSweep, setKeepDays } from './retention.ts';
+import { MOST_RECORDING, audioType, isTooBig, readNote } from './voice.ts';
 import { playerCalls, readTesterId } from './players.ts';
 import { MAX_PUSH_SUBSCRIPTIONS_PER_SEAT, dispatchPushForTable, ensureVapidKeys, validatePushSubscription, type PushRuntime } from './push.ts';
 
@@ -110,24 +112,26 @@ const REPORT_RATE_LIMIT = 5;
 const REPORT_WINDOW_MS = 10 * 60_000;
 
 async function readJson(req: Request, limit: number): Promise<any> {
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  // Read as a stream, so an oversized body is refused before it is all in memory.
-  const reader = req.body?.getReader();
-  for (let r = await reader?.read(); r && !r.done; r = await reader!.read()) {
-    size += r.value.length;
-    if (size > limit) {
-      await reader!.cancel();
-      throw new HttpError(413, `The request is over the ${limit} byte limit.`);
-    }
-    chunks.push(r.value);
-  }
+  const body = await readBody(req, limit);
   try {
-    return JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}');
+    return JSON.parse(body.toString('utf8') || '{}');
   } catch {
     throw new HttpError(400, 'The request body is not valid JSON.');
   }
 }
+
+/** Recordings coming in or being written out, by table and seat. Each is held in memory a few times over, so a host takes so many at once and
+ * no more, and few of them from one seat. */
+const notesInHand = new Map<string, number>();
+const MOST_NOTES_IN_HAND = 12;
+const NOTES_IN_HAND_A_SEAT = 2;
+const UPLOAD_MS = 15_000;
+
+/** Sends a recording so that a browser plays it and never opens it as a page. */
+const recordingResponse = (type: string, base64: string) =>
+  new Response(Buffer.from(base64, 'base64'), {
+    headers: { 'content-type': type, 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', 'content-security-policy': "default-src 'none'; sandbox", 'content-disposition': 'attachment' },
+  });
 
 /** sha256 over the sorted paths and their contents, each length-prefixed so no two file sets collide. */
 export function digestOf(files: Record<string, Uint8Array>): string {
@@ -155,11 +159,14 @@ export const ROUTES: ReadonlySet<string> = new Set([
   'POST tables/:id/join',
   'POST tables/:id/start',
   'POST tables/:id/chat-settings',
+  'POST tables/:id/voice',
+  'GET tables/:id/voice/:id',
   'POST tables/:id/block',
   'GET blocks',
   'DELETE blocks/:id',
   'POST tables/:id/message-reports',
   'GET message-reports',
+  'GET message-reports/:id/recording',
   'POST tables/:id/leave',
   'POST tables/:id/expel',
   'POST tables/:id/reclaim-token',
@@ -223,6 +230,8 @@ async function answer(req: Request, ctx: ApiCtx, request: string, seen: Seen): P
     }
     const route = parts[0] === 'tables' && parts.length === 5 && parts[2] === 'seats' && parts[4] === 'reissue'
       ? `${req.method} tables/:id/seats/:seat/reissue`
+      : parts[0] === 'tables' && parts.length === 4 && parts[2] === 'voice'
+        ? `${req.method} tables/:id/voice/:id`
       : parts[0] === 'push' && parts.length === 2
         ? `${req.method} push/${parts[1]}`
         : `${req.method} ${parts[0]}${parts.length > 1 ? '/:id' : ''}${parts.slice(2).map((p) => `/${p}`).join('')}`;
@@ -799,6 +808,54 @@ async function answer(req: Request, ctx: ApiCtx, request: string, seen: Seen): P
         const r = await ctx.room(t.table_id, 'chatsettings', { by: seat, ...Object.fromEntries(change) });
         return send(r.status, r.body);
       }
+      case 'POST tables/:id/voice': {
+        const t = table(parts[1]);
+        liveVersion(t.version_id);
+        // The token comes in a header, so that a stranger's file is never read.
+        const denied = 'Only a player seated at this table can send a voice note.';
+        const { seat } = activeHumanSeat(t, bearer, denied);
+        limit('voice', seatVisitor(catalog, t.table_id, seat));
+        const mine = `${t.table_id}/${seat}`;
+        const busy = (error: string) => new HttpError(503, error, { retryAfter: 5 });
+        if ((notesInHand.get(mine) ?? 0) >= NOTES_IN_HAND_A_SEAT) throw new HttpError(429, 'Your last voice notes are still being sent. Try again in a moment.', { retryAfter: 5 });
+        if ([...notesInHand.values()].reduce((a, n) => a + n, 0) >= MOST_NOTES_IN_HAND) throw busy('Too many voice notes are being sent just now. Try again in a moment.');
+        notesInHand.set(mine, (notesInHand.get(mine) ?? 0) + 1);
+        const began = Date.now();
+        try {
+          // Before the recording is read: whether this host takes any, and who is talking, so that a player forgotten meanwhile isn't heard.
+          const start = await ctx.room(t.table_id, 'voicestart', { seat });
+          if (start.status !== 200) return send(start.status, start.body);
+          const unreadable = () => new HttpError(400, 'That voice note could not be read. Record it again.');
+          const body = await readBody(req, MOST_RECORDING + 10_000, UPLOAD_MS);
+          const form = await new Response(new Uint8Array(body), { headers: { 'content-type': req.headers.get('content-type') ?? '' } }).formData().catch(() => { throw unreadable(); });
+          const note = readNote(form.get('note'));
+          const file = form.get('file') as string | Blob | null;
+          if (!note || !file || typeof file === 'string') throw unreadable();
+          const bytes = Buffer.from(await file.arrayBuffer());
+          const type = audioType(bytes);
+          if (!type) throw new HttpError(415, 'That is not a kind of recording this table takes.');
+          if (isTooBig(bytes, type)) throw new HttpError(413, 'That voice note is too long. Keep it under 30 seconds.');
+          activeHumanSeat(table(t.table_id), bearer, denied); // the seat may have changed hands while the file came in
+          catalog.noteRecording(t.table_id, began);
+          try {
+            const r = await ctx.room(t.table_id, 'voice', { seat, talker: start.body.talker, note, type, base64: bytes.toString('base64') });
+            return send(r.status, r.body);
+          } finally {
+            catalog.noteRecording(t.table_id, began); // a sweep while it was written out found no recording, and took the first one back
+          }
+        } finally {
+          const left = notesInHand.get(mine)! - 1;
+          if (left) notesInHand.set(mine, left);
+          else notesInHand.delete(mine);
+        }
+      }
+      case 'GET tables/:id/voice/:id': {
+        const t = table(parts[1]);
+        liveVersion(t.version_id);
+        const { seat } = activeHumanSeat(t, bearer, 'Only a player seated at this table can hear its voice notes.');
+        const r = await ctx.room(t.table_id, 'recording', { id: parts[3], seat });
+        return r.status === 200 ? recordingResponse(r.body.type, r.body.base64) : send(r.status, r.body);
+      }
       case 'POST tables/:id/block': {
         const t = table(parts[1]);
         const { token: seatToken, seat: target, testerId: rawTesterId } = await readJson(req, 10_000);
@@ -846,7 +903,7 @@ async function answer(req: Request, ctx: ApiCtx, request: string, seen: Seen): P
         const messages = r.body.messages as ChatMessage[];
         const reported = messages.at(-1)!.seat;
         if (reported === seat) throw new HttpError(400, 'That message is yours.');
-        catalog.addMessageReport({ table_id: t.table_id, seat, reported_seat: reported, message_id: messageId, messages: JSON.stringify(messages), seq: r.body.seq });
+        catalog.addMessageReport({ table_id: t.table_id, seat, reported_seat: reported, message_id: messageId, messages: JSON.stringify(messages), seq: r.body.seq, recording: r.body.recording });
         return send(201, { messageId, sent: messages.length });
       }
       case 'GET message-reports': {
@@ -856,9 +913,16 @@ async function answer(req: Request, ctx: ApiCtx, request: string, seen: Seen): P
         const names = (tableId: string) => Object.fromEntries(catalog.seatsAt(tableId).map((s) => [s.seat, s.nickname]));
         return send(200, {
           reports: catalog.messageReports(before === null ? undefined : Number(before)).map((r) => ({
-            id: r.id, tableId: r.table_id, by: r.seat, reported: r.reported_seat, messageId: r.message_id, messages: JSON.parse(r.messages), seatNames: names(r.table_id), seq: r.seq, submitted: r.submitted,
+            id: r.id, tableId: r.table_id, by: r.seat, reported: r.reported_seat, messageId: r.message_id, messages: JSON.parse(r.messages), seatNames: names(r.table_id), seq: r.seq, submitted: r.submitted, recorded: !!r.recorded,
           })),
         });
+      }
+      case 'GET message-reports/:id/recording': {
+        admin();
+        const kept = /^\d{1,15}$/.test(parts[1]) ? catalog.reportedRecording(Number(parts[1])) : null;
+        if (!kept) throw new HttpError(404, 'That report has no recording.');
+        const at = kept.indexOf(',');
+        return recordingResponse(kept.slice(0, at), kept.slice(at + 1));
       }
       case 'POST tables/:id/leave': {
         const t = table(parts[1]);

@@ -1,7 +1,8 @@
-// Fetches the character voices' files (66 MB), which are too big for the npm package, for a site to serve under /voice/.
+// Fetches the character voices' files (66 MB), which are too big for the npm package, for a site to serve under /voice/,
+// and puts the figures' screams beside them.
 // Usage: node voice-files.mjs <folder>   A file that is there and right is left alone. Each is checked before it is kept.
 import { createHash } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { cpSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 
 const files = JSON.parse(readFileSync(new URL('./src/voice/files.json', import.meta.url), 'utf8'));
@@ -10,6 +11,7 @@ const sha = (data) => createHash('sha256').update(data).digest('hex');
 /** @param {string} dir */
 export async function getVoiceFiles(dir) {
   mkdirSync(dir, { recursive: true });
+  cpSync(new URL('./dist/voice/screams/', import.meta.url), join(dir, 'screams'), { recursive: true });
   for (const [name, { from, sha256 }] of Object.entries(files)) {
     const path = join(dir, name);
     try {
