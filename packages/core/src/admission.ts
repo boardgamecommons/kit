@@ -111,6 +111,9 @@ async function leaksAfterMove(host: GameHost, rec: MatchRecord, alt: GameEvent[]
   return { found, frames };
 }
 
+/** In a game that takes unlisted moves, how often one of the bots' own is played. */
+const BOT_EVERY = 8;
+
 /** Plays one seeded match of random legal moves, up to `moves` long. With `check`, also searches it for leaks. */
 async function play(host: GameHost, seats: SeatId[], options: OptionRun['options'], i: number, moves: number, check: boolean) {
   const seed = sha256Hex(`admission:${i}`);
@@ -144,7 +147,13 @@ async function play(host: GameHost, seats: SeatId[], options: OptionRun['options
       break;
     }
     const { seat, legal } = ready[pick.int(ready.length)];
-    const move = legal[pick.int(legal.length)];
+    let move = legal[pick.int(legal.length)];
+    if (status.unlisted) {
+      // The moves players will really make are not on the list, so some are the bots' own.
+      if (n % BOT_EVERY === 0) move = await host.bot(rec.state, seat, `${seed}:bot:${rec.seq + 1}`);
+      if (check && n === 0 && typeof legal[0] === 'object' && legal[0] !== null && !Array.isArray(legal[0]) && (await host.apply(rec.state, seat, { ...legal[0], unknown: 'field' }, `${seed}:extra`)).ok)
+        problems.push({ kind: 'leak', message: 'allowsMove took a move with a field the game does not have, and everyone can read the log: refuse unknown fields', seed: i, seq: rec.seq });
+    }
     const other = check ? await host.apply(rec.state, seat, move, `${seed}:counterfactual:${rec.seq + 1}`) : null;
     alt = other?.ok ? other.events : null;
     const res = await act(host, rec, seat, { kind: 'move', move }, [], status);

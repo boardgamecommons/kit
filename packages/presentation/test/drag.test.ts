@@ -8,8 +8,17 @@ import { browser, confirmMove, createTable, push, root, waitSeq, waitYourTurn, w
 type At = { x: number; y: number };
 interface Finger { down(p: At): Promise<void>; to(p: At, steps?: number): Promise<void>; up(): Promise<void>; cancel?(): Promise<void> }
 
+/** Each game pushed to a stack, once: a game with options takes a while to admit. */
+const pushed = new WeakMap<Stack, Map<GameName, Promise<string>>>();
+function linkTo(stack: Stack, name: GameName): Promise<string> {
+  const links = pushed.get(stack) ?? new Map();
+  pushed.set(stack, links);
+  if (!links.has(name)) links.set(name, push(stack, `${root}/packages/games/${name}`).then((p) => p.linkToken));
+  return links.get(name);
+}
+
 async function table(stack: Stack, page: Page, name: GameName, seats: number): Promise<Frame> {
-  const link = (await push(stack, `${root}/packages/games/${name}`)).linkToken;
+  const link = await linkTo(stack, name);
   const { joinUrl } = await createTable(stack, link, seats, Array.from({ length: seats - 1 }, (_, i) => i + 1));
   // `deaf` makes the shell miss what the frame sends, as when it refuses a move or is slow. `missed` says that a move was among it.
   await page.addInitScript(() => {
@@ -205,6 +214,57 @@ const reversi: Play = async (stack, page, f, small) => {
   await waitYourTurn(page);
 };
 
+/** A bid laid on your own plate, one let go on the bare cloth, then a card. */
+const spades: Play = async (stack, page, f, small) => {
+  const game = await table(stack, page, 'spades', 4);
+  const at = await seq(page);
+  await drag(page, f, await spot(game, '[data-bid="3"]'), await stage(game, 0.5, 0.05));
+  await page.waitForTimeout(400);
+  assert.equal(await seq(page), at, 'a bid let go anywhere else goes back');
+  const plate = await spot(game, '.mirror-zone');
+  const w = (await game.locator('[data-bid="3"]').boundingBox())!.width;
+  await drag(page, f, await spot(game, '[data-bid="3"]'), { x: plate.x, y: plate.y + under(small, w) });
+  await waitSeq(page, at + 1, at + 9);
+  await waitYourTurn(page);
+  await game.locator('[data-card][data-legal=true]').first().waitFor();
+  const then = await seq(page);
+  await f.down(await spot(game, '[data-card][data-legal=true]', 0.2, 0.2));
+  await f.to(await stage(game, 0.5, 0.35));
+  await game.locator('.landing [data-over]').waitFor();
+  await shot(page, `spades-${small ? 'finger' : 'mouse'}`);
+  await f.up();
+  await waitSeq(page, then + 1, then + 9);
+};
+
+/** Two cards for the crib, one of them taken back, then a card to the count. */
+const cribbage: Play = async (stack, page, f, small) => {
+  const game = await table(stack, page, 'cribbage', 2);
+  const cloth = await stage(game, 0.5, small ? 0.45 : 0.4);
+  const names = await Promise.all([0, 5].map((n) => game.locator('[data-card]').nth(n).getAttribute('data-card')));
+  const card = (n: number) => `[data-card="${names[n]}"]`;
+  const staged = (n: number) => game.waitForFunction((n) => document.querySelectorAll('[data-card][aria-pressed=true]').length === n, n);
+  const move = async (n: number, to: At, then: number) => {
+    // A card slides along the hand as others leave it.
+    await page.waitForTimeout(200);
+    await drag(page, f, await spot(game, card(n), 0.2, 0.2), to);
+    await staged(then);
+  };
+  await move(0, cloth, 1);
+  await move(0, await stage(game, 0.5, 0.9), 0);
+  await move(0, cloth, 1);
+  await move(1, cloth, 2);
+  await confirmMove(page);
+  await waitYourTurn(page);
+  await game.locator('[data-card][data-legal=true]').first().waitFor();
+  const at = await seq(page);
+  await f.down(await spot(game, '[data-card][data-legal=true]', 0.2, 0.2));
+  await f.to(cloth);
+  await game.locator('.landing [data-over]').waitFor();
+  await shot(page, `cribbage-${small ? 'finger' : 'mouse'}`);
+  await f.up();
+  await waitSeq(page, at + 1, at + 9);
+};
+
 const PHONE = { viewport: { width: 412, height: 860 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 };
 const WIDE = { viewport: { width: 1280, height: 800 } };
 
@@ -230,6 +290,21 @@ for (const [name, small, engine, games] of [
       }),
     );
 }
+
+for (const [name, play] of [['Spades', spades], ['Cribbage', cribbage]] as const)
+  test(`${name} is played by dragging with a finger and with a mouse`, { timeout: 180_000 }, () =>
+    withStack(async (stack) => {
+      const b = await browser();
+      try {
+        await Promise.all([true, false].map(async (small) => {
+          const page = await (await b.newContext(small ? PHONE : WIDE)).newPage();
+          await play(stack, page, small ? await finger(page) : mouse(page), small);
+        }));
+      } finally {
+        await b.close();
+      }
+    }),
+  );
 
 /** ADR 0005's budget for one frame, in ms. */
 const FRAME = 16.6;

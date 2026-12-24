@@ -1,0 +1,53 @@
+{
+  "seats": 2,
+  "seed": "learn-cribbage-1321",
+  "steps": [
+    {
+      "text": "Cribbage is a race along the pegboard. Cards that go together score points: fifteens, pairs and runs. The first to 121 wins.",
+      "point": ["board", "seat:s1"]
+    },
+    {
+      "text": "Keep four cards that work together, and throw two to the crib. The crib is an extra hand for the dealer, and that is Bot 1. Keep 2, 3 and 4, a run, with the 8. Throw the Ten and the Jack.",
+      "point": ["hand:10H", "hand:JS"],
+      "moves": [{ "kind": "discard", "cards": ["10H", "JS"] }],
+      "instead": "Throw the Ten and the Jack: they do the least for the other four."
+    },
+    {
+      "text": "The deck was cut for the starter, a Four. It counts in every hand. First you take turns to play cards, adding them up towards 31. Lead the Eight.",
+      "others": [{ "seat": "s1", "move": { "kind": "discard", "cards": ["7C", "9D"] } }],
+      "point": ["starter", "hand:8C"],
+      "moves": [{ "kind": "play", "card": "8C" }],
+      "instead": "Lead the Eight, and keep your low cards for later."
+    },
+    {
+      "text": "Bot 1 played a Five, so the count is 13. Making it exactly 15 scores 2 points.",
+      "others": [{ "seat": "s1", "move": { "kind": "play", "card": "5D" } }],
+      "point": ["hand:2H"],
+      "moves": [{ "kind": "play", "card": "2H" }],
+      "instead": "13 and 2 make 15. Play the Two."
+    },
+    {
+      "text": "You pegged 2. Bot 1 matched your Two, and a pair scores 2 as well. The count is 17. Play the Four.",
+      "others": [{ "seat": "s1", "move": { "kind": "play", "card": "2C" } }],
+      "point": ["hand:4S"],
+      "moves": [{ "kind": "play", "card": "4S" }],
+      "instead": "Play the Four, and keep the Three to make a run."
+    },
+    {
+      "text": "The last two cards are a Four and a Two. A Three makes a run of three, in any order, for 3 points.",
+      "others": [{ "seat": "s1", "move": { "kind": "play", "card": "2S" } }],
+      "point": ["hand:3S"],
+      "moves": [{ "kind": "play", "card": "3S" }],
+      "instead": "Play the Three, to make 2, 3 and 4."
+    },
+    {
+      "text": "Bot 1’s Ace made the run longer, and the last card scores 1 more. Now each hand is counted with the starter. Yours is worth 12: two fifteens, a pair of Fours and two runs.",
+      "others": [{ "seat": "s1", "move": { "kind": "play", "card": "AD" } }],
+      "point": ["tab:0", "tab:1"]
+    },
+    {
+      "text": "The dealer counts the crib last. Then the deal passes on, and next time the crib is yours.",
+      "point": ["tab:2", "seat:s1"]
+    }
+  ]
+}

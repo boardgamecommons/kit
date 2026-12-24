@@ -13,6 +13,7 @@ export type { Fx, G, Paint, TableArt } from './paint.ts';
 export * from './pieces.ts';
 export * from './die.ts';
 export * from './layout.ts';
+export * from './card-table.ts';
 export * from './square-board.ts';
 export * from './choose.ts';
 export * from './steps.ts';
