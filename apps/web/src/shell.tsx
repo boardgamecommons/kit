@@ -1,14 +1,14 @@
 // The Board Game Commons platform shell (PRD §9): join, game landing, Your-turn queue, settings. Pages are full loads;
 // the only client state worth keeping across them is the seat tokens in store.ts. Published as
 // @boardgamecommons/shell (ticket 62): a host mounts <Shell />; the Reference host's own page is main.tsx.
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { BOT_DIFFICULTIES, SEAT_SHAPES, applySettings, type BotDifficulty, type Frame, type GameOption, type OptionValues, type Platform, type ServerMessage, type Settings } from '@boardgamecommons/core';
 import { SEAT_LOST, api, asTester, clearHotSeats, lastNickname, loadHotSeats, openSocket, playsLocally, pushWarnLowTime, removeSeat, request, saveHotSeats, saveSeat, saveSettings, seats, setApiBase, setLocalPlay, setPushWarnLowTime, settings, startTable, testerId, updateSeatMeta, type ApiError, type LocalSeat, type OpenTableListing, type TableVisibility } from './store.ts';
 import { TURN_TIMER_PRESETS, computeSkewMs, formatCountdown, isLowTime, remainingTurnMs } from './turn-clock.ts';
 import { disablePushSubscriptions, ensurePushSubscription, getExistingPushSubscription, getPushSupport, pushSupportMessage, removeSeatPushSubscription, sendTestPushAlert, syncAllSeatPushSubscriptions, syncSeatPushSubscription } from './push.ts';
+import { goToTable } from './local/games.ts';
 import { TOKEN as LOCAL_TOKEN, deleteLocalTable, hasLesson, isLesson, isLocal, shortId as shortTableId, type TableSocket } from './local/room.ts';
 import { BlockedPlayers } from './people.tsx';
-import { Dashboard } from './dashboard.tsx';
 import { isCapError, RecoveryPanel } from './recovery.tsx';
 import { SHELL_RULEBOOKS, rulebookFor, type RuleSectionId } from './rules.ts';
 import { clampBotCount, formatBotDifficulty, landingSeatSummary, normalizeBotSeats, resizeBotSeats, seatPreviewEntries, toggleBotSeat, trailingBotIndices } from './seats.ts';
@@ -246,10 +246,13 @@ function Home() {
   );
 }
 
+// Only a Designer opens it, so players don't download it on a host that splits its code.
+const Dashboard = lazy(() => import('./dashboard.tsx').then((m) => ({ default: m.Dashboard })));
+
 function DashboardPage({ linkToken }: { linkToken: string }) {
   const [gameName, setGameName] = useState<string | null>(null);
   useDocumentTitle(formatShellTitle(gameName ? `${gameName} Playtest Results` : 'Playtest Results'));
-  return <Dashboard linkToken={linkToken} onGameName={setGameName} />;
+  return <Suspense><Dashboard linkToken={linkToken} onGameName={setGameName} /></Suspense>;
 }
 
 function TablePage({ tableId }: { tableId: string }) {
@@ -600,7 +603,7 @@ function Landing({ linkToken }: { linkToken: string }) {
     const turnSeconds = turnTimer ? Number(turnTimer) : undefined;
     const effectiveVisibility: TableVisibility = game?.publicListed ? visibility : 'private';
     const r = await startTable(linkToken, players, effectiveBotSeats, nickname.trim(), turnSeconds, activeDifficulty, effectiveVisibility, optionsToSend(game?.options ?? [], options, players));
-    if ('tableId' in r) return location.assign(`/t/${r.tableId}`);
+    if ('tableId' in r) return goToTable(r.tableId);
     setBusy(false);
     setError(r);
   };
@@ -633,7 +636,6 @@ function Landing({ linkToken }: { linkToken: string }) {
       )}
       <section className="card landing-card">
         <h1>{game ? `Start a table of ${game.name}` : 'Start a table'}</h1>
-        {learnable && <p className="landing-learn"><a className="btn secondary" data-testid="learn-link" href={`/g/${linkToken}/learn`}>Learn {game?.name}</a></p>}
         <p className="landing-helper" data-testid="landing-helper">
           {game ? landingSeatSummary(players, effectiveBotCount) : error ? 'Choose a valid game link to start a table.' : 'Loading game details…'}
         </p>
@@ -801,6 +803,8 @@ function Landing({ linkToken }: { linkToken: string }) {
             {busy ? 'Starting table…' : 'Start table'}
           </button>
         </form>
+        {/* Below the form: it is known after the rest, and nothing may move under a finger. */}
+        {learnable && <p className="landing-learn"><a className="btn secondary" data-testid="learn-link" href={`/g/${linkToken}/learn`}>Learn {game?.name}</a></p>}
         {error && <RecoveryPanel error={error} linkToken={linkToken} audience="host" />}
       </section>
     </div>

@@ -1,0 +1,15 @@
+// How long each moment vibrates. Apart from feel.ts, which needs a browser, so node can test it.
+
+/** `lift` a piece leaves the table, `tick` it reaches a place it may go, `land` it is put down, `refuse` it may not go there,
+ * `gather` several pieces are swept up. */
+export type Moment = 'lift' | 'tick' | 'land' | 'refuse' | 'gather';
+
+/** Milliseconds on, off, on... One crisp click is 10 to 20 ms; anything longer is a buzz. */
+export const PULSES: Record<Moment, number[]> = { lift: [12], tick: [8], land: [20], refuse: [14, 60, 14], gather: [8, 50, 8, 50, 12] };
+
+/** The pulses for a setting: 'off' has none, 'strong' lengthens each pulse and never the gaps between them. */
+export function pulses(m: Moment, setting: string | undefined): number[] | null {
+  if (setting === 'off') return null;
+  const k = setting === 'strong' ? 1.8 : 1;
+  return PULSES[m].map((ms, i) => (i % 2 ? ms : Math.round(ms * k)));
+}

@@ -207,6 +207,7 @@ main { max-width: 1200px; margin: 0 auto; padding: var(--bgc-space-4); }
 .card { background: var(--bgc-surface); border: 1px solid var(--bgc-line); border-radius: var(--bgc-radius); padding: var(--bgc-space-4); }
 .landing-card { max-width: 30rem; margin: clamp(var(--bgc-space-2), 5vh, 3rem) auto; padding: var(--bgc-space-6); }
 .landing-card .form { max-width: none; gap: var(--bgc-space-3); }
+.landing-learn { margin-top: var(--bgc-space-3); }
 .landing-helper { color: var(--bgc-ink-soft); font-size: var(--bgc-text-sm); margin-bottom: var(--bgc-space-4); }
 .field-label { display: block; font-weight: 600; }
 .seat-setup { display: grid; gap: var(--bgc-space-2); }
