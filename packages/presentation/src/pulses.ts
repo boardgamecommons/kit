@@ -4,6 +4,9 @@
  * `gather` several pieces are swept up. */
 export type Moment = 'lift' | 'tick' | 'land' | 'refuse' | 'gather';
 
+/** What the piece is made of. */
+export type Stuff = 'card' | 'stone' | 'tile';
+
 /** Milliseconds on, off, on... One crisp click is 10 to 20 ms; anything longer is a buzz. */
 export const PULSES: Record<Moment, number[]> = { lift: [12], tick: [8], land: [20], refuse: [14, 60, 14], gather: [8, 50, 8, 50, 12] };
 

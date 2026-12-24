@@ -2,7 +2,7 @@
 // piece (Item.piece, or its id). A piece whose place changed travels; a new one is dealt in from Item.from, or set down; one
 // that left goes to Item.to, or is lifted away; one whose Item.side changed turns over. Pure logic with no drawing, so the
 // PixiJS stage and the Compatibility renderer show the same motion and node can test it.
-import type { Drag } from './mirror.tsx';
+import type { Drag } from './hand.ts';
 import { LIFT, type Item, type Scene } from './scene.ts';
 
 /** What a renderer draws for one piece, now. Positions are piece centres, in scene units. */
@@ -65,12 +65,17 @@ const centre = (i: Item) => ({ x: i.x + i.w / 2, y: i.y + i.h / 2 });
 export class Motion {
   private actors = new Map<string, Actor>();
   private size = '';
+  /** The piece last put down by hand, and where: the rules may give it another name there. */
+  private put: { id: string; kind: string; x: number; y: number } | null = null;
+  private laid: Drag = null;
+  /** The piece whose place was left by the one put down: the next stone of a heap is simply there. */
+  private next = '';
   /** True while something is still moving. */
   busy = false;
 
   /** Every piece on the table, lowest first. */
   poses(): Pose[] {
-    return [...this.actors.values()].sort((a, b) => a.z - b.z);
+    return [...this.actors.values()].filter((a) => !(a.next.unseen && a.z < 5e3)).sort((a, b) => a.z - b.z);
   }
 
   sync(scene: Scene, prev: Scene | null, o: SyncOptions): void {
@@ -90,19 +95,28 @@ export class Motion {
       const i = scene.items.find((i) => i.id === id) ?? prev?.items.find((i) => i.id === id);
       return i ? centre(i) : null;
     };
+    this.rename(scene);
+    if (!o.drag?.down) this.put = null;
     const seen = new Set<string>();
     let dealt = 0;
     scene.items.forEach((item, order) => {
       const id = pieceId(item);
       seen.add(id);
-      const { x, y } = centre(item);
-      const tilt = item.tilt ?? 0;
+      let { x, y } = centre(item);
+      let tilt = item.tilt ?? 0;
       let a = this.actors.get(id);
+      const mine = o.drag?.id === item.id ? o.drag : null;
+      // Put down, and waiting for the rules: it lies where the hand left it, unless it is another piece there by now.
+      if (mine?.down && a && !(this.laid === mine && !this.put)) {
+        [x, y, tilt] = [mine.down.x, mine.down.y, mine.tilt ?? 0];
+        [this.put, this.laid] = [{ id, kind: item.kind, x, y }, mine];
+      }
       if (!a || a.leaving) {
         a = { id, item, next: item, x, y, toX: x, toY: y, tilt, toTilt: tilt, scale: 1, turn: 1, up: 0, lift: 0, liftTo: 0, alpha: 1, z: order, pointed: false, journey: null, turning: null, leaving: false, top: 0 };
         this.actors.set(id, a);
         const from = at(item.from);
-        if (o.move && from) {
+        if (id === this.next) this.next = '';
+        else if (o.move && from) {
           [a.x, a.y] = [from.x, from.y];
           a.journey = { ...from, tilt: 0, scale: 0.7, alpha: 0, age: 0, wait: dealt++ * DEAL_GAP, ms: TRAVEL, arc: 26 };
           a.alpha = 0;
@@ -130,17 +144,19 @@ export class Motion {
           }
         }
       }
-      const held = o.drag?.id === item.id ? o.drag : null;
+      const held = mine && !mine.down ? mine : null;
       if (held) {
         [a.x, a.y] = [x + held.dx, y + held.dy];
-        [a.tilt, a.scale, a.alpha] = [0, 1, 1];
+        [a.tilt, a.scale, a.alpha] = [held.tilt ?? 0, held.scale ?? 1, 1];
         a.journey = null;
         // Not at rest, so letting go starts a journey home or on to the new place.
         a.toX = Number.POSITIVE_INFINITY;
       }
       a.pointed = o.hover === item.id && item.moveIndex !== undefined;
       const raise = item.raise ?? LIFT;
-      a.liftTo = held ? 30 : item.selected ? raise : a.pointed ? raise / 2 : 0;
+      a.liftTo = held ? (held.up ?? 30) : item.selected && !mine?.down ? raise : a.pointed ? raise / 2 : 0;
+      // The hand has already eased it up.
+      if (held?.up !== undefined) a.lift = a.liftTo;
       if (!o.move) {
         a.lift = a.liftTo;
         a.turning = null;
@@ -148,7 +164,7 @@ export class Motion {
         a.item = item;
       }
       // Held above moving, moving above chosen, chosen above its neighbours. A chosen place printed on the board stays under what stands on it.
-      a.top = item.selected && o.height(item) > 0 ? 5e3 : 0;
+      a.top = mine?.down || (item.selected && o.height(item) > 0) ? 5e3 : 0;
       a.z = held ? 1e6 : order + (a.journey ? 1e4 : a.top);
       a.up = a.lift;
     });
@@ -165,6 +181,24 @@ export class Motion {
       a.journey = { x: a.x, y: a.y, tilt: a.tilt, scale: a.scale, alpha: a.alpha, age: 0, wait: 0, ms: to ? 460 : 170, arc: to ? 22 : 0 };
     }
     this.tick(0);
+  }
+
+  /** A stone from your heap is a stone on the board once it lies there: the same piece, so it is not dealt in again. */
+  private rename(scene: Scene): void {
+    const put = this.put;
+    const a = put && this.actors.get(put.id);
+    if (!a) return;
+    const lying = scene.items.find((i) => {
+      const [at, old] = [centre(i), this.actors.get(pieceId(i))];
+      return i.kind === put.kind && (!old || old.leaving) && Math.hypot(put.x - at.x, put.y - at.y) < i.w / 2;
+    });
+    if (!lying) return;
+    this.actors.delete(put.id);
+    this.next = put.id;
+    a.id = pieceId(lying);
+    a.leaving = false;
+    this.actors.set(a.id, a);
+    this.put = null;
   }
 
   tick(ms: number): void {

@@ -22,6 +22,9 @@ Only chrome uses the shared button system.
 - **Stage, then confirm.** A move that cannot be undone, or that reveals hidden information, is staged on the
   object (lifted or ringed) and confirmed by one chrome control named for the action ("Discard Fascist", "Cast Ja").
   It never says just "Confirm".
+- **A drag is both.** Carrying a piece to its place and letting go is the choice and the confirmation, so a drop plays the
+  move. A tap still stages it. Where a drop only fills in part of a move, such as the second of three cards to pass, it
+  stages too.
 - **In-world objects are still real controls.** Every legal target is a focusable control through the mirror
   (`move`/`moveIndex`, `data-move-index`) or a DOM overlay. Each has a role, an accessible name ("Nominate Greta"),
   selected and disabled states, a visible focus ring, keyboard access and a target of at least 44 × 44 px.
@@ -62,6 +65,9 @@ with an ellipsis instead of squashing.
 
 ## 5. Motion and feedback
 
+- A piece in the hand is held by the finger, never chasing it. A small one rides above a fingertip, so it stays in sight.
+- Lifting a piece, reaching a place, landing and being refused each have a movement and a sound. Vibration only adds to
+  them: many phones and browsers have none.
 - Objects move like objects: they lift, flip, slide and settle. Every effect follows the animation setting, and
   Instant shows no motion.
 - Within 2 seconds of a move the status line answers whose turn it is and what changed. A polite live region
