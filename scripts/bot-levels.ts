@@ -1,5 +1,5 @@
 // Measures how often each bot level beats the one below, over many games played on every core.
-// Usage: node scripts/bot-levels.ts [hearts|hex|terraces|go|reversi|spades|cribbage|oh-hell] [--games 1000] [--seats n]
+// Usage: node scripts/bot-levels.ts [hearts|hex|terraces|go|reversi|backgammon|spades|cribbage|oh-hell] [--games 1000] [--seats n]
 // The two levels share each table: half the seats each, or one seat against the rest at an odd table. A shared win counts by share, and partners
 // always play at the same level.
 import { availableParallelism } from 'node:os';
@@ -51,7 +51,7 @@ if (!isMainThread) {
   const { values, positionals } = parseArgs({ allowPositionals: true, options: { games: { type: 'string', default: '1000' }, seats: { type: 'string' } } });
   const games = Number(values.games);
   const cores = availableParallelism();
-  for (const name of positionals.length ? positionals : ['hearts', 'hex', 'terraces', 'go', 'reversi', 'spades', 'cribbage', 'oh-hell']) {
+  for (const name of positionals.length ? positionals : ['hearts', 'hex', 'terraces', 'go', 'reversi', 'backgammon', 'spades', 'cribbage', 'oh-hell']) {
     const seats = Number(values.seats ?? (['hearts', 'spades', 'oh-hell'].includes(name) ? 4 : 2));
     const fair = highSeats(seats, 0, false).length / seats;
     for (const [high, low] of STEPS) {

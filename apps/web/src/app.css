@@ -135,6 +135,7 @@ label { font-weight: 600; }
 .top > .nav:hover { background: var(--bgc-btn-quiet-hover); }
 .top > .help-nav { gap: 6px; padding: 0 var(--bgc-space-2); }
 .top > .help-nav .icon { display: block; flex: none; }
+.btn-word { position: absolute; font-size: 1px; clip-path: inset(50%); white-space: nowrap; }
 .settings { flex: none; }
 .settings summary {
   display: inline-flex; align-items: center; justify-content: center; gap: var(--bgc-space-2);
@@ -146,7 +147,9 @@ label { font-weight: 600; }
 .settings summary::-webkit-details-marker { display: none; }
 .settings .icon, .drawer-toggle .icon { display: block; flex: none; }
 @media (max-width: 479px) {
-  .settings-label { display: none; }
+  /* Out of sight, not gone: TalkBack reads a button by the words in it. The words are tiny rather than in a tiny box, so large text
+   * neither spills out of a box nor past the edge of the page. */
+  .settings-label { position: absolute; font-size: 1px; clip-path: inset(50%); white-space: nowrap; }
   .settings summary { width: var(--bgc-target); padding: 0; }
 }
 .settings-body {
@@ -489,7 +492,7 @@ main { max-width: 1200px; margin: 0 auto; padding: var(--bgc-space-4); }
   background: var(--bgc-danger-bg); color: var(--bgc-danger); border-color: var(--bgc-danger);
 }
 .drawer-toggle { flex: none; position: relative; padding: 0 10px; gap: 6px; }
-.drawer-toggle .icon-btn-label { display: none; }
+.drawer-toggle .icon-btn-label { position: absolute; font-size: 1px; clip-path: inset(50%); white-space: nowrap; }
 .toggle-badge {
   min-width: 20px; height: 20px; padding: 0 5px; border-radius: 999px; font-size: 0.75rem; font-weight: 700;
   display: inline-flex; align-items: center; justify-content: center;
@@ -700,9 +703,8 @@ html.immersive .top .drawer-toggle { padding: 0 10px; }
   html.immersive .top .actionbar[data-compact-actions] { gap: 4px; }
   html.immersive .top [data-compact-actions] button { position: relative; padding: 0 8px; white-space: nowrap; }
   html.immersive .top [data-compact-actions] .btn-icon { display: block; }
-  html.immersive .top [data-compact-actions] button:not([data-custom-label="true"][data-ready="true"]) .turn-action-label,
-  html.immersive .top [data-compact-actions] .kbd-badge,
-  html.immersive .top .banner-badge:not(.spectator-badge, .replay-badge) { display: none; }
+  html.immersive .top [data-compact-actions] button:not([data-custom-label="true"][data-ready="true"]) .turn-action-label { position: absolute; font-size: 1px; clip-path: inset(50%); white-space: nowrap; }
+  html.immersive .top [data-compact-actions] .kbd-badge { display: none; }
   /* The word alone fits beside the actions. */
   html.immersive .top .banner:is([data-spectating], [data-replay]) { padding-inline: 6px; justify-content: center; }
   html.immersive .top .banner:is([data-spectating], [data-replay]) .banner-dot { display: none; }
@@ -714,8 +716,6 @@ html.immersive .top .settings summary,
 html.immersive .top .help-nav {
   width: var(--bgc-target); padding: 0;
 }
-html.immersive .top .settings-label,
-html.immersive .top .help-nav-label { display: none; }
 /* A finished game has the most to put in the header. Help and Rate step back, so Settings stays on the screen: the summary
  * holds the rating too, and Help is there while it is open. */
 @media (max-width: 719px) {
@@ -729,19 +729,25 @@ html.immersive .top .help-nav-label { display: none; }
   html.immersive .top:has(.view-summary-btn) .banner { position: absolute; width: 1px; height: 1px; min-width: 0; padding: 0; overflow: hidden; clip-path: inset(50%); }
 }
 @media (min-width: 720px) {
-  html.immersive .drawer-toggle .icon-btn-label { display: inline; }
   html.immersive .drawer-toggle .toggle-pill { display: none; }
+}
+/* A phone held sideways and an upright tablet keep the icons alone, so the status has room to be read beside the turn buttons. */
+@media (max-width: 1023px) {
+  html.immersive .top :is(.settings-label, .help-nav-label) { position: absolute; font-size: 1px; clip-path: inset(50%); white-space: nowrap; }
+  html.immersive .top .banner-badge:not(.spectator-badge, .replay-badge) { display: none; }
+}
+@media (min-width: 1024px) {
+  html.immersive .drawer-toggle .icon-btn-label { position: static; font-size: inherit; clip-path: none; }
   html.immersive .top .settings summary,
   html.immersive .top .help-nav { width: auto; padding: 0 12px; }
-  html.immersive .top .settings-label,
-  html.immersive .top .help-nav-label { display: inline; }
   html.immersive .icon-btn[data-tooltip]:hover::after,
   html.immersive .icon-btn[data-tooltip]:focus-visible::after { display: none; }
 }
 @media (min-width: 720px) and (max-width: 1099px) {
   html.immersive .top:has(.view-summary-btn) .settings summary,
   html.immersive .top:has(.view-summary-btn) .help-nav { width: var(--bgc-target); padding: 0; }
-  html.immersive .top:has(.view-summary-btn) :is(.settings-label, .help-nav-label, .view-summary-full) { display: none; }
+  html.immersive .top:has(.view-summary-btn) :is(.settings-label, .help-nav-label) { position: absolute; font-size: 1px; clip-path: inset(50%); white-space: nowrap; }
+  html.immersive .top:has(.view-summary-btn) .view-summary-full { display: none; }
   html.immersive .top .view-summary-short { display: inline; }
 }
 @media (min-width: 1024px) {
@@ -1066,6 +1072,10 @@ html.immersive .side .invite .url, html.immersive .side .invite .invite-status {
 .seats .who { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .seats li[data-bot="true"] .who { font-weight: 600; }
 .seat-action { font-size: var(--bgc-text-sm); padding: 0 var(--bgc-space-2); margin-left: auto; }
+.table-gestures { display: flex; flex-wrap: wrap; gap: var(--bgc-space-2); margin-bottom: var(--bgc-space-3); }
+.table-gestures > button { flex: 1 1 auto; }
+.table-gestures > button[aria-disabled="true"] { opacity: .55; cursor: default; }
+.table-gestures > button[aria-pressed="true"] { opacity: 1; border-color: var(--shell-accent, var(--bgc-accent)); }
 .recovery-box {
   margin-top: var(--bgc-space-2); padding: var(--bgc-space-3); border-radius: var(--bgc-radius);
   background: var(--shell-surface, var(--bgc-surface)); border: 1px solid var(--shell-accent, var(--bgc-line));
@@ -1530,6 +1540,17 @@ html.immersive .side .invite .url, html.immersive .side .invite .invite-status {
   .summary-backdrop { backdrop-filter: none; -webkit-backdrop-filter: none; }
 }
 
+/* The table this tab waits at, while it shows another page */
+.waiting-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--bgc-space-3); min-height: var(--bgc-target);
+  padding: 0 max(var(--bgc-space-3), env(safe-area-inset-right)) 0 max(var(--bgc-space-3), env(safe-area-inset-left));
+  background: var(--shell-surface, var(--bgc-surface)); color: var(--shell-ink, var(--bgc-ink)); border-bottom: 1px solid var(--shell-line, var(--bgc-line));
+  font-size: var(--bgc-text-sm);
+}
+.waiting-bar[data-state="started"] { border-bottom-color: var(--shell-legal, var(--bgc-legal)); }
+.waiting-bar-text { min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.waiting-bar :is(button, .btn) { flex: none; font-size: var(--bgc-text-sm); }
+
 /* The waiting table, before its match starts */
 .lobby-timer-pill {
   display: inline-flex; align-items: center; gap: 6px; flex: none;
@@ -1550,6 +1571,7 @@ html.immersive .side .invite .url, html.immersive .side .invite .invite-status {
 .lobby-badge { flex: none; color: var(--bgc-legal); font-size: var(--bgc-text-sm); font-weight: 600; }
 .lobby-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--bgc-space-2); margin-top: var(--bgc-space-3); }
 .lobby-leave { margin-left: auto; }
+.lobby-invite summary { justify-content: flex-start; padding-inline: var(--bgc-space-4); }
 
 .landing-stack, .home-stack { display: grid; gap: var(--bgc-space-4); }
 .landing-stack .landing-card { width: 100%; margin: 0 auto; }

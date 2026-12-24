@@ -51,6 +51,7 @@ const GAMES = [
   { game: 'hearts', seats: 4, moves: 5, said: /Bot \d played \w+ of (clubs|diamonds|spades|hearts)\./ },
   { game: 'spades', seats: 4, moves: 4, said: /Bot \d played \w+ of (clubs|diamonds|spades|hearts)/ },
   { game: 'cribbage', seats: 2, moves: 4, said: /Bot 1 played \w+ of (clubs|diamonds|spades|hearts)/ },
+  { game: 'oh-hell', seats: 7, moves: 4, said: /Bot \d played \w+ of (clubs|diamonds|spades|hearts)/ },
 ] as const;
 
 test('every Reference game plays by keyboard alone, keeps the keyboard on the board, and says each rival’s move', { timeout: 240_000 }, async () => {
@@ -72,7 +73,7 @@ test('every Reference game plays by keyboard alone, keeps the keyboard on the bo
           assert.deepEqual(await game.evaluate(() => [...document.querySelectorAll<HTMLElement>('.mirror button')].filter((el) => !el.textContent?.includes(el.ariaLabel!)).map((el) => el.ariaLabel)), [], `${name}: a button with no words in it`);
           await game.evaluate(() => {
             const heard: string[] = ((window as any).heard = []);
-            const region = document.querySelector('[data-live-announcer]')!;
+            const region = document.querySelector('[data-live-announcer=polite]')!;
             new MutationObserver(() => region.textContent && heard.push(region.textContent)).observe(region, { childList: true, characterData: true, subtree: true });
           });
           const on = () => game.evaluate(() => (document.activeElement as HTMLElement).dataset.item);

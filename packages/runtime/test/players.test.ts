@@ -200,7 +200,7 @@ test('a block follows the account, and signing out is no way round it', async ()
   catalog.block(players.blockIdentity('t1', 's1')!.id, players.blockIdentity('t1', 's0')!.id, 'Sam', 'b1', 'sam-laptop');
   table('t2');
   sit('t2', 's0', 'Kit', 'kit-laptop');
-  assert.equal(catalog.keptApart('sam-laptop', 't2'), null, 'Kit sits there as a guest: a player and a guest are two');
+  assert.equal(catalog.keptApart('sam-laptop', 't2'), 'by-them', 'Kit sits there as a guest, in the browser where Kit is signed in');
   table('t3');
   await calls.claimSeats(kit, kitOne, [{ tableId: 't3', token: sit('t3', 's0', 'Kit', 'kit-laptop') }], 'kit-laptop');
   assert.equal(catalog.keptApart('sam-laptop', 't3'), 'by-them');
@@ -214,6 +214,26 @@ test('a block follows the account, and signing out is no way round it', async ()
   assert.equal(catalog.unblock('kit-laptop', 'b1'), true);
   assert.equal(catalog.keptApart('sam-phone', 't3'), null);
   assert.equal(readTesterId(`player:${sam}`), null, 'no browser may call itself a player');
+});
+
+test('a block holds whoever arrives first, and whoever sits as a guest', async () => {
+  const { catalog, table, sit, calls } = host();
+  const [xia, yan] = [id(), id()];
+  await calls.claimSeats(xia, id(), [{ tableId: 't1', token: sit('t1', 's0', 'Xia', 'xia-laptop') }], 'xia-laptop');
+  await calls.claimSeats(yan, id(), [{ tableId: 't1', token: sit('t1', 's1', 'Yan', 'yan-laptop') }], 'yan-laptop');
+  await calls.seatsOf(yan, null, id(), 'yan-phone');
+  const { players } = catalog;
+  catalog.block(players.blockIdentity('t1', 's0')!.id, players.blockIdentity('t1', 's1')!.id, 'Yan', 'b1', 'yan-laptop');
+  // Nobody signs in at these tables. Zed was there first, and is nobody's business.
+  for (const [n, [first, second]] of [['xia-laptop', 'yan-laptop'], ['yan-laptop', 'xia-laptop'], ['xia-laptop', 'yan-phone'], ['yan-phone', 'xia-laptop']].entries()) {
+    const t = `wait-${n}`;
+    table(t);
+    sit(t, 's0', 'Zed', 'zed-laptop');
+    assert.equal(catalog.keptApart(first, t), null);
+    sit(t, 's1', 'Guest', first);
+    assert.equal(catalog.keptApart(second, t), second === 'xia-laptop' ? 'by-me' : 'by-them', `${second} after ${first}`);
+    assert.equal(catalog.keptApart('new-laptop', t), null);
+  }
 });
 
 test('a block outlives the account it was about, and keeps no number of it', async () => {

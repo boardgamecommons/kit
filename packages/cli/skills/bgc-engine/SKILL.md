@@ -24,6 +24,11 @@ Use once `bgc rules check <game folder>` passes. `src/index.ts` must default-exp
 - Map rules.json to the Game:
   - each `action` is a move `{ kind, ...params }`; `getLegalMoves` lists them only in their phases, and
     `applyMove(state, seat, move, rng)` returns `{ ok: false, error: <illegalReason> }` for anything illegal;
+  - `allowsMove?(view, seat, move)` is only for moves too many to list, such as a flick `{ kind: 'flick', from, angle, power }`: it returns `true`
+    for one that `getLegalMoves` left out. `getLegalMoves` then returns a small sample, never empty for an active seat. It gets the seat's
+    view, not the state. `applyMove` still words the refusal, so its `error` must say only what the seat can see, and it must play every move
+    that `allowsMove` took. A player can
+    send anything, so check that each field is a whole number in range and that there are no others: the move is kept in the log as sent;
   - set `reveal: true` on a move result when the action has `revealsHidden: true`;
   - undo never crosses a move that used `rng`, so a roll needs no `reveal`. Log the values as numbers, `{ type: 'rolled', dice: [3, 5] }`,
     and let the table's `describeEvent` put them into words: `fuzz` reads a `summary` that names a roll as a leak;
@@ -65,6 +70,8 @@ Use once `bgc rules check <game folder>` passes. `src/index.ts` must default-exp
     have seen it, so it can't be taken back;
   - in a doubled pack a card you hold may also be hidden in another hand. Return `hand.audiences(hands, stock, open)` from `secretAudiences` in
     place of `secretsFor`, and deal the next hand in a move of its own.
+    `fuzz` does not cover a card that lies open while its twin is still hidden, because `open` drops the name. Test that yourself: at every
+    position swap the hidden cards between their places, and check that every view stays the same.
 
 ## Check as you go
 

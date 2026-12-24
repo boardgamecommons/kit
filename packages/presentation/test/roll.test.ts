@@ -70,3 +70,18 @@ test('the table hears a roll once, and not a die that only moved', () => {
   assert.ok(!anyRolled(scene(die(3, 1)), scene(die(3, 1, { x: 50 }))));
   assert.ok(!anyRolled(scene(), scene(die(0, 0))));
 });
+
+test('a shake while a die tumbles, or as it comes to rest, changes neither the side rolled nor where it lies', () => {
+  for (const [face, wait] of [[3, 100], [5, 400], [6, 700]]) {
+    const m = new Motion();
+    const a = scene(die(1, 1));
+    m.sync(a, null, opts);
+    m.sync(scene(die(face, 2)), a, opts);
+    for (let ms = 0; ms < wait; ms += 16) m.tick(16);
+    m.shake({ seed: 7, power: 1 });
+    for (let i = 0; i < 300 && m.busy; i++) m.tick(16);
+    const [rest, ...more] = m.poses();
+    assert.equal(more.length, 0);
+    assert.deepEqual([rest.item.face, rest.x, rest.y, rest.tilt, rest.up], [face, 20, 20, 0, 0]);
+  }
+});
