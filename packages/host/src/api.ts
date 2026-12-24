@@ -31,6 +31,8 @@ export interface Env {
   VAPID_PUBLIC_KEY?: string;
   VAPID_PRIVATE_KEY_JWK?: string;
   VAPID_SUBJECT?: string;
+  /** A Worker secret that turns on the chat checker (packages/runtime/src/chat-check.ts). It sends chat to TypeSafe, so it is off without one. */
+  CHAT_CHECK_KEY?: string;
 }
 
 const DAY = 86_400_000;
