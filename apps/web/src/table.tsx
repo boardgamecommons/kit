@@ -1886,7 +1886,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
             <circle cx="8" cy="8" r="6" />
             <path d="M8 4.75V8l2.25 1.5" />
           </svg>
-          <span>{lobbyTurnDuration} turn clock · Paused</span>
+          <span>{lobbyTurnDuration}<span className="lobby-timer-words"> turn clock · Paused</span></span>
         </span>
       )}
       {hasTimer && (

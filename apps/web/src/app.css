@@ -476,6 +476,7 @@ main { max-width: 1200px; margin: 0 auto; padding: var(--bgc-space-4); }
   /* A clock takes the room of Help, whose rules are a tab of the table menu too. */
   html.immersive .top:has(.turn-timer-badge) .help-nav { display: none; }
   .turn-timer-badge { padding-inline: 8px; }
+  .lobby-timer-words { position: absolute; font-size: 1px; clip-path: inset(50%); white-space: nowrap; }
   .slot .banner[data-large-text] ~ .turn-timer-badge { padding-inline: 6px; font-size: min(var(--bgc-text-sm), 20px); }
   .slot .banner[data-large-text] ~ .turn-timer-badge .timer-icon { display: none; }
 }
