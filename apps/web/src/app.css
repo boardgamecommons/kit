@@ -135,7 +135,7 @@ label { font-weight: 600; }
 .top > .nav:hover { background: var(--bgc-btn-quiet-hover); }
 .top > .help-nav { gap: 6px; padding: 0 var(--bgc-space-2); }
 .top > .help-nav .icon { display: block; flex: none; }
-.btn-word { position: absolute; right: 0; clip-path: inset(50%); pointer-events: none; white-space: nowrap; }
+.btn-word { position: absolute; font-size: 1px; clip-path: inset(50%); white-space: nowrap; }
 .settings { flex: none; }
 .settings summary {
   display: inline-flex; align-items: center; justify-content: center; gap: var(--bgc-space-2);
@@ -147,8 +147,9 @@ label { font-weight: 600; }
 .settings summary::-webkit-details-marker { display: none; }
 .settings .icon, .drawer-toggle .icon { display: block; flex: none; }
 @media (max-width: 479px) {
-  /* Out of sight, not gone: TalkBack reads a button by the words in it. They keep their size, so large text never spills out of a box. */
-  .settings-label { position: absolute; right: 0; clip-path: inset(50%); pointer-events: none; white-space: nowrap; }
+  /* Out of sight, not gone: TalkBack reads a button by the words in it. The words are tiny rather than in a tiny box, so large text
+   * neither spills out of a box nor past the edge of the page. */
+  .settings-label { position: absolute; font-size: 1px; clip-path: inset(50%); white-space: nowrap; }
   .settings summary { width: var(--bgc-target); padding: 0; }
 }
 .settings-body {
@@ -491,7 +492,7 @@ main { max-width: 1200px; margin: 0 auto; padding: var(--bgc-space-4); }
   background: var(--bgc-danger-bg); color: var(--bgc-danger); border-color: var(--bgc-danger);
 }
 .drawer-toggle { flex: none; position: relative; padding: 0 10px; gap: 6px; }
-.drawer-toggle .icon-btn-label { position: absolute; right: 0; clip-path: inset(50%); pointer-events: none; white-space: nowrap; }
+.drawer-toggle .icon-btn-label { position: absolute; font-size: 1px; clip-path: inset(50%); white-space: nowrap; }
 .toggle-badge {
   min-width: 20px; height: 20px; padding: 0 5px; border-radius: 999px; font-size: 0.75rem; font-weight: 700;
   display: inline-flex; align-items: center; justify-content: center;
@@ -702,7 +703,7 @@ html.immersive .top .drawer-toggle { padding: 0 10px; }
   html.immersive .top .actionbar[data-compact-actions] { gap: 4px; }
   html.immersive .top [data-compact-actions] button { position: relative; padding: 0 8px; white-space: nowrap; }
   html.immersive .top [data-compact-actions] .btn-icon { display: block; }
-  html.immersive .top [data-compact-actions] button:not([data-custom-label="true"][data-ready="true"]) .turn-action-label { position: absolute; right: 0; clip-path: inset(50%); pointer-events: none; white-space: nowrap; }
+  html.immersive .top [data-compact-actions] button:not([data-custom-label="true"][data-ready="true"]) .turn-action-label { position: absolute; font-size: 1px; clip-path: inset(50%); white-space: nowrap; }
   html.immersive .top [data-compact-actions] .kbd-badge,
   html.immersive .top .banner-badge:not(.spectator-badge, .replay-badge) { display: none; }
   /* The word alone fits beside the actions. */
@@ -719,7 +720,7 @@ html.immersive .top .help-nav {
 /* A finished game has the most to put in the header. Help and Rate step back, so Settings stays on the screen: the summary
  * holds the rating too, and Help is there while it is open. */
 @media (max-width: 719px) {
-  html.immersive .top :is(.settings-label, .help-nav-label) { position: absolute; right: 0; clip-path: inset(50%); pointer-events: none; white-space: nowrap; }
+  html.immersive .top :is(.settings-label, .help-nav-label) { position: absolute; font-size: 1px; clip-path: inset(50%); white-space: nowrap; }
   html.immersive .top .drawer-toggle .toggle-pill,
   html.immersive .top:has(.view-summary-btn) :is(.help-nav, .view-summary-full) { display: none; }
   html.immersive .top .view-summary-short { display: inline; }
@@ -730,7 +731,7 @@ html.immersive .top .help-nav {
   html.immersive .top:has(.view-summary-btn) .banner { position: absolute; width: 1px; height: 1px; min-width: 0; padding: 0; overflow: hidden; clip-path: inset(50%); }
 }
 @media (min-width: 720px) {
-  html.immersive .drawer-toggle .icon-btn-label { position: static; clip-path: none; pointer-events: auto; }
+  html.immersive .drawer-toggle .icon-btn-label { position: static; font-size: inherit; clip-path: none; }
   html.immersive .drawer-toggle .toggle-pill { display: none; }
   html.immersive .top .settings summary,
   html.immersive .top .help-nav { width: auto; padding: 0 12px; }
@@ -740,7 +741,7 @@ html.immersive .top .help-nav {
 @media (min-width: 720px) and (max-width: 1099px) {
   html.immersive .top:has(.view-summary-btn) .settings summary,
   html.immersive .top:has(.view-summary-btn) .help-nav { width: var(--bgc-target); padding: 0; }
-  html.immersive .top:has(.view-summary-btn) :is(.settings-label, .help-nav-label) { position: absolute; right: 0; clip-path: inset(50%); pointer-events: none; white-space: nowrap; }
+  html.immersive .top:has(.view-summary-btn) :is(.settings-label, .help-nav-label) { position: absolute; font-size: 1px; clip-path: inset(50%); white-space: nowrap; }
   html.immersive .top:has(.view-summary-btn) .view-summary-full { display: none; }
   html.immersive .top .view-summary-short { display: inline; }
 }
