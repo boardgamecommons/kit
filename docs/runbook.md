@@ -53,6 +53,7 @@ the API and in the table's room. A socket keeps the id of the request that opene
 | `report-failed` | warn | The room could not tell the catalogue something. A move's report is sent again |
 | `chat-not-checked` | warn | The chat checker failed (`reason`), so a message went out on the word filter's answer. Many in a row: the service is down, or `CHAT_CHECK_KEY` is wrong (`status` 401) |
 | `push-failed`, `rematch-not-announced`, `sweep-left-table` | warn | That one thing was missed. Play goes on |
+| `browser-not-closed`, `player-not-forgotten` | warn | A signed-out browser is still connected to a table, or a deleted player still has a name at one. Their tokens are ended already. The platform is told that it is not finished, and asks again |
 | `request-failed` | error | An answer of 500 or more. The line with the same `request` before it says why |
 | `internal-error` | error | A fault in the host itself. `at` is the place in the code |
 | `catalogue-unreachable`, `room-unreachable`, `rules-unavailable` | error | Part of the host did not answer. See failure 3 |
@@ -116,6 +117,8 @@ host it is the catalogue's alarm.
 | Nicknames and browser ids at a table | `names` | 30 days after the game ends. The seats are called Seat 1, Seat 2 and so on afterwards |
 | A whole unfinished table: seats, chat, moves and issue reports | `unfinishedTables` | 180 days after its last move or its last new player. At least 31 |
 | Push subscriptions | none | Until the game ends, or the push service says the address is gone |
+| A signed-in player's id on a seat, the hash of each browser's seat token, and which browser id each of their browsers uses | none | Until the platform says the browser signed out or the player was deleted, or the player takes the seat out of their account. The ids are random and name nobody here |
+| Ids of browsers, players and passkeys that were ended | `endedIds` | 35 days, and at least that, so that a backup can't bring them back |
 | Seat recovery links and codes | `recoveryCodes` | 1 day after use or expiry |
 | The words of a rating | `comments` | 365 days. The stars stay |
 | Issue reports | `issueReports` | 365 days |
@@ -160,6 +163,17 @@ many unfinished tables each version lost.
 | A Durable Object class or the account is gone, or the damage is older than 30 days | A backup file. Point-in-time recovery can't help, because its history belongs to the object |
 | A published game's files are gone from R2 | A copy of the bucket. Point-in-time recovery doesn't cover R2, and a version can't be published twice |
 | A Reference host | A backup file. There is no point-in-time recovery off Cloudflare |
+
+## After a restore, on a host with player accounts
+
+A platform with accounts keeps the account, and the host keeps the seats. A restore takes one of them back in time and not the other, so a
+browser that was signed out could get in again. Keep the site closed until this is done. The calls are in *Players* in
+`docs/mvp-interfaces.md`, and the platform's own runbook has the script that makes them.
+
+| Restored | Do |
+| -------- | -- |
+| The catalogue, or a table | Have the platform send every ending from the last 35 days again |
+| The platform's database | `endAllDevices()`. Then delete each player and passkey that `endedIds` names, and release the seats of each player in `linkedPlayers` whose account the restore lost |
 
 ## The five likeliest failures
 

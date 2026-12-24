@@ -11,13 +11,17 @@ interface Finger { down(p: At): Promise<void>; to(p: At, steps?: number): Promis
 async function table(stack: Stack, page: Page, name: GameName, seats: number): Promise<Frame> {
   const link = (await push(stack, `${root}/packages/games/${name}`)).linkToken;
   const { joinUrl } = await createTable(stack, link, seats, Array.from({ length: seats - 1 }, (_, i) => i + 1));
-  // `deaf` makes the shell miss what the frame sends, as when it refuses a move or is slow.
+  // `deaf` makes the shell miss what the frame sends, as when it refuses a move or is slow. `missed` says that a move was among it.
   await page.addInitScript(() => {
     const Channel = window.MessageChannel;
     window.MessageChannel = class extends Channel {
       constructor() {
         super();
-        this.port1.addEventListener('message', (e) => (window as any).deaf && e.stopImmediatePropagation());
+        this.port1.addEventListener('message', (e) => {
+          if (!(window as any).deaf) return;
+          e.stopImmediatePropagation();
+          if (e.data?.t === 'propose') (window as any).missed = true;
+        });
       }
     };
   });
@@ -100,8 +104,8 @@ const hex: Play = async (stack, page, f, small) => {
   // A drop the shell never took is not a confirmation of the tap that comes after it.
   await page.evaluate(() => ((window as any).deaf = true));
   await drag(page, f, await spot(game, third), await below('5,5'));
-  // The browser answers for a finger before the frame has seen it lift.
-  await page.waitForTimeout(300);
+  // A slow page can still have the drop on its way to the shell, which would play it if it listened again now.
+  await page.waitForFunction(() => (window as any).missed);
   await page.evaluate(() => ((window as any).deaf = false));
   await game.locator('[data-cell="5,5"]').click();
   await page.locator('[data-testid=confirm-move]:not([disabled])').waitFor();
