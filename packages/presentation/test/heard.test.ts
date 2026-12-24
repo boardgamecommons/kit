@@ -65,6 +65,8 @@ test('every Reference game plays by keyboard alone, keeps the keyboard on the bo
           await waitYourTurn(page);
           const game = page.frames().find((f) => f !== page.mainFrame())!;
           await game.locator('.mirror [data-move-index]').first().waitFor();
+          // TalkBack reads what is written in the button, not its aria-label.
+          assert.deepEqual(await game.evaluate(() => [...document.querySelectorAll<HTMLElement>('.mirror button')].filter((el) => !el.textContent?.includes(el.ariaLabel!)).map((el) => el.ariaLabel)), [], `${name}: a button with no words in it`);
           await game.evaluate(() => {
             const heard: string[] = ((window as any).heard = []);
             const region = document.querySelector('[data-live-announcer]')!;
@@ -81,7 +83,8 @@ test('every Reference game plays by keyboard alone, keeps the keyboard on the bo
               assert.ok(await on(), `${name}, move ${n}: the keyboard left the board`);
               if (await page.locator('[data-testid=confirm-move]:not([disabled])').isVisible()) {
                 await page.keyboard.press('Enter');
-                await page.waitForTimeout(150);
+                // On a busy machine the host takes a while to answer. A second press before it has would be another move.
+                for (let ms = 0; ms < 10_000 && (await played()) < n; ms += 100) await page.waitForTimeout(100);
                 continue;
               }
               // As a person does it: look where the nearest legal place is, and press towards it.

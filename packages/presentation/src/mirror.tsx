@@ -29,13 +29,14 @@ function Target({ scene, item, onPick, onConfirm, pointer }: { scene: Scene; ite
   const data = Object.fromEntries(Object.entries(item.data ?? {}).map(([k, v]) => [`data-${k}`, v]));
   // Something to pick up that is no choice by itself, such as your heap of stones. Its places have the buttons, so screen readers skip it.
   if (!pressable(item)) return <div ref={drag.setNodeRef} className={held ? 'mirror-handle' : 'mirror-zone'} style={place(scene, item)} aria-hidden="true" data-drag={held || undefined} {...data} {...(held ? drag.listeners : {})} />;
+  const name = targetAriaLabel(item.label, item.tag);
   return (
     <button
       ref={drag.setNodeRef}
       type="button"
       className="mirror-target"
       style={place(scene, item)}
-      aria-label={targetAriaLabel(item.label, item.tag)}
+      aria-label={name}
       aria-pressed={Boolean(item.selected || item.pressed)}
       data-item={item.id}
       data-move-index={item.moveIndex}
@@ -57,6 +58,8 @@ function Target({ scene, item, onPick, onConfirm, pointer }: { scene: Scene; ite
       onFocus={(e) => e.currentTarget.matches(':focus-visible') && pointer?.set(item.id)}
       onBlur={() => pointer?.id === item.id && pointer.set(null)}
     >
+      {/* Chrome on Android gives TalkBack no name for a pressed or unpressed button with nothing written in it, whatever its label. */}
+      <span className="sr-only">{name}</span>
       {item.tag && <span className="card-tag" aria-hidden="true">{item.tag}</span>}
     </button>
   );
