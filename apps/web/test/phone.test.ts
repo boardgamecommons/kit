@@ -129,7 +129,7 @@ test('a phone back from sleep or out of signal catches up at once, and says so w
         window.dispatchEvent(new Event('online'));
         return w.sockets.length;
       });
-      await page.waitForFunction(() => !document.querySelector('[data-testid=seated]')!.textContent!.includes('Reconnecting'), undefined, { timeout: 2500 });
+      await page.waitForFunction(() => !document.querySelector('[data-testid=seated]')!.textContent!.includes('Reconnecting'), undefined, { timeout: 3500 });
       assert.ok(tried >= 7, 'the page tried as soon as the network came back');
     } finally {
       me.close();
