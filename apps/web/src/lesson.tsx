@@ -1,6 +1,7 @@
 // Learning a game by playing it: the panel beside a lesson's table. Each step says one thing, points at it on the board, and leads on when
 // it is read or played. Its one main button takes the keyboard at every step, so Enter alone carries a player through what is only read.
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { goToTable } from './local/games.ts';
 import { lessonNext, lessonNow, openLesson, watchLesson, type LessonNow } from './local/room.ts';
 
 export function LessonPanel({ tableId, linkToken, gameTitle, onPoint, inert }: {
@@ -82,7 +83,7 @@ export function LearnPage({ linkToken }: { linkToken: string }) {
   const [error, setError] = useState('');
   const open = useCallback(() => {
     setError('');
-    void openLesson({ linkToken }).then((r) => ('error' in r ? setError(r.error) : location.replace(`/t/${r.tableId}`)));
+    void openLesson({ linkToken }).then((r) => ('error' in r ? setError(r.error) : goToTable(r.tableId, 'replace')));
   }, [linkToken]);
   useEffect(open, [open]);
   return (

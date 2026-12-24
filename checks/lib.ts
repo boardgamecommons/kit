@@ -254,4 +254,20 @@ export async function confirmMove(page: Page) {
 export const waitYourTurn = (page: Page) =>
   explained(page, 'waiting for your turn', page.locator('[data-testid=seat-view][data-your-turn=true]').waitFor());
 
+/** Asks the page until it says yes. `waitForFunction` can't ask a question with an async answer: it takes the promise itself for a yes. */
+export async function waitUntil<A>(page: Page, what: string, ask: (arg: A) => Promise<boolean>, arg: A) {
+  for (const end = Date.now() + 30_000; !(await page.evaluate(ask as any, arg)); await page.waitForTimeout(100))
+    if (Date.now() > end) throw new Error(`waited 30 s for ${what}`);
+}
+
+/** Waits until every file of the games on the device is there. */
+export const waitKept = (page: Page) =>
+  waitUntil(page, 'the whole game to be on the device', () => new Promise<boolean>((done) => {
+    const open = indexedDB.open('bgc:local');
+    open.onsuccess = () => {
+      const all = open.result.transaction('games').objectStore('games').getAll();
+      all.onsuccess = () => (open.result.close(), done(all.result.length > 0 && all.result.every((g) => g.complete)));
+    };
+  }), null);
+
 export const median = (xs: number[]) => [...xs].sort((a, b) => a - b)[Math.floor(xs.length / 2)];
