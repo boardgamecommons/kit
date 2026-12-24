@@ -83,6 +83,35 @@ test('a voice note never goes out by surprise', { timeout: 240_000 }, async (t) 
         await page.getByTestId('talk-again').waitFor();
       });
 
+      await t.test('a player can talk again while their last note is on its way, and neither is lost', async () => {
+        const { host, open } = await table(stack, linkToken);
+        const page = await open(b, 'Ana'), said = async (n: number) => { for (const end = Date.now() + 5000; host.sent.length < n; await page.waitForTimeout(20)) assert.ok(Date.now() < end, `${n} sent`); };
+        let answer = (_: { status?: number; body: object }) => {};
+        host.answers.push(() => new Promise((done) => (answer = done)));
+        await hold(page);
+        await said(1);
+        await hold(page); // waits until it records
+        assert.equal(await page.getByTestId('talk-status').innerText(), 'Checking words');
+        assert.equal(host.sent.length, 1, 'they go out in order');
+        host.answers.push(() => ({ status: 503, body: { error: 'And again.' } }));
+        answer({ status: 503, body: { error: 'Try again soon.' } });
+        await page.getByText('And again.').waitFor();
+        assert.equal(await page.getByTestId('talk-problem').count(), 2, 'the first is still there to send');
+        await page.getByTestId('talk-again').first().click();
+        await page.getByText('Try again soon.').waitFor({ state: 'detached' });
+        assert.deepEqual(host.sent.map((s) => host.sent.findIndex((o) => o.note.id === s.note.id)), [0, 1, 0]);
+
+        // Pressed before the last of the sound is in: it starts once that is.
+        await page.evaluate(() => {
+          const stop = MediaRecorder.prototype.stop;
+          MediaRecorder.prototype.stop = function () { setTimeout(() => stop.call(this), 600); };
+        });
+        await hold(page);
+        await page.locator('[data-testid=talk][data-phase=ending]').waitFor();
+        await hold(page);
+        await said(5);
+      });
+
       await t.test('trying again keeps the voice the note was recorded for', async () => {
         const { host, open } = await table(stack, linkToken);
         // Voices that are ready at once and turn every sound upside down.
