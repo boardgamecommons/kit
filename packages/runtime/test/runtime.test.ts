@@ -171,6 +171,7 @@ test('publish, tables, seats, the room, the frame origin and a restart', async (
 
     const liveSpec = open();
     assert.equal((await liveSpec.next()).frame.seq, 1);
+    assert.equal((await liveSpec.next()).absent.s0, 'offline', 'the player whose socket closed above');
     let liveSpecCode = 0;
     const liveSpecClosed = new Promise<void>((done) => liveSpec.ws.addEventListener('close', (e) => { liveSpecCode = e.code; done(); }));
     assert.equal((await call('POST', `/api/v1/versions/${encodeURIComponent(pub.body.versionId)}/revoke`, { reason: 'test' })).status, 200);
