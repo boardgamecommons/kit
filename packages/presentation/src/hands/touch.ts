@@ -7,7 +7,7 @@ import type { SeatId, Touch } from '@boardgamecommons/core';
 import { pressable } from '../point.ts';
 import { LIFT, type Item, type Scene } from '../scene.ts';
 
-export type { HandMoment, Touch } from '@boardgamecommons/core';
+export type { HandMoment, HandShown, Touch } from '@boardgamecommons/core';
 
 export interface Box {
   x: number;

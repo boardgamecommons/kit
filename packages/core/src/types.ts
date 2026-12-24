@@ -215,8 +215,18 @@ export interface ChatSettings {
  * a place on the bare table measured from the player's own side, where 1 is the edge. */
 export type Touch = { on: string } | { x: number; y: number };
 
-/** What a player does with a hand on the table. A touch of null takes the hand away. */
-export type HandMoment = { t: 'touch'; at: Touch | null } | { t: 'knock'; at: Touch } | { t: 'wave' };
+/** What a player does with a hand on the table. A touch of null takes the hand away. `raise` asks for a high five from anyone but
+ * the seats this player `hides`, and `nudge` reminds the player who is due to move. `power` is how hard the table is shaken, 0.35 to 1. */
+export type HandMoment =
+  | { t: 'touch'; at: Touch | null }
+  | { t: 'knock'; at: Touch }
+  | { t: 'wave' }
+  | { t: 'raise'; hides?: SeatId[] }
+  | { t: 'shake'; power: number }
+  | { t: 'nudge'; to: SeatId };
+
+/** What the table is told of it. Every screen makes the same rattle from `seed`. Two hands up at once are a high five. */
+export type HandShown = Exclude<HandMoment, { t: 'shake' | 'raise' }> | { t: 'raise' } | { t: 'shake'; power: number; seed: number } | { t: 'five'; with: SeatId };
 
 /** A seated player who isn't looking: their page is hidden, or no page of theirs is connected. */
 export type Absence = 'away' | 'offline';
@@ -263,6 +273,9 @@ export type ServerMessage =
   | { t: 'reaction'; event: ReactionEvent }
   /** Everyone who came to the table and isn't looking at it now. A connection that hears nothing has nobody to name. */
   | { t: 'presence'; absent: Record<SeatId, Absence> }
-  /** Another player's hand. Passed on and never kept. */
-  | { t: 'hand'; seat: SeatId; hand: HandMoment }
+  /** What a player's hand did. Passed on and never kept. The player hears their own `raise`, `shake`, `five` and `nudge` too: only the room
+   * knows whether they happened. */
+  | { t: 'hand'; seat: SeatId; hand: HandShown }
+  /** Not now: this player may try again in `ms`, or, when that is 0, not this turn. */
+  | { t: 'rest'; what: 'raise' | 'shake' | 'nudge'; ms: number }
   | { t: 'rematch'; tableId: string; initiatedBy: string; /** Everyone was moved round one seat. */ swapped?: boolean };

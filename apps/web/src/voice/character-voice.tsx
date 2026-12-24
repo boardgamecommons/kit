@@ -1,7 +1,7 @@
 // Character voice: off at first, because turning it on downloads 66 MB. Once it's on, a player can hear themselves before anyone else does.
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { FigureId } from '@boardgamecommons/core';
-import { Switch } from '../people.tsx';
+import { Switch } from '../switch.tsx';
 import type { Changer } from './changer.ts';
 import FILES from './files.json' with { type: 'json' };
 import { HoldToTalk } from './hold.tsx';
@@ -9,7 +9,7 @@ import { playNote } from './note.tsx';
 import { wavFile } from './note-file.ts';
 import type { Recorded } from './record.ts';
 
-const KEY = 'bgc:character-voice';
+export const KEY = 'bgc:character-voice';
 const MB = Math.round(Object.values(FILES).reduce((n, f) => n + f.bytes, 0) / 1e6);
 
 /** Whether this player asked for their character's voice. Kept in the browser, and off unless they did. */
@@ -62,7 +62,7 @@ export function CharacterVoice({ changer, figure, muted }: { changer: Changer; f
       setChanging(false);
       await playNote(wavFile(pcm), { id: 'self', seconds: note.seconds, levels: [], words: [] }, () => undefined);
     } catch {
-      setProblem('That didn’t work. Try again.');
+      if (changer.state().at !== 'off') setProblem('That didn’t work. Try again.'); // turned off meanwhile: nothing went wrong
     } finally {
       setChanging(false);
     }

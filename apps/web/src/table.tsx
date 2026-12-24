@@ -3,7 +3,7 @@
 // The table fills the viewport and never scrolls (ADR 0005 (b)5); seats, moves and invite live in a drawer.
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { withNames, CHAT_HISTORY_LIMIT, CHAT_MAX_LENGTH, HOST_PROTOCOL_VERSIONS, INIT, SEAT_SHAPES, agreeProtocol, figureOf, legalIndex, type ChangedOption, type ChatMessage, type ChatSettings, type FigureId, type ClientMessage, type Frame, type GameEvent, type HandMoment, type HudInfo, type HudTool, type Init, type Json, type LobbyState, type Platform, type ReactionEvent, type ReactionId, type ServerMessage, type ToFrame, type ToGame, type ToHands, type ToShell } from '@boardgamecommons/core';
+import { withNames, CHAT_HISTORY_LIMIT, CHAT_MAX_LENGTH, HOST_PROTOCOL_VERSIONS, INIT, SEAT_SHAPES, agreeProtocol, figureOf, legalIndex, type ChangedOption, type ChatMessage, type ChatSettings, type FigureId, type ClientMessage, type Frame, type GameEvent, type HandShown, type HudInfo, type HudTool, type Init, type Json, type LobbyState, type Platform, type ReactionEvent, type ReactionId, type ServerMessage, type ToFrame, type ToGame, type ToHands, type ToShell } from '@boardgamecommons/core';
 import { readHand, type Session } from '@boardgamecommons/core/room';
 import { isLesson, isLocal, serveGame, shortId, type TableSocket } from './local/room.ts';
 import { SEAT_LOST, api, apiUrl, asTester, hangUp, isStorageFailed, joinTable, moveHotSeats, myFigure, openSocket, rememberFigure, removeSeat, saveSettings, seatLost, settings, updateSeatMeta, type ApiError } from './store.ts';
@@ -16,6 +16,7 @@ import { inviteAvailability, type TableSeatInfo } from './seats.ts';
 import { useBackCloses } from './back.ts';
 import { onFrame, onKeep, posted, type Picked } from './pick.ts';
 import { createPace, type Pace } from './pace.ts';
+import { useGestures } from './gestures.ts';
 import { mergeFrameMessage, mergeSpectatorFrame, shouldAckMove } from './frame-sync.ts';
 import { describe } from './log.ts';
 import { FigureChoice, SeatFigure } from './seat-figure.tsx';
@@ -28,6 +29,8 @@ import { Tablist, TabPanel, type TabItem } from './tablist.tsx';
 import { WaitingActions, stopWaiting, useWaitingHere } from './waiting.tsx';
 import { inlineToolAriaLabel } from './tool-label.ts';
 import { ChangedOptions, optionsText } from './options.tsx';
+import { useVoiceKit } from './use-voice.ts';
+import { loadNote, noteIn, offersVoice, sendNote } from './voice/wire.ts';
 import { ChatSwitches, PersonActions, PersonName, ReportButton, usePeople } from './people.tsx';
 import { ReplayBar, type ReplaySpeed } from './replay-bar.tsx';
 import { MOVE_LOG_PAGE_SIZE, queryMoveLog, type LogSortOrder, type PublicLogEntry } from './move-log.ts';
@@ -83,7 +86,7 @@ const SILENT_MS = 2500;
 function useSeat(
   tableId: string,
   token: string | null,
-  handlers?: { onChat?: (msg: ChatMessage) => void; onReaction?: (event: ReactionEvent) => void; onHand?: (seat: string, hand: HandMoment) => void; onChatRefused?: (id: string) => void; onLost?: () => Promise<boolean> },
+  handlers?: { onChat?: (msg: ChatMessage) => void; onReaction?: (event: ReactionEvent) => void; onHand?: (seat: string, hand: HandShown) => void; onRest?: (m: Extract<ServerMessage, { t: 'rest' }>) => void; onChatRefused?: (id: string) => void; onLost?: () => Promise<boolean> },
 ) {
   const [frame, setFrame] = useState<Frame | null>(null);
   const [moreToCome, setMoreToCome] = useState(false);
@@ -217,6 +220,8 @@ function useSeat(
           handlersRef.current?.onReaction?.(m.event);
         } else if (m.t === 'hand') {
           handlersRef.current?.onHand?.(m.seat, m.hand);
+        } else if (m.t === 'rest') {
+          handlersRef.current?.onRest?.(m);
         } else if (m.t === 'presence') {
           setAbsent(m.absent);
         } else if (m.t === 'error') {
@@ -471,11 +476,17 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
   const chatFeedRef = useRef<HTMLDivElement>(null);
   const lastSent = useRef<{ id: string; text: string; toTeam: boolean } | null>(null);
   const handsOn = useRef(false);
+  const gestures = useRef<ReturnType<typeof useGestures> | null>(null);
+  const nudged = useRef<string | null>(null);
   const chatViewStateRef = useRef({ isHidden: (_seat: string): boolean => false, drawerOpen: false, drawerTab: 'table' as 'table' | 'chat' | 'rules' | 'report', chatMuted: false, mySeat: null as string | null, canReadChat: token !== null });
+
+  const [voiceArrived, setVoiceArrived] = useState<ChatMessage[]>([]);
+  useEffect(() => setVoiceArrived([]), [tableId]);
 
   const handleIncomingChat = useCallback((msg: ChatMessage) => {
     const st = chatViewStateRef.current;
     if (!st.canReadChat || st.isHidden(msg.seat)) return;
+    if (!st.chatMuted && msg.seat !== st.mySeat && noteIn(msg)) setVoiceArrived((all) => [...all, msg].slice(-5));
     if (!(st.drawerOpen && st.drawerTab === 'chat') && msg.seat !== st.mySeat) {
       setUnreadCount((c) => c + 1);
     }
@@ -498,7 +509,15 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
   const { frame, lobby, skewMs, message, setMessage, chatMessages, chatSettings, chatError, setChatError, revoked, revokedKind, rematch: rematchEvent, online, absent, busy, send, tell, catchUp, setCanCatchUp, isBehind, moreToCome, tried } = useSeat(tableId, token, {
     onChat: handleIncomingChat,
     onReaction: handleIncomingReaction,
-    onHand: (seat, hand) => handsOn.current && !people.isHidden(seat) && port.current?.postMessage({ t: 'hand', seat, hand } satisfies ToHands),
+    onHand: (seat, hand) => {
+      // Whoever shook it, and whatever this player lets reach them, the table now rests.
+      gestures.current?.heard(seat, hand);
+      if (!handsOn.current || (people.isHidden(seat) && (hand.t !== 'five' || people.isHidden(hand.with)))) return;
+      if (!latest.current.showsGestures && (hand.t === 'shake' || hand.t === 'raise' || hand.t === 'five' || hand.t === 'nudge')) return;
+      if (hand.t === 'shake' && seat !== latest.current.frame?.seat && settings().shakes === false) return;
+      port.current?.postMessage({ t: 'hand', seat, hand } satisfies ToHands);
+    },
+    onRest: (m) => gestures.current?.refused(m, nudged.current),
     onLost,
     onChatRefused: (id) => { // back in the box, to change and send again
       if (lastSent.current?.id !== id || draftRef.current) return;
@@ -533,6 +552,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
   const [picked, setPicked] = useState<Picked>(null);
   const [shownSeq, setShownSeq] = useState<number | null>(null); // the seq the game frame last drew
   const ready = shownSeq !== null; // the frame has a board to show: its code loading is not enough, and until then it is a blank page
+  const [showsGestures, setShowsGestures] = useState(false);
   const [outdated, setOutdated] = useState(false); // the game speaks no Host protocol version this shell does
   const [drawer, setDrawer] = useState<boolean | null>(null); // null: open while seats are empty
   const [summaryDismissed, setSummaryDismissed] = useState(false);
@@ -789,6 +809,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
           reactionTimerRef.current = null;
         }
         setReactionToast(null);
+        setVoiceArrived([]);
       }
       return next;
     });
@@ -805,6 +826,13 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
     send({ t: 'chat', text, clientMessageId: lastSent.current.id, ...(toTeam ? { to: 'team' as const } : {}) });
     setChatDraft('');
   };
+  // A room that is still connecting hasn't said yet.
+  const voice = useVoiceKit(local || shared || token === null ? false : chatSettings === USUAL_CHAT ? null : offersVoice(chatSettings));
+  const loadVoice = useCallback((id: string) => loadNote(tableId, token!, id), [tableId, token]);
+  const voiceTalk = useCallback((seat: string | null, level: number) => {
+    const at = seat ?? chatViewStateRef.current.mySeat;
+    if (at) port.current?.postMessage({ t: 'talk', seat: at, level } satisfies ToHands);
+  }, []);
   const sendReaction = (reaction: ReactionId) => {
     if (token === null) return;
     send({ t: 'reaction', reaction });
@@ -827,7 +855,14 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
   // No hands until the host has said whom this seat blocks.
   handsOn.current = !local && !shared && !replayMode && (token === null || info?.blocked !== undefined);
   const touchShared = handsOn.current && token !== null && shareTouch;
-  const now = { frame: activeFrame, pending: activePending, lapsed: activeLapsed, busy, shellPanelOpen, replayMode, waiting, token, send, tell, hiddenSeats, touchShared };
+  const gesture = useGestures({ on: showsGestures && handsOn.current && token !== null && online && !!frame && frame.seats.some((s) => s !== frame.seat && !frame.bots.includes(s)), frame, hiddenSeats, tell });
+  gestures.current = gesture;
+  /** Does it, and on a phone makes room to see it. */
+  const atTable = (act: () => void) => () => {
+    act();
+    if (overlayDrawer) setDrawer(false);
+  };
+  const now = { frame: activeFrame, pending: activePending, lapsed: activeLapsed, busy, shellPanelOpen, replayMode, waiting, token, send, tell, hiddenSeats, touchShared, showsGestures };
   const latest = useRef(now);
   latest.current = now;
   const post = () => latest.current.frame && port.current?.postMessage({ t: 'frame', frame: latest.current.frame, pending: latest.current.pending, lapsed: latest.current.lapsed } satisfies ToGame);
@@ -853,6 +888,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
     if (settings().shareTouch === false) return setShareTouch(false); // turned off in another tab
     const hand = readHand(said);
     if (!hand) return;
+    if (hand.t === 'raise' || hand.t === 'nudge') return; // the shell's own buttons
     if (hand.t === 'touch') handUp.current = hand.at !== null;
     latest.current.tell(hand);
   };
@@ -890,6 +926,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
     port.current?.close();
     setShownSeq(null);
     setHudInfo(null);
+    setShowsGestures(false);
     const ch = new MessageChannel();
     port.current = ch.port1;
     ch.port1.onmessage = (m: MessageEvent<ToShell>) => {
@@ -914,6 +951,8 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
       if (msg?.t === 'shown') return setShownSeq(msg.seq);
       if (msg?.t === 'catch-up') return void catchUp();
       if (msg?.t === 'hand') return shareHand(msg.hand);
+      if (msg?.t === 'gestures') return setShowsGestures(true);
+      if (msg?.t === 'holding') return gestures.current?.holding(msg.on === true);
       if (msg?.t === 'hud') return setHudInfo(msg.hud ?? null);
       if (msg?.t === 'tool-closed') {
         const btn = inlineToolRefs.current[msg.id];
@@ -990,6 +1029,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
   const timedOutSeats = frame?.timedOutSeats ?? [];
   const activeSeatId = frame?.seat ?? lobby?.seat ?? null;
   const seatList = frame?.seats ?? lobby?.seats ?? [];
+  const canTalk = voice !== null && frame !== null && !arriving && !revokedReason && !leftTable && activeSeatId !== null;
   const isChatHost = token !== null && !shared && activeSeatId !== null && (lobby ? isLobbyHost(lobby) : activeSeatId === seatList.find((s) => !effectiveBots.includes(s)));
   const canLeave = token !== null && !shared && !lesson && !leftTable && !revoked && (frame ? !frame.outcome : !!lobby) && activeSeatId !== null && !effectiveBots.includes(activeSeatId);
   const botNumber = (seat: string) => {
@@ -1620,7 +1660,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
     target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
   const sharedBar = sharedAction?.(shown);
-  const showBottomBar = !arriving && (replayMode || (!actionsUp && showTurnControls) || Boolean(sharedBar));
+  const showBottomBar = !arriving && (replayMode || canTalk || (!actionsUp && showTurnControls) || Boolean(sharedBar));
 
   const confirmReady = pending !== null && !busy && yourTurn;
   const isMac = document.documentElement.dataset.platform === 'macos';
@@ -2081,6 +2121,12 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
               )}
               <section className="seats" aria-label="Seats">
                 <h2>Seats</h2>
+                {gesture.on && (
+                  <div className="table-gestures" role="group" aria-label="At the table">
+                    <button type="button" className="secondary" data-testid="shake-table" aria-disabled={gesture.resting.shake || undefined} onClick={gesture.resting.shake ? undefined : atTable(gesture.shake)}>Shake the table</button>
+                    <button type="button" className="secondary" data-testid="high-five" aria-pressed={gesture.handUp} aria-disabled={gesture.resting.raise || gesture.handUp || undefined} onClick={gesture.resting.raise || gesture.handUp ? undefined : atTable(gesture.raise)}>High five</button>
+                  </div>
+                )}
                 <ul>
                   {seatList.map((seat, i) => {
                     const bot = effectiveBots.includes(seat);
@@ -2126,6 +2172,9 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
                           ) : lobby && !frame && !bot && !occupied ? (
                             <span className="tag">Waiting…</span>
                           ) : null}
+                          {isOther && !people.isHidden(seat) && gesture.mayNudge(seat) && (
+                            <button type="button" className="quiet seat-action" data-testid={`nudge-${seat}`} aria-label={`Nudge ${seatLabel}`} onClick={atTable(() => ((nudged.current = seat), gesture.nudge(seat)))}>Nudge</button>
+                          )}
                           {isSelf && (
                             <button
                               type="button"
@@ -2366,8 +2415,8 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
           </TabPanel>
           <TabPanel id="panel-chat" labelledBy="tab-chat" active={drawerTab === 'chat'} className="drawer-panel drawer-panel-chat">
               <div className="chat-bar">
-                {isChatHost ? (
-                  <button type="button" className="quiet chat-mute-btn" data-testid="chat-settings-toggle" aria-expanded={chatSwitchesOpen} aria-controls={chatSwitchesOpen ? 'chat-switches' : undefined} onClick={() => setChatSwitchesOpen((o) => !o)}>
+                {isChatHost || canTalk ? (
+                  <button type="button" className="quiet chat-mute-btn" data-testid="chat-settings-toggle" aria-expanded={chatSwitchesOpen} aria-controls={chatSwitchesOpen ? 'chat-options' : undefined} onClick={() => setChatSwitchesOpen((o) => !o)}>
                     Chat settings
                   </button>
                 ) : <span className="chat-bar-title">Table Chat</span>}
@@ -2390,7 +2439,12 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
                   <span>{chatMuted ? 'Table chat muted' : 'Mute table chat'}</span>
                 </button>
               </div>
-              {isChatHost && chatSwitchesOpen && <ChatSwitches tableId={tableId} token={token!} settings={chatSettings} />}
+              {chatSwitchesOpen && (isChatHost || canTalk) && (
+                <div id="chat-options">
+                  {isChatHost && <ChatSwitches tableId={tableId} token={token!} settings={chatSettings} />}
+                  {canTalk && <voice.VoiceSettings figure={figureOf(seatList, activeSeatId, frame.figures)} muted={Boolean(settings().muted)} />}
+                </div>
+              )}
               <div ref={chatFeedRef} id="chat-feed" className="chat-feed" data-testid="chat-feed" role="log" aria-live="polite" aria-label="Table chat messages">
                 {token === null ? (
                   <div className="chat-empty">
@@ -2409,6 +2463,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
                     const mine = m.seat === activeSeatId;
                     const canAct = !mine && token !== null && !shared;
                     const personKey = `msg-${m.id}`;
+                    const note = noteIn(m);
                     return (
                       <article
                         key={m.id}
@@ -2427,7 +2482,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
                           {m.team && <span className="tag tag-quiet" data-testid="chat-message-team">{m.team} only</span>}
                           <time className="chat-msg-time" dateTime={new Date(m.ts).toISOString()}>{formatChatTime(m.ts)}</time>
                         </div>
-                        <p className="chat-msg-text">{m.text}</p>
+                        {note && voice ? <voice.ChatNote note={note} from={name(m.seat)} seat={m.seat} load={loadVoice} onTalk={voiceTalk} /> : <p className="chat-msg-text">{m.text}</p>}
                         {canAct && openPerson === personKey && (
                           <PersonActions id={`person-${personKey}`} name={name(m.seat)} seat={m.seat} people={people} onHidden={(what) => setHiddenNotice({ seat: m.seat, name: name(m.seat), what })}>
                             <ReportButton tableId={tableId} token={token} messageId={m.id} />
@@ -2848,9 +2903,31 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
             onExit={exitReplay}
           />
         ) : (
-          <div className="actionbar" role="toolbar" aria-label="Turn actions" inert={overlayDrawer || summaryOpen}>
+          <div className="actionbar" role="toolbar" aria-label={canTalk ? 'Table actions' : 'Turn actions'} inert={overlayDrawer || summaryOpen}>
             {sharedBar}
             {!actionsUp && turnButtons}
+            {canTalk && (
+              <voice.TalkBar
+                key={tableId}
+                Figure={SeatFigure}
+                figure={figureOf(seatList, activeSeatId, frame.figures)}
+                arrived={(info?.blocked === undefined ? [] : voiceArrived).filter((m) => !people.isHidden(m.seat)).map((m) => ({ note: noteIn(m)!, seat: m.seat, from: name(m.seat), figure: figureOf(seatList, m.seat, frame.figures), place: Math.max(0, seatList.indexOf(m.seat)) }))}
+                onHeard={(id) => setVoiceArrived((all) => all.filter((m) => m.id !== id))}
+                send={(note) => sendNote(tableId, token!, note)}
+                load={loadVoice}
+                newId={newId}
+                onTalk={voiceTalk}
+                onRecording={(on) => gestures.current?.holding(on, 'talk')}
+                onSettings={() => {
+                  setDrawerTab('chat');
+                  setChatSwitchesOpen(true);
+                  setDrawer(true);
+                }}
+                covered={overlayDrawer || summaryOpen}
+                teamOnly={toTeam}
+                muted={Boolean(settings().muted)}
+              />
+            )}
           </div>
         )
       )}

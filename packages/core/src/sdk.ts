@@ -1,7 +1,7 @@
 // Shell <-> game frame protocol. The game UI runs in a cross-origin sandboxed iframe with no network;
 // it only ever sees Frames (already projected for its seat) and can only propose moves.
 import type { GameStory } from './story.ts';
-import type { Frame, HandMoment, Json, SeatId } from './types.ts';
+import type { Frame, HandMoment, HandShown, Json, SeatId } from './types.ts';
 
 /** Host OS family used only to tune HUD material tokens; layouts follow window width and input type (ADR 0007). */
 export type Platform = 'ios' | 'macos' | 'windows' | 'android' | 'other';
@@ -47,13 +47,20 @@ export type Settings = {
   graphics?: GraphicsTier;
   /** False: other players don't see this one point, knock or wave. */
   shareTouch?: boolean;
+  /** False: another player's shake doesn't reach this table. */
+  shakes?: boolean;
   /** How strongly pieces vibrate in the hand, on the phones that can. Light when left out. */
   vibration?: 'off' | 'light' | 'strong';
 };
 export type AudioSettings = Pick<Settings, 'muted' | 'ambient' | 'volume'>;
+/** How long a hand stays up for a high five. */
+export const RAISE_MS = 6_000;
 /** Other players' hands. `hands` comes first, and again on each change: whose are hidden here, and whether this player's may be sent. Until it
  * has come, the table shows no hands and sends none. */
-export type ToHands = { t: 'hands'; hidden: SeatId[]; share: boolean } | { t: 'hand'; seat: SeatId; hand: HandMoment };
+export type ToHands = { t: 'hands'; hidden: SeatId[]; share: boolean } | { t: 'hand'; seat: SeatId; hand: HandShown }
+  /** How loud a player's own voice is right now, 0 to 1, while a note plays here. 0 ends it. For
+   * the player's own seat it says only that they are recording, always as the same number. */
+  | { t: 'talk'; seat: SeatId; level: number };
 /** Everything the shell sends on the port. connectToShell applies `settings`, `platform` and `panel-open` itself; the game UI sees only ToGame. */
 export type ToFrame =
   | ToGame
@@ -90,6 +97,11 @@ export type ToShell =
   | ({ t: 'story' } & StoryAnswer)
   /** What this player's finger does on the bare table. */
   | { t: 'hand'; hand: HandMoment }
+  /** This game shows hands, shakes, high fives and nudges. The shell offers those last three, and passes them on, only to a game that says so:
+   * one built with an older Kit would take each for a wave. */
+  | { t: 'gestures' }
+  /** This player has a piece in the hand, or has let go of it: a phone that moves meanwhile isn't being shaken. */
+  | { t: 'holding'; on: boolean }
   | { t: 'shown'; seq: number }
   | { t: 'size'; height: number; viewport?: number };
 
@@ -126,6 +138,7 @@ export type ShellBridge = {
   /** Calls `handler` with whose hands to show, and with each thing another player's hand does. */
   onHands(handler: (msg: ToHands) => void): void;
   sendHand(hand: HandMoment): void;
+  holding(on: boolean): void;
   setContrast(contrast: 'more' | 'standard'): void;
   saveAudio(audio: AudioSettings): void;
   saveGraphics(graphics: GraphicsTier): void;
@@ -159,7 +172,7 @@ export function connectToShell(onFrame: (msg: ToGame) => void): Promise<ShellBri
         } else if (msg?.t === 'point') {
           pointed = msg.ids;
           for (const listener of pointListeners) listener(pointed, msg.focus === true);
-        } else if (msg?.t === 'hands' || msg?.t === 'hand') {
+        } else if (msg?.t === 'hands' || msg?.t === 'hand' || msg?.t === 'talk') {
           return hands(msg); // nothing changes size, so nothing is measured
         } else if (msg?.t === 'story') {
           tell(msg.frame).then(
@@ -197,8 +210,12 @@ export function connectToShell(onFrame: (msg: ToGame) => void): Promise<ShellBri
           return () => pointListeners.delete(handler);
         },
         onStory: (handler) => void (tell = handler),
-        onHands: (handler) => void (hands = handler),
+        onHands: (handler) => {
+          hands = handler;
+          send({ t: 'gestures' });
+        },
         sendHand: (hand) => send({ t: 'hand', hand }),
+        holding: (on) => send({ t: 'holding', on }),
         setContrast: (contrast) => send({ t: 'contrast', contrast }),
         saveAudio: (audio) => send({ t: 'audio', audio }),
         saveGraphics: (graphics) => send({ t: 'graphics', graphics }),
