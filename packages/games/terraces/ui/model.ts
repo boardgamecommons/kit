@@ -2,7 +2,7 @@
 // Both renderers (through art.ts) and the accessibility mirror read it. Which tile you are
 // about to place is a local choice (`local`), not a move, until you tap a square.
 import { SEAT_SHAPES, type Frame, type ToGame } from '@boardgamecommons/core';
-import { formatSeat, indexOf, type Item, type Label, type Scene } from '@boardgamecommons/presentation';
+import { formatSeat, indexOf, type FigureSpot, type Item, type Label, type Scene } from '@boardgamecommons/presentation';
 
 export type TileKind = 'herb' | 'bloom' | 'vine' | 'pond';
 export const KIND_LABEL: Record<TileKind, string> = { herb: 'Herb', bloom: 'Bloom', vine: 'Vine', pond: 'Pond' };
@@ -21,9 +21,11 @@ export type Thing =
   /** A square of the garden. `offer` is the tile that would go here, with its points and the sides it would join. */
   | (Item & { kind: 'cell'; taken: boolean; legal: boolean; offer: TileKind | null; points: number; joins: number })
   /** A tile, in your rack or in the garden. `joins` has a bit per side that meets its own kind (1 up, 2 right, 4 down, 8 left). */
-  | (Item & { kind: 'tile'; tile: TileKind; joins: number; laid: boolean; bed: string[] })
+  | (Item & { kind: 'tile'; tile: TileKind; joins: number; laid: boolean; bed: string[]; back?: boolean })
   | (Item & { kind: 'bag'; count: number })
-  | (Item & { kind: 'seat'; tiles: number; active: boolean; back: number });
+  /** Where a tile from the bag may be let go. */
+  | (Item & { kind: 'zone' })
+  | (Item & { kind: 'seat'; tiles: number; active: boolean; back: number; aside: number });
 export type GardenScene = Scene<Thing> & {
   garden: { x: number; y: number; size: number; across: number; rail: number };
   rack: { x: number; y: number; w: number; h: number; lip: number };
@@ -90,6 +92,7 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean, local: str
 
   // Seats: down the left side of a wide table, across the top of a phone.
   const n = f.seats.length;
+  const figures: FigureSpot[] = [];
   const plate = wide ? { w: 226, h: 118 } : { w: (W - 16 - (n - 1) * 8) / n, h: 66 };
   f.seats.forEach((seat, i) => {
     const [x, y] = wide ? [18, 350 - (n * (plate.h + 18) - 18) / 2 + i * (plate.h + 18)] : [8 + i * (plate.w + 8), 8];
@@ -97,11 +100,16 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean, local: str
     const score = v.scores[seat] ?? 0;
     const tiles = v.handSizes[seat] ?? 0;
     const active = !f.outcome && f.activeSeats.includes(seat);
-    items.push({ id: `seat:${seat}`, kind: 'seat', x, y, ...plate, label: `${name}: ${score} points, ${tiles} tiles`, tiles: wide || n < 4 ? tiles : 0, active, back: wide ? 38 : 20 });
+    // Each player stands at the right of their plate, with the tiles they hold beside them. A phone's plate for three or four is too narrow
+    // for that, so its tiles are left to the seat's label and its name goes under the player.
+    const slim = !wide && n > 2;
+    const stand = wide ? 92 : slim ? 46 : 54;
+    items.push({ id: `seat:${seat}`, kind: 'seat', x, y, ...plate, label: `${name}: ${score} points, ${tiles} tiles`, tiles: slim ? 0 : tiles, active, back: wide ? 22 : 20, aside: stand * 0.95 });
+    figures.push({ seat, x: x + plate.w - stand / 2 - (wide ? 4 : 0), y: y + (slim ? 40 : plate.h - (wide ? 8 : 5)), size: stand });
     const ink = '#2a1c10';
     labels.push(
-      { id: `name:${seat}`, x: x + (wide ? 16 : 10), y: y + (wide ? 28 : 18), text: `${SEAT_SHAPES[i % SEAT_SHAPES.length]} ${name}`, size: wide ? 19 : 13, align: 'start', look: 'strong', colour: ink },
-      { id: `score:${seat}`, x: x + (wide ? 16 : 10), y: y + (wide ? 78 : 46), text: String(score), size: wide ? 46 : 26, align: 'start', look: 'strong', colour: ink },
+      { id: `name:${seat}`, x: x + (wide ? 16 : 10), y: y + (wide ? 28 : slim ? 54 : 18), text: `${SEAT_SHAPES[i % SEAT_SHAPES.length]} ${name}`, size: wide ? 19 : 13, align: 'start', look: 'strong', fit: plate.w - (wide ? 18 : 14) - (slim ? 0 : stand * 0.86), colour: ink },
+      { id: `score:${seat}`, x: x + (wide ? 16 : 10), y: y + (wide ? 78 : slim ? 25 : 46), text: String(score), size: wide ? 46 : 26, align: 'start', look: 'strong', colour: ink },
     );
   });
 
@@ -178,6 +186,7 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean, local: str
       selected: h.tile === tile,
       raise: waiting ? 6 : 12,
       draggable: !waiting && v.phase === 'place' && f.seat !== null && f.activeSeats.includes(f.seat),
+      side: 'face',
       tile: h.kind,
       joins: 0,
       laid: false,
@@ -188,6 +197,13 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean, local: str
 
   const drawMove = { kind: 'draw' } as const;
   const sack = wide ? { x: 990, y: 350, w: 150, h: 176 } : { x: 272, y: 508, w: 108, h: 126 };
+  // The tile you are about to draw, face down and out of sight behind the bag until a hand takes it.
+  const drawIndex = indexOf(f.legalMoves, drawMove);
+  if (v.bag > 0 && f.seat !== null) {
+    const free = { x: spot.x + v.hand.length * (spot.size + 4), y: spot.y, w: spot.size, h: spot.size };
+    if (drawIndex !== undefined) items.push({ id: 'rack', kind: 'zone', unseen: true, x: rack.x - rack.w * 0.15, y: rack.y - rack.h * 0.25, w: rack.w * 1.3, h: rack.h * 1.5, label: '', dropTarget: true, rest: free });
+    items.push({ id: 'next', kind: 'tile', x: sack.x + (sack.w - spot.size) / 2, y: sack.y + (sack.h - spot.size) / 2, w: spot.size, h: spot.size, label: '', side: 'back', back: true, unseen: true, tile: 'herb', joins: 0, laid: false, bed: [], onto: ['rack'], draggable: drawIndex !== undefined });
+  }
   items.push({
     id: 'bag',
     kind: 'bag',
@@ -195,7 +211,8 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean, local: str
     label: v.bag > 0 ? `Bag, ${v.bag} tiles. Draw one` : 'Bag, empty. End your turn',
     move: f.seat === null ? undefined : drawMove,
     about: v.bag > 0 ? 'Drawing refills your rack and ends your turn.' : 'With the bag empty, this only ends your turn.',
-    moveIndex: indexOf(f.legalMoves, drawMove),
+    moveIndex: drawIndex,
+    brings: drawIndex !== undefined && v.bag > 0 ? 'next' : undefined,
     selected: p?.kind === 'draw',
     count: v.bag,
     data: { action: 'draw' },
@@ -210,6 +227,7 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean, local: str
     confirmLabel: placing ? `Place ${KIND_LABEL[chosen!]} +${placing}` : p?.kind === 'draw' ? (v.bag > 0 ? 'Draw tile' : 'End turn') : undefined,
     items,
     labels,
+    figures,
     garden,
     rack,
   };

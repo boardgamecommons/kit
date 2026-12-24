@@ -45,6 +45,8 @@ export type Settings = {
   turnSound?: boolean;
   notifications?: boolean;
   graphics?: GraphicsTier;
+  /** How strongly pieces vibrate in the hand, on the phones that can. Light when left out. */
+  vibration?: 'off' | 'light' | 'strong';
 };
 export type AudioSettings = Pick<Settings, 'muted' | 'ambient' | 'volume'>;
 /** Everything the shell sends on the port. connectToShell applies `settings`, `platform` and `panel-open` itself; the game UI sees only ToGame. */
@@ -189,14 +191,15 @@ export function connectToShell(onFrame: (msg: ToGame) => void): Promise<ShellBri
   });
 }
 
-/** Applies settings to a document: root font size, data-motion, and optional contrast, muted, and graphics overrides. */
-export function applySettings({ text, motion, contrast, muted, graphics }: Settings, doc: Document = document): void {
+/** Applies settings to a document: root font size, data-motion, and optional contrast, muted, graphics and vibration overrides. */
+export function applySettings({ text, motion, contrast, muted, graphics, vibration }: Settings, doc: Document = document): void {
   doc.documentElement.style.fontSize = `${Number(text)}%`;
   doc.documentElement.dataset.motion = motion;
   if (contrast === 'more' || contrast === 'standard') doc.documentElement.dataset.contrast = contrast;
   else if (contrast === 'auto') delete doc.documentElement.dataset.contrast;
   if (typeof muted === 'boolean') doc.documentElement.dataset.muted = muted ? 'true' : 'false';
   if (graphics) doc.documentElement.dataset.graphics = graphics;
+  if (vibration) doc.documentElement.dataset.vibration = vibration;
 }
 
 /** Index of `move` in the frame's legal moves, or -1. */

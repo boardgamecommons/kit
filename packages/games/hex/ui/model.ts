@@ -1,7 +1,7 @@
 // Hex's semantic presentation model: the rhombus board, edge goals and stones. Both renderers (through art.ts) and the mirror
 // read it. Every cell is a target, legal or not, so a tap on a taken cell is explained by the shell.
 import { SEAT_SHAPES, type Frame, type ToGame } from '@boardgamecommons/core';
-import { formatSeat, hexLayout, indexOf, type HexLayout, type Item, type Label, type Scene } from '@boardgamecommons/presentation';
+import { formatSeat, hexLayout, indexOf, type HexLayout, type FigureSpot, type Item, type Label, type Scene } from '@boardgamecommons/presentation';
 
 export interface HexView {
   board: { n: number; cells: (string | null)[] };
@@ -172,6 +172,8 @@ export function model({ frame: f, pending }: ToGame, narrow = false): HexScene {
         about: take ? 'Taking this stone swaps your sides.' : owner !== null ? 'Stones never move.' : 'A stone here joins your stones on the six cells around it.',
         selected: take ? swapping : selected,
         short: coord(q, r),
+        dropTarget: owner === null && moveIndex !== undefined,
+        brings: owner === null && moveIndex !== undefined ? 'supply' : undefined,
         preview: owner === null && (moveIndex !== undefined || selected) ? { light: group(v, q, r, v.seats[mine]) } : undefined,
         data: { cell: `${q},${r}` },
       });
@@ -210,10 +212,16 @@ export function model({ frame: f, pending }: ToGame, narrow = false): HexScene {
 
   // Top right belongs to the opponent and bottom left to you, the two corners the board leaves free.
   const plate = narrow ? { w: 168, h: 74 } : { w: 232, h: 104 };
+  const stand = narrow ? 84 : 132;
+  const figures: FigureSpot[] = [];
   v.seats.forEach((seat, i) => {
     const owner = i as Side;
     const you = f.seat === null ? owner === 0 : owner === mine;
-    const [x, y] = you ? [narrow ? 10 : 34, H - plate.h - (narrow ? 14 : 40)] : [W - plate.w - (narrow ? 10 : 34), narrow ? 14 : 40];
+    const [x, y] = you ? [narrow ? 10 : 34, H - plate.h - (narrow ? 14 : 40)] : [W - plate.w - (narrow ? 10 : 34), narrow ? 14 : 150];
+    // Each player stands at the right of their plate, on its top edge where there is room: left of that is where your stones wait. On a phone
+    // you stand beside your plate, and your opponent below theirs, in the corners the board leaves free.
+    const feet = !narrow ? { x: x + plate.w - stand / 2, y: y - 4 } : you ? { x: x + plate.w + 38, y: H - 12 } : { x: x + plate.w - stand / 2, y: y + plate.h + 88 };
+    figures.push({ seat, ...feet, size: narrow && you ? 72 : stand, tone: COLOURS.table.stone[owner] });
     const goal = owner === 0 ? 'Top to bottom' : 'Left to right';
     const name = formatSeat(f, seat);
     items.push({ id: `seat:${i}`, kind: 'seat', x, y, ...plate, owner, active: !v.winner && f.activeSeats.includes(seat), label: `${SEAT_SHAPES[i]} ${name}: connects ${owner === 0 ? 'top ↔ bottom' : 'left ↔ right'}` });
@@ -224,6 +232,15 @@ export function model({ frame: f, pending }: ToGame, narrow = false): HexScene {
     );
   });
 
+  // Your stones, in a heap by your name. The top one is the one you take.
+  if (f.seat !== null && !v.winner) {
+    const size = radius * 1.5 * (narrow ? 1.5 : 1.25);
+    const [x, y] = [narrow ? 10 : 34, H - plate.h - (narrow ? 14 : 40)];
+    const yours = f.activeSeats.includes(f.seat);
+    for (const [id, dx, dy] of [['heap:0', 1.02, 0.12], ['heap:1', 0.5, -0.62], ['supply', 0, 0]] as const)
+      stones.push({ id, kind: 'stone', x: x + (narrow ? 0.3 + dx : dx * 0.9) * size, y: y + (dy - 1.25) * size, w: size, h: size, label: '', owner: mine, last: false, won: false, stuff: 'stone', draggable: yours && id === 'supply' });
+  }
+
   return {
     width: W,
     height: H,
@@ -231,6 +248,7 @@ export function model({ frame: f, pending }: ToGame, narrow = false): HexScene {
     confirmLabel: swapping ? 'Swap sides' : p?.kind === 'place' ? `Place ${coord(p.q!, p.r!)}` : undefined,
     items: [...items, ...stones],
     labels,
+    figures,
     n,
     layout,
     radius,
