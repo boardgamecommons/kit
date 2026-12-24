@@ -43,7 +43,7 @@ export function useModalIsolation({
 }
 
 /** The page's header and content, with the header out of reach while a modal inside the content is open. */
-export function ModalShell({ header, children }: { header: ReactNode; children: ReactNode }) {
+export function ModalShell({ header, below, children }: { header: ReactNode; below?: ReactNode; children: ReactNode }) {
   const headerRef = useRef<HTMLElement>(null);
   const activeIdsRef = useRef<Set<string>>(new Set());
   const [modalActive, setModalActiveState] = useState(false);
@@ -69,6 +69,7 @@ export function ModalShell({ header, children }: { header: ReactNode; children: 
       <header ref={headerRef} className="top" inert={modalActive} aria-hidden={modalActive || undefined}>
         {header}
       </header>
+      {below && <div inert={modalActive}>{below}</div>}
       {children}
     </ModalShellContext.Provider>
   );

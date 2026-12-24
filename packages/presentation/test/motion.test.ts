@@ -123,3 +123,48 @@ test('a piece that leaves goes where the new scene says, not where the old one g
   m.tick(300);
   assert.ok(pose(m, 'coins').x > 55, 'towards Ben');
 });
+
+test('a shake rattles every loose piece, and each ends exactly where it was', () => {
+  const m = new Motion();
+  const s = scene(item('board', 0), item('a', 20, { tilt: 90 }), item('b', 40), item('held', 60));
+  const o = opts({ height: (i) => (i.id === 'board' ? 0 : 1), drag: { id: 'held', dx: 3, dy: 4 } });
+  m.sync(s, null, o);
+  rest(m);
+  const before = structuredClone(m.poses());
+  m.shake({ seed: 4321, power: 1 });
+  m.tick(120);
+  const during = m.poses();
+  for (const [i, p] of during.entries()) {
+    const moved = p.x !== before[i].x || p.y !== before[i].y || p.up !== before[i].up;
+    assert.equal(moved, ['a', 'b'].includes(p.id), p.id);
+  }
+  rest(m);
+  assert.deepEqual(m.poses(), before);
+});
+
+test('the same seed is the same rattle, another is not, and a piece that moves meanwhile still arrives', () => {
+  const run = (seed: number) => {
+    const m = new Motion();
+    const a = scene(item('a', 0));
+    m.sync(a, null, opts());
+    m.shake({ seed, power: 0.5 });
+    m.sync(scene(item('a', 80)), a, opts());
+    m.tick(100);
+    const { x, y } = pose(m, 'a');
+    rest(m);
+    assert.deepEqual([pose(m, 'a').x, pose(m, 'a').y, pose(m, 'a').tilt], [85, 5, 0]);
+    return `${x} ${y}`;
+  };
+  assert.equal(run(7), run(7));
+  assert.notEqual(run(7), run(8));
+});
+
+test('turning motion off part way stops a shake at once', () => {
+  const m = new Motion();
+  const s = scene(item('a', 0));
+  m.sync(s, null, opts());
+  m.shake({ seed: 1, power: 1 });
+  m.tick(100);
+  m.sync(s, s, opts({ move: false }));
+  assert.deepEqual([pose(m, 'a').x, pose(m, 'a').up, m.busy], [5, 0, false]);
+});

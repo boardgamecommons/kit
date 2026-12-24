@@ -98,7 +98,7 @@ const CSS = `
 [data-motion="off"] .note-scream i { animation: none; }
 `;
 
-export function VoiceNote({ note, from, load, onTalking, onProblem, showWords = true }: {
+export function VoiceNote({ note, from, load, onTalking, onProblem, showWords = true, play = false }: {
   note: VoiceNoteInfo;
   /** Who sent it, as the chat names them. */
   from: string;
@@ -106,6 +106,8 @@ export function VoiceNote({ note, from, load, onTalking, onProblem, showWords = 
   onTalking?(talking: Talking | null): void;
   onProblem(text: string): void;
   showWords?: boolean;
+  /** Plays it now, without a tap. */
+  play?: boolean;
 }) {
   const [at, setAt] = useState<{ share: number; scream: boolean } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -139,6 +141,11 @@ export function VoiceNote({ note, from, load, onTalking, onProblem, showWords = 
       if (live.current) setBusy(false);
     }
   };
+  const start = useRef(toggle);
+  start.current = toggle;
+  useEffect(() => {
+    if (play && !mine.current) void start.current();
+  }, [play]);
   return (
     <div className="note" data-testid="voice-note" data-playing={at ? true : undefined}>
       <style href="bgc-note" precedence="default">{CSS}</style>
