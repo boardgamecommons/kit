@@ -3,7 +3,8 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ChangedOptions } from './options.tsx';
 import { RecoveryPanel, isCapError } from './recovery.tsx';
-import { api, lastNickname, saveSeat, testerId, type ApiError, type LocalSeat } from './store.ts';
+import { useSeating } from './account.tsx';
+import { api, saveSeat, testerId, type ApiError, type LocalSeat } from './store.ts';
 import type { TableInfo } from './table.tsx';
 
 /** The game and its host, from what the host says about the table: "Hex with Priya". */
@@ -13,13 +14,17 @@ export function arrivalTitle(info: Pick<TableInfo, 'gameName' | 'seats'> | null)
   return `${info.gameName?.trim() || 'Table'}${host ? ` with ${host}` : ''}`;
 }
 
-export function Arrival({ tableId, info, onSeated, onWatch, initialError = '' }: {
+export function Arrival({ tableId, info, onSeated, onWatch, initialError = '', looking = null }: {
   tableId: string;
   info: TableInfo | null;
   onSeated(seat: LocalSeat): void;
   onWatch(): void;
   initialError?: string;
+  /** Set while a signed-in player's own seat here is being looked for, or once that could not be done. Asking them to sit down
+   * now could give them a second seat. */
+  looking?: null | { failed: boolean; again(): void; asGuest(): void };
 }) {
+  const seating = useSeating();
   const [error, setError] = useState<ApiError | null>(initialError ? { error: initialError, status: 0 } : null);
   const [busy, setBusy] = useState<'join' | 'reclaim' | null>(null);
   const nameRef = useRef<HTMLInputElement>(null);
@@ -34,12 +39,12 @@ export function Arrival({ tableId, info, onSeated, onWatch, initialError = '' }:
     const r = await api('POST', `/tables/${tableId}/${kind}`, body);
     setBusy(null);
     if (r.error) setError(r);
-    else onSeated(saveSeat(tableId, r.token, r.nickname ?? body.nickname, r.gameName));
+    else onSeated(saveSeat(tableId, r.token, r.nickname ?? body.nickname, r.gameName, { remember: !seating.name, guest: seating.guest }));
   };
   const onSubmit = (kind: 'join' | 'reclaim') => (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const field = (name: string) => String(new FormData(e.currentTarget).get(name) ?? '').trim();
-    void send(kind, kind === 'join' ? { nickname: field('nickname'), testerId: testerId() } : { code: field('code'), testerId: testerId() });
+    void send(kind, kind === 'join' ? { nickname: seating.name ?? field('nickname'), testerId: testerId() } : { code: field('code'), testerId: testerId() });
   };
 
   const openSeats = info?.seats.filter((s) => !s.bot && s.nickname === null).length ?? 0;
@@ -47,7 +52,7 @@ export function Arrival({ tableId, info, onSeated, onWatch, initialError = '' }:
   const full = lostRace || (info !== null && openSeats === 0);
   const capped = isCapError(error) && !lostRace;
   const openTableId = error?.openTableId ?? info?.openTableId;
-  const status = !info ? '\u00a0'
+  const status = !info || (looking && !looking.failed) ? '\u00a0'
     : info.revoked ? 'Withdrawn'
     : full ? (info.phase === 'ended' ? 'Game over' : 'Table full')
     : `${openSeats} of ${info.seats.length} ${info.seats.length === 1 ? 'seat' : 'seats'} open`;
@@ -61,6 +66,16 @@ export function Arrival({ tableId, info, onSeated, onWatch, initialError = '' }:
         <p className="msg" data-testid="message" role="alert">This game version was withdrawn: {info.revoked}</p>
       ) : capped && error ? (
         <RecoveryPanel error={error} linkToken={info?.linkToken} onWatch={onWatch} audience="player" />
+      ) : looking ? (
+        <div className="dock-form" data-testid="looking-for-seat" aria-busy={!looking.failed}>
+          {looking.failed && (
+            <>
+              <p className="msg" data-testid="message" role="alert">Your account can’t be reached</p>
+              <button type="button" className="primary" onClick={looking.again}>Try again</button>
+              <button type="button" className="quiet" data-testid="play-as-other" onClick={looking.asGuest}>Play as guest</button>
+            </>
+          )}
+        </div>
       ) : full ? (
         <div className="dock-form">
           <button type="button" className="primary" data-testid="watch-live" onClick={onWatch}>Watch</button>
@@ -69,11 +84,11 @@ export function Arrival({ tableId, info, onSeated, onWatch, initialError = '' }:
         </div>
       ) : (
         <form className="dock-form" onSubmit={onSubmit('join')}>
-          <label htmlFor="nickname">Your name</label>
-          <input ref={nameRef} id="nickname" name="nickname" autoComplete="nickname" enterKeyHint="go" maxLength={40} required defaultValue={lastNickname()} />
+          {seating.field('Your name', { ref: nameRef })}
           <button className="primary" data-testid="join" aria-busy={busy === 'join' || undefined} disabled={busy !== null}>
             {busy === 'join' ? 'Sitting down…' : 'Take a seat'}
           </button>
+          {seating.other}
           <button type="button" className="quiet" data-testid="watch-live" onClick={onWatch}>Watch</button>
         </form>
       )}

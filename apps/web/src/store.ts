@@ -11,6 +11,8 @@ export type SeatEntry = {
   result?: MatchOutcomeResult;
   score?: number | null;
   endedAt?: number;
+  /** Taken as a guest by someone signed in: it stays out of their account, and so does its rematch. */
+  guest?: true;
 };
 type Seats = Record<string, SeatEntry>;
 export type LocalSeat = { token: string; nickname: string; id?: string };
@@ -41,13 +43,22 @@ export function seats(): Seats {
   return { ...stored, ...memorySeats };
 }
 
-/** `remember` offers the nickname again at the next table. */
-export function saveSeat(tableId: string, token: string, nickname: string, game?: string, remember = true) {
+export type SeatKind = {
+  /** Offers the nickname again at the next table. */
+  remember?: boolean;
+  /** Chosen by a signed-in player who sat down as a guest. */
+  guest?: boolean;
+  /** The seat came from the player's account, so it is there already. */
+  linked?: boolean;
+};
+
+export function saveSeat(tableId: string, token: string, nickname: string, game?: string | null, { remember = true, guest = false, linked = false }: SeatKind = {}) {
   const prev = seats();
   const entry: SeatEntry = {
     token,
     nickname,
     ...(game ? { game } : prev[tableId]?.game ? { game: prev[tableId].game } : {}),
+    ...(guest ? { guest: true } : {}),
   };
   memorySeats[tableId] = entry;
   const all = { ...prev, [tableId]: entry };
@@ -58,7 +69,7 @@ export function saveSeat(tableId: string, token: string, nickname: string, game?
     markStorageFailed();
   }
   try {
-    dispatchEvent(new CustomEvent('bgc:seat-saved', { detail: { tableId, token } }));
+    dispatchEvent(new CustomEvent('bgc:seat-saved', { detail: { tableId, token, guest, linked } }));
   } catch {}
   return entry;
 }
@@ -319,12 +330,12 @@ export const wsUrl = (tableId: string, token: string | null = null) => {
 };
 
 /** Joins an existing table with `nickname`, saves the seat token, and returns `{ token }` or `{ error }`. */
-export async function joinTable(tableId: string, nickname: string) {
+export async function joinTable(tableId: string, nickname: string, kind?: SeatKind) {
   const existing = seats()[tableId];
   if (existing) return { token: existing.token };
   const j = await api('POST', `/tables/${tableId}/join`, { nickname, testerId: testerId() });
   if (j.error) return j as ApiError;
-  saveSeat(tableId, j.token, nickname, j.gameName);
+  saveSeat(tableId, j.token, nickname, j.gameName, kind);
   return { token: j.token as string };
 }
 
@@ -354,13 +365,13 @@ export function setLocalPlay(on: boolean) {
 }
 
 /** Starts a table on a private link with bots in `bots`, seats this browser, and returns the table id. */
-export async function startTable(linkToken: string, seatCount: number, bots: number[], nickname: string, turnSeconds?: number, botDifficulty?: BotDifficulty, visibility: TableVisibility = 'private', options?: OptionValues) {
+export async function startTable(linkToken: string, seatCount: number, bots: number[], nickname: string, turnSeconds?: number, botDifficulty?: BotDifficulty, visibility: TableVisibility = 'private', options?: OptionValues, kind?: SeatKind) {
   if (localPlay && bots.length === seatCount - 1 && !turnSeconds && visibility === 'private') {
     const here = await startLocalTable({ linkToken, seats: seatCount, bots, nickname, botDifficulty, options });
     // A browser that can't run or keep the game still plays it at a host's table.
     if (!('error' in here)) {
       try {
-        rememberNickname(nickname);
+        if (kind?.remember !== false) rememberNickname(nickname);
       } catch {}
       return here;
     }
@@ -369,7 +380,7 @@ export async function startTable(linkToken: string, seatCount: number, bots: num
   const id = testerId();
   const t = await api('POST', '/tables', { linkToken, seats: seatCount, bots, ...(botDifficulty ? { botDifficulty } : {}), ...(options ? { options } : {}), turnSeconds, testerId: id, visibility, nickname });
   if (t.error) return t as ApiError;
-  const j = await joinTable(t.tableId, nickname);
+  const j = await joinTable(t.tableId, nickname, kind);
   if ('error' in j) return j;
   return { tableId: t.tableId as string };
 }
