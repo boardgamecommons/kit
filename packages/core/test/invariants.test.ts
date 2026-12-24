@@ -7,6 +7,7 @@ import crokinole from '@boardgamecommons/game-crokinole';
 import go from '@boardgamecommons/game-go';
 import backgammon from '@boardgamecommons/game-backgammon';
 import cribbage from '@boardgamecommons/game-cribbage';
+import draughts from '@boardgamecommons/game-draughts';
 import loadedWords from '@boardgamecommons/game-loaded-words';
 import euchre from '@boardgamecommons/game-euchre';
 import reversi from '@boardgamecommons/game-reversi';
@@ -17,7 +18,7 @@ import {
   type Game, type GameHost, type Json, type MatchInit, type SeatId,
 } from '../src/index.ts';
 
-const GAMES: Game[] = [hearts as unknown as Game, hex as unknown as Game, terraces as unknown as Game, go, reversi as unknown as Game, chess, backgammon, spades as unknown as Game, cribbage as unknown as Game, loadedWords, euchre as unknown as Game, crokinole];
+const GAMES: Game[] = [hearts as unknown as Game, hex as unknown as Game, terraces as unknown as Game, go, reversi as unknown as Game, chess, draughts, backgammon, spades as unknown as Game, cribbage as unknown as Game, loadedWords, euchre as unknown as Game, crokinole];
 const seatsOf = (game: Game): SeatId[] => Array.from({ length: game.maxSeats }, (_, i) => `s${i}`);
 const seedHex = (suite: string, gameId: string, seed: number) => sha256Hex(`invariants:${suite}:${gameId}:${seed}`);
 const failCtx = (gameId: string, seed: number, seq: number, msg: string) => `[${gameId} seed=${seed} seq=${seq}] ${msg}`;
@@ -108,8 +109,8 @@ test('undo barriers: randomized undo restores stateHash before reveals and is re
     // Every flick of Crokinole wobbles, so none can be undone.
     if (['backgammon', 'spades', 'euchre', 'crokinole'].includes(game.id)) assert.equal(sawAcceptedUndo, false, failCtx(game.id, 0, 0, 'a final move was undone'));
     else assert.ok(sawAcceptedUndo, failCtx(game.id, 0, 0, 'never exercised an accepted undo'));
-    // Hex, Go, Reversi and Chess hide nothing and have no dice.
-    if (!['hex', 'go', 'reversi', 'chess'].includes(game.id)) assert.ok(sawRevealBarrier, failCtx(game.id, 0, 0, 'never encountered a reveal barrier'));
+    // Hex, Go, Reversi, Chess and Draughts hide nothing and have no dice.
+    if (!['hex', 'go', 'reversi', 'chess', 'draughts'].includes(game.id)) assert.ok(sawRevealBarrier, failCtx(game.id, 0, 0, 'never encountered a reveal barrier'));
   }
 });
 

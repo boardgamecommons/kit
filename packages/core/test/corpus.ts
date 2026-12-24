@@ -32,6 +32,7 @@ const SETUPS: [game: string, seats: number, options?: OptionValues][] = [
   ['backgammon', 2, { length: 'to3', cube: true }],
   ['spades', 4], ['cribbage', 2], ['cribbage', 3], ['cribbage', 4], ['cribbage', 2, { muggins: true }],
   ['euchre', 4], ['euchre', 4, { stick: true, target: 'five' }], ['crokinole', 2, { rounds: 2 }], ['crokinole', 3, { rounds: 2 }], ['crokinole', 4, { rounds: 2 }],
+  ['draughts', 2], ['draughts', 2, { rules: 'international' }],
 ];
 const MOVES = 260;
 

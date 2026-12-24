@@ -1,0 +1,288 @@
+{
+  "seats": 2,
+  "you": "s0",
+  "seed": "learn-draughts",
+  "steps": [
+    {
+      "text": "You are Black, and White sits across from you. You win by taking every white man, or by leaving White no move.",
+      "point": [
+        "seat:s0",
+        "seat:s1"
+      ]
+    },
+    {
+      "text": "Only the dark squares are used, numbered 1 to 32 from your side. A man moves one square forwards along a diagonal. Move 9 to 14.",
+      "point": [
+        "square:9",
+        "square:14"
+      ],
+      "moves": [
+        {
+          "path": [
+            9,
+            14
+          ]
+        }
+      ],
+      "instead": "That is a fair move too, but this lesson starts with 9 to 14."
+    },
+    {
+      "others": [
+        {
+          "seat": "s1",
+          "move": {
+            "path": [
+              22,
+              17
+            ]
+          }
+        }
+      ],
+      "text": "White moved 22 to 17. Players take turns, one man at a time. Bring out another: 11 to 16.",
+      "point": [
+        "square:11",
+        "square:16"
+      ],
+      "moves": [
+        {
+          "path": [
+            11,
+            16
+          ]
+        }
+      ],
+      "instead": "Any man may move now, but this lesson goes by 11 to 16."
+    },
+    {
+      "others": [
+        {
+          "seat": "s1",
+          "move": {
+            "path": [
+              23,
+              19
+            ]
+          }
+        }
+      ],
+      "text": "White’s man on 19 stands next to yours on 16, with an empty square behind it. When you can take, you have to, so only 16 may move. Jump over 19 to 23.",
+      "point": [
+        "square:16",
+        "square:19",
+        "square:23"
+      ],
+      "moves": [
+        {
+          "path": [
+            16,
+            23
+          ]
+        }
+      ]
+    },
+    {
+      "others": [
+        {
+          "seat": "s1",
+          "move": {
+            "path": [
+              27,
+              18,
+              9
+            ]
+          }
+        }
+      ],
+      "text": "White jumped your man on 23, then went on and jumped 14 in the same move. A man that can take again has to go on. White is on 9 now, two men taken for one.",
+      "point": [
+        "square:23",
+        "square:14",
+        "square:9"
+      ]
+    },
+    {
+      "text": "Now you have a choice. The man on 5 can take one, and the man on 6 can take two. English rules let you choose either. Find the move that takes two.",
+      "point": [
+        "square:5",
+        "square:6"
+      ],
+      "show": [
+        "square:6",
+        "square:13",
+        "square:22"
+      ],
+      "moves": [
+        {
+          "path": [
+            6,
+            13,
+            22
+          ]
+        }
+      ],
+      "instead": "That takes only one. Go from 6 over 9 to 13, then over 17 to 22."
+    },
+    {
+      "others": [
+        {
+          "seat": "s1",
+          "move": {
+            "path": [
+              25,
+              18
+            ]
+          }
+        }
+      ],
+      "text": "White took that man back, so each side has now lost three. You have nothing to take, so any man may move. Move 5 to 9.",
+      "point": [
+        "square:5",
+        "square:9"
+      ],
+      "moves": [
+        {
+          "path": [
+            5,
+            9
+          ]
+        }
+      ],
+      "instead": "You could, but this lesson goes by 5 to 9."
+    },
+    {
+      "others": [
+        {
+          "seat": "s1",
+          "move": {
+            "path": [
+              24,
+              19
+            ]
+          }
+        }
+      ],
+      "text": "A man can only be jumped if the square behind it is empty. A man on 14 could jump 9 to 5, which you have just left. Fill it: move 1 to 5.",
+      "point": [
+        "square:9",
+        "square:5",
+        "square:1"
+      ],
+      "show": [
+        "square:1",
+        "square:5"
+      ],
+      "moves": [
+        {
+          "path": [
+            1,
+            5
+          ]
+        }
+      ],
+      "instead": "Fill the gap behind 9 instead. Move 1 to 5."
+    },
+    {
+      "others": [
+        {
+          "seat": "s1",
+          "move": {
+            "path": [
+              31,
+              27
+            ]
+          }
+        }
+      ],
+      "text": "White has left gaps, so set a trap. Give up a man: move 10 to 15, right in front of White. White will have to take it.",
+      "point": [
+        "square:10",
+        "square:15"
+      ],
+      "moves": [
+        {
+          "path": [
+            10,
+            15
+          ]
+        }
+      ],
+      "instead": "That doesn’t set the trap. Move 10 to 15."
+    },
+    {
+      "others": [
+        {
+          "seat": "s1",
+          "move": {
+            "path": [
+              18,
+              11
+            ]
+          }
+        }
+      ],
+      "text": "White had to take, and landed on 11. Now one of your men can take three in one move. Find it, and go as far as you can.",
+      "point": [
+        "square:11",
+        "square:19",
+        "square:27"
+      ],
+      "show": [
+        "square:8",
+        "square:15",
+        "square:24",
+        "square:31"
+      ],
+      "moves": [
+        {
+          "path": [
+            8,
+            15,
+            24,
+            31
+          ]
+        }
+      ],
+      "instead": "That takes two. Go from 8 over 11, 19 and 27 to take three."
+    },
+    {
+      "text": "Three men for one. You also reached the far row, so your man is a king now. A man that is crowned by a jump stops there, even with more to take.",
+      "point": [
+        "square:31"
+      ]
+    },
+    {
+      "others": [
+        {
+          "seat": "s1",
+          "move": {
+            "path": [
+              28,
+              24
+            ]
+          }
+        }
+      ],
+      "text": "Men only go forwards, but a king moves and takes backwards too, still one square at a time. Take 26 with your king: jump back to 22.",
+      "point": [
+        "square:31",
+        "square:26",
+        "square:22"
+      ],
+      "moves": [
+        {
+          "path": [
+            31,
+            22
+          ]
+        }
+      ]
+    },
+    {
+      "text": "You have eight men left, and White has five. Take the rest, or shut them in, to win. In a real game, look before each move at what the other player will then have to take.",
+      "point": [
+        "square:22",
+        "seat:s1"
+      ]
+    }
+  ]
+}

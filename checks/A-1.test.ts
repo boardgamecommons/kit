@@ -84,6 +84,7 @@ const TABLES = [
   { game: 'go', seats: 2, bots: [1] },
   { game: 'reversi', seats: 2, bots: [1] },
   { game: 'chess', seats: 2, bots: [1] },
+  { game: 'draughts', seats: 2, bots: [1] },
   { game: 'spades', seats: 4, bots: [1, 2, 3] },
   { game: 'cribbage', seats: 2, bots: [1] },
   { game: 'euchre', seats: 4, bots: [1, 2, 3] },
