@@ -604,7 +604,7 @@ async function answer(req: Request, ctx: ApiCtx, request: string, seen: Seen): P
       case 'POST tables/:id/join': {
         const t = table(parts[1]);
         const v = liveVersion(t.version_id);
-        const { nickname, testerId: rawTesterId } = await readJson(req, 10_000);
+        const { nickname, testerId: rawTesterId, figure } = await readJson(req, 10_000);
         const name = typeof nickname === 'string' ? nickname.trim().slice(0, 40) : '';
         if (!name) throw new HttpError(400, 'Choose a nickname to join.');
         const testerId = parseTesterId(rawTesterId);
@@ -630,7 +630,7 @@ async function answer(req: Request, ctx: ApiCtx, request: string, seen: Seen): P
         limit('joins', { browser: testerId, link: t.link_token });
         const seatToken = token();
         catalog.addSeat({ token: seatToken, table_id: t.table_id, seat: `s${free}`, nickname: name, link_token: t.link_token, tester_id: testerId });
-        const roomRes = await roomOrUndo(t.table_id, 'seatname', { seat: `s${free}`, nickname: name }, () => catalog.dropSeat(t.table_id, `s${free}`));
+        const roomRes = await roomOrUndo(t.table_id, 'seatname', { seat: `s${free}`, nickname: name, figure }, () => catalog.dropSeat(t.table_id, `s${free}`));
         if (roomRes.status !== 200) {
           catalog.dropSeat(t.table_id, `s${free}`);
           throw new HttpError(roomRes.status, roomRes.body?.error ?? 'That seat could not be taken. Please try again.', { code: roomRes.body?.code });

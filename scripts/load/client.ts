@@ -102,6 +102,8 @@ export class Player {
   pending?: Move;
   errors: string[] = [];
   reconnects = 0;
+  /** How many times this player saw somebody else's hand move. */
+  hands = 0;
   private token?: string;
   private options: Options;
   private ws?: WebSocket;
@@ -151,6 +153,7 @@ export class Player {
       this.errors.push(msg.error);
       if (msg.clientMoveId === this.pending?.id) this.pending = undefined;
     }
+    if (msg.t === 'hand') this.hands++;
     if (msg.t !== 'frame') return;
     const first = !this.frame || msg.logFromSeq === undefined;
     this.frame = msg.frame;
@@ -174,6 +177,11 @@ export class Player {
     const send = () => ws?.readyState === WebSocket.OPEN && ws.send(text);
     if (this.options.slow) setTimeout(send, SLOW.rttMs / 2);
     else send();
+  }
+
+  /** Points at a place on the bare table, as a finger that moves does many times a second. */
+  point(x: number, y: number) {
+    if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify({ t: 'touch', at: { x, y } }));
   }
 
   /** Sends a move. With `drop`, the line goes dead straight after and the player is back `drop` ms later. */
