@@ -4,6 +4,7 @@ import hearts from '@boardgamecommons/game-hearts';
 import hex from '@boardgamecommons/game-hex';
 import go from '@boardgamecommons/game-go';
 import cribbage from '@boardgamecommons/game-cribbage';
+import euchre from '@boardgamecommons/game-euchre';
 import reversi from '@boardgamecommons/game-reversi';
 import spades from '@boardgamecommons/game-spades';
 import terraces from '@boardgamecommons/game-terraces';
@@ -12,7 +13,7 @@ import {
   type Game, type GameHost, type Json, type MatchInit, type SeatId,
 } from '../src/index.ts';
 
-const GAMES: Game[] = [hearts as unknown as Game, hex as unknown as Game, terraces as unknown as Game, go, reversi as unknown as Game, spades as unknown as Game, cribbage as unknown as Game];
+const GAMES: Game[] = [hearts as unknown as Game, hex as unknown as Game, terraces as unknown as Game, go, reversi as unknown as Game, spades as unknown as Game, cribbage as unknown as Game, euchre as unknown as Game];
 const seatsOf = (game: Game): SeatId[] => Array.from({ length: game.maxSeats }, (_, i) => `s${i}`);
 const seedHex = (suite: string, gameId: string, seed: number) => sha256Hex(`invariants:${suite}:${gameId}:${seed}`);
 const failCtx = (gameId: string, seed: number, seq: number, msg: string) => `[${gameId} seed=${seed} seq=${seq}] ${msg}`;
@@ -96,8 +97,8 @@ test('undo barriers: randomized undo restores stateHash before reveals and is re
       assert.equal(replayed.hash, stateHash(rec.state), failCtx(game.id, seed, rec.seq, 'replay diverged after undo fuzzing'));
     }
 
-    // In Spades every bid and card tells a partner something, so none can be taken back.
-    assert.equal(sawAcceptedUndo, game.id !== 'spades', failCtx(game.id, 0, 0, 'exercised an accepted undo'));
+    // In Spades and Euchre every call and card tells a partner something, so none can be taken back.
+    assert.equal(sawAcceptedUndo, !['spades', 'euchre'].includes(game.id), failCtx(game.id, 0, 0, 'exercised an accepted undo'));
     // Hex, Go and Reversi hide nothing.
     if (!['hex', 'go', 'reversi'].includes(game.id)) assert.ok(sawRevealBarrier, failCtx(game.id, 0, 0, 'never encountered a reveal barrier'));
   }

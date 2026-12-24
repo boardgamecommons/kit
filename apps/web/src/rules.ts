@@ -305,6 +305,47 @@ export const SHELL_RULEBOOKS: Record<string, GameRulebook> = {
       { id: 'win-conditions', label: 'Win Conditions', badge: 'Core', summary: 'The first side to 121 wins at once.' },
     ],
   },
+  euchre: {
+    gameId: 'euchre',
+    title: 'Euchre',
+    seats: '4 players, two pairs',
+    listed: false,
+    sections: [
+      { id: 'overview', label: 'Overview', badge: '4P', summary: 'Call the trump suit, then take at least three of the five tricks with your partner.' },
+      { id: 'roles-setup', label: 'Roles & Setup', summary: 'Partners sit across from each other. Each hand deals five cards to every player from a pack of 24, nine to ace, and turns one up.' },
+      {
+        id: 'turn-phases',
+        label: 'Turn Phases',
+        summary: 'Call trumps, play five tricks, then score.',
+        steps: [
+          'From the dealer’s left, order the turned card up to make its suit trumps, or pass. The dealer takes the card and lays one away.',
+          'If all four pass, each may name another suit or pass. If all pass again, the next player deals.',
+          'The player to the dealer’s left leads. Follow the suit led if you can. The highest trump takes the trick, or the highest card of the suit led.',
+        ],
+      },
+      {
+        id: 'actions',
+        label: 'Actions',
+        summary: 'Call, or play one legal card on your turn.',
+        bullets: [
+          { term: 'Right bower', text: 'The jack of trumps is the highest card.' },
+          { term: 'Left bower', text: 'The other jack of that colour is second highest. It is a trump, not a card of its printed suit.' },
+          { term: 'Going alone', text: 'Whoever calls trumps may play without their partner, who sits the hand out.' },
+        ],
+      },
+      {
+        id: 'win-conditions',
+        label: 'Win Conditions',
+        badge: 'Core',
+        summary: 'First pair to 10 wins, or to 5 or 7 if the table says so.',
+        bullets: [
+          { term: 'Three or four tricks', text: '1 for the pair that called trumps.' },
+          { term: 'All five', text: '2, or 4 for a player going alone.' },
+          { term: 'Euchred', text: 'If the callers take fewer than three, the other pair scores 2.' },
+        ],
+      },
+    ],
+  },
   terraces: {
     gameId: 'terraces',
     title: 'Terraces',

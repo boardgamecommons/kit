@@ -222,7 +222,7 @@ test('the game ends when a pair reaches 5, 7 or 10', () => {
   }
 });
 
-test('no call and no card played can be taken back, so a partner never sees one that was not meant', () => {
+test('no move can be taken back, so a partner never sees one that was not meant', () => {
   let st = fresh();
   const r = createRng('no-undo');
   for (let i = 0; i < 90 && !euchre.outcome(st); i++) {
@@ -230,7 +230,7 @@ test('no call and no card played can be taken back, so a partner never sees one 
     const legal = euchre.getLegalMoves(st, seat);
     const move = legal[r.int(legal.length)];
     const res = ok(st, seat, move);
-    assert.equal(Boolean(res.reveal), move.kind !== 'discard', `move ${i}`);
+    assert.equal(res.reveal, true, `move ${i}`);
     st = res.state;
   }
 });

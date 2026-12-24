@@ -194,8 +194,8 @@ function layAway(st: State, seat: SeatId, card: string): MoveResult<State> {
   if (turnOf(st) !== seat) return fail('The dealer lays a card away, not you.');
   const done = kitty.discard(st.zones[H(seat)], [card], 1);
   if (!done) return fail(`You do not hold ${name(card)}.`);
-  // The card is not named: only the dealer knows which it was.
-  return { ok: true, state: { ...st, zones: { ...st.zones, [H(seat)]: done.hand, laid: done.kitty }, phase: 'play' }, events: [{ type: 'euchre.laid-away', seat }] };
+  // The card is not named: only the dealer knows which it was. Taking it back would show a partner second thoughts, so it is final too.
+  return { ok: true, state: { ...st, zones: { ...st.zones, [H(seat)]: done.hand, laid: done.kitty }, phase: 'play' }, events: [{ type: 'euchre.laid-away', seat }], reveal: true };
 }
 
 function playCard(st: State, seat: SeatId, card: string, rng: Rng): MoveResult<State> {
@@ -209,7 +209,7 @@ function playCard(st: State, seat: SeatId, card: string, rng: Rng): MoveResult<S
   const winner = cards[tricks.winner(z.trick, reading(st.trump))].seat;
   for (const { card: c } of cards) z = zones.move(z, c, W(winner));
   next = { ...next, zones: z, leader: winner, tricksDone: st.tricksDone + 1, lastTrick: { cards, winner } };
-  events.push({ type: 'euchre.trick-won', seat: winner, cards: cards.map((c) => c.card) });
+  events.push({ type: 'euchre.trick-won', seat: winner, cards: cards.map((c) => c.card), by: cards.map((c) => c.seat) });
   return { ok: true, state: next.tricksDone < HAND ? next : scoreHand(next, events, rng), events, reveal: true };
 }
 

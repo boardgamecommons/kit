@@ -109,6 +109,8 @@ export interface Label {
   /** `strong` for the number or name that matters, `badge` for text on a pill. */
   look?: 'plain' | 'strong' | 'badge';
   colour?: string;
+  /** The colour of words on the bare table, such as a pair's own. High contrast takes the table's cloth away, so there they use the page's ink. */
+  tone?: string;
 }
 
 /** Where a player's figure stands, over the table and under the words. */
