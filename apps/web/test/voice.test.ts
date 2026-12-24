@@ -40,13 +40,19 @@ let mode: 'right' | 'gone' | 'wrong' | 'stuck' = 'right';
 
 before(async () => {
   const bundle = async (entry: string | { contents: string; resolveDir: string }) =>
-    (await build({ ...(typeof entry === 'string' ? { entryPoints: [entry] } : { stdin: { ...entry, loader: 'ts' } }), bundle: true, format: 'esm', target: 'es2022', write: false, plugins: [standIns], logLevel: 'error' })).outputFiles[0].contents;
+    (await build({ ...(typeof entry === 'string' ? { entryPoints: [entry] } : { stdin: { ...entry, loader: 'tsx' } }), bundle: true, jsx: 'automatic', define: { 'process.env.NODE_ENV': '"production"' }, format: 'esm', target: 'es2022', write: false, plugins: [standIns], logLevel: 'error' })).outputFiles[0].contents;
   const worker = await bundle(join(src, 'worker.ts'));
-  const page = await bundle({ contents: "import { createChanger } from './changer.ts'; import { noteFile, wavFile } from './note-file.ts'; Object.assign(window, { changer: createChanger(), noteFile, wavFile });", resolveDir: src });
+  const page = await bundle({ contents: `
+    import { createRoot } from 'react-dom/client';
+    import { createChanger } from './changer.ts';
+    import { CharacterVoice } from './character-voice.tsx';
+    import { noteFile, wavFile } from './note-file.ts';
+    Object.assign(window, { changer: createChanger(), noteFile, wavFile });
+    createRoot(document.getElementById('root')).render(<CharacterVoice changer={window.changer} figure="penny" />);`, resolveDir: src });
   server = createServer((req, res) => {
     const path = new URL(req.url!, 'http://x').pathname;
     const send = (type: string, body: string | Uint8Array, headers = shellSecurityHeaders()) => res.writeHead(200, { ...headers, 'content-type': type, 'content-length': Buffer.byteLength(body) }).end(body);
-    if (path === '/') return void send('text/html', '<!doctype html><title>Voices</title><script type="module" src="/page.js"></script>');
+    if (path === '/') return void send('text/html', '<!doctype html><title>Voices</title><div id="root"></div><script type="module" src="/page.js"></script>');
     if (path === '/page.js') return void send('text/javascript', page);
     if (path !== '/favicon.ico') asked.push(path);
     if (path === '/voice/worker.js') return void send('text/javascript', worker, voiceWorkerHeaders());
@@ -141,6 +147,27 @@ for (const type of [chromium, firefox, webkit]) {
       assert.ok((await change(page, 'ante')).finite);
       assert.deepEqual(asked.filter((p) => p !== '/voice/worker.js'), []);
       assert.deepEqual(outside, [], 'nothing goes to another address');
+
+      // The switch in settings: off until asked, on for the next visit, and a way back when the browser has cleared the files.
+      const setting = (at: string) => page.waitForSelector(`[data-testid="character-voice"][data-state="${at}"]`);
+      await page.evaluate(() => window.changer.stop());
+      mode = 'right';
+      await setting('off');
+      await page.getByTestId('character-voice-switch').click();
+      await setting('ready');
+      await page.getByText('Hear yourself').waitFor();
+      await page.reload();
+      await setting('ready');
+      await page.evaluate(() => caches.delete('bgc-voice'));
+      asked = [];
+      await page.reload();
+      await setting('missing');
+      assert.deepEqual(asked, ['/voice/worker.js'], 'cleared files are not fetched again without a yes');
+      await page.getByTestId('character-voice-retry').click();
+      await setting('ready');
+      await page.getByTestId('character-voice-switch').click();
+      await setting('off');
+      assert.deepEqual(outside, []);
 
       const compiles = await page.evaluate(() => WebAssembly.compile(Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0)).then(() => true, () => false));
       assert.equal(compiles, false, "the page itself still can't compile");
