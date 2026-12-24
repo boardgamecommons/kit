@@ -2386,7 +2386,6 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
                 <div className="summary-head">
                   <div className="summary-head-copy">
                     <h2 id="summary-title">{headline}</h2>
-                    {told?.story && <p className="summary-how" data-testid="summary-how">{withNames(told.story.how, names)}</p>}
                     <p className="summary-meta" data-testid="summary-meta">{metaParts.join(' · ')}</p>
                   </div>
                   <button
@@ -2420,6 +2419,8 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
                     <button ref={shareButton} type="button" className="secondary" data-testid="summary-share" disabled={!told} onClick={() => setSharing(true)}>Share board</button>
                   )}
                 </div>
+                {/* What comes with the story goes below the actions, so it never moves a button under someone's finger. */}
+                {told?.story && <p className="summary-how" data-testid="summary-how">{withNames(told.story.how, names)}</p>}
                 <div className="summary-standings">
                   <table data-testid="summary-standings">
                     <thead>
