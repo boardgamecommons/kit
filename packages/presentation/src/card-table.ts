@@ -322,8 +322,8 @@ export function pairPlates(table: CardTable, pairs: { name: string; ink: string;
   return {
     items: at.map(({ name, x, ink, lit = 0, of = 0, label }) => ({ id: `pair:${name}`, kind: 'pair', ...plate, x, ink, lit, of, label })),
     labels: at.flatMap(({ name, x, y, ink, total }): Label[] => [
-      { id: `plate:${name}`, x: x + (narrow ? 18 : 26), y, text: name, size: narrow ? 15 : 22, align: 'start', tone: ink },
-      { id: `points:${name}`, x: x + plate.w - (narrow ? 10 : 18), y, text: total, size: narrow ? 20 : 34, align: 'end', look: 'strong' },
+      { id: `plate:${name}`, x: x + (narrow ? 18 : 26), y, text: name, size: narrow ? 15 : 22, within: { w: plate.w * 0.36, h: plate.h * 0.8 }, align: 'start', tone: ink },
+      { id: `points:${name}`, x: x + plate.w - (narrow ? 10 : 18), y, text: total, size: narrow ? 20 : 34, within: { w: plate.w * 0.4, h: plate.h * 0.8 }, align: 'end', look: 'strong' },
     ]),
   };
 }

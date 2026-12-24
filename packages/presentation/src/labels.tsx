@@ -27,6 +27,7 @@ export function Labels({ scene, labels, pointer, textScale }: { scene: Scene; la
           key={l.id}
           className="label"
           data-look={l.look}
+          data-printed={l.within ? '' : undefined}
           hidden={under(l) || undefined}
           style={{ left: `${(l.x / scene.width) * 100}%`, top: `${(l.y / scene.height) * 100}%`, '--size': l.size / scene.width, '--pull': PULL[l.align ?? 'middle'], maxWidth: l.fit && `${(l.fit / scene.width) * 100}%`, color: l.colour, '--tone': l.tone } as CSSProperties}
         >
