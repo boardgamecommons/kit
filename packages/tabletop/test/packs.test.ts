@@ -1,7 +1,7 @@
 // Packs that are not 52 cards, trumps that reorder them, auctions and kitties.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { auction, hand, kitty, playingCards, tricks, trumps, zones, type AuctionRules, type Call } from '../src/index.ts';
+import { bidding, hand, kitty, playingCards, tricks, trumps, zones, type BiddingRules, type Call } from '../src/index.ts';
 
 const { pack, bowers, joker } = playingCards;
 const SEATS = ['s0', 's1', 's2', 's3'];
@@ -89,17 +89,17 @@ test('moving one of two identical cards leaves the other where it was', () => {
   assert.throws(() => zones.move(z, 'AC', 'trick', 'hand:s9'), /in no zone/);
 });
 
-const auctionOf = (rules: AuctionRules, first: string, said: string) => {
+const auctionOf = (rules: BiddingRules, first: string, said: string) => {
   const calls: Call[] = [];
   for (const call of said.split(' ').filter(Boolean)) {
-    const seat = auction.turn(SEATS, first, calls, rules)!;
+    const seat = bidding.turn(SEATS, first, calls, rules)!;
     assert.ok(seat, `the auction was over before ${call}`);
-    assert.ok(auction.legal(SEATS, first, calls, rules, seat).includes(call), `${seat} may not say ${call}`);
+    assert.ok(bidding.legal(SEATS, first, calls, rules, seat).includes(call), `${seat} may not say ${call}`);
     calls.push({ seat, call });
   }
-  return { calls, turn: auction.turn(SEATS, first, calls, rules), standing: auction.standing(calls), may: (seat: string) => auction.legal(SEATS, first, calls, rules, seat) };
+  return { calls, turn: bidding.turn(SEATS, first, calls, rules), standing: bidding.standing(calls), may: (seat: string) => bidding.legal(SEATS, first, calls, rules, seat) };
 };
-const BRIDGE: AuctionRules = { bids: [1, 2, 3, 4, 5, 6, 7].flatMap((n) => ['C', 'D', 'H', 'S', 'N'].map((s) => n + s)), sides: { s0: 'NS', s1: 'EW', s2: 'NS', s3: 'EW' } };
+const BRIDGE: BiddingRules = { bids: [1, 2, 3, 4, 5, 6, 7].flatMap((n) => ['C', 'D', 'H', 'S', 'N'].map((s) => n + s)), sides: { s0: 'NS', s1: 'EW', s2: 'NS', s3: 'EW' } };
 
 test('an auction where a pass leaves you in ends on three passes after a call, or four with no bid', () => {
   assert.equal(BRIDGE.bids.length, 35);
@@ -127,7 +127,7 @@ test('only rivals double and only the bidder’s side redoubles, and a new bid c
 });
 
 test('an auction where a pass is final goes round those still in, and stops when the bidder is alone', () => {
-  const rules: AuctionRules = { bids: ['6S', '6C', '6D', '6H', '6N', '7S'], passIsOut: true };
+  const rules: BiddingRules = { bids: ['6S', '6C', '6D', '6H', '6N', '7S'], passIsOut: true };
   assert.equal(auctionOf(rules, 's2', '6S pass 6C').turn, 's1');
   assert.equal(auctionOf(rules, 's2', '6S pass 6C pass').turn, 's2', 's3 is out');
   const done = auctionOf(rules, 's2', '6S pass 6C pass pass');

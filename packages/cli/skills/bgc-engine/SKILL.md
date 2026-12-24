@@ -57,15 +57,17 @@ Use once `bgc rules check <game folder>` passes. `src/index.ts` must default-exp
   - end with `teams.outcome(t, ['Red'], { Red: 12, Blue: 9 })`: every seat of the team wins.
 - A game the whole table plays against ends with `{ winners: seats, together: { won: true, level: 3, levels: 5 } }`, or with `winners: []` and
   `won: false`. Leave the levels out if it has none.
-- Use `@boardgamecommons/tabletop` (`deck`, `hand`, `zones`, `counters`, `dice`, `teams`, `playingCards`, `tricks`, `trumps`, `auction`, `kitty`, `squareGrid`, `hexGrid`, `graphMap`) before writing your own helpers. `tricks` holds the rules
+- Use `@boardgamecommons/tabletop` (`deck`, `hand`, `zones`, `counters`, `dice`, `teams`, `playingCards`, `tricks`, `trumps`, `auction`, `bidding`, `kitty`, `squareGrid`, `hexGrid`, `graphMap`) before writing your own helpers. `tricks` holds the rules
   of trick-taking: who must follow suit, who wins with or without trumps, and whose turn is next.
 - For a card game with more than 52 plain cards:
   - `playingCards.pack({ from: '9', copies: 2, jokers: 1 })` makes the pack. In a doubled pack both copies have one name, so nothing can say which
     was which: move one with `zones.move(z, card, to, from)`, and list each legal card once;
   - `trumps({ suit: 'H', top: ['X', ...playingCards.bowers('H')] })` reads the cards once trumps are known. Give it to `tricks`, and use its `suit`
     and never the printed one: the left bower follows trumps;
-  - `auction` says whose turn it is to call, what they may say and which bid stands. Name bids unlike cards, `4-H` and not `4H`, or `fuzz` reads a
+  - `bidding` says whose turn it is to call, what they may say and which bid stands. Name bids unlike cards, `4-H` and not `4H`, or `fuzz` reads a
     bid as a hidden card;
+  - `auction` sells one thing at a time: open, once around, sealed or at a fixed price. While a sealed one runs, `projectView` must leave out every
+    other seat's `sealedBids`, and you test that yourself: `fuzz` doesn't notice a bid that shows;
   - `kitty.seen(cards, owner, viewer)` is what `projectView` may show of a kitty. Set `reveal: true` on every call and every card played: others
     have seen it, so it can't be taken back;
   - in a doubled pack a card you hold may also be hidden in another hand. Return `hand.audiences(hands, stock, open)` from `secretAudiences` in
