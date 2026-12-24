@@ -139,3 +139,15 @@ test('a lesson can ask for an unlisted move, and never leads into a dead end', a
   assert.ok(on.ok);
   assert.ok((await playInLesson(host, on.lesson, { kind: 'throw', far: 500 })).ok);
 });
+
+test('a -0 in an unlisted move is a 0 for the rules and the log, so a replay ends the same', async () => {
+  // Rules that can tell the two apart: 1 / -0 is less than nothing.
+  const signed = { ...fixture, applyMove: (s: State, _: SeatId, m: any) => ({ ok: true, state: { ...s, turn: s.turn + 1, at: s.at + (1 / m.far < 0 ? 100 : 1) }, events: [] }) };
+  const host = hostOf(as(signed));
+  const init = { version: 'thrower@0.0.0+t', seats, bots: [] as string[], seed: 'c'.repeat(64) };
+  const res = await act(host, await startMatch(host, init), 's0', { kind: 'move', move: { kind: 'throw', far: -0 } });
+  assert.ok(res.ok);
+  assert.ok(Object.is((res.rec.log[0].move as { far: number }).far, 0));
+  assert.equal((res.rec.state as State).at, 1);
+  assert.equal((await replay(host, init, JSON.parse(JSON.stringify(res.rec.log)))).hash, stateHash(res.rec.state));
+});
