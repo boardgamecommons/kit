@@ -65,7 +65,7 @@ export interface Item {
   data?: Record<string, string>;
   /** Takes a dragged item. Dropping one here plays the move at once, the dragged item's own or this one's: a deliberate drag is both the
    * choice and the confirmation. Where the item with the move also has a `select`, the drop only chooses, as a tap does. So does
-   * dropping on a place that has only a `select`, such as the next stop of a chain. */
+   * dropping on a place that has only a `select`, such as the next stop of a chain, and so does dropping a piece that an empty space brought. */
   dropTarget?: boolean;
   /** May be dragged onto a drop target (tap still works: drag never replaces tap). Dragging an item with only a `select`
    * chooses it, and dropping it does what tapping the target does, so one model serves tap, drag and keyboard. */
@@ -75,7 +75,8 @@ export interface Item {
   /** For a drop target larger than a piece: where a piece dropped anywhere inside it comes to lie. */
   rest?: { x: number; y: number; w: number; h: number; tilt?: number };
   /** Dragging this picks up that item instead: a space that brings a stone from your supply, a bag that hands over a tile. If neither that
-   * item nor the place it is dropped on has a move, this one's is played. */
+   * item nor the place it is dropped on has a move, this one's is played. Where the piece comes from somewhere else to a space that takes pieces
+   * itself, the drag aims, and the drop only chooses: a stray slide over empty spaces must not cost a turn. */
   brings?: string;
   /** The `select` that picking it up chooses, where a tap does something else: a point that takes the checker you chose, and holds others you
    * may drag. Default: its own `select`. */

@@ -522,6 +522,18 @@ main { max-width: 1200px; margin: 0 auto; padding: var(--bgc-space-4); }
 }
 .tools-item { justify-content: flex-start; width: 100%; padding: 0 12px; gap: 8px; }
 
+/* A table sets its players' colours as its board shows them (seat-colours.ts). High Contrast keeps the Kit's own. */
+html[data-contrast="more"] .table {
+  --bgc-seat-0: inherit !important; --bgc-seat-1: inherit !important; --bgc-seat-2: inherit !important; --bgc-seat-3: inherit !important;
+  --bgc-seat-4: inherit !important; --bgc-seat-5: inherit !important; --bgc-seat-6: inherit !important; --bgc-seat-7: inherit !important;
+}
+@media (prefers-contrast: more) {
+  html:not([data-contrast="standard"]) .table {
+    --bgc-seat-0: inherit !important; --bgc-seat-1: inherit !important; --bgc-seat-2: inherit !important; --bgc-seat-3: inherit !important;
+    --bgc-seat-4: inherit !important; --bgc-seat-5: inherit !important; --bgc-seat-6: inherit !important; --bgc-seat-7: inherit !important;
+  }
+}
+
 /* Dark theater palette shared by immersive tables AND shared-device handoff covers (no blinding light flash between turns) */
 html.immersive, html.shared-cover {
   color-scheme: dark;
@@ -875,8 +887,8 @@ form .playing-as, .dock .playing-as { margin: 0; overflow-wrap: anywhere; }
   border-left: 4px solid var(--shell-legal, var(--bgc-legal));
   box-shadow: var(--bgc-chrome-highlight, none), 0 10px 28px rgb(0 0 0 / 0.42);
 }
-/* Behind the end screen or the drawer, which make it inert. */
-.rematch-banner[inert] { z-index: 2; }
+/* The end screen and the drawer let what is behind them show through. It comes back when they close. */
+.rematch-banner[inert] { visibility: hidden; }
 .rematch-banner-copy { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .rematch-banner-copy p { margin: 0; font-size: var(--bgc-text-sm); line-height: 1.35; }
 .rematch-banner-icon { flex: none; color: var(--shell-legal, var(--bgc-legal)); }

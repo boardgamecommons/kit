@@ -2,7 +2,7 @@
 // stage (PixiJS, or the Compatibility SVG renderer), the accessibility mirror and the HUD together. A game gives
 // it a model (frame to Scene), a PixiJS draw function and a Compatibility component, all reading the same Scene.
 // PixiJS and the draw function load only when a GPU tier first draws: a Compatibility device never downloads them.
-import { canonicalJson, connectToShell, useTokens, type Frame, type GameEvent, type GameStory, type GraphicsTier, type HandMoment, type HudInfo, type HudTool, type Json, type SeatId, type Settings, type ShellBridge, type ToGame } from '@boardgamecommons/core';
+import { SEAT_SHAPES, canonicalJson, connectToShell, useTokens, type Frame, type GameEvent, type GameStory, type GraphicsTier, type HandMoment, type HudInfo, type HudTool, type Json, type SeatId, type Settings, type ShellBridge, type ToGame } from '@boardgamecommons/core';
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type CSSProperties, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
@@ -11,7 +11,7 @@ import { LiveAnnouncerProvider, useLiveAnnouncer } from './live-announcer.ts';
 import { feel } from './feel.ts';
 import { anyRolled } from './roll.ts';
 import { talk } from './figures/seats.ts';
-import { Hand, type Drag } from './hand.ts';
+import { Hand, onlyAims, type Drag } from './hand.ts';
 import { Labels } from './labels.tsx';
 import { isDarkSurface, paintSurface, surfaceColour, type Surface } from './materials.ts';
 import { Mirror, place, type Aim } from './mirror.tsx';
@@ -22,7 +22,7 @@ import { pointFocus, type Point } from './point.ts';
 import { Pointed } from './pointed.tsx';
 import { makePointer, type Pointer } from './pointer.ts';
 import { detectTier, TIERS, type Tier } from './quality.ts';
-import { minWidthFine, type Item, type Scene } from './scene.ts';
+import { minWidthFine, token, type Item, type Scene } from './scene.ts';
 import { buildSeatNames, formatSeat } from './seat.ts';
 import { onMutePersist, setMuted } from './sound.ts';
 import { newMoves } from './speak.ts';
@@ -346,10 +346,12 @@ function Table<S extends Scene>({
     }
     return out;
   }, [ui, msg.frame]);
+  // The players' colours as they are on this table, for the shell's panels.
+  const colours = scene.figures && JSON.stringify(Object.fromEntries(scene.figures.map((s) => [s.seat, s.tone ?? token(`--bgc-seat-${msg.frame.seats.indexOf(s.seat) % SEAT_SHAPES.length}`)])));
   // Status, badge, confirmLabel, and Display tool all live in the shell's single top chrome row.
   useEffect(
-    () => hud({ status: scene.status, badge: scene.badge, confirmLabel: scene.confirmLabel, tools: DISPLAY_TOOLS, ...(scene.shownTo === undefined ? {} : { shownTo: scene.shownTo }), ...(logSummaries ? { logSummaries } : {}) }),
-    [scene.status, scene.badge, scene.confirmLabel, scene.shownTo, logSummaries, hud],
+    () => hud({ status: scene.status, badge: scene.badge, confirmLabel: scene.confirmLabel, tools: DISPLAY_TOOLS, ...(scene.shownTo === undefined ? {} : { shownTo: scene.shownTo }), ...(colours ? { seatColours: JSON.parse(colours) } : {}), ...(logSummaries ? { logSummaries } : {}) }),
+    [scene.status, scene.badge, scene.confirmLabel, scene.shownTo, colours, logSummaries, hud],
   );
   const pick = (i: Item) => {
     // A drop the shell never took must not confirm a later tap on the same move.
@@ -373,7 +375,7 @@ function Table<S extends Scene>({
     const moving = (target.move !== undefined || target.select !== undefined) && (item.move === undefined || item.select !== undefined) ? target : item.move === undefined && item.select === undefined && brought ? brought : item;
     pick(moving);
     let far = 0;
-    if (moving.move !== undefined && moving.moveIndex !== undefined && moving.select === undefined) {
+    if (moving.move !== undefined && moving.moveIndex !== undefined && moving.select === undefined && !onlyAims(item, brought)) {
       far = hand.lay(item, target);
       setDrop({ move: moving.move, seq: msg.frame.seq, sent: false });
     }
