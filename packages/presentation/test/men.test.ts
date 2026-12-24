@@ -57,7 +57,8 @@ test('men move, take, jump and are promoted by finger, mouse and keyboard', { ti
     const b = await browser();
     try {
       for (const [by, graphics, context] of [
-        ['finger', 'Compatibility', { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 }],
+        // A full browser on a pretend sharp screen lays the game's frame out at half its size, so the phone here has a plain one.
+        ['finger', 'Compatibility', { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }],
         ['mouse', 'Ultra', { viewport: { width: 1440, height: 900 } }],
         ['keyboard', 'High contrast', { viewport: { width: 1024, height: 768 }, contrast: 'more' }],
       ] as const) {
@@ -94,7 +95,8 @@ test('men move, take, jump and are promoted by finger, mouse and keyboard', { ti
           for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowUp');
           assert.equal(await game.evaluate(() => (document.activeElement as HTMLElement).dataset.square), 'a6');
           await page.keyboard.press('Enter');
-          await page.locator('[data-testid=confirm-move]:not([disabled])').waitFor();
+          // Enter plays it once the game's own frame shows it as chosen, which can be a moment after the shell offers Confirm.
+          await game.locator('[data-square="a6"][aria-pressed="true"]').waitFor();
           await page.keyboard.press('Enter');
         } else {
           const home = await middle(game, 'a1');

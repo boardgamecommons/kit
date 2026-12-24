@@ -11,9 +11,10 @@ test('a rack of 14 tiles is read and picked from', { timeout: 180_000 }, async (
     const b = await browser();
     try {
       for (const [name, context] of [
-        ['phone', { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 }],
+        // A full browser on a pretend sharp screen lays the game's frame out at half its size, so the phone here has a plain one.
+        ['phone', { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }],
         ['wide', { viewport: { width: 1440, height: 900 } }],
-        ['contrast', { viewport: { width: 390, height: 844 }, contrast: 'more', deviceScaleFactor: 2 }],
+        ['contrast', { viewport: { width: 390, height: 844 }, contrast: 'more' }],
       ] as const) {
         const ctx = await b.newContext(context);
         const page = await ctx.newPage();
