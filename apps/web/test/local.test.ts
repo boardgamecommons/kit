@@ -52,10 +52,11 @@ const stored = (page: Page, tableId: string) =>
     };
   }), tableId);
 
+/** What went wrong on a page. WebKit reports the viewport's `interactive-widget`, which it has no use for, as an error. */
 const watch = (page: Page) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  page.on('console', (m) => m.type() === 'error' && !/Failed to load resource/.test(m.text()) && errors.push(m.text()));
+  page.on('console', (m) => m.type() === 'error' && !/Failed to load resource|^Viewport argument key "interactive-widget"/.test(m.text()) && errors.push(m.text()));
   return errors;
 };
 

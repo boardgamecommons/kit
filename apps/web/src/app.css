@@ -788,15 +788,16 @@ html.immersive .top .help-nav {
 @media (min-width: 720px) {
   html.immersive .drawer-toggle .toggle-pill { display: none; }
 }
-/* A phone held sideways and an upright tablet keep the icons alone, so the status has room to be read beside the turn buttons. */
-@media (max-width: 1023px) {
+/* A phone held sideways and an upright tablet keep the icons alone, so the status has room to be read beside the turn buttons. Large text does at
+ * any width. */
+html.immersive .top:has(.banner[data-large-text]) :is(.settings-label, .help-nav-label, .icon-btn-label) { position: absolute; font-size: 1px; clip-path: inset(50%); white-space: nowrap; }
+@media (max-width: 1199px) {
   html.immersive .top :is(.settings-label, .help-nav-label) { position: absolute; font-size: 1px; clip-path: inset(50%); white-space: nowrap; }
   html.immersive .top .banner-badge:not(.spectator-badge, .replay-badge) { display: none; }
 }
-@media (min-width: 1024px) {
-  html.immersive .drawer-toggle .icon-btn-label { position: static; font-size: inherit; clip-path: none; }
-  html.immersive .top .settings summary,
-  html.immersive .top .help-nav { width: auto; padding: 0 12px; }
+@media (min-width: 1200px) {
+  html.immersive .top:not(:has(.banner[data-large-text])) .drawer-toggle .icon-btn-label { position: static; font-size: inherit; clip-path: none; }
+  html.immersive .top:not(:has(.banner[data-large-text])) :is(.settings summary, .help-nav) { width: auto; padding: 0 12px; }
   html.immersive .icon-btn[data-tooltip]:hover::after,
   html.immersive .icon-btn[data-tooltip]:focus-visible::after { display: none; }
 }
