@@ -161,7 +161,7 @@
           }
         }
       ],
-      "text": "A man can only be jumped if the square behind it is empty. Behind 9 that is 5, which you have just left. Fill it: move 1 to 5.",
+      "text": "A man can only be jumped if the square behind it is empty. A man on 14 could jump 9 to 5, which you have just left. Fill it: move 1 to 5.",
       "point": [
         "square:9",
         "square:5",

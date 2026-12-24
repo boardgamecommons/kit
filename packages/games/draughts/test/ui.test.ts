@@ -111,11 +111,33 @@ test('a rival’s chain is shown jump by jump, and each man leaves as it is jump
   assert.deepEqual([item(done, 'man:w6').gone, item(done, 'man:w15').gone], [true, true]);
 });
 
+test('a king that can jump all the way round is put down on its own square, and goes round by any stop', () => {
+  const frame = table({ men: { 6: 'B', 12: 'b', 9: 'w', 10: 'w', 16: 'w', 17: 'w', 18: 'w', 32: 'w' } });
+  const up = show(frame, tapped(frame, 6));
+  assert.ok(!item(up, 'man:b6').onto.includes('square:6'));
+  assert.deepEqual([item(up, 'square:6').dropTarget, item(up, 'square:6').move, item(up, 'square:6').selected], [false, undefined, true]);
+  assert.equal(show(frame, tapped(frame, 6, 6)).status, 'Your turn: you have to take.');
+  assert.deepEqual(item(up, 'square:15').move, { path: [6, 15, 22, 13, 6] });
+  assert.equal(item(up, 'square:15').label, '15, empty, take 4');
+  assert.equal(show(frame, tapped(frame, 6), 0, false, { path: [6, 15, 22, 13, 6] }).confirmLabel, 'Take 4');
+});
+
+test('a man is crowned where its chain ends, not on the way', () => {
+  const frame = table({ men: { 15: 'b', 1: 'b', 16: 'w', 18: 'w', 25: 'w' }, seat: 's1', moves: [[15, 22, 29]] });
+  const [first, done] = [show(frame, null, 1), show(frame)];
+  assert.deepEqual([item(first, 'man:b15').crowned, item(done, 'man:b15').crowned], [false, true]);
+  assert.match(item(first, 'seat:s1').label, /2 men left/);
+  assert.match(item(first, 'seat:s0').label, /2 men left, took 1$/);
+  assert.equal(first.labels.find((l: any) => l.id === 'count:1').text, '2');
+});
+
 test('the table says when a draw is near, and why it came', () => {
   assert.equal(show(table()).badge, undefined);
   const men = { 1: 'B', 32: 'W' };
   assert.equal(show(table({ men, more: { quiet: 60 } })).badge, 'Draw in 20 turns');
   assert.equal(show(table({ men, more: { seen: 2 } })).badge, 'Position seen twice');
+  assert.equal(show(table({ men, more: { seen: 2, quiet: 78 } })).badge, 'Draw in 2 turns');
+  assert.equal(show(table({ men })).status, 'Your turn: move a black king.');
   assert.equal(drawIn({ rules: 'international', quiet: 10, few: { limit: 10, turns: 7 } }), 3);
   assert.equal(show(table({ men, more: { quiet: 79 }, moves: [[1, 6]] })).status, 'Game over: a draw.');
 });

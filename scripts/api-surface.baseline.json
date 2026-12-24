@@ -285,6 +285,8 @@
         "materialTile": "(s: Surface) => HTMLCanvasElement",
         "minWidthFine": "(scene: Scene<Item>) => number | undefined",
         "Moment": "type Moment = 'lift' | 'tick' | 'land' | 'refuse' | 'gather' | 'knock' | 'their-knock' | 'their-wave' | 'shake' | 'five' | 'nudge' | 'roll';",
+        "motionOff": "() => boolean",
+        "motionSpeed": "() => number",
         "mount": "<S extends Scene>(ui: GameUi<S>) => void",
         "normalizeVisibleText": "(text: string) => string",
         "outline": "(g: CanvasRenderingContext2D, w: number, h: number, o: { radius?: number | undefined; state: \"chosen\" | \"legal\"; colour?: string | undefined; }, p: Paint) => void",

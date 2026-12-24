@@ -175,6 +175,11 @@ test('a refusal says why', () => {
   assert.equal(why(at('english', 'B:B1,12:W6,15'), 12, 16), 'You have to take when you can, and this man has nothing to take.');
   assert.equal(why(take, 1, 10), 'That man has more to take from there. Go on.');
 
+  const round = at('english', 'B:BK6,12:W9,10,16,17,18,32');
+  assert.deepEqual(legal(round), [[6, 15, 22, 13, 6], [12, 19]]);
+  assert.equal(why(round, 6, 13), 'That way round takes the same men. Go by a marked square.');
+  assert.equal(why(round, 6, 2), 'You have to take when you can. Go by a marked square.');
+
   const most = at('international', 'W:W35,40:B30,34,23');
   assert.deepEqual(legal(most), [[40, 29, 18]]);
   assert.equal(why(most, 35, 24), 'You have to take the most you can. Another man takes 2.');

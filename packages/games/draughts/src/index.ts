@@ -1,7 +1,7 @@
 // Draughts (public domain): English on 8×8, and international on 10×10 as an option. Rules in ../RULES.md. s0 moves first, which is Black
 // in the English game and White in the international one.
 import type { BotDifficulty, Game, GameEvent, Json, MoveResult, SeatId } from '@boardgamecommons/core';
-import { after, BOARDS, cellsOf, crowns, jumps, opening, plays, QUIET, walks, type Board, type Cells, type Play, type Rules, type Side } from './board.ts';
+import { after, at as squareAt, BOARDS, cellsOf, crowns, jumps, opening, plays, QUIET, walks, xy, type Board, type Cells, type Play, type Rules, type Side } from './board.ts';
 import { choosePlay } from './bot.ts';
 
 export type Why = 'repeat' | 'quiet' | 'few';
@@ -67,6 +67,11 @@ function refuse(b: Board, cells: Cells, side: Side, path: number[], legal: Play[
     if (!mine.length) return 'You have to take when you can, and this man has nothing to take.';
     if (b.most && mine[0].takes.length < most) return `You have to take the most you can. Another man takes ${most}.`;
     if (path.length > 1 && legal.some((p) => p.path.length > path.length && path.every((i, k) => p.path[k] === i))) return 'That man has more to take from there. Go on.';
+    // Of two ways round that take the same men and end on the same square, the rules list one.
+    const [stop, on] = path.slice(-2);
+    const [[ax, ay], [bx, by]] = [xy(b.n, stop), xy(b.n, on ?? stop)];
+    const over = Math.abs(ax - bx) === 2 && Math.abs(ay - by) === 2 ? squareAt(b.n, (ax + bx) / 2, (ay + by) / 2) : -1;
+    if ((!cells[on] || on === from) && legal.some((p) => p.path[0] === from && p.takes.includes(over))) return 'That way round takes the same men. Go by a marked square.';
     return b.most && most > 1 ? `Go by a marked square, and take ${most}.` : 'You have to take when you can. Go by a marked square.';
   }
   const own = walks(b, cells, from);

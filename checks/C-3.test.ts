@@ -8,6 +8,7 @@ import { spawnSync } from 'node:child_process';
 import { EVERY_GAME, core, loadGame, root, tabletop } from './lib.ts';
 
 const PRIMITIVES = ['deck', 'hand', 'zones', 'counters', 'squareGrid', 'hexGrid', 'graphMap'];
+// Draughts keeps a numbered board of its own, because only half the squares are ever played on.
 const USES: Record<string, string[]> = { hearts: ['deck', 'hand', 'zones'], hex: ['hexGrid'], terraces: ['squareGrid', 'counters'], go: ['squareGrid'], reversi: ['squareGrid'], draughts: ['search'] };
 
 const files = (dir: string): string[] =>
