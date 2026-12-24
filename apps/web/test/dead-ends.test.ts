@@ -55,17 +55,36 @@ test('a missing table, a withdrawn one and a finished one each leave the player 
         assert.deepEqual(await cutOff(page), [], `over, ${size.width} wide`);
         await page.keyboard.press('Escape');
         await page.locator('[data-testid=view-summary]').waitFor();
-        if (process.env.SHOT) await page.screenshot({ path: `/tmp/k-${size.width}.png` });
         assert.deepEqual(await cutOff(page), [], `over, summary closed, ${size.width} wide`);
       }
+
+      // The host deletes a table nobody has moved at for months, and tells whoever still has it open.
+      await page.addInitScript(() => {
+        const opened: WebSocket[] = [];
+        window.WebSocket = class extends WebSocket {
+          constructor(...from: ConstructorParameters<typeof WebSocket>) {
+            super(...from);
+            opened.push(this);
+          }
+        };
+        Object.assign(window, { hostSays: (data: string) => opened.at(-1)!.dispatchEvent(new MessageEvent('message', { data })) });
+      });
+      await page.goto(live.joinUrl);
+      await page.locator('[data-testid=confirm-move]').waitFor();
+      const closed = page.locator('[data-testid=table-closed]');
+      const deleted = 'This table was deleted after a long time without a move.';
+      await page.evaluate((data) => (window as unknown as { hostSays(data: string): void }).hostSays(data), JSON.stringify({ t: 'revoked', reason: deleted }));
+      await closed.getByRole('heading', { name: 'This table is closed' }).waitFor();
+      assert.ok(await closed.getByText(deleted).isVisible(), 'a deleted table gives its reason');
+      assert.equal(await page.getByText(/withdrawn/i).count(), 0, 'and is not called withdrawn');
 
       await page.goto(live.joinUrl);
       await page.locator('[data-testid=confirm-move]').waitFor();
       await api(stack, 'POST', `/api/v1/versions/${encodeURIComponent(versionId)}/revoke`, { reason: 'A newer version is out, with the swap rule fixed.' });
-      const withdrawn = page.locator('[data-testid=table-withdrawn]');
       for (const when of ['while it is open', 'when it is opened again']) {
-        await withdrawn.getByText('A newer version is out, with the swap rule fixed.').waitFor();
-        assert.ok(await withdrawn.getByRole('link', { name: 'Your turn queue' }).isVisible(), when);
+        await closed.getByRole('heading', { name: 'This game was withdrawn' }).waitFor();
+        await closed.getByText('A newer version is out, with the swap rule fixed.').waitFor();
+        assert.ok(await closed.getByRole('link', { name: 'Your turn queue' }).isVisible(), when);
         assert.equal(await page.locator('[data-testid=confirm-move], [data-testid=undo]').count(), 0, `no move is offered ${when}`);
         await page.reload();
       }

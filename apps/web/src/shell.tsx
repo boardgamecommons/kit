@@ -818,7 +818,7 @@ type Item = {
   order: number;
   turnDeadlineMs?: number;
   skewMs?: number;
-  revokedKind?: 'withdrawn' | 'bot_takeover';
+  revokedKind?: 'withdrawn' | 'bot_takeover' | 'closed';
   result?: MatchOutcomeResult;
   score?: number | null;
   endedAt?: number;
@@ -896,8 +896,8 @@ function peek(tableId: string, token: string): { promise: Promise<PeekResult>; c
       let m: ServerMessage;
       try { m = JSON.parse(e.data) as ServerMessage; } catch { return; }
       if (m.t === 'revoked') {
-        const botTakeover = m.kind === 'bot_takeover';
-        const status = botTakeover ? 'Bot took over your seat' : 'Withdrawn by its creator';
+        const revokedKind = m.kind ?? 'closed';
+        const status = { bot_takeover: 'Bot took over your seat', withdrawn: 'Withdrawn by its creator', closed: 'Table closed' }[revokedKind];
         updateSeatMeta(tableId, { status: m.reason || status });
         return finish({
           yourTurn: false,
@@ -905,7 +905,7 @@ function peek(tableId: string, token: string): { promise: Promise<PeekResult>; c
           status,
           rank: 4,
           state: 'revoked',
-          revokedKind: botTakeover ? 'bot_takeover' : 'withdrawn',
+          revokedKind,
         });
       }
       if (m.t === 'lobby') {
