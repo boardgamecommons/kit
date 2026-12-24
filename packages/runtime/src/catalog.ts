@@ -1,6 +1,7 @@
 // The control plane's catalog: versions, the one private link per game, tables, the seats testers took, and
 // revocations. Bundle bytes live in R2, not here. The SQL runs on a `Db`: node:sqlite in the Reference host
 // (catalog-node.ts), a Catalog Durable Object's SQLite in the hosted host (ticket 58). Both are synchronous.
+import { countGame, moveSession, rematchSeats, type Session } from '@boardgamecommons/core/room';
 import { fault, log, type Counter, type Counts } from './log.ts';
 
 export type Arg = string | number | null;
@@ -30,7 +31,11 @@ export type Table = { table_id: string; version_id: string; link_token: string; 
    * Playtest results (R-6, ADR 0003): the room reports each commit; `ended`, `winners` (JSON), and optional `scores` (JSON) once it has an outcome. */
   moves: number; last_move: number | null; started: number | null; ended: number | null; winners: string | null; scores: string | null;
   /** Server-linked successor table once a seated player starts a rematch. */
-  rematch_table_id: string | null };
+  rematch_table_id: string | null;
+  /** On a rematch: each seat kept for a player of the last table, with the seat they had there (JSON). */
+  held: string | null;
+  /** On a rematch: the score its seats began with (JSON, `Session`). */
+  session: string | null };
 export type OpenPublicTableRow = Table & { game_id: string; game_name: string };
 export type IssueReport = { id: number; table_id: string; seat: string; category: string; note: string; seq: number; submitted: number };
 /** A reported chat message with the ones before it, copied by the host from the room. Only the host admin reads these: the creator of a
@@ -44,6 +49,12 @@ const RECLAIM_ATTEMPT_WINDOW_MS = 15 * 60 * 1000;
 
 /** A table with one human or none starts as it is made. With more it waits for them, as the room does. */
 const startedAtOnce = (t: { seats: number; bots: string }, now: number) => (t.seats - (JSON.parse(t.bots) as number[]).length >= 2 ? null : now);
+
+/** The games finished up to and with this table, and who has won them. Null at a first table still in play. */
+export function scoreAt(t: Table): Session | null {
+  const before: Session | null = t.session ? JSON.parse(t.session) : null;
+  return t.ended === null ? before : countGame(before, JSON.parse(t.winners ?? '[]'));
+}
 
 /** What a seat is called once its player's name is gone. */
 export const seatLabel = (seat: string) => `Seat ${Number(seat.slice(1)) + 1}`;
@@ -137,6 +148,9 @@ export function catalogOn(db: Db) {
     if (!db.all<{ name: string }>('PRAGMA table_info(tables)').some((c) => c.name === column.split(' ')[0])) db.exec(`ALTER TABLE tables ADD COLUMN ${column};`);
   if (!db.all<{ name: string }>('PRAGMA table_info(versions)').some((c) => c.name === 'lapsed'))
     db.exec('ALTER TABLE versions ADD COLUMN lapsed INTEGER NOT NULL DEFAULT 0;');
+  // Issue 120: whose seat each one is in a rematch, and the games they have won since the first table.
+  for (const name of ['held', 'session'])
+    if (!db.all<{ name: string }>('PRAGMA table_info(tables)').some((c) => c.name === name)) db.exec(`ALTER TABLE tables ADD COLUMN ${name} TEXT;`);
   db.exec('CREATE INDEX IF NOT EXISTS idx_tables_rematch ON tables(rematch_table_id);');
   // Waitlist deduplication: normalise existing contacts to lowercase, drop duplicates, and enforce UNIQUE(contact, tier).
   if (!db.all<{ name: string }>('PRAGMA index_list(waitlist)').some((i) => i.name === 'idx_waitlist_contact_tier')) {
@@ -156,6 +170,18 @@ export function catalogOn(db: Db) {
   const NAMES_DUE = '(ended <= ?3 AND names_cleared IS NULL)';
   const HIDDEN_DUE = '(hidden_from <= ?4)';
 
+  /** Someone else has these seats now, so neither the place nor the wins of the player they were kept for go with them. */
+  const passSeatsOn = (id: string, seats: string[]) => {
+    const t = one<Table>('SELECT * FROM tables WHERE table_id = ?', id);
+    if (!t?.held && !t?.session) return;
+    const held = JSON.parse(t.held ?? '{}');
+    const score: Session | null = t.session ? JSON.parse(t.session) : null;
+    for (const seat of seats) {
+      delete held[seat];
+      delete score?.wins[seat];
+    }
+    run('UPDATE tables SET held = ?, session = ? WHERE table_id = ?', JSON.stringify(held), score && JSON.stringify(score), id);
+  };
   return {
     version: (id: string) => one<Version>('SELECT * FROM versions WHERE version_id = ?', id),
     versionBySemver: (gameId: string, semver: string) => one<Version>('SELECT * FROM versions WHERE game_id = ? AND semver = ?', gameId, semver),
@@ -215,26 +241,34 @@ export function catalogOn(db: Db) {
         return { publicKey, privateKeyJwk };
       });
     },
-    addTable: (t: Omit<Table, 'created' | 'moves' | 'last_move' | 'started' | 'ended' | 'winners' | 'scores' | 'rematch_table_id' | 'bot_difficulty' | 'options' | 'visibility'> & { bot_difficulty?: string | null; options?: string | null; visibility?: TableVisibility }) => {
+    addTable: (t: Omit<Table, 'created' | 'moves' | 'last_move' | 'started' | 'ended' | 'winners' | 'scores' | 'rematch_table_id' | 'held' | 'session' | 'bot_difficulty' | 'options' | 'visibility'> & { bot_difficulty?: string | null; options?: string | null; visibility?: TableVisibility }) => {
       const now = Date.now();
       return run('INSERT INTO tables (table_id, version_id, link_token, seats, bots, bot_difficulty, options, turn_seconds, visibility, created, started) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', t.table_id, t.version_id, t.link_token, t.seats, t.bots, t.bot_difficulty ?? null, t.options ?? null, t.turn_seconds, t.visibility ?? 'private', now, startedAtOnce(t, now));
     },
     markStarted: (id: string, now = Date.now()) => run('UPDATE tables SET started = COALESCE(started, ?) WHERE table_id = ?', now, id),
     dropTable: (id: string) => run('DELETE FROM tables WHERE table_id = ?', id),
-    /** Atomically returns the existing rematch table id or creates and links one successor table copying original settings. */
-    claimRematch(tableId: string, candidateId: string, beforeCreate?: () => void) {
+    /** Atomically returns the existing rematch table id or creates and links one successor table copying original settings.
+     * It keeps each player's seat for them; `swap` moves everyone round one. */
+    claimRematch(tableId: string, candidateId: string, swap = false, beforeCreate?: () => void) {
       return db.transaction(() => {
         const current = one<Table>('SELECT * FROM tables WHERE table_id = ?', tableId);
         if (!current) return null;
-        if (current.rematch_table_id) return { tableId: current.rematch_table_id, created: false as const, table: current };
+        if (current.rematch_table_id) return { tableId: current.rematch_table_id, created: false as const };
         beforeCreate?.();
         const now = Date.now();
-        run('INSERT INTO tables (table_id, version_id, link_token, seats, bots, bot_difficulty, options, turn_seconds, visibility, created, started) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-          candidateId, current.version_id, current.link_token, current.seats, current.bots, current.bot_difficulty ?? null, current.options, current.turn_seconds, current.visibility === 'private' ? 'private' : 'unlisted', now, startedAtOnce(current, now));
+        const from = rematchSeats(Array.from({ length: current.seats }, (_, i) => `s${i}`), swap);
+        const wereBots: number[] = JSON.parse(current.bots);
+        const isBot = (seat: string) => wereBots.includes(Number(from[seat].slice(1)));
+        const bots = JSON.stringify(Object.keys(from).filter(isBot).map((seat) => Number(seat.slice(1))));
+        const held = JSON.stringify(Object.fromEntries(Object.entries(from).filter(([seat]) => !isBot(seat))));
+        run('INSERT INTO tables (table_id, version_id, link_token, seats, bots, bot_difficulty, options, turn_seconds, visibility, created, started, held, session) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+          candidateId, current.version_id, current.link_token, current.seats, bots, current.bot_difficulty ?? null, current.options, current.turn_seconds, current.visibility === 'private' ? 'private' : 'unlisted', now, startedAtOnce(current, now),
+          held, JSON.stringify(moveSession(scoreAt(current)!, from)));
         run('UPDATE tables SET rematch_table_id = ? WHERE table_id = ? AND rematch_table_id IS NULL', candidateId, tableId);
-        return { tableId: candidateId, created: true as const, table: current };
+        return { tableId: candidateId, created: true as const };
       });
     },
+    passSeatsOn,
     clearRematch(tableId: string, rematchTableId: string) {
       db.transaction(() => {
         run('UPDATE tables SET rematch_table_id = NULL WHERE table_id = ? AND rematch_table_id = ?', tableId, rematchTableId);
@@ -251,6 +285,7 @@ export function catalogOn(db: Db) {
         const taken = seats.filter((s) => /^s\d+$/.test(s) && !bots.includes(Number(s.slice(1))));
         if (!taken.length) return;
         run('UPDATE tables SET bots = ? WHERE table_id = ?', JSON.stringify([...bots, ...taken.map((s) => Number(s.slice(1)))]), id);
+        passSeatsOn(id, taken);
         for (const seat of taken) {
           run('UPDATE seats SET token = ? WHERE table_id = ? AND seat = ?', `revoked:${crypto.randomUUID()}`, id, seat);
           run('DELETE FROM reclaim_tokens WHERE table_id = ? AND seat = ? AND redeemed IS NULL', id, seat);

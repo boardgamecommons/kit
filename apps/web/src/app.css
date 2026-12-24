@@ -1507,7 +1507,10 @@ html.immersive .side .invite .url, html.immersive .side .invite .invite-status {
   .summary-dialog { padding: var(--bgc-space-4); gap: var(--bgc-space-3); }
   .summary-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   /* Share board can go when there is no picture to share. Rematch keeps its width, so no other button takes its place. */
-  .summary-actions > .primary:is(:only-child, :has(+ a)), .summary-actions > a:last-child { grid-column: 1 / -1; }
+  .summary-actions > .primary:is(:only-child, :has(+ a)), .summary-actions > a:last-child,
+  .summary-actions > [data-testid="summary-swap"] + button:last-child { grid-column: 1 / -1; }
+  .summary-standings :is(th, td) { padding-inline: var(--bgc-space-2); }
+  .summary-standings .col-rank { width: 2.75rem; }
   .view-summary-btn { padding: 0 8px !important; }
 }
 @media (prefers-reduced-transparency: reduce) {

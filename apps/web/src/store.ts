@@ -103,6 +103,18 @@ export function saveHotSeats(tableId: string, list: LocalSeat[], persist: boolea
   return false;
 }
 
+/** Seats a shared device's players in the rematch, each in the seat kept for them. Whoever can't be is asked to join there. */
+export async function moveHotSeats(tableId: string, nextTableId: string): Promise<void> {
+  const { seats: last, persisted } = loadHotSeats(tableId);
+  if (!last.length || loadHotSeats(nextTableId).seats.length) return;
+  const next: LocalSeat[] = [];
+  for (const { token, nickname } of last) {
+    const j = await api('POST', `/tables/${nextTableId}/join`, { nickname, testerId: testerId(), from: token });
+    if (!j.error) next.push({ token: j.token, nickname, id: j.seat });
+  }
+  if (next.length) saveHotSeats(nextTableId, next, persisted);
+}
+
 const mutesKey = (tableId: string) => `bgc:mutes:${tableId}`;
 
 /** Seats this browser has muted at a table. */
@@ -256,7 +268,7 @@ export function setPushWarnLowTime(enabled: boolean) {
 
 /** Asks whoever holds a table: the host, or this device for a table that lives here. */
 export function request(path: string, init: RequestInit = {}): Promise<Response> {
-  return isLocal(path.split('/')[2] ?? '') ? localApi(init.method ?? 'GET', path) : fetch(apiUrl(path), init);
+  return isLocal(path.split('/')[2] ?? '') ? localApi(init.method ?? 'GET', path, init.body as string | undefined) : fetch(apiUrl(path), init);
 }
 
 export const openSocket = (tableId: string, token: string | null): TableSocket =>
@@ -318,11 +330,12 @@ export const wsUrl = (tableId: string, token: string | null = null) => {
   return at.href;
 };
 
-/** Joins an existing table with `nickname`, saves the seat token, and returns `{ token }` or `{ error }`. */
-export async function joinTable(tableId: string, nickname: string) {
+/** Joins an existing table with `nickname`, saves the seat token, and returns `{ token }` or `{ error }`.
+ * `from` is this player's token at the table this one is the rematch of: their seat is kept for them. */
+export async function joinTable(tableId: string, nickname: string, from?: string | null) {
   const existing = seats()[tableId];
   if (existing) return { token: existing.token };
-  const j = await api('POST', `/tables/${tableId}/join`, { nickname, testerId: testerId() });
+  const j = await api('POST', `/tables/${tableId}/join`, { nickname, testerId: testerId(), ...(from ? { from } : {}) });
   if (j.error) return j as ApiError;
   saveSeat(tableId, j.token, nickname, j.gameName);
   return { token: j.token as string };

@@ -5,7 +5,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { BOT_DIFFICULTIES, HOST_PROTOCOL_VERSIONS, changedOptions, describeProblem, knownOptions, licenceProblem, manifestProblem, optionRuns, optionsProblem, resolveOptions, type BotDifficulty, type ChatMessage, type GameOption, type OptionRun, type OptionValues } from '@boardgamecommons/core';
 import QRCode from 'qrcode';
 import { gameAnalytics } from './analytics.ts';
-import { seatLabel, type Catalog, type Table, type TableVisibility } from './catalog.ts';
+import { scoreAt, seatLabel, type Catalog, type Table, type TableVisibility } from './catalog.ts';
 import { addressHash, rateLimits, rateLimitsProblem, seatVisitor, setRateLimits, takeTurn, type RateAction, type Visitor } from './limits.ts';
 import { isRefused } from './filter.ts';
 import { checkHealth } from './health.ts';
@@ -64,6 +64,8 @@ const countersByDay = (catalog: Catalog) => {
   return days;
 };
 const token = () => randomBytes(16).toString('hex');
+/** How long a rematch keeps its seats for the last table's players before anyone with the link can have one. */
+const KEEP_SEATS_MS = 10 * 60 * 1000;
 const pendingRematches = new Map<string, Promise<void>>();
 const sha256 = (s: string) => createHash('sha256').update(s).digest();
 /** Distinct testers a private link admits (R-4) until the host admin sets another number. */
@@ -537,15 +539,15 @@ async function answer(req: Request, ctx: ApiCtx, request: string, seen: Seen): P
         // The link token also opens the creator's dashboard, so a table strangers can find, or its rematch, does not carry it.
         // Its rematch is private to the players, so only they are told where it is.
         const closed = t.visibility === 'private';
-        return send(200, { ...held, ...blocked, tableId: t.table_id, versionId: t.version_id, gameName: v?.name ?? null, phase, ended: t.ended !== null, ...matchStats, ranked: false, visibility: t.visibility === 'public' ? 'public' : 'private', seats, botDifficulty: (t.bot_difficulty as BotDifficulty | null) ?? 'normal', changedOptions: changesAt(t), ...(closed ? { linkToken: t.link_token } : {}), turnSeconds: t.turn_seconds, rematchTableId: closed || held.seat ? t.rematch_table_id ?? null : null, openTableId: seats.some((s) => !s.bot && s.nickname === null) ? null : openTableLike(t, asking), frameUrl: frameUrl(t.version_id), revoked: v?.revoked ?? null });
+        return send(200, { ...held, ...blocked, tableId: t.table_id, versionId: t.version_id, gameName: v?.name ?? null, phase, ended: t.ended !== null, ...matchStats, session: scoreAt(t), ranked: false, visibility: t.visibility === 'public' ? 'public' : 'private', seats, botDifficulty: (t.bot_difficulty as BotDifficulty | null) ?? 'normal', changedOptions: changesAt(t), ...(closed ? { linkToken: t.link_token } : {}), turnSeconds: t.turn_seconds, rematchTableId: closed || held.seat ? t.rematch_table_id ?? null : null, openTableId: seats.some((s) => !s.bot && s.nickname === null) ? null : openTableLike(t, asking), frameUrl: frameUrl(t.version_id), revoked: v?.revoked ?? null });
       }
       case 'POST tables/:id/rematch': {
         const t = table(parts[1]);
-        const { token: seatToken } = await readJson(req, 10_000);
+        const { token: seatToken, swap } = await readJson(req, 10_000);
         const seat = activeHumanSeat(t, seatToken, 'Only a player seated at this table can start a rematch.');
         if (t.ended === null) throw new HttpError(409, 'This match has not finished, so a rematch cannot start yet.');
         const v = liveVersion(t.version_id);
-        const claimed = catalog.claimRematch(t.table_id, token(), () => {
+        const claimed = catalog.claimRematch(t.table_id, token(), swap === true, () => {
           if (catalog.tableCount() >= ctx.budget.maxRooms)
             throw new HttpError(429, `The local budget guard caps this runtime at ${ctx.budget.maxRooms} rooms, so no new table can start.`, {
               code: 'TABLE_CEILING_REACHED',
@@ -571,7 +573,7 @@ async function answer(req: Request, ctx: ApiCtx, request: string, seen: Seen): P
           work = (async () => {
             // A host that stopped between claiming the table and starting its room left a link to nothing: start it now.
             if (!claimed.created && (await ctx.room(nextTableId, 'bots')).status !== 404) return;
-            const bots: number[] = JSON.parse(t.bots);
+            const bots: number[] = JSON.parse(table(nextTableId).bots); // a swap moved them too
             const chat = (await ctx.room(t.table_id, 'bots').catch(() => null))?.body?.chat; // the host's choice carries on
             const seatIds = Array.from({ length: t.seats }, (_, i) => `s${i}`);
             const r = await roomOrUndo(nextTableId, 'init', {
@@ -604,7 +606,7 @@ async function answer(req: Request, ctx: ApiCtx, request: string, seen: Seen): P
       case 'POST tables/:id/join': {
         const t = table(parts[1]);
         const v = liveVersion(t.version_id);
-        const { nickname, testerId: rawTesterId } = await readJson(req, 10_000);
+        const { nickname, testerId: rawTesterId, from } = await readJson(req, 10_000);
         const name = typeof nickname === 'string' ? nickname.trim().slice(0, 40) : '';
         if (!name) throw new HttpError(400, 'Choose a nickname to join.');
         const testerId = parseTesterId(rawTesterId);
@@ -620,7 +622,16 @@ async function answer(req: Request, ctx: ApiCtx, request: string, seen: Seen): P
           throw new HttpError(403, apart === 'by-me' ? 'Someone you blocked is at this table.' : 'You can’t join this table.', { code: 'TABLE_UNAVAILABLE', openTableId: openTableLike(t, testerId) });
         const bots = new Set<number>(JSON.parse(table(t.table_id).bots)); // read again: it may have changed while the body arrived
         const taken = new Set(catalog.seatsAt(t.table_id).map((s) => s.seat));
-        const free = Array.from({ length: t.seats }, (_, i) => i).find((i) => !bots.has(i) && !taken.has(`s${i}`));
+        const open = Array.from({ length: t.seats }, (_, i) => i).filter((i) => !bots.has(i) && !taken.has(`s${i}`));
+        // A rematch keeps each player's seat. Their token from the last table says which was theirs.
+        const held: Record<string, string> = JSON.parse(table(t.table_id).held ?? '{}');
+        const last = typeof from === 'string' && t.held ? catalog.rematchOf(t.table_id) : undefined;
+        const was = last && catalog.seatFor(last, from);
+        const mine = was && Object.keys(held).find((s) => held[s] === was);
+        if (mine && taken.has(mine)) throw new HttpError(409, 'You already have a seat in this rematch.', { code: 'ALREADY_SEATED' });
+        const free = mine ? Number(mine.slice(1)) : open.find((i) => !held[`s${i}`]) ?? (Date.now() - t.created > KEEP_SEATS_MS ? open[0] : undefined);
+        if (free === undefined && open.length)
+          throw new HttpError(409, 'The open seats are kept for players from the last game.', { code: 'SEATS_KEPT', openTableId: openTableLike(t, testerId) });
         if (free === undefined) {
           throw new HttpError(409, 'Every seat at this table is taken.', {
             code: 'TABLE_FULL',
@@ -635,6 +646,7 @@ async function answer(req: Request, ctx: ApiCtx, request: string, seen: Seen): P
           catalog.dropSeat(t.table_id, `s${free}`);
           throw new HttpError(roomRes.status, roomRes.body?.error ?? 'That seat could not be taken. Please try again.', { code: roomRes.body?.code });
         }
+        if (!mine) catalog.passSeatsOn(t.table_id, [`s${free}`]);
         if (roomRes.body?.started) catalog.markStarted(t.table_id);
         return send(200, { seat: `s${free}`, token: seatToken, gameName: v.name });
       }

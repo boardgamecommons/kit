@@ -1,7 +1,7 @@
 // End-to-end verification of post-game summary modal (Hearts with scores & Hex without scores) and /queue Completed section.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { Seat, api, browser, createTable, push, root, withStack, type Stack } from '../../../checks/lib.ts';
+import { Seat, api, browser, createTable, drawn, push, root, withStack, type Stack } from '../../../checks/lib.ts';
 
 async function playOut(stack: Stack, tableId: string, token: string) {
   const s = new Seat(stack, tableId, token);
@@ -115,6 +115,35 @@ test('finished Hearts and Hex matches persist scores, open post-game summary mod
         await modal.waitFor();
         await page.screenshot({ path: process.env.BGC_SUMMARY_MOBILE_SCREENSHOT });
       }
+
+      // 7. On a phone, Swap seats moves the player round one seat, and the second game's summary counts the wins of both.
+      await page.setViewportSize({ width: 375, height: 667 });
+      await page.goto(heartsTable.joinUrl);
+      await modal.waitFor();
+      assert.equal(await page.locator('[data-testid=standing-wins-s0]').count(), 0, 'one game has no running score');
+      await drawn(page);
+      await page.locator('[data-testid=summary-swap]').click();
+      await page.waitForURL((url) => url.pathname.startsWith('/t/') && !url.pathname.endsWith(heartsTable.tableId));
+      await page.locator('[data-testid=seat-view]').waitFor();
+      const nextId = new URL(page.url()).pathname.split('/').pop()!;
+      const nextToken = await page.evaluate(() => (window as any).__bgcToken as string);
+      assert.notEqual(nextToken, heartsToken);
+      const moved = await api(stack, 'GET', `/api/v1/tables/${nextId}`);
+      assert.deepEqual(moved.body.seats.filter((s: { bot: boolean }) => !s.bot).map((s: { seat: string; nickname: string }) => [s.seat, s.nickname]), [['s1', 'Alex']]);
+      await playOut(stack, nextId, nextToken);
+      await modal.waitFor();
+      await page.locator('[data-testid=standing-wins-s1]').waitFor();
+      const second = await api(stack, 'GET', `/api/v1/tables/${nextId}`);
+      const wins = Object.fromEntries(heartsApi.body.seats.map((s: { seat: string }) => [s.seat, 0]));
+      // Everyone moved round one seat, so the player who won from s0 now counts that win at s1.
+      const ids = heartsApi.body.seats.map((s: { seat: string }) => s.seat) as string[];
+      for (const w of heartsApi.body.winners) wins[ids[(ids.indexOf(w) + 1) % ids.length]] += 1;
+      for (const w of second.body.winners) wins[w] += 1;
+      const shown = Object.fromEntries(await Promise.all(ids.map(async (id) => [id, Number(await page.locator(`[data-testid=standing-wins-${id}]`).textContent())])));
+      assert.deepEqual(shown, wins);
+      const sideways = await modal.evaluate((el) => [el, ...el.querySelectorAll('*')].filter((x) => x.scrollWidth > x.clientWidth + 1 && getComputedStyle(x).overflowX !== 'visible').map((x) => x.className));
+      assert.deepEqual(sideways, [], 'nothing is cut off sideways on a phone');
+      if (process.env.BGC_SUMMARY_WINS_SCREENSHOT) await page.screenshot({ path: process.env.BGC_SUMMARY_WINS_SCREENSHOT });
 
       await ctx.close();
     } finally {

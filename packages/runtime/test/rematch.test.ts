@@ -133,6 +133,83 @@ test('a rematch of a public table is told to its players only, and never shows t
   });
 });
 
+test("a rematch keeps each player's seat for them, moves everyone round when asked, and carries their wins", async () => {
+  await withStack(async (stack) => {
+    const { linkToken } = await push(stack, `${root}/packages/games/hex`);
+    const { tableId } = await createTable(stack, linkToken, 2);
+    const p0 = await join(stack, tableId, 'Maya');
+    const p1 = await join(stack, tableId, 'Alex');
+    const info = async (id: string) => (await api(stack, 'GET', `/api/v1/tables/${id}`)).body;
+    const sit = (id: string, body: object) => api(stack, 'POST', `/api/v1/tables/${id}/join`, body);
+    const again = async (id: string, token: string, swap?: unknown) => (await api(stack, 'POST', `/api/v1/tables/${id}/rematch`, { token, swap })).body.tableId as string;
+    assert.equal((await info(tableId)).session, null, 'no game is finished yet');
+    await finishHexMatch(stack, tableId, p0.token, p1.token);
+    const [winner] = (await info(tableId)).winners;
+    assert.deepEqual((await info(tableId)).session, { games: 1, wins: { [winner]: 1 } });
+
+    // Nobody else gets a kept seat: with no token, a made-up one, one from another table, or one another player sends as text.
+    const other = await createTable(stack, linkToken, 2);
+    const stranger = await join(stack, other.tableId, 'Sam');
+    const second = await again(tableId, p0.token);
+    for (const from of [undefined, 'made-up', stranger.token, { token: p1.token }, 's1']) {
+      const r = await sit(second, { nickname: 'Sam', from });
+      assert.deepEqual([r.status, r.body.code], [409, 'SEATS_KEPT'], JSON.stringify(from));
+    }
+    // The last to have joined comes first, and still has the seat they had.
+    const alex = (await sit(second, { nickname: 'Alex', from: p1.token })).body;
+    assert.equal(alex.seat, 's1');
+    assert.equal((await sit(second, { nickname: 'Alex', from: p1.token })).body.code, 'ALREADY_SEATED');
+    const maya = (await sit(second, { nickname: 'Maya', from: p0.token })).body;
+    assert.equal(maya.seat, 's0');
+
+    // The wins go with the player, not with the seat.
+    await finishHexMatch(stack, second, maya.token, alex.token);
+    const two = (await info(second)).session;
+    assert.equal(two.games, 2);
+    const third = await again(second, maya.token, true);
+    const moved = await info(third);
+    assert.deepEqual(moved.session, { games: 2, wins: Object.fromEntries(Object.entries(two.wins).map(([s, n]) => [s === 's0' ? 's1' : 's0', n])) });
+    assert.equal(await again(second, alex.token), third, 'one rematch, whoever asks and however');
+    assert.equal((await sit(third, { nickname: 'Alex', from: alex.token })).body.seat, 's0');
+    assert.equal((await sit(third, { nickname: 'Maya', from: p0.token })).body.code, 'SEATS_KEPT', 'a token from two tables ago');
+    assert.equal((await sit(third, { nickname: 'Maya', from: maya.token })).body.seat, 's1');
+    assert.doesNotMatch(JSON.stringify((await info(third)).session), /Maya|Alex/);
+  });
+});
+
+test('a swap moves the bots too, and a bot that takes a seat does not take its wins', async () => {
+  await withStack(async (stack) => {
+    const { linkToken } = await push(stack, `${root}/packages/games/terraces`);
+    const { tableId } = await createTable(stack, linkToken, 3, [1, 2]);
+    const { token } = await join(stack, tableId, 'Maya');
+    const me = new Seat(stack, tableId, token);
+    let frame = await me.connect();
+    for (let n = 0; !frame.outcome; n++) {
+      assert.ok(n < 400, 'the match ended');
+      if (!frame.legalMoves.length) {
+        frame = ((await me.next((m) => m.t === 'frame')) as { frame: typeof frame }).frame;
+        continue;
+      }
+      const moved = me.next((m) => m.t === 'frame' && m.frame.seq > frame.seq);
+      me.send({ t: 'move', move: frame.legalMoves[0], clientMoveId: `m${n}` });
+      frame = ((await moved) as { frame: typeof frame }).frame;
+    }
+    me.close();
+    const next = (await api(stack, 'POST', `/api/v1/tables/${tableId}/rematch`, { token, swap: true })).body.tableId;
+    const read = async () => (await api(stack, 'GET', `/api/v1/tables/${next}`)).body;
+    assert.deepEqual((await read()).seats.map((s: { bot: boolean }) => s.bot), [true, false, true]);
+    const seat = (await api(stack, 'POST', `/api/v1/tables/${next}/join`, { nickname: 'Maya', from: token })).body;
+    assert.equal(seat.seat, 's1');
+    const before = (await read()).session.wins;
+    assert.equal((await api(stack, 'POST', `/api/v1/tables/${next}/leave`, { token: seat.token })).status, 200);
+    // Only bots are left, so they play on to the end and that game counts too.
+    const { s1: _, ...expected } = before;
+    const after = await read();
+    for (const w of after.winners ?? []) expected[w] = (expected[w] ?? 0) + 1;
+    assert.deepEqual(after.session.wins, expected);
+  });
+});
+
 test('browser rematch broadcasts live banner, joins in one click with saved nickname, survives reload, and preserves shared mode', async () => {
   await withStack(async (stack) => {
     const { linkToken } = await push(stack, `${root}/packages/games/hex`);
@@ -246,6 +323,11 @@ test('browser rematch broadcasts live banner, joins in one click with saved nick
       assert.equal(sharedParent.body.rematchTableId, sharedNextId);
       const sharedLocalStorage = await pageShared.evaluate((id) => JSON.parse(localStorage.getItem('bgc:seats') ?? '{}')[id] ?? null, sharedNextId);
       assert.equal(sharedLocalStorage, null, 'shared-device rematch does not auto-seat one browser token');
+      // Everyone on the device is in the rematch already, in their own seat.
+      const sharedNext = await api(stack, 'GET', `/api/v1/tables/${sharedNextId}`);
+      assert.deepEqual(sharedNext.body.seats.map((s: { nickname: string }) => s.nickname), ['West', 'East']);
+      await choose.click();
+      for (const name of ['West', 'East']) await pageShared.getByRole('button', { name, exact: true }).waitFor();
       await ctxShared.close();
     } finally {
       await b.close();
