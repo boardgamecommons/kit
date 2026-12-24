@@ -4,7 +4,8 @@
 import type { FigureId } from './figures.ts';
 import { resolveOptions } from './options.ts';
 import { canonicalJson, createRng, jsonEqual, sha256Hex, stateHash } from './rng.ts';
-import type { Action, BotDifficulty, Frame, Game, GameEvent, Json, LogEntry, MatchRecord, MoveResult, OptionValues, Outcome, SeatId, TableBallot } from './types.ts';
+import { outcomeProblem, teamsProblem, teamTalk } from './teams.ts';
+import type { Action, BotDifficulty, Frame, Game, GameEvent, Json, LogEntry, MatchRecord, MoveResult, OptionValues, Outcome, Rng, SeatId, TableBallot } from './types.ts';
 
 export * from './types.ts';
 export { canonicalJson, createRng, sha256Hex, stateHash } from './rng.ts';
@@ -15,6 +16,7 @@ export * from './tutorial.ts';
 export * from './story.ts';
 export * from './frame-kit.ts';
 export * from './figures.ts';
+export { teamTalk } from './teams.ts';
 export { admit, describeProblem, type Problem } from './admission.ts';
 export { manifestProblem, licenceProblem, licenceAllowed, AI_KINDS, AI_LEVELS } from './manifest.ts';
 
@@ -26,6 +28,9 @@ export interface Status {
   turnSeconds?: number | null;
   /** Optional phase key for the turn clock; unchanged keys across partial simultaneous moves keep the deadline. */
   phaseKey?: string;
+  teams?: Record<SeatId, string>;
+  /** Seats that may write to their team alone now. */
+  teamChat?: SeatId[];
 }
 
 export type HostView = Status & { view: Json; legalMoves: Json[]; tableBallot?: TableBallot };
@@ -33,7 +38,7 @@ export type HostView = Status & { view: Json; legalMoves: Json[]; tableBallot?: 
 /** The async face of a Game. Seeds cross the boundary as strings; the host builds the Rng. */
 export interface GameHost {
   setup(seats: SeatId[], rngSeed: string, options?: OptionValues): Promise<Json>;
-  apply(state: Json, seat: SeatId, move: Json, rngSeed: string): Promise<MoveResult<Json> & { legal: boolean }>;
+  apply(state: Json, seat: SeatId, move: Json, rngSeed: string): Promise<MoveResult<Json> & { legal: boolean; /** the rules used the rng */ drew?: true }>;
   view(state: Json, seat: SeatId | null): Promise<HostView>;
   status(state: Json): Promise<Status>;
   bot(state: Json, seat: SeatId, rngSeed: string, difficulty?: BotDifficulty): Promise<Json>;
@@ -44,6 +49,13 @@ export interface GameHost {
 }
 
 const NOT_LEGAL = 'That move is not one of your legal moves right now.';
+
+/** The same rng, telling `used` when it is asked for anything. */
+const watched = (rng: Rng, used: () => void): Rng => ({
+  next: () => (used(), rng.next()),
+  int: (n) => (used(), rng.int(n)),
+  shuffle: (items) => (used(), rng.shuffle(items)),
+});
 
 /** One synchronous entry point per host operation. The sandbox bundle calls this same function. */
 export function callGame(game: Game, op: string, a: any): Json {
@@ -64,6 +76,10 @@ export function callGame(game: Game, op: string, a: any): Json {
       const key = game.phaseKey(state);
       if (typeof key === 'string' && key.length > 0) res.phaseKey = key;
     }
+    if (game.teams) res.teams = game.teams(state);
+    if (game.teamChat) res.teamChat = game.teamChat(state);
+    const problem = teamsProblem(res.teams, res.teamChat) ?? outcomeProblem(res.outcome);
+    if (problem) throw new Error(problem);
     return res;
   };
   switch (op) {
@@ -77,8 +93,9 @@ export function callGame(game: Game, op: string, a: any): Json {
       const legalMoves = game.getLegalMoves(a.state, a.seat);
       const legal = legalMoves.some((m) => jsonEqual(m, a.move));
       let res: MoveResult<Json>;
+      let drew = false;
       try {
-        res = game.applyMove(a.state, a.seat, a.move, createRng(a.rngSeed));
+        res = game.applyMove(a.state, a.seat, a.move, watched(createRng(a.rngSeed), () => (drew = true)));
       } catch (e) {
         // A malformed move may trip the game's code; that is just an illegal move. A legal move that throws
         // is a game fault or a sandbox limit (stack, CPU, memory), which must reach the caller as such.
@@ -86,7 +103,7 @@ export function callGame(game: Game, op: string, a: any): Json {
         res = { ok: false, error: NOT_LEGAL };
       }
       if (!legal) return { ok: false, legal, error: !res.ok && typeof res.error === 'string' && res.error.trim() ? res.error : NOT_LEGAL };
-      return { ...res, legal } as Json;
+      return { ...res, legal, ...(drew ? { drew } : {}) } as unknown as Json;
     }
     case 'view': {
       const tableBallot = a.seat === null ? game.tableBallot?.(a.state) : null;
@@ -189,11 +206,11 @@ export async function act(host: GameHost, rec: MatchRecord, seat: SeatId, action
   const seq = rec.seq + 1;
   const res = await host.apply(rec.state, seat, action.move, moveSeed(rec.seed, seq));
   if (!res.ok) return { ok: false, error: res.error };
-  const entry: LogEntry = { seq, seat, move: action.move, events: [...extraEvents, ...res.events], reveal: !!res.reveal };
+  const entry: LogEntry = { seq, seat, move: action.move, events: [...extraEvents, ...res.events], reveal: !!res.reveal, ...(res.drew ? { drew: true } : {}) };
   if (action.clientMoveId) entry.clientMoveId = action.clientMoveId;
   return {
     ok: true,
-    rec: { ...rec, seq, state: res.state, log: [...rec.log, entry], revealBarrierSeq: entry.reveal ? seq : rec.revealBarrierSeq },
+    rec: { ...rec, seq, state: res.state, log: [...rec.log, entry], revealBarrierSeq: entry.reveal || entry.drew ? seq : rec.revealBarrierSeq },
   };
 }
 
@@ -202,6 +219,7 @@ function undoBlocker(rec: MatchRecord, seat: SeatId | null): string | null {
   if (!last) return 'There is no move to undo.';
   if (last.kind === 'abandon') return 'An abandoned seat cannot be undone.';
   if (last.seat !== seat) return 'Only the player who made the last move can undo it.';
+  if (last.drew && !last.reveal) return 'That move was settled by chance, so it cannot be undone.';
   if (last.seq <= rec.revealBarrierSeq) return 'That move revealed hidden information, so it cannot be undone.';
   return null;
 }
@@ -211,7 +229,7 @@ async function undo(host: GameHost, rec: MatchRecord, seat: SeatId): Promise<Act
   if (blocker) return { ok: false, error: blocker };
   const log = rec.log.slice(0, -1);
   const { state } = await replay(host, rec, log);
-  const barrier = log.reduce((b, e) => (e.reveal ? e.seq : b), 0);
+  const barrier = log.reduce((b, e) => (e.reveal || e.drew ? e.seq : b), 0);
   return { ok: true, rec: { ...rec, seq: log.length ? log.at(-1)!.seq : 0, state, log, revealBarrierSeq: barrier } };
 }
 
@@ -245,6 +263,8 @@ export function frameFromView(
       title: v.tableBallot.title,
       choices: v.tableBallot.choices.map(({ label }) => ({ label })),
     } } : {}),
+    ...(v.teams ? { teams: Object.fromEntries(rec.seats.flatMap((s) => (typeof v.teams![s] === 'string' ? [[s, v.teams![s]]] : []))) } : {}),
+    ...(teamTalk(v, rec.seats, seat) ? { teamChat: true as const } : {}),
     log: entries.map((e) => ({ seq: e.seq, seat: e.seat, events: visible(e.events, seat) })),
     canUndo: !v.outcome && undoBlocker(rec, seat) === null,
     outcome: v.outcome,

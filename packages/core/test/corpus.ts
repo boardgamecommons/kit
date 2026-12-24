@@ -1,6 +1,7 @@
 // Matches stored with the Kit as it was before teams, dice rolls the kernel notices, and shared wins. replay-corpus.test.ts plays each one again.
-// `node packages/core/test/corpus.ts` adds a match for any setup below that has none. Never change or remove one that is there: a stored match that
-// stops replaying is a table somebody can no longer finish.
+// `node packages/core/test/corpus.ts` adds a match for any setup below that has none. A stored match that stops replaying is a table
+// somebody can no longer finish, so never change one to make the test pass. Only when a Reference game's own rules change on purpose is its match
+// taken out and recorded again.
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { act, createRng, frameFor, hostOf, sha256Hex, startMatch, stateHash, type Game, type GameHost, type Json, type MatchRecord, type OptionValues, type SeatId } from '../src/index.ts';
 
