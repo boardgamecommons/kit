@@ -7,12 +7,13 @@ import { CHAT_HISTORY_LIMIT, CHAT_MAX_LENGTH, REACTION_IDS, act, botMove, frameF
 import type { Action, BotDifficulty, ChatMessage, ChatSettings, ClientMessage, Frame, GameEvent, GameHost, Json, LobbyState, MatchRecord, OptionValues, ReactionId, SeatId, ServerMessage, Status } from '@boardgamecommons/core';
 import { createRoomReplay, passedFrame, playBotsInSteps, type RoomReplay } from '@boardgamecommons/core/room';
 import { seatLabel } from '../catalog.ts';
+import { ChatCheckError, chatCheckerFrom, type ChatCheckEnv } from '../chat-check.ts';
 import { isRefused } from '../filter.ts';
 import { HEALTH, HEALTH_VALUE } from '../health.ts';
 import { REQUEST_HEADER, fault, log, setLogLevel, type Counter, type Counts, type LogEvent, type LogFields, type LogLevel } from '../log.ts';
 import { PRE_TIMEOUT_MIN_SECONDS, computeAlarmSchedule } from '../push.ts';
 
-interface Env {
+interface Env extends ChatCheckEnv {
   ROOMS: any;
   SANDBOX: { fetch(url: string, init: object): Promise<Response> };
   TELEMETRY: { fetch(url: string, init: object): Promise<Response> };
@@ -41,6 +42,8 @@ type Meta = {
   chatClosed?: boolean;
   /** The last chat row from before the host passed a seat on. Whoever has the seat now can't take that chat back. */
   passedOn?: Record<SeatId, number>;
+  /** The last chat row from before the filter was last turned on. The chat checker is never sent what was said before it. */
+  unfilteredTo?: number;
   /** Log positions an undo has replaced: a reader who stopped between `from` and `to` may hold entries that are gone. */
   rewritten?: { from: number; to: number };
   /** A commit report the catalogue has not accepted yet. */
@@ -84,6 +87,9 @@ function frameByteLength(data: string | ArrayBuffer): number {
 }
 const CHAT_RATE_LIMIT = 5;
 const CHAT_RATE_WINDOW_MS = 10_000;
+const CHAT_TOO_FAST = 'You are sending chat messages too quickly. Wait a few seconds and try again.';
+/** How many messages before the new one the chat checker reads. */
+const CHAT_CHECK_BEFORE = 4;
 const REACTION_RATE_WINDOW_MS = 2_000;
 const REACTION_SET = new Set<string>(REACTION_IDS);
 
@@ -107,6 +113,14 @@ export class MatchRoom extends DurableObject<Env> {
   pendingJobs = 0;
   seatMessageTimes = new Map<SeatId | null, number[]>();
   reactionTimes = new Map<SeatId, number>();
+  private checker = chatCheckerFrom(this.env as Env);
+  private checkTimes = new Map<SeatId, number[]>();
+  /** Messages not sent out yet: one is being checked, or an earlier one is. */
+  private waiting = new Set<string>();
+  /** The last of them, so they go out in the order they came. */
+  private checking: Promise<unknown> = Promise.resolve();
+  /** Goes up when a seat changes hands or its chat is taken back. A message still being checked then belongs to nobody here. */
+  private chatOwner = new Map<SeatId, number>();
   private spectatorMessageTimes = new WeakMap<WebSocket, number[]>();
   private publicFrameCache: { seq: number; frame: Frame } | null = null;
   private pendingPublicFrame: Promise<{ rec: MatchRecord | null; revoked: boolean; frame: Frame | null }> | null = null;
@@ -237,8 +251,12 @@ export class MatchRoom extends DurableObject<Env> {
   }
 
   /** Whether the table's filter refuses this name or message. */
-  private refuses(text: string): boolean {
-    return (this.chat.filter || this.chat.strangers) && isRefused(text);
+  private refuses(text: string, kind: 'chat' | 'name' = 'chat'): boolean {
+    return this.filterOn && isRefused(text, kind);
+  }
+
+  private get filterOn(): boolean {
+    return this.chat.filter || this.chat.strangers;
   }
 
   private broadcastLobby() {
@@ -610,8 +628,13 @@ export class MatchRoom extends DurableObject<Env> {
     this.invalidatePublicFrame();
   }
 
+  private lastChatRow(): number {
+    return Number(this.ctx.storage.sql.exec('SELECT COALESCE(MAX(n), 0) AS n FROM chat').toArray()[0].n);
+  }
+
   /** Hides what this seat's player has said, and returns how many messages that was. */
   private hideChat(seat: SeatId): number {
+    this.chatOwner.set(seat, (this.chatOwner.get(seat) ?? 0) + 1);
     const { sql } = this.ctx.storage;
     const from = this.meta?.passedOn?.[seat] ?? 0;
     const n = Number(sql.exec('SELECT COUNT(*) AS n FROM chat WHERE seat = ? AND n > ? AND hidden IS NULL', seat, from).toArray()[0].n);
@@ -987,6 +1010,7 @@ export class MatchRoom extends DurableObject<Env> {
       }
       if (op === 'disconnect') {
         const { seat, passedOn } = (await req.json()) as { seat: SeatId; passedOn?: boolean };
+        this.chatOwner.set(seat, (this.chatOwner.get(seat) ?? 0) + 1);
         let closed = 0;
         for (const ws of this.ctx.getWebSockets() as WebSocket[]) {
           const att = (ws as any).deserializeAttachment() as { seat?: SeatId } | null;
@@ -998,8 +1022,7 @@ export class MatchRoom extends DurableObject<Env> {
           }
         }
         if (passedOn) {
-          const last = Number(this.ctx.storage.sql.exec('SELECT COALESCE(MAX(n), 0) AS n FROM chat').toArray()[0].n);
-          this.meta = { ...this.meta, passedOn: { ...this.meta!.passedOn, [seat]: last } };
+          this.meta = { ...this.meta, passedOn: { ...this.meta!.passedOn, [seat]: this.lastChatRow() } };
           this.put('meta', this.meta);
         }
         return Response.json({ ok: true, closed });
@@ -1037,7 +1060,8 @@ export class MatchRoom extends DurableObject<Env> {
         const { seats, bots } = rec ?? this.lobby!;
         if (by !== seats.find((s) => !bots.includes(s))) return Response.json({ error: 'Only the table host can change the chat.' }, { status: 403 });
         if (filter === false && this.chat.strangers) return Response.json({ error: 'The word filter stays on at a public table.' }, { status: 409 });
-        this.meta = { ...this.meta, chat: { ...this.chat, ...(filter !== undefined ? { filter } : {}), ...(reactionsOnly !== undefined ? { reactionsOnly } : {}) } };
+        const unfilteredTo = filter && !this.filterOn ? this.lastChatRow() : this.meta!.unfilteredTo;
+        this.meta = { ...this.meta, ...(unfilteredTo !== undefined ? { unfilteredTo } : {}), chat: { ...this.chat, ...(filter !== undefined ? { filter } : {}), ...(reactionsOnly !== undefined ? { reactionsOnly } : {}) } };
         this.put('meta', this.meta);
         const message = this.chatSettingsMessage() as Extract<ServerMessage, { t: 'chat-settings' }>;
         this.broadcastMessage(message);
@@ -1060,7 +1084,7 @@ export class MatchRoom extends DurableObject<Env> {
           if (typeof seat !== 'string' || !this.lobby!.seats.includes(seat) || !clean)
             return Response.json({ error: 'Send a valid seat and nickname.' }, { status: 400 });
           if (this.lobby!.bots.includes(seat)) return Response.json({ error: BOT_HOLDS_SEAT }, { status: 409 });
-          if (this.refuses(clean)) return Response.json(NAME_REFUSED, { status: 400 });
+          if (this.refuses(clean, 'name')) return Response.json(NAME_REFUSED, { status: 400 });
           const before = this.meta;
           this.meta = { ...before, seatNames: { ...(before?.seatNames ?? {}), [seat]: clean } };
           if (!this.openSeats().length) {
@@ -1123,7 +1147,7 @@ export class MatchRoom extends DurableObject<Env> {
         if (typeof seat !== 'string' || !rec.seats.includes(seat) || !clean)
           return Response.json({ error: 'Send a valid seat and nickname.' }, { status: 400 });
         if (rec.bots.includes(seat)) return Response.json({ error: BOT_HOLDS_SEAT }, { status: 409 });
-        if (this.refuses(clean)) return Response.json(NAME_REFUSED, { status: 400 });
+        if (this.refuses(clean, 'name')) return Response.json(NAME_REFUSED, { status: 400 });
         this.meta = { ...this.meta, seatNames: { ...(this.meta?.seatNames ?? {}), [seat]: clean } };
         this.put('meta', this.meta);
         this.invalidatePublicFrame();
@@ -1230,6 +1254,104 @@ export class MatchRoom extends DurableObject<Env> {
     return null;
   }
 
+  /** A chat message from a seat, inside the room's queue. With a checker, it goes back in the queue once that has answered, so
+   * a slow answer holds up chat and never a move. */
+  private async chatSent(ws: WebSocket, seat: SeatId, clientMessageId: string | undefined, raw: unknown, activeSeats: SeatId[]): Promise<void> {
+    const refuse = (error: string) => this.send(ws, { t: 'error', error, clientMessageId });
+    if (!activeSeats.includes(seat)) return refuse('You are not seated at this table.');
+    if (!clientMessageId || clientMessageId.length > 128) return refuse('Chat messages need a valid message id.');
+    const text = typeof raw === 'string' ? raw.trim() : '';
+    if (!text) return refuse('Write a message before sending.');
+    if (text.length > CHAT_MAX_LENGTH) return refuse(`Chat messages must be ${CHAT_MAX_LENGTH} characters or fewer.`);
+    if (this.waiting.has(clientMessageId)) return; // sent again before it was answered: the first one will be
+    if (this.chatHeldBack(ws, seat, clientMessageId)) return;
+    if (this.refuses(text)) return refuse('Not sent: that has a word this table doesn’t allow.');
+    const checks = !!this.checker && this.filterOn;
+    const waits = checks || this.waiting.size > 0;
+    if (waits) {
+      // Waiting and refused messages are not in the chat table, so they are counted here: a check is a paid call.
+      const now = Date.now();
+      const recent = (this.checkTimes.get(seat) ?? []).filter((t) => t > now - CHAT_RATE_WINDOW_MS);
+      if (recent.length >= CHAT_RATE_LIMIT) return refuse(CHAT_TOO_FAST);
+      this.checkTimes.set(seat, [...recent, now]);
+    }
+    const over = await this.overLimit(ws, 'chat');
+    if (over) return refuse(over);
+    if (!waits) return this.publishChat(seat, clientMessageId, text);
+
+    const { request } = this;
+    // Messages are read side by side and go out in turn. Not awaited: this job must end so that the room can go on.
+    const verdict = checks ? this.checkRefuses(text) : Promise.resolve(false);
+    const owner = this.chatOwner.get(seat);
+    this.waiting.add(clientMessageId);
+    this.checking = this.checking
+      .then(() => verdict)
+      .then((refused) =>
+        this.run(async () => {
+          this.waiting.delete(clientMessageId);
+          // Things may have changed while it was read.
+          const rec = this.load();
+          const lobby = this.lobby;
+          if (this.meta!.revoked || (!rec && !lobby)) return;
+          if ((rec ? rec.bots : lobby!.bots).includes(seat) || this.chatOwner.get(seat) !== owner) return;
+          if (this.chatHeldBack(ws, seat, clientMessageId)) return;
+          if (refused && this.filterOn) return refuse('Not sent: this table doesn’t allow messages like that.');
+          this.publishChat(seat, clientMessageId, text);
+        }, request),
+      )
+      .catch((e) => {
+        this.waiting.delete(clientMessageId);
+        this.log('internal-error', { request, op: 'chat', ...fault(e) });
+        refuse('The table could not be reached. Please try again shortly.');
+      });
+  }
+
+  /** Answers a message that can't go out whatever it says: sent already, or the chat is closed, for reactions only or too busy. */
+  private chatHeldBack(ws: WebSocket, seat: SeatId, clientMessageId: string): boolean {
+    const refuse = (error: string) => (this.send(ws, { t: 'error', error, clientMessageId }), true);
+    const sql = this.ctx.storage.sql;
+    const existing = sql.exec('SELECT id, seat, text, ts, hidden FROM chat WHERE id = ?', clientMessageId).toArray()[0] as any;
+    if (existing) {
+      if (existing.hidden !== null) return refuse('That message was removed.');
+      this.send(ws, { t: 'chat', message: { id: String(existing.id), seat: String(existing.seat), text: String(existing.text), ts: Number(existing.ts) } });
+      return true;
+    }
+    if (this.meta!.chatClosed) return refuse('Chat at this table has closed.');
+    if (this.chat.reactionsOnly) return refuse('The host has set this table to reactions only.');
+    const recent = sql.exec('SELECT COUNT(*) AS count FROM chat WHERE seat = ? AND ts >= ?', seat, Date.now() - CHAT_RATE_WINDOW_MS).toArray()[0] as any;
+    return Number(recent?.count ?? 0) >= CHAT_RATE_LIMIT && refuse(CHAT_TOO_FAST);
+  }
+
+  /** What the checker says of a message the word filter let through. If it can't answer, the message goes out: the word filter still held. */
+  private async checkRefuses(text: string): Promise<boolean> {
+    const { request } = this;
+    try {
+      return (await this.checker!({ text, before: this.saidBefore() })).refused;
+    } catch (e) {
+      this.log('chat-not-checked', { request, ...(e instanceof ChatCheckError ? { reason: e.reason, status: e.status } : fault(e)) });
+      return false;
+    }
+  }
+
+  /** The last few messages, for the checker. It never gets one from while the filter was off, or from a seat's owner before this one. */
+  private saidBefore(): string[] {
+    return this.ctx.storage.sql
+      .exec('SELECT n, seat, text FROM chat WHERE hidden IS NULL AND n > ? ORDER BY n DESC LIMIT ?', this.meta!.unfilteredTo ?? 0, CHAT_CHECK_BEFORE)
+      .toArray()
+      .filter((m) => Number(m.n) > (this.meta!.passedOn?.[String(m.seat)] ?? 0))
+      .map((m) => String(m.text))
+      .reverse();
+  }
+
+  private publishChat(seat: SeatId, id: string, text: string) {
+    const sql = this.ctx.storage.sql;
+    const message: ChatMessage = { id, seat, text, ts: Date.now() };
+    sql.exec('INSERT INTO chat (id, seat, text, ts) VALUES (?, ?, ?, ?)', id, seat, text, message.ts);
+    sql.exec('DELETE FROM chat WHERE hidden IS NULL AND n NOT IN (SELECT n FROM chat WHERE hidden IS NULL ORDER BY n DESC LIMIT ?)', CHAT_HISTORY_LIMIT);
+    sql.exec('DELETE FROM chat WHERE hidden IS NOT NULL AND n NOT IN (SELECT n FROM chat WHERE hidden IS NOT NULL ORDER BY n DESC LIMIT ?)', HIDDEN_LIMIT);
+    this.broadcastMessage({ t: 'chat', message });
+  }
+
   async webSocketMessage(ws: WebSocket, data: string | ArrayBuffer) {
     try {
       await this.message(ws, data);
@@ -1331,42 +1453,7 @@ export class MatchRoom extends DurableObject<Env> {
         if (rematch) this.send(ws, rematch);
         return;
       }
-      if (msg?.t === 'chat') {
-        if (!activeSeats.includes(seat)) return this.send(ws, { t: 'error', error: 'You are not seated at this table.', clientMessageId });
-        if (!clientMessageId || clientMessageId.length > 128) {
-          return this.send(ws, { t: 'error', error: 'Chat messages need a valid message id.', clientMessageId });
-        }
-        const text = typeof msg.text === 'string' ? msg.text.trim() : '';
-        if (!text) return this.send(ws, { t: 'error', error: 'Write a message before sending.', clientMessageId });
-        if (text.length > CHAT_MAX_LENGTH) {
-          return this.send(ws, { t: 'error', error: `Chat messages must be ${CHAT_MAX_LENGTH} characters or fewer.`, clientMessageId });
-        }
-        const sql = this.ctx.storage.sql;
-        const existing = sql.exec('SELECT id, seat, text, ts, hidden FROM chat WHERE id = ?', clientMessageId).toArray()[0] as any;
-        if (existing) {
-          if (existing.hidden !== null) return this.send(ws, { t: 'error', error: 'That message was removed.', clientMessageId });
-          return this.send(ws, {
-            t: 'chat',
-            message: { id: String(existing.id), seat: String(existing.seat), text: String(existing.text), ts: Number(existing.ts) },
-          });
-        }
-        if (this.meta!.chatClosed) return this.send(ws, { t: 'error', error: 'Chat at this table has closed.', clientMessageId });
-        if (this.chat.reactionsOnly) return this.send(ws, { t: 'error', error: 'The host has set this table to reactions only.', clientMessageId });
-        if (this.refuses(text)) return this.send(ws, { t: 'error', error: 'Not sent: that has a word this table doesn’t allow.', clientMessageId });
-        const now = Date.now();
-        const recent = sql.exec('SELECT COUNT(*) AS count FROM chat WHERE seat = ? AND ts >= ?', seat, now - CHAT_RATE_WINDOW_MS).toArray()[0] as any;
-        if (Number(recent?.count ?? 0) >= CHAT_RATE_LIMIT) {
-          return this.send(ws, { t: 'error', error: 'You are sending chat messages too quickly. Wait a few seconds and try again.', clientMessageId });
-        }
-        const over = await this.overLimit(ws, 'chat');
-        if (over) return this.send(ws, { t: 'error', error: over, clientMessageId });
-        sql.exec('INSERT INTO chat (id, seat, text, ts) VALUES (?, ?, ?, ?)', clientMessageId, seat, text, now);
-        sql.exec('DELETE FROM chat WHERE hidden IS NULL AND n NOT IN (SELECT n FROM chat WHERE hidden IS NULL ORDER BY n DESC LIMIT ?)', CHAT_HISTORY_LIMIT);
-        sql.exec('DELETE FROM chat WHERE hidden IS NOT NULL AND n NOT IN (SELECT n FROM chat WHERE hidden IS NOT NULL ORDER BY n DESC LIMIT ?)', HIDDEN_LIMIT);
-        const message: ChatMessage = { id: clientMessageId, seat, text, ts: now };
-        this.broadcastMessage({ t: 'chat', message });
-        return;
-      }
+      if (msg?.t === 'chat') return this.chatSent(ws, seat, clientMessageId, msg.text, activeSeats);
       if (msg?.t === 'reaction') {
         if (!activeSeats.includes(seat)) return this.send(ws, { t: 'error', error: 'You are not seated at this table.' });
         if (typeof msg.reaction !== 'string' || !REACTION_SET.has(msg.reaction)) {

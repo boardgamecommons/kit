@@ -27,6 +27,7 @@ const EVENTS = {
   'frames-not-sent': 'warn',
   'report-failed': 'warn',
   'push-failed': 'warn',
+  'chat-not-checked': 'warn',
   'rematch-not-announced': 'warn',
   'admission-failed': 'error',
   'sweep-left-table': 'warn',

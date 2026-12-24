@@ -60,7 +60,7 @@ let webBuilt = false;
 
 export async function withStack<T>(
   fn: (stack: Stack) => Promise<T>,
-  opts: { budget?: { maxRooms?: number; maxBundleBytes?: number }; analyticsStaleMs?: number } = {},
+  opts: { budget?: { maxRooms?: number; maxBundleBytes?: number }; analyticsStaleMs?: number; chatCheck?: { key: string; url?: string } } = {},
 ): Promise<T> {
   // Build the shell from source once per test process, so a check never runs against a stale apps/web/dist.
   if (!webBuilt) {
