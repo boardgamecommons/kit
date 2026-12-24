@@ -1,5 +1,6 @@
 // The slice of the workerd API the room uses, for tsc only (no @cloudflare/workers-types dependency).
 declare module 'cloudflare:workers' {
+  export function waitUntil(promise: Promise<unknown>): void;
   interface SqlCursor {
     toArray(): Record<string, unknown>[];
   }

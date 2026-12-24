@@ -3,6 +3,7 @@
 // rows last: until those say so, the table is still due, and a sweep that stopped in between does it again.
 import type { Catalog } from './catalog.ts';
 import { fault, log } from './log.ts';
+import { closeEnded } from './players.ts';
 
 const DAY = 86_400_000;
 
@@ -28,12 +29,14 @@ const DEFAULTS = {
   blocks: 730,
   /** An address on the waitlist. */
   waitlist: 365,
+  /** The random id of a browser or player that was signed out or deleted, so that a backup can't bring it back. */
+  endedIds: 35,
 };
 export type KeepDays = typeof DEFAULTS;
 export type Kept = keyof KeepDays;
 
-/** A turn clock may run for 30 days, and the monthly table limit counts this month's tables. */
-const LEAST: Partial<KeepDays> = { unfinishedTables: 31 };
+/** A turn clock may run for 30 days, and the monthly table limit counts this month's tables. A backup reaches back 30 days. */
+const LEAST: Partial<KeepDays> = { unfinishedTables: 31, endedIds: 35 };
 const MOST = 3650;
 
 const SETTING = 'keep_days';
@@ -101,6 +104,7 @@ export async function sweepBatch({ catalog, room }: SweepCtx, now = Date.now()):
     if (r.status !== 200 && r.status !== 404) throw new Error(r.body?.error ?? `the room answered ${r.status}`);
     return r.status === 200 ? r.body : null;
   };
+  await closeEnded({ catalog, room }).catch((e) => log('sweep-failed', { op: 'browsers', ...fault(e) }));
   const due = catalog.dueTables(before, progress.after, TABLES);
   for (const { n, table_id: id } of due) {
     try {
