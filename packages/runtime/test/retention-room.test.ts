@@ -98,8 +98,8 @@ test('a room gives itself up only if nothing has changed since it was asked, and
     assert.equal(messages, 0);
     assert.deepEqual(await purge(hiddenFrom - 1), { messages: 0, hiddenFrom });
     assert.deepEqual(await purge(hiddenFrom), { messages: 1, hiddenFrom: null });
-    assert.equal((await ask('talk', 'chatcontext', { id: 'taken back' })).status, 404);
-    assert.equal((await ask('talk', 'chatcontext', { id: 'kept' })).body.messages.length, 1);
+    assert.equal((await ask('talk', 'chatcontext', { id: 'taken back', by: 's0' })).status, 404);
+    assert.equal((await ask('talk', 'chatcontext', { id: 'kept', by: 's0' })).body.messages.length, 1);
     ws.close();
 
     assert.equal(await erase('playing', stands), 200);

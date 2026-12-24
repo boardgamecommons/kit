@@ -20,7 +20,7 @@ import { describe } from './log.ts';
 import { FigureChoice, SeatFigure } from './seat-figure.tsx';
 import { TurningPoints, useStory } from './end-story.tsx';
 import { GameFrame } from './game-frame.tsx';
-import { buildStandings, computeMatchResult, formatDuration, outcomeLabel } from './match-summary.ts';
+import { buildStandings, computeMatchResult, formatDuration, levelLabel, outcomeLabel, sideResult } from './match-summary.ts';
 import { liveTurnPhaseBadge, rulebookFor, type RuleSectionId } from './rules.ts';
 import { useModalIsolation } from './modal-shell.tsx';
 import { Tablist, TabPanel, type TabItem } from './tablist.tsx';
@@ -425,10 +425,11 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
   const [unreadCount, setUnreadCount] = useState(0);
   const [chatMuted, setChatMuted] = useState<boolean>(() => readSessionMute());
   const [chatDraft, setChatDraft] = useState('');
+  const [toTeam, setToTeam] = useState(false);
   const [reactionToast, setReactionToast] = useState<ReactionEvent | null>(null);
   const reactionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const chatFeedRef = useRef<HTMLDivElement>(null);
-  const lastSent = useRef<{ id: string; text: string } | null>(null);
+  const lastSent = useRef<{ id: string; text: string; toTeam: boolean } | null>(null);
   const handsOn = useRef(false);
   const chatViewStateRef = useRef({ isHidden: (_seat: string): boolean => false, drawerOpen: false, drawerTab: 'table' as 'table' | 'chat' | 'rules' | 'report', chatMuted: false, mySeat: null as string | null, canReadChat: token !== null });
 
@@ -752,8 +753,8 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
       setChatError(`Chat messages must be ${CHAT_MAX_LENGTH} characters or fewer.`);
       return;
     }
-    lastSent.current = { id: newId(), text };
-    send({ t: 'chat', text, clientMessageId: lastSent.current.id });
+    lastSent.current = { id: newId(), text, toTeam };
+    send({ t: 'chat', text, clientMessageId: lastSent.current.id, ...(toTeam ? { to: 'team' as const } : {}) });
     setChatDraft('');
   };
   const sendReaction = (reaction: ReactionId) => {
@@ -1044,6 +1045,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
   const waitedAbsence = waitedFor.length === 1 && waitedFor.length === frame!.activeSeats.length ? away[waitedFor[0]] : undefined;
   const canTakeSeat = spectating && openSeats > 0 && !!onTakeSeat && !revokedReason && !frame?.outcome;
   const lobbyTurnDuration = lobby?.turnSeconds ? formatTurnDuration(lobby.turnSeconds) : '';
+  const side = frame?.outcome ? sideResult(frame.outcome, frame.teams) : null;
   const banner = replayMode ? `Move ${replayIndex} of ${replayTotal}`
     : leftTable ? (local ? 'You left this table' : 'You left this table · Bot took over')
     : revokedReason ? (revokedKind === 'bot_takeover' || revokedKind === 'closed' ? revokedReason : `Withdrawn: ${revokedReason}`)
@@ -1051,7 +1053,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
     : loadError && !info ? 'Could not load table'
     : lobby && !frame ? (lobbyOpenSeats > 0 ? `Waiting for ${lobbyOpenSeats} more ${lobbyOpenSeats === 1 ? 'player' : 'players'}` : 'Starting match…')
     : !frame || (!ready && !frame.outcome) ? 'Connecting…'
-    : frame.outcome ? (hudInfo?.status ? hudInfo.status : `Game over · ${frame.outcome.winners.length ? `Winner: ${frame.outcome.winners.map(name).join(', ')}` : 'No winner'}`)
+    : frame.outcome ? (hudInfo?.status ? hudInfo.status : `Game over · ${side ? `${side.who} ${side.won ? 'won' : 'lost'}` : frame.outcome.winners.length ? `Winner: ${frame.outcome.winners.map(name).join(', ')}` : 'No winner'}`)
     : lesson && !yourTurn ? `Learning ${gameTitle ?? 'the game'}` // the table waits for the player to read on, whoever moves next
     : hudInfo?.status ? hudInfo.status
     : yourTurn ? (pending ? 'Your turn · confirm move' : 'Your turn')
@@ -1374,7 +1376,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
 
   useEffect(() => {
     if (shared || token === null || !frame?.outcome) return;
-    const result = computeMatchResult(frame.outcome.winners, frame.seat);
+    const result = computeMatchResult(frame.outcome, frame.seat, frame.teams);
     const rawScore = frame.seat !== null ? frame.outcome.scores?.[frame.seat] : undefined;
     const score = typeof rawScore === 'number' && Number.isFinite(rawScore) ? rawScore : null;
     const endedAt = typeof info?.endedAt === 'number' ? info.endedAt : undefined;
@@ -2051,6 +2053,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
                           ) : <span className="who">{seatLabel}</span>}
                           {isOther && people.isHidden(seat) && <span className="tag tag-quiet" data-testid={`hidden-${seat}`}>{people.isBlocked(seat) ? 'Blocked' : 'Muted'}</span>}
                           {away[seat] && !bot && seat !== activeSeatId && <span className="tag tag-quiet" data-testid={`absent-${seat}`}>{ABSENCE_WORDS[away[seat]]}</span>}
+                          {frame?.teams?.[seat] && <span className="tag tag-quiet" data-testid={`team-${seat}`}>{frame.teams[seat]}</span>}
                           {isTimedOut ? (
                             <span className="tag tag-afk" data-testid={`afk-${seat}`}>Timed out</span>
                           ) : frame && frame.activeSeats.includes(seat) && !frame.outcome ? (
@@ -2356,6 +2359,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
                               <PersonName name={name(m.seat)} testId="chat-person" controls={`person-${personKey}`} open={openPerson === personKey} onToggle={() => setOpenPerson((k) => (k === personKey ? null : personKey))} />
                             ) : <span className="chat-msg-name">{name(m.seat)}</span>}
                           </span>
+                          {m.team && <span className="tag tag-quiet" data-testid="chat-message-team">{m.team} only</span>}
                           <time className="chat-msg-time" dateTime={new Date(m.ts).toISOString()}>{formatChatTime(m.ts)}</time>
                         </div>
                         <p className="chat-msg-text">{m.text}</p>
@@ -2397,6 +2401,13 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
                     </button>
                   ))}
                 </div>
+                {/* Stays on the team once chosen, even when the game stops team chat: words meant for partners never go to everyone by themselves. */}
+                {!chatSettings.reactionsOnly && token !== null && (frame?.teamChat || toTeam) && (
+                  <div className="chat-to" role="group" aria-label="Send to">
+                    <button type="button" className="quiet" data-testid="chat-to-table" aria-pressed={!toTeam} onClick={() => setToTeam(false)}>Table</button>
+                    <button type="button" className="quiet" data-testid="chat-to-team" aria-pressed={toTeam} onClick={() => setToTeam(true)}>My team</button>
+                  </div>
+                )}
                 {chatSettings.reactionsOnly ? <p className="chat-reactions-only" data-testid="chat-reactions-only-label">Reactions only</p> : <form id="chat-form" className="chat-form" data-testid="chat-form" onSubmit={submitChat}>
                   <input
                     id="chat-input"
@@ -2405,8 +2416,8 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
                     maxLength={CHAT_MAX_LENGTH}
                     value={chatDraft}
                     onChange={(e) => setChatDraft(e.target.value)}
-                    placeholder="Write to the table…"
-                    aria-label="Table chat message"
+                    placeholder={toTeam ? 'Write to your team…' : 'Write to the table…'}
+                    aria-label={toTeam ? 'Team chat message' : 'Table chat message'}
                     disabled={token === null || !online || Boolean(revoked)}
                   />
                   <button
@@ -2480,12 +2491,14 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
           </TabPanel>
         </aside>
         {summaryOpen && frame?.outcome && (() => {
-          const { rows, hasScores } = buildStandings(frame.seats, frame.outcome);
+          const { rows, hasScores } = buildStandings(frame.seats, frame.outcome, frame.teams);
+          const level = levelLabel(frame.outcome);
           const winnerLabels = frame.outcome.winners.map((seat) => {
             if (seat === frame.seat && !effectiveBots.includes(seat)) return nickname || 'You';
             return name(seat);
           });
-          const headline = winnerLabels.length === 0
+          const headline = side ? (side.won ? `${side.who} ${side.several ? 'win' : 'wins'}!` : `${side.who} loses`)
+            : winnerLabels.length === 0
             ? 'Match complete'
             : winnerLabels.length === 1
               ? (winnerLabels[0] === 'You' ? 'You win!' : `${winnerLabels[0]} wins!`)
@@ -2493,6 +2506,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
           const moveCount = typeof info?.moves === 'number' ? info.moves : frame.log.length;
           const durationText = formatDuration(info?.durationMs);
           const metaParts = [
+            ...(level ? [level] : []),
             `${moveCount} ${moveCount === 1 ? 'move' : 'moves'}`,
             ...(durationText ? [durationText] : []),
             ...(info?.changedOptions?.length ? [optionsText(info.changedOptions)] : []),
@@ -2536,7 +2550,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
                   </button>
                 </div>
                 {sharing && told && ShareBoard && match ? (
-                  <ShareBoard told={told} match={match} get={getApi} people={people} winners={frame.outcome.winners} gameName={info?.gameName || gameTitle || 'Board game'} onBack={() => setSharing(false)} />
+                  <ShareBoard told={told} match={match} get={getApi} people={people} winners={frame.outcome.winners} side={side} gameName={info?.gameName || gameTitle || 'Board game'} onBack={() => setSharing(false)} />
                 ) : (<>
                 <div className="summary-actions">
                   {canRematch && (
@@ -2594,6 +2608,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
                                 <span className="shape" aria-hidden="true">{SEAT_SHAPES[row.seatIndex % SEAT_SHAPES.length]}</span>
                                 <SeatFigure id={figureOf(frame.seats, row.seat, frame.figures)} place={row.seatIndex} bot={isBot} act={row.isWinner ? 'win' : 'lose'} />
                                 <span className="summary-player-name">{label}</span>
+                                {frame.teams?.[row.seat] && <span className="tag tag-quiet">{frame.teams[row.seat]}</span>}
                                 {row.isWinner && <span className="summary-winner-pill">Winner</span>}
                               </span>
                               {told?.story?.best[row.seat] && <span className="summary-best" data-testid={`best-${row.seat}`}>{withNames(told.story.best[row.seat].text, names)}</span>}

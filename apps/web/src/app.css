@@ -990,6 +990,8 @@ html.immersive[data-contrast="more"] .side-scrim { background: rgb(0 0 0 / 0.72)
 .reaction-pill.warn:hover:not(:disabled) {
   color: var(--bgc-danger); border-color: var(--bgc-danger);
 }
+.chat-to { display: flex; gap: var(--bgc-space-2); }
+.chat-to button { flex: 1; }
 .chat-form { display: flex; align-items: center; gap: var(--bgc-space-2); }
 .chat-form input {
   flex: 1; min-width: 0; min-height: var(--bgc-target); padding: 0 var(--bgc-space-3);

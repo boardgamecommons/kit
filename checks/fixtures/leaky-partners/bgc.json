@@ -1,0 +1,12 @@
+{
+  "id": "leaky-partners",
+  "name": "Leaky partners fixture",
+  "version": "1.0.0",
+  "rules": "src/index.ts",
+  "ai": {
+    "art": "none",
+    "audio": "none",
+    "text": "none",
+    "code": "generated"
+  }
+}

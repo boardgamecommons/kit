@@ -1,0 +1,13 @@
+{
+  "id": "partners",
+  "name": "Partners fixture",
+  "version": "1.0.0",
+  "rules": "src/index.ts",
+  "ui": "ui/index.html",
+  "ai": {
+    "art": "none",
+    "audio": "none",
+    "text": "none",
+    "code": "generated"
+  }
+}
