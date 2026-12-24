@@ -5,6 +5,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { BOT_DIFFICULTIES, HOST_PROTOCOL_VERSIONS, changedOptions, describeProblem, knownOptions, licenceProblem, manifestProblem, optionRuns, optionsProblem, resolveOptions, type BotDifficulty, type ChatMessage, type GameOption, type OptionRun, type OptionValues, type Pace } from '@boardgamecommons/core';
 import QRCode from 'qrcode';
 import { gameAnalytics } from './analytics.ts';
+import { readBody } from './body.ts';
 import { scoreAt, seatLabel, type Catalog, type Table, type TableVisibility } from './catalog.ts';
 import { addressHash, rateLimits, rateLimitsProblem, seatVisitor, setRateLimits, takeTurn, type RateAction, type Visitor } from './limits.ts';
 import { isRefused } from './filter.ts';
@@ -110,22 +111,6 @@ const REPORT_CATEGORIES = new Set(['rules', 'display', 'softlock', 'other']);
 const REPORT_RATE_LIMIT = 5;
 const REPORT_WINDOW_MS = 10 * 60_000;
 
-async function readBody(req: Request, limit: number): Promise<Buffer> {
-  const chunks: Uint8Array[] = [];
-  let size = 0;
-  // Read as a stream, so an oversized body is refused before it is all in memory.
-  const reader = req.body?.getReader();
-  for (let r = await reader?.read(); r && !r.done; r = await reader!.read()) {
-    size += r.value.length;
-    if (size > limit) {
-      await reader!.cancel();
-      throw new HttpError(413, `The request is over the ${limit} byte limit.`);
-    }
-    chunks.push(r.value);
-  }
-  return Buffer.concat(chunks);
-}
-
 async function readJson(req: Request, limit: number): Promise<any> {
   const body = await readBody(req, limit);
   try {
@@ -135,9 +120,12 @@ async function readJson(req: Request, limit: number): Promise<any> {
   }
 }
 
-/** Recordings being taken in. Each is held in memory a few times over, so a host takes so many at once and no more. */
-let notesInHand = 0;
+/** Recordings coming in or being written out, by table and seat. Each is held in memory a few times over, so a host takes so many at once and
+ * no more, and few of them from one seat. */
+const notesInHand = new Map<string, number>();
 const MOST_NOTES_IN_HAND = 12;
+const NOTES_IN_HAND_A_SEAT = 2;
+const UPLOAD_MS = 15_000;
 
 /** Sends a recording so that a browser plays it and never opens it as a page. */
 const recordingResponse = (type: string, base64: string) =>
@@ -827,11 +815,18 @@ async function answer(req: Request, ctx: ApiCtx, request: string, seen: Seen): P
         const denied = 'Only a player seated at this table can send a voice note.';
         const { seat } = activeHumanSeat(t, bearer, denied);
         limit('voice', seatVisitor(catalog, t.table_id, seat));
-        if (notesInHand >= MOST_NOTES_IN_HAND) throw new HttpError(503, 'Too many voice notes are being sent just now. Try again in a moment.', { retryAfter: 5 });
-        notesInHand++;
+        const mine = `${t.table_id}/${seat}`;
+        const busy = (error: string) => new HttpError(503, error, { retryAfter: 5 });
+        if ((notesInHand.get(mine) ?? 0) >= NOTES_IN_HAND_A_SEAT) throw new HttpError(429, 'Your last voice notes are still being sent. Try again in a moment.', { retryAfter: 5 });
+        if ([...notesInHand.values()].reduce((a, n) => a + n, 0) >= MOST_NOTES_IN_HAND) throw busy('Too many voice notes are being sent just now. Try again in a moment.');
+        notesInHand.set(mine, (notesInHand.get(mine) ?? 0) + 1);
+        const began = Date.now();
         try {
+          // Before the recording is read: whether this host takes any, and who is talking, so that a player forgotten meanwhile isn't heard.
+          const start = await ctx.room(t.table_id, 'voicestart', { seat });
+          if (start.status !== 200) return send(start.status, start.body);
           const unreadable = () => new HttpError(400, 'That voice note could not be read. Record it again.');
-          const body = await readBody(req, MOST_RECORDING + 10_000);
+          const body = await readBody(req, MOST_RECORDING + 10_000, UPLOAD_MS);
           const form = await new Response(new Uint8Array(body), { headers: { 'content-type': req.headers.get('content-type') ?? '' } }).formData().catch(() => { throw unreadable(); });
           const note = readNote(form.get('note'));
           const file = form.get('file') as string | Blob | null;
@@ -841,18 +836,24 @@ async function answer(req: Request, ctx: ApiCtx, request: string, seen: Seen): P
           if (!type) throw new HttpError(415, 'That is not a kind of recording this table takes.');
           if (isTooBig(bytes, type)) throw new HttpError(413, 'That voice note is too long. Keep it under 30 seconds.');
           activeHumanSeat(table(t.table_id), bearer, denied); // the seat may have changed hands while the file came in
-          catalog.noteRecording(t.table_id, Date.now());
-          const r = await ctx.room(t.table_id, 'voice', { seat, note, type, base64: bytes.toString('base64') });
-          return send(r.status, r.body);
+          catalog.noteRecording(t.table_id, began);
+          try {
+            const r = await ctx.room(t.table_id, 'voice', { seat, talker: start.body.talker, note, type, base64: bytes.toString('base64') });
+            return send(r.status, r.body);
+          } finally {
+            catalog.noteRecording(t.table_id, began); // a sweep while it was written out found no recording, and took the first one back
+          }
         } finally {
-          notesInHand--;
+          const left = notesInHand.get(mine)! - 1;
+          if (left) notesInHand.set(mine, left);
+          else notesInHand.delete(mine);
         }
       }
       case 'GET tables/:id/voice/:id': {
         const t = table(parts[1]);
         liveVersion(t.version_id);
-        activeHumanSeat(t, bearer, 'Only a player seated at this table can hear its voice notes.');
-        const r = await ctx.room(t.table_id, 'recording', { id: parts[3] });
+        const { seat } = activeHumanSeat(t, bearer, 'Only a player seated at this table can hear its voice notes.');
+        const r = await ctx.room(t.table_id, 'recording', { id: parts[3], seat });
         return r.status === 200 ? recordingResponse(r.body.type, r.body.base64) : send(r.status, r.body);
       }
       case 'POST tables/:id/block': {

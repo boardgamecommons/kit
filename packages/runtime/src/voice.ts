@@ -12,7 +12,8 @@ export interface WrittenWord {
   to: number;
 }
 export interface WrittenOut {
-  /** How long the recording is. */
+  /** How long the whole recording is once decoded, silence and all. It is not when the last word ends: a player hears the rest too, and
+   * a recording longer than a table takes is refused by this. */
   seconds: number;
   words: WrittenWord[];
 }
@@ -74,6 +75,8 @@ const MOST_SECONDS = 40;
 /** Nobody says more in that time. */
 const MOST_WORDS = 300;
 const MOST_TEXT = 2000;
+/** The longest scream a page has is 1.25 seconds. */
+const MOST_SCREAM = 1.6;
 
 const starts = (b: Uint8Array, at: number, text: string) => b.length >= at + text.length && [...text].every((c, i) => b[at + i] === c.charCodeAt(0));
 /** What a recording is by its first bytes, whatever its sender calls it, or null when it is none a table takes. */
@@ -104,19 +107,22 @@ export function readNote(raw: unknown): NoteSent | null {
 }
 
 export type Judged =
-  | { is: 'fine'; voice: ChatVoice; /** Everything heard in it, for the chat checker. */ said: string; text: string }
+  | { is: 'fine'; voice: ChatVoice; /** Everything heard in it, for the chat checker and reports. */ said: string; text: string }
   /** When the refused words are, in seconds. */
   | { is: 'cut'; cut: [number, number][] }
   | { is: 'refused' }
   | { is: 'too-long' };
 
-/** Decides on a recording from what was heard in it. `filter` is whether the table's word filter is on. */
-export function judge(written: WrittenOut, note: NoteSent, filter: boolean): Judged {
+/** Decides on a recording from what was heard in it. `filter` is whether the table's word filter is on, and `asked` how many cuts
+ * this host has asked for under the note's id. */
+export function judge(written: WrittenOut, note: NoteSent, filter: boolean, asked: number): Judged {
   const { seconds, words } = written;
   if (seconds > MOST_SECONDS || words.length > MOST_WORDS) return { is: 'too-long' };
   const said = words.map((w) => w.text).join(' ');
   if (said.length > MOST_TEXT) return { is: 'too-long' };
-  const screams = note.screams.filter(([, to]) => to <= seconds + 0.5);
+  // Its sender says where the screams are. Each stands for a cut this host asked for, so a page can't put one over words of its choice in
+  // a note nothing was refused in. What is heard under one is still in `said`.
+  const screams = note.screams.length <= asked && note.screams.every(([from, to]) => to - from <= MOST_SCREAM && to <= seconds + 0.5) ? note.screams : [];
   if (filter) {
     const spans = refusedIn(words.map((w) => w.text));
     if (spans.length) {
@@ -126,11 +132,19 @@ export function judge(written: WrittenOut, note: NoteSent, filter: boolean): Jud
     }
     if (isRefused(said)) return { is: 'refused' }; // something is there, and nobody can say where
   }
-  // A scream can be heard as a word. Its sender says where the screams are, so one who claims too many hides nothing by it.
-  const believed = screams.reduce((n, [from, to]) => n + to - from, 0) * 2 <= seconds;
-  const kept = words.filter((w) => !believed || !screams.some(([from, to]) => (w.from + w.to) / 2 >= from && (w.from + w.to) / 2 < to));
+  // A scream can be heard as a word.
+  const kept = words.filter((w) => !screams.some(([from, to]) => (w.from + w.to) / 2 >= from && (w.from + w.to) / 2 < to));
   const inOrder = [...kept.map((w) => ({ at: w.from, word: w.text as string | null })), ...screams.map(([at]) => ({ at, word: null }))].sort((a, b) => a.at - b.at);
   const text = kept.map((w) => w.text).join(' ');
   if (filter && isRefused(text)) return { is: 'refused' }; // the words left over make one
   return { is: 'fine', said, text, voice: { seconds, levels: note.levels, words: inOrder.map((w) => w.word), screams } };
 }
+
+/** Bytes of recordings, as base64, that one table keeps. Every seat has an even share. */
+export const MOST_KEPT = 24 * 1024 * 1024;
+/** Nobody can push their own note out before anyone has had time to report it. */
+export const SAFE_MS = 600_000;
+/** The recordings that a seat has over its share, oldest first out. Takes the share, and the time before which one may go. */
+export const OVER_SHARE = `SELECT id FROM (
+  SELECT r.id, r.ts, SUM(LENGTH(r.base64)) OVER (PARTITION BY c.seat ORDER BY r.ts DESC, r.rowid DESC) AS kept FROM recordings r JOIN chat c ON c.id = r.id
+) WHERE kept > ? AND ts < ?`;

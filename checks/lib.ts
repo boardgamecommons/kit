@@ -110,8 +110,8 @@ export async function createTable(stack: Stack, linkToken: string, seats: number
   return res.body as { tableId: string; joinUrl: string };
 }
 
-export async function join(stack: Stack, tableId: string, nickname: string) {
-  const res = await api(stack, 'POST', `/api/v1/tables/${tableId}/join`, { nickname });
+export async function join(stack: Stack, tableId: string, nickname: string, testerId?: string) {
+  const res = await api(stack, 'POST', `/api/v1/tables/${tableId}/join`, { nickname, testerId });
   if (res.status !== 200) throw new Error(`join: ${res.status} ${JSON.stringify(res.body)}`);
   return res.body as { seat: string; token: string };
 }

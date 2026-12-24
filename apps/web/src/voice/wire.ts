@@ -42,7 +42,7 @@ export async function sendNote(tableId: string, token: string, note: Outgoing): 
   try {
     const res = await fetch(apiUrl(`/tables/${tableId}/voice`), { method: 'POST', headers: { authorization: `Bearer ${token}` }, body, signal: AbortSignal.timeout(60_000) });
     const json = await res.json().catch(() => ({}));
-    if (!res.ok) return { error: json.error ?? 'Your voice note wasn’t sent.', again: res.status >= 500 || res.status === 429 };
+    if (!res.ok) return { error: json.error ?? 'Your voice note wasn’t sent.', again: res.status >= 500 || res.status === 429 || res.status === 408 };
     if (json.cut === undefined) return { sent: true };
     const cut = list<Pair>(json.cut, isPair);
     return cut.length ? { cut } : { error: 'Your voice note wasn’t sent.', again: false }; // it was refused, and this page can't tell where

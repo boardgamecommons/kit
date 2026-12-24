@@ -116,7 +116,7 @@ host it is the catalogue's alarm.
 | ---- | ------------------ | -------- |
 | Chat | `chat` | 30 days after the game ends |
 | Chat a player took back | `removedChat` | 7 days, and never past the chat's own period. Nobody sees it, but it can still be reported |
-| Recordings of voice notes | `recordings` | 1 day after the game ends. The words are chat and stay as long as chat does |
+| Recordings of voice notes | `recordings` | 1 day after the game ends. The words are chat and stay as long as chat does. A refused recording is never kept, only its SHA-256 hash and the answer it got, for as long as this |
 | Recordings at a game still in play | `recordingsInPlay` | 30 days after they were sent |
 | Nicknames and browser ids at a table | `names` | 30 days after the game ends. The seats are called Seat 1, Seat 2 and so on afterwards |
 | A whole unfinished table: seats, chat, recordings, moves and issue reports | `unfinishedTables` | 180 days after its last move or its last new player. At least 31 |
@@ -139,7 +139,9 @@ many unfinished tables each version lost.
 - `GET /api/v1/status` shows the periods and what the last sweep removed. `failed` counts tables whose room did not answer; the
   next sweep tries them again. An unfinished table is also kept, and counted here, while its rules fail, because nobody can say
   whether its game is over. If it stays above 0, look for `sweep-left-table` in the log.
-- `POST /api/v1/tables/:id/forget` takes one player's name, chat, voice notes and alerts off one table at once.
+- `POST /api/v1/tables/:id/forget` takes one player's name, chat and alerts off one table at once, and deletes the
+  recordings of their voice notes. The words can still be reported for 7 days, as chat can. A report made before that keeps its recording
+  for the report's own 90 days.
 - `GET /api/v1/message-reports/:id/recording`, with the admin secret, plays the recording of a reported voice note. It is a player's own voice: don't save it anywhere else.
 - **Copies outlive the original.** A backup still holds what was deleted after it was made, and Cloudflare can restore a Durable
   Object to any point in the last 30 days. After a restore the next sweep deletes again what is past its period, but not what a

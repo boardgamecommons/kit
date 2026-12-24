@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium, firefox, webkit } from 'playwright-core';
 import { FIGURE_IDS } from '@boardgamecommons/core';
-import { createTable, drawn, join, openDrawer, push, root, withStack } from '../../../checks/lib.ts';
+import { api, createTable, drawn, join, openDrawer, push, root, withStack } from '../../../checks/lib.ts';
 import { game, hold, table, talkButton } from './voice/table.ts';
 
 const shots = process.env.CAPTURE_SCREENSHOTS; // a folder to put pictures in
@@ -247,14 +247,15 @@ test('two players and a real host: a note goes from one to the other, and a refu
   const written = [
     { seconds: 1.2, words: [{ text: 'lovely', from: 0.1, to: 0.5 }, { text: 'move', from: 0.6, to: 1 }] },
     { seconds: 1.2, words: [{ text: 'what', from: 0, to: 0.2 }, { text: 'a', from: 0.2, to: 0.3 }, { text: 'shit', from: 0.4, to: 0.6 }, { text: 'move', from: 0.7, to: 1 }] },
-    { seconds: 1.4, words: [{ text: 'what', from: 0, to: 0.2 }, { text: 'a', from: 0.2, to: 0.3 }, { text: 'move', from: 1.1, to: 1.3 }] },
+    { seconds: 2.3, words: [{ text: 'what', from: 0, to: 0.2 }, { text: 'a', from: 0.2, to: 0.3 }, { text: 'move', from: 1.9, to: 2.1 }] },
+    { seconds: 1.2, words: [{ text: 'listen', from: 0.1, to: 0.5 }] },
   ];
   const kinds: string[] = [];
   await withStack(async (stack) => {
     const { linkToken } = await push(stack, `${root}/packages/games/hex`);
     const b = await launch.chromium();
     try {
-      const { open, tableId } = await table(stack, linkToken);
+      const { open, tableId, ana, ben } = await table(stack, linkToken);
       const [from, to] = [await open(b, 'Ana', { voice: false }), await open(b, 'Ben', { voice: false })];
       const heard: string[] = [];
       to.on('websocket', () => assert.fail('the page connected again'));
@@ -272,6 +273,21 @@ test('two players and a real host: a note goes from one to the other, and a refu
       assert.deepEqual(heard, ['200 audio/webm', '200 audio/ogg']);
       assert.deepEqual(kinds, ['audio/webm', 'audio/webm', 'audio/ogg']);
       assert.equal((await to.content()).includes('shit'), false);
+
+      // Ben blocks Ana. Her next note is neither played, shown nor fetched.
+      const testerId = await to.evaluate(() => localStorage.getItem('bgc:testerId'));
+      const blocked = await api(stack, 'POST', `/api/v1/tables/${tableId}/block`, { token: ben.token, seat: ana.seat, testerId });
+      assert.equal(blocked.status, 200, JSON.stringify(blocked.body));
+      to.removeAllListeners('websocket');
+      await to.reload();
+      await talkButton(to).waitFor();
+      heard.length = 0;
+      await hold(from, 1200);
+      await from.waitForTimeout(3000);
+      assert.equal(kinds.length, 4, 'it was sent');
+      assert.equal(await to.getByTestId('voice-arrival').count(), 0);
+      assert.equal((await to.content()).includes('listen'), false);
+      assert.deepEqual(heard, []);
     } finally {
       await b.close();
     }

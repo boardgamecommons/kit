@@ -117,7 +117,7 @@ export async function hold(page: Page, ms = 900) {
 /** Ana and Ben sit first; anyone else at a bigger table only fills it. */
 export async function table(stack: Stack, linkToken: string, seats = 2) {
   const { tableId, joinUrl } = await createTable(stack, linkToken, seats);
-  const ana = await join(stack, tableId, 'Ana'), ben = await join(stack, tableId, 'Ben');
+  const ana = await join(stack, tableId, 'Ana', 'ana-browser'), ben = await join(stack, tableId, 'Ben');
   for (let n = 2; n < seats; n++) await join(stack, tableId, `Guest ${n}`);
   const host = new Host({ [ana.token]: ana.seat, [ben.token]: ben.seat });
   const open = async (b: Browser, who: 'Ana' | 'Ben', { voice = true, before, ...options }: { voice?: boolean; before?: (page: Page) => Promise<unknown> } & Parameters<Browser['newContext']>[0] = {}): Promise<Page> => {
