@@ -66,11 +66,12 @@ const game: Game<State, Move, View> = {
   applyMove(s, seat, move) {
     if (!legal(s, seat).some((m) => JSON.stringify(m) === JSON.stringify(move))) return { ok: false, error: 'You cannot do that now.' };
     if (move.kind === 'call') {
+      // Others have heard it, so it can't be taken back. Neither can a card once it is played.
       const calls = [...s.calls, { seat, call: move.call }];
       const events = [{ type: 'called', seat, call: move.call }];
-      if (auction.turn(s.seats, s.seats[0], calls, rules(s))) return { ok: true, state: { ...s, calls }, events };
+      if (auction.turn(s.seats, s.seats[0], calls, rules(s))) return { ok: true, state: { ...s, calls }, events, reveal: true };
       const won = auction.standing(calls);
-      if (!won) return { ok: true, state: { ...s, calls, phase: 'over' }, events };
+      if (!won) return { ok: true, state: { ...s, calls, phase: 'over' }, events, reveal: true };
       const z = { ...s.zones, [H(won.seat)]: [...s.zones[H(won.seat)], ...s.zones.kitty], kitty: [] };
       return { ok: true, state: { ...s, calls, phase: 'discard', declarer: won.seat, zones: z }, events: [...events, { type: 'won-auction', seat: won.seat }], reveal: true };
     }
@@ -91,7 +92,7 @@ const game: Game<State, Move, View> = {
       const over = s.seats.every((x) => !z[H(x)].length);
       next = { ...next, zones: z, leader: winner, tricksDone: s.tricksDone + 1, lastTrick: { cards, winner }, phase: over ? 'over' : 'play' };
     }
-    return { ok: true, state: next, events, reveal: shown(next) !== shown(s) };
+    return { ok: true, state: next, events, reveal: true };
   },
   projectView(s, seat) {
     const { zones: z, seats, phase, calls, declarer, size, leader, tricksDone, lastTrick } = s;

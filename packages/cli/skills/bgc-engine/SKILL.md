@@ -61,7 +61,8 @@ Use once `bgc rules check <game folder>` passes. `src/index.ts` must default-exp
     and never the printed one: the left bower follows trumps;
   - `auction` says whose turn it is to call, what they may say and which bid stands. Name bids unlike cards, `4-H` and not `4H`, or `fuzz` reads a
     bid as a hidden card;
-  - `kitty.seen(cards, owner, viewer)` is what `projectView` may show of a kitty. Set `reveal: true` on the call that hands it over;
+  - `kitty.seen(cards, owner, viewer)` is what `projectView` may show of a kitty. Set `reveal: true` on every call and every card played: others
+    have seen it, so it can't be taken back;
   - in a doubled pack a card you hold may also be hidden in another hand. Return `hand.audiences(hands, stock, open)` from `secretAudiences` in
     place of `secretsFor`, and deal the next hand in a move of its own.
 
