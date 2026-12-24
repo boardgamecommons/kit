@@ -64,7 +64,8 @@ export interface Item {
   /** Extra data-* attributes on the mirror button (test hooks such as data-cell). */
   data?: Record<string, string>;
   /** Takes a dragged item. Dropping one here plays the move at once, the dragged item's own or this one's: a deliberate drag is both the
-   * choice and the confirmation. Where the item with the move also has a `select`, the drop only chooses, as a tap does. */
+   * choice and the confirmation. Where the item with the move also has a `select`, the drop only chooses, as a tap does. So does
+   * dropping on a place that has only a `select`, such as the next stop of a chain. */
   dropTarget?: boolean;
   /** May be dragged onto a drop target (tap still works: drag never replaces tap). Dragging an item with only a `select`
    * chooses it, and dropping it does what tapping the target does, so one model serves tap, drag and keyboard. */

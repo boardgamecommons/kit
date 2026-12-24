@@ -5,14 +5,14 @@ import { useEffect, useReducer, useRef } from 'react';
 import { motionOff, motionSpeed } from './motion-setting.ts';
 
 /** One step of showing a move, and how long it lasts. */
-export interface Step { name: string; ms: number }
+export interface ShownStep { name: string; ms: number }
 
 /** What to draw now. `step` is null once the move has been shown and the table is at rest. */
 export interface Shown { msg: ToGame; step: string | null }
 
 /** The steps still to come, first to last. */
 export class Showing {
-  private queue: { msg: ToGame; step: Step | null }[] = [];
+  private queue: { msg: ToGame; step: ShownStep | null }[] = [];
   private newest: ToGame;
   now: Shown;
   constructor(first: ToGame) {
@@ -20,7 +20,7 @@ export class Showing {
     this.now = { msg: first, step: null };
   }
   /** Takes the next message. `still` shows it at once, as does anything but the very next move: a table joined late, or a move taken back. */
-  add(msg: ToGame, still: boolean, steps: (next: ToGame, prev: ToGame) => Step[]): void {
+  add(msg: ToGame, still: boolean, steps: (next: ToGame, prev: ToGame) => ShownStep[]): void {
     const prev = this.newest;
     this.newest = msg;
     if (msg.frame.seq === prev.frame.seq) {
@@ -54,7 +54,7 @@ export class Showing {
 }
 
 /** For `useExtra`: which message to draw, and which step of it. `steps` says how a move is shown; none, and it simply is. It must not change. */
-export function useShown(msg: ToGame, steps: (next: ToGame, prev: ToGame) => Step[]): Shown {
+export function useShown(msg: ToGame, steps: (next: ToGame, prev: ToGame) => ShownStep[]): Shown {
   const showing = useRef<Showing>(null);
   const [, redraw] = useReducer((n: number) => n + 1, 0);
   const taken = useRef(msg);

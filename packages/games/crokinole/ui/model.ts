@@ -1,7 +1,7 @@
 // Crokinole's semantic presentation model: the board turned so that your own quarter is nearest you, every disc of the round wherever it lies,
 // and the players. Both renderers (through art.ts), the mirror and the flicking layer (aim.tsx) read it.
 import { SEAT_SHAPES, type Frame, type Json, type ToGame } from '@boardgamecommons/core';
-import { formatSeat, type FigureSpot, type Item, type Label, type Scene, type Shown, type Step, type Track } from '@boardgamecommons/presentation';
+import { formatSeat, type FigureSpot, type Item, type Label, type Scene, type Shown, type ShownStep, type Track } from '@boardgamecommons/presentation';
 import { facing, freeNear, pointsOf, REACH, resolve, SHOTS, sideOf, startSpot, tidy, TEAMS, turnOf, WIDEST, worth, type Disc, type Flick, type Result, type State, type Table } from '../src/index.ts';
 import { DISC, rotate, TICKS, type Hit, type Spot } from '../src/physics.ts';
 
@@ -67,7 +67,7 @@ export const hitsOf = (v: State): Hit[] => slideOf(v)?.result.slid.hits ?? [];
 
 /** How a move is shown: another player's disc is put on the line, it slides, a finished round lies there to be counted, and then the discs that
  * no longer count are taken off. */
-export function steps(next: ToGame, prev: ToGame): Step[] {
+export function steps(next: ToGame, prev: ToGame): ShownStep[] {
   const v = next.frame.view as unknown as State;
   const slide = slideOf(v);
   if (!slide) return [];

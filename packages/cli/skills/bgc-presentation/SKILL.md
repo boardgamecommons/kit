@@ -43,7 +43,10 @@ animation code and no PixiJS code.
   Scene's `gone`. Change `side` to turn it over, `tilt` to lay it askew.
 - **Never leak through motion.** A face-down card's `piece` and `id` must not name the card. `bluff` uses the seat and round.
 - **Paint from the pieces the Kit has** before drawing your own: `cardStock`, `playingCard`, `cardBack`, `cardFan`, `die`, `stone`,
-  `socket`, `frame`, `outline`, and `p.material('felt' | 'walnut' | 'slate' | ...)`.
+  `socket`, `frame`, `outline`, and `p.material('felt' | 'walnut' | 'slate' | ...)`. For a board of real wood, fill with
+  `veneer(g, p, walnut, { material: 'walnut', tint: '#623b24' })`, where `walnut`, `maple` and `ebony` come from `@boardgamecommons/presentation/woods`.
+- **Say what a piece is made of** with `stuff`: `card`, `wood`, `stone`, `tile` or `chip`. `recorded('wood', () => import('@boardgamecommons/presentation/recorded/wood'))`
+  in `ui/main.ts` gives it recorded sounds. There are sets for `cards`, `wood`, `tiles`, `chips` and `dice`.
 - **Dice** roll themselves. Give the item `face: d.value` and `rolled: d.rolls` from tabletop's `dice`, a `height` of 3, and paint it with `die`. When
   `rolled` changes the die tumbles, sounds, and comes to rest on `face`. With motion off it is simply there. Say the value in the `label`.
 - **A move that takes a while to watch**, such as discs sliding to rest, is shown in steps. Have the rules work out the whole of it, keep in the
@@ -68,6 +71,20 @@ animation code and no PixiJS code.
 
 - **`preview` explains a move before it is made**: `light` names the items it concerns, `value` is a few characters such as
   `2×2 = 4`. Work it out in the model from the view, and say the same in the item's `label`.
+- **`steps(msg, local, (move) => ({ path: ['e2', 'e4'], choice }))`** moves a man from place to place: chess, draughts, shogi. Spread `tap(place)` into each
+  square, and give the square `rest` (its own box), `dropTarget: goes(place)` and `brings` (the man on it). A chain of jumps is a longer `path`, and
+  `choices` holds what a man may become. List the men before the squares, so the squares take the taps.
+- **Men and marks**: `chessman` and `draughtsman` paint them, with pictures from `@boardgamecommons/presentation/men/chess` and `/men/draughts`. A chessman's item
+  goes in `standing(square)`. `squareMark` shows the last move, the man in hand, where it may go, what it would take and a check.
+- **`squareBoard({ turned })`** seats the player at the other side of the board, `rows` makes it taller than it is wide, and `inTray` sets out taken pieces.
+- **Mahjong tiles**: `mahjongTile` paints one, `rackLayout` stands up to 14 where a finger can hit each, and `wallLayout` stacks a wall. Pass `mahjongFaces` from
+  `@boardgamecommons/presentation/faces/mahjong`, and offer `corner` for players who don't read Chinese. A hidden tile has `face: null` and an `id` made from its
+  place. Drawing one shows its player something new, so that move returns `reveal: true`, or undo would let them draw again.
+- **Prove that hidden pieces stay hidden**, tiles, dominoes and cards alike. A player's browser is sent the whole view, so a Scene that looks right is not enough. Swap
+  every hidden piece in the state for another: the view, `legalMoves`, the events that player may see and the Scene must all come out the same. Make each hidden
+  value a string, such as `d5.2`, and list it in `secretsFor`: `bgc fuzz` looks only for strings, so it never finds a leaked number.
+- **Dominoes**: `domino` paints one, and `chainLayout` lays the line, which turns at the edges and always fits its box. Its `ends` are the drop targets.
+- **Chips**: `chipStacks` makes up an amount, `chipRow` sets the stacks out, `chips` paints one, and `chipWords` counts them for the label.
 - **`choose(msg, local, ['card', 'wreck'])`** makes a move in several taps. It narrows `legalMoves` a field at a time, so
   the table never offers a step that leads nowhere. Spread `c.tap(field, value)` into the item. `settle` proposes one of the
   moves left, so the last field is optional. Where players choose at once, pass the round as `turn`,
@@ -127,7 +144,7 @@ finished board reads well with no seat of its own.
   say which are allowed with `allowsMove`, and the shell sends one that isn't listed without asking for Confirm.
 - The game frame's CSP has no `unsafe-eval`, no `connect-src` and no `media-src`:
   - never `fetch` a picture: `p.image('../assets/a.webp')` gives it, or null until it arrives, and the piece is painted
-    again then;
+    again then. A `.webp` imported from `ui/` works too: the import is its address;
   - import sounds (`import hit from './hit.wav'`): `bgc push` bundles them as `data:` URIs that Howler decodes with
     Web Audio. Never `html5: true`.
 - Colours come from `--bgc-*` tokens or the game's own palette (`bgc-art-direction`); pair every colour with a shape.

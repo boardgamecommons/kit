@@ -11,7 +11,7 @@
     "node": ">=26"
   },
   "scripts": {
-    "check": "node scripts/check-names.ts && node scripts/check-boundaries.ts && node scripts/check-api-surface.ts && node scripts/check-docs.ts && node scripts/check-size-perf-baseline.ts && node scripts/test.ts && node scripts/mvp-check",
+    "check": "node scripts/check-names.ts && node scripts/check-boundaries.ts && node scripts/check-api-surface.ts && node scripts/check-docs.ts && node scripts/check-credits.ts && node scripts/check-size-perf-baseline.ts && node scripts/test.ts && node scripts/mvp-check",
     "bench": "node scripts/check-size-perf-baseline.ts --bench --json",
     "load": "node scripts/load/tables.ts",
     "spike:hostile": "node scripts/load/hostile.ts",

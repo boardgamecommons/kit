@@ -4,10 +4,10 @@ import assert from 'node:assert/strict';
 import type { ToGame } from '@boardgamecommons/core';
 import { Motion, type SyncOptions } from '../src/motion.ts';
 import { along, type Item, type Scene, type Track } from '../src/scene.ts';
-import { Showing, type Step } from '../src/shown.ts';
+import { Showing, type ShownStep } from '../src/shown.ts';
 
 const at = (seq: number, more: object = {}) => ({ t: 'frame', frame: { seq }, pending: null, ...more }) as unknown as ToGame;
-const steps = (): Step[] => [{ name: 'slide', ms: 900 }, { name: 'still', ms: 200 }];
+const steps = (): ShownStep[] => [{ name: 'slide', ms: 900 }, { name: 'still', ms: 200 }];
 const now = (s: Showing) => [s.now.msg.frame.seq, s.now.step, s.ms];
 
 test('a move is shown a step at a time, and one that comes meanwhile waits for it', () => {

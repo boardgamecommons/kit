@@ -23,3 +23,5 @@ export { tricks, trumps } from './tricks.ts';
 export type { Play, TrickCards, TrumpOptions } from './tricks.ts';
 export { importComponents } from './import.ts';
 export type { Component } from './import.ts';
+export { search } from './search.ts';
+export type { Duel, SearchOptions } from './search.ts';
