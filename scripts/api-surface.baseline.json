@@ -227,7 +227,7 @@
         "Material": "type Material = 'felt' | 'walnut' | 'oak' | 'slate' | 'linen' | 'stone' | 'paper';",
         "materialTile": "(s: Surface) => HTMLCanvasElement",
         "minWidthFine": "(scene: Scene<Item>) => number | undefined",
-        "Moment": "type Moment = 'lift' | 'tick' | 'land' | 'refuse' | 'gather';",
+        "Moment": "type Moment = 'lift' | 'tick' | 'land' | 'refuse' | 'gather' | 'knock' | 'their-knock' | 'their-wave';",
         "mount": "<S extends Scene>(ui: GameUi<S>) => void",
         "normalizeVisibleText": "(text: string) => string",
         "outline": "(g: CanvasRenderingContext2D, w: number, h: number, o: { radius?: number | undefined; state: \"chosen\" | \"legal\"; colour?: string | undefined; }, p: Paint) => void",
