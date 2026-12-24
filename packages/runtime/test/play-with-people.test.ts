@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join as pathJoin } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import type { Pace } from '../../core/src/index.ts';
 import { api, createTable, join, push, root, Seat, withStack, type Stack } from '../../../checks/lib.ts';
@@ -14,6 +15,7 @@ import { startStack } from '../src/stack.ts';
 const HEX = `${root}/packages/games/hex`;
 const play = (stack: Stack, link: string, who: string, pace: Pace = 'live') =>
   api(stack, 'POST', `/api/v1/links/${link}/play`, { nickname: who, testerId: `tester-${who}`, pace });
+const seatAt = (stack: Stack, tableId: string, who: string) => api(stack, 'POST', `/api/v1/tables/${tableId}/join`, { nickname: who, testerId: `tester-${who}` });
 const table = async (stack: Stack, id: string) => (await api(stack, 'GET', `/api/v1/tables/${id}`)).body;
 const names = async (stack: Stack, id: string) => (await table(stack, id)).seats.map((s: any) => (s.bot ? 'bot' : s.nickname));
 const until = async (what: string, ok: () => Promise<boolean> | boolean, ms = 8000) => {
@@ -41,6 +43,11 @@ test('50 people who arrive at once share the fewest tables, and nobody is seated
       assert.deepEqual(seated.sort(), Array.from({ length: 50 }, (_, i) => `P${i}`).sort(), 'everyone sits once');
       const phases = await Promise.all([...new Set(all.map((r) => r.body.tableId))].map(async (id) => (await table(stack, id)).phase));
       assert.equal(phases.filter((p) => p === 'waiting').length, 50 % seats ? 1 : 0, 'every full table has started');
+      // The 50 testers a private link allows are the Designer's own. Strangers are not among them.
+      assert.equal((await play(stack, linkToken, 'P50')).status, 200, 'the 51st player');
+      const { tableId } = await createTable(stack, linkToken, seats, [], { visibility: 'public', testerId: 'tester-host' });
+      assert.equal((await seatAt(stack, tableId, 'Host')).status, 200, 'and at a public table made by hand');
+      assert.equal((await api(stack, 'GET', `/api/v1/links/${linkToken}`)).body.testersUsed, 0);
     }
   });
 });
@@ -93,13 +100,12 @@ test('finding a table', async (t) => {
     });
     await t.test('it skips blocked people, changed options, private tables and hosts who left', async () => {
       const linkToken = hex;
-      const seatAt = (tableId: string, who: string) => api(stack, 'POST', `/api/v1/tables/${tableId}/join`, { nickname: who, testerId: `tester-${who}` });
-      await seatAt((await createTable(stack, linkToken, 2)).tableId, 'Private');
-      await seatAt((await createTable(stack, linkToken, 2, [], { visibility: 'public', options: { size: 13 } })).tableId, 'Bigger');
+      await seatAt(stack, (await createTable(stack, linkToken, 2)).tableId, 'Private');
+      await seatAt(stack, (await createTable(stack, linkToken, 2, [], { visibility: 'public', options: { size: 13 } })).tableId, 'Bigger');
       // Ana blocks Ben, whom she met at a game.
       const met = await createTable(stack, linkToken, 2, [], { visibility: 'public' });
-      const ana = (await seatAt(met.tableId, 'Ana')).body;
-      await seatAt(met.tableId, 'Ben');
+      const ana = (await seatAt(stack, met.tableId, 'Ana')).body;
+      await seatAt(stack, met.tableId, 'Ben');
       assert.equal((await api(stack, 'POST', `/api/v1/tables/${met.tableId}/block`, { token: ana.token, seat: 's1', testerId: 'tester-Ana' })).status, 200);
       const waiting = (await play(stack, linkToken, 'Ana')).body;
       const ben = (await play(stack, linkToken, 'Ben')).body;
@@ -108,7 +114,7 @@ test('finding a table', async (t) => {
       // Eli made a table by hand and is there, so it comes before Ben's only if it is older.
       assert.equal((await play(stack, linkToken, 'Dee')).body.tableId, ben.tableId);
       const byHand = await createTable(stack, linkToken, 2, [], { visibility: 'public' });
-      const eli = await sit(stack, byHand.tableId, (await seatAt(byHand.tableId, 'Eli')).body.token);
+      const eli = await sit(stack, byHand.tableId, (await seatAt(stack, byHand.tableId, 'Eli')).body.token);
       assert.equal((await play(stack, linkToken, 'Fay')).body.tableId, byHand.tableId);
       eli.close();
     });
@@ -209,6 +215,12 @@ test('someone who waits elsewhere is told when a person sits down and when the g
     const subscription = { endpoint: 'https://fcm.googleapis.com/fcm/send/ana', keys: { p256dh: base64UrlEncode(new Uint8Array(await crypto.subtle.exportKey('raw', keys))), auth: base64UrlEncode(new Uint8Array(16)) } };
     assert.equal((await api(stack, 'PUT', `/api/v1/tables/${ana.tableId}/push-subscription`, { token: ana.token, subscription })).status, 200);
     await new Promise((r) => setTimeout(r, 20));
+    for (let i = 0; i < 3; i++) {
+      const { tableId, token } = (await play(stack, linkToken, 'Ben')).body;
+      assert.equal((await api(stack, 'POST', `/api/v1/tables/${tableId}/leave`, { token })).status, 200);
+    }
+    await until('one alert', () => sent.length > 0);
+    assert.deepEqual(sent, ['s0 seated'], 'someone who comes and goes calls her once');
     const seats: Seat[] = [];
     for (const who of ['Ben', 'Cy', 'Dee']) {
       const { tableId, token } = (await play(stack, linkToken, who)).body;
@@ -220,8 +232,174 @@ test('someone who waits elsewhere is told when a person sits down and when the g
     // Hearts begins with everyone passing cards, so the last one is that it is Ana's turn, and only that.
     assert.deepEqual(sent, ['s0 seated', 's0 seated', 's0 turn']);
     for (const s of seats) s.close();
+
+    // In Terraces the first seat moves first, so whoever waits in the second is only told that it has begun.
+    const terraces = (await push(stack, `${root}/packages/games/terraces`)).linkToken;
+    const { tableId } = await createTable(stack, terraces, 3, [], { visibility: 'public', turnSeconds: 86_400 });
+    await seatAt(stack, tableId, 'Fin');
+    const eve = (await seatAt(stack, tableId, 'Eve')).body;
+    assert.equal((await api(stack, 'PUT', `/api/v1/tables/${tableId}/push-subscription`, { token: eve.token, subscription })).status, 200);
+    sent.length = 0;
+    assert.equal((await play(stack, terraces, 'Gus', 'slow')).body.tableId, tableId);
+    await until('that it has begun', () => sent.length > 0);
+    assert.deepEqual(sent, ['s1 started']);
   } finally {
     await stack.stop();
     rmSync(dataDir, { recursive: true, force: true });
+  }
+});
+
+test('a press that went wrong', async (t) => {
+  await withStack(async (stack) => {
+    const { linkToken, versionId } = await push(stack, HEX);
+    await t.test('a player whose answer was lost gets the same seat, also when the match has started, until they open it', async () => {
+      const ana = (await play(stack, linkToken, 'Ana')).body;
+      const ben = (await play(stack, linkToken, 'Ben')).body;
+      assert.equal((await table(stack, ben.tableId)).phase, 'live');
+      for (const [who, first] of [['Ben', ben], ['Ana', ana]] as const) {
+        const again = (await play(stack, linkToken, who)).body;
+        assert.deepEqual([again.tableId, again.token, again.again], [first.tableId, first.token, true]);
+      }
+      const page = await sit(stack, ben.tableId, ben.token);
+      const next = (await play(stack, linkToken, 'Ben')).body;
+      assert.notEqual(next.tableId, ben.tableId, 'he is playing that one, and asks for another');
+      page.close();
+      await api(stack, 'POST', `/api/v1/tables/${next.tableId}/leave`, { token: next.token });
+    });
+    await t.test('a table whose room was never made stops nobody', async () => {
+      const db = new DatabaseSync(pathJoin(stack.dataDir, 'catalog.sqlite'));
+      const half = (id: string) => db.prepare("INSERT INTO tables (table_id, version_id, link_token, seats, bots, turn_seconds, visibility, created, pace) VALUES (?, ?, ?, 2, '[]', 120, 'public', ?, 'live')").run(id, versionId, linkToken, Date.now() - 3_600_000);
+      half('half-empty');
+      half('half-taken');
+      db.prepare("INSERT INTO seats (token, table_id, seat, nickname, link_token, joined, tester_id) VALUES ('half', 'half-taken', 's0', 'Cy', ?, ?, 'tester-Cy')").run(linkToken, Date.now() - 3_600_000);
+      const both = await Promise.all([play(stack, linkToken, 'Cy'), play(stack, linkToken, 'Dee')]);
+      assert.deepEqual(both.map((r) => r.status), [200, 200]);
+      assert.equal(both[0].body.tableId, both[1].body.tableId);
+      assert.equal((await table(stack, both[0].body.tableId)).phase, 'live');
+      assert.deepEqual(db.prepare("SELECT table_id FROM tables WHERE table_id LIKE 'half-%'").all(), []);
+      // The host may also have stopped before the room heard of a seat, or before the catalogue heard that the match had started.
+      const eli = (await play(stack, linkToken, 'Eli')).body;
+      db.prepare("INSERT INTO seats (token, table_id, seat, nickname, link_token, joined, tester_id) VALUES ('unheard', ?, 's1', 'Fay', ?, ?, 'tester-Fay')").run(eli.tableId, linkToken, Date.now());
+      const fay = (await play(stack, linkToken, 'Fay')).body;
+      assert.deepEqual([fay.tableId, fay.token], [eli.tableId, 'unheard']);
+      assert.equal((await table(stack, eli.tableId)).phase, 'live');
+      db.prepare('UPDATE tables SET started = NULL WHERE table_id = ?').run(eli.tableId);
+      assert.equal((await play(stack, linkToken, 'Eli')).body.token, eli.token);
+      assert.equal((await table(stack, eli.tableId)).phase, 'live');
+      db.close();
+    });
+    await t.test('a withdrawn version seats nobody', async () => {
+      const gil = (await play(stack, linkToken, 'Gil', 'slow')).body;
+      assert.equal((await api(stack, 'POST', `/api/v1/versions/${encodeURIComponent(versionId)}/revoke`, { reason: 'broken' })).status, 200);
+      for (const who of ['Gil', 'Hal']) assert.equal((await play(stack, linkToken, who, 'slow')).status, 410);
+      assert.deepEqual(await names(stack, gil.tableId), ['Gil', null]);
+    });
+  });
+});
+
+test('strangers have no hold over each other', async (t) => {
+  await withStack(async (stack) => {
+    const [hex, hearts] = [(await push(stack, HEX)).linkToken, (await push(stack, `${root}/packages/games/hearts`)).linkToken];
+    await t.test('nobody gets a link to a seat that is not theirs', async () => {
+      const [ana, ben] = [(await play(stack, hex, 'Ana')).body, (await play(stack, hex, 'Ben')).body];
+      const byHand = await createTable(stack, hex, 2, [], { visibility: 'public' });
+      const [cy] = [(await seatAt(stack, byHand.tableId, 'Cy')).body, await seatAt(stack, byHand.tableId, 'Dee')];
+      for (const first of [ana, { ...cy, tableId: byHand.tableId }]) {
+        const r = await api(stack, 'POST', `/api/v1/tables/${first.tableId}/seats/s1/reissue`, { token: first.token });
+        assert.deepEqual([r.status, r.body.code, r.body.reclaimUrl], [403, 'PUBLIC_TABLE', undefined]);
+      }
+      const page = await sit(stack, ben.tableId, ben.token);
+      assert.ok(page.messages.some((m) => m.t === 'frame'), 'the seat is still theirs');
+      page.close();
+    });
+    await t.test('a block made while they wait keeps the match from starting with both', async () => {
+      const [ana, ben, cy] = [(await play(stack, hearts, 'Ana')).body, (await play(stack, hearts, 'Ben')).body, (await play(stack, hearts, 'Cy')).body];
+      assert.equal(new Set([ana, ben, cy].map((p) => p.tableId)).size, 1);
+      const page = await sit(stack, ana.tableId, ana.token);
+      const blocked = await api(stack, 'POST', `/api/v1/tables/${ana.tableId}/block`, { token: ana.token, seat: ben.seat, testerId: 'tester-Ana' });
+      assert.deepEqual([blocked.status, blocked.body.released], [200, true]);
+      await until('her page hears it', () => page.messages.some((m) => m.t === 'revoked' && m.kind === 'released'));
+      assert.deepEqual(await names(stack, ana.tableId), [null, 'Ben', 'Cy', null]);
+      const next = (await play(stack, hearts, 'Ana')).body;
+      assert.notEqual(next.tableId, ben.tableId);
+      // Cy and Ben still wait together, and meet in a game of Hex, where Cy blocks him.
+      const met = await createTable(stack, hex, 2);
+      const atHex = (await seatAt(stack, met.tableId, 'Cy')).body;
+      await seatAt(stack, met.tableId, 'Ben');
+      const elsewhere = await api(stack, 'POST', `/api/v1/tables/${met.tableId}/block`, { token: atHex.token, seat: 's1', testerId: 'tester-Cy' });
+      assert.deepEqual([elsewhere.status, elsewhere.body.released], [200, undefined], 'this match goes on');
+      assert.deepEqual(await names(stack, ben.tableId), [null, 'Ben', null, null], 'but Cy no longer waits with Ben');
+      assert.equal((await play(stack, hearts, 'Cy')).body.tableId, next.tableId);
+      // Even if the room could not be told at the time, the next press moves on.
+      const db = new DatabaseSync(pathJoin(stack.dataDir, 'catalog.sqlite'));
+      db.prepare("INSERT INTO blocks (block_id, blocker, blocked, nickname, created) VALUES ('late', 'tester-Ana', 'tester-Cy', 'Cy', 1)").run();
+      db.close();
+      const cyNow = (await play(stack, hearts, 'Cy')).body;
+      assert.deepEqual([next.tableId, ben.tableId].includes(cyNow.tableId), false);
+      assert.deepEqual((await names(stack, next.tableId)).filter(Boolean), ['Ana']);
+    });
+  });
+});
+
+test('at a public table made by hand', async (t) => {
+  await withStack(async (stack) => {
+    const { linkToken } = await push(stack, HEX);
+    const make = async (who: string, extra = {}) => {
+      const { tableId } = await createTable(stack, linkToken, 2, [], { visibility: 'public', ...extra });
+      return { tableId, ...(await seatAt(stack, tableId, who)).body };
+    };
+    await t.test('its maker, once gone, leaves nobody waiting for them', async () => {
+      const gone = await make('Gone');
+      assert.deepEqual([(await table(stack, gone.tableId)).pace, (await table(stack, gone.tableId)).turnSeconds], ['live', null], 'its own clock, which is none');
+      await new Promise((r) => setTimeout(r, 1700));
+      const ana = (await play(stack, linkToken, 'Ana')).body;
+      assert.equal(ana.tableId, gone.tableId);
+      assert.deepEqual((await names(stack, ana.tableId)).filter(Boolean), ['Ana']);
+      await play(stack, linkToken, 'Ben');
+    });
+    await t.test('a player who never comes loses the seat, whoever moves first', async () => {
+      const cy = await make('Cy');
+      const dee = (await play(stack, linkToken, 'Dee')).body;
+      assert.equal(dee.tableId, cy.tableId);
+      const page = await sit(stack, cy.tableId, cy.token);
+      const f = await page.frameAtLeast(0);
+      await new Promise((r) => setTimeout(r, 1500));
+      assert.deepEqual(await names(stack, cy.tableId), ['Cy', 'Dee'], 'nobody is waiting for Dee yet');
+      page.send({ t: 'move', move: f.legalMoves[0], clientMoveId: 'm1' });
+      await until('a bot has the seat', async () => (await names(stack, cy.tableId)).includes('bot'));
+      assert.deepEqual(await names(stack, cy.tableId), ['Cy', 'bot']);
+      page.close();
+    });
+    await t.test('one made to take your time keeps its players', async () => {
+      const eli = await make('Eli', { turnSeconds: 86_400 });
+      await new Promise((r) => setTimeout(r, 1700));
+      const fay = (await play(stack, linkToken, 'Fay', 'slow')).body;
+      assert.equal(fay.tableId, eli.tableId);
+      assert.deepEqual(await names(stack, eli.tableId), ['Eli', 'Fay']);
+    });
+  }, { paces: { live: { goneMs: 1500, goneWithAlertsMs: 60_000, firstMoveSeconds: 1, turnSeconds: 20 } } });
+});
+
+test('a catalogue from before this gains its columns, and its waiting tables are left alone', () => {
+  const dir = mkdtempSync(pathJoin(tmpdir(), 'bgc-people-old-'));
+  const file = pathJoin(dir, 'catalog.sqlite');
+  try {
+    const before = openCatalog(file);
+    before.addVersion({ version_id: 'hex@1.0.0', game_id: 'hex', semver: '1.0.0', name: 'Hex', digest: 'd', ui: null, min_seats: 2, max_seats: 2, ai: null }, 'link');
+    before.addTable({ table_id: 'old', version_id: 'hex@1.0.0', link_token: 'link', seats: 2, bots: '[]', turn_seconds: null, visibility: 'public' });
+    before.close();
+    const db = new DatabaseSync(file);
+    db.exec("ALTER TABLE tables DROP COLUMN pace; ALTER TABLE tables DROP COLUMN here; UPDATE games SET listed_name = 'Hex'");
+    db.close();
+    const c = openCatalog(file);
+    assert.deepEqual([c.table('old')!.pace, c.table('old')!.here], [null, null]);
+    assert.deepEqual(c.waitingTables('hex', 'live'), [], 'its room has none of the rules for strangers');
+    c.addTable({ table_id: 'new', version_id: 'hex@1.0.0', link_token: 'link', seats: 2, bots: '[]', turn_seconds: 120, visibility: 'public', pace: 'live' });
+    assert.deepEqual(c.waitingTables('hex', 'live').map((t) => t.table_id), ['new']);
+    c.recordMoves('new', 1, null, Date.now(), null, 2);
+    assert.equal(c.playingNow('hex'), null);
+    c.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });

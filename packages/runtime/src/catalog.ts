@@ -4,8 +4,8 @@
 import type { Pace } from '@boardgamecommons/core';
 import { countGame, moveSession, rematchSeats, type Session } from '@boardgamecommons/core/room';
 import { fault, log, type Counter, type Counts } from './log.ts';
-import { FEWEST_SHOWN, PLAYING_MS, SLOW_FROM_SECONDS, WAITS_FOR_MS, type ReleasedSeat } from './quick-match.ts';
-import { PLAYERS_SCHEMA, opensNothing, playersOn } from './players.ts';
+import { FEWEST_SHOWN, PLAYING_MS, WAITS_FOR_MS, type ReleasedSeat } from './quick-match.ts';
+import { PLAYERS_SCHEMA, asPlayer, opensNothing, playersOn } from './players.ts';
 
 export type Arg = string | number | null;
 /** The synchronous SQL a catalogue needs. */
@@ -380,9 +380,12 @@ export function catalogOn(db: Db) {
     /** Who blocked whom, if this browser and a player now at the table are to be kept apart. A player who left no longer counts. */
     keptApart: (testerId: string, tableId: string): 'by-them' | 'by-me' | null => {
       const me = players.identities(testerId);
-      const seated = (their: string, mine: string, ...args: Arg[]) => one(`SELECT 1 AS n FROM seats s JOIN blocks b ON ${their} WHERE ${mine} AND s.table_id = ? AND s.token NOT LIKE 'revoked:%' LIMIT 1`, ...args, tableId);
-      if (seated(THEY_ARE('blocked'), `b.blocker IN (${marks(me)})`, ...me)) return 'by-me';
-      return seated(THEY_ARE('blocker'), `(b.blocked IN (${marks(me)}) OR b.blocked_browser = ?)`, ...me, testerId) ? 'by-them' : null;
+      // Someone who sits as a guest is still whoever is signed in at that browser, or a block would depend on who arrived first.
+      const them = all<{ tester_id: string | null; player_id: string | null }>("SELECT tester_id, player_id FROM seats WHERE table_id = ? AND token NOT LIKE 'revoked:%'", tableId)
+        .flatMap((s) => [...(s.tester_id ? players.identities(s.tester_id) : []), ...(s.player_id ? [asPlayer(s.player_id)] : [])]);
+      const blocks = (by: string[], whom: string[]) =>
+        !!one(`SELECT 1 AS n FROM blocks WHERE blocker IN (${marks(by)}) AND (blocked IN (${marks(whom)}) OR blocked_browser IN (${marks(whom)})) LIMIT 1`, ...by, ...whom, ...whom);
+      return blocks(me, them) ? 'by-me' : blocks(them, me) ? 'by-them' : null;
     },
     /** False when this seat has already reported the message. */
     addMessageReport: (r: Omit<MessageReport, 'id' | 'submitted'>, now = Date.now()) =>
@@ -414,10 +417,10 @@ export function catalogOn(db: Db) {
     },
     testerAt: (tableId: string, seat: string) => one<{ tester_id: string | null }>('SELECT tester_id FROM seats WHERE table_id = ? AND seat = ?', tableId, seat)?.tester_id ?? null,
     /** Distinct testers on a private link: deduplicated by tester_id when present, falling back to seat token. A table whose
-     * names are gone no longer says who played, so its testers no longer count. */
-    testers: (linkToken: string) => one<{ n: number }>('SELECT COUNT(DISTINCT COALESCE(tester_id, token)) AS n FROM seats WHERE link_token = ? AND NOT EXISTS (SELECT 1 FROM tables t WHERE t.table_id = seats.table_id AND t.names_cleared IS NOT NULL)', linkToken)!.n,
+     * names are gone no longer says who played, so its testers no longer count. Nor do strangers at public tables, who had no invite. */
+    testers: (linkToken: string) => one<{ n: number }>("SELECT COUNT(DISTINCT COALESCE(tester_id, token)) AS n FROM seats WHERE link_token = ? AND NOT EXISTS (SELECT 1 FROM tables t WHERE t.table_id = seats.table_id AND (t.names_cleared IS NOT NULL OR t.visibility <> 'private'))", linkToken)!.n,
     hasTester: (linkToken: string, testerId: string) =>
-      !!one<{ n: number }>('SELECT 1 AS n FROM seats WHERE link_token = ? AND tester_id = ? LIMIT 1', linkToken, testerId),
+      !!one<{ n: number }>("SELECT 1 AS n FROM seats s JOIN tables t ON t.table_id = s.table_id WHERE s.link_token = ? AND s.tester_id = ? AND t.visibility = 'private' LIMIT 1", linkToken, testerId),
     addSeat(s: { token: string; table_id: string; seat: string; nickname: string; link_token: string; tester_id?: string | null; joined?: number }) {
       // A seat nobody took can still be taken once the game is over. Its name has to go too.
       run('UPDATE tables SET names_cleared = NULL WHERE table_id = ? AND names_cleared IS NOT NULL', s.table_id);
@@ -435,19 +438,33 @@ export function catalogOn(db: Db) {
         "SELECT t.*, v.game_id, v.name AS game_name FROM tables t JOIN versions v ON v.version_id = t.version_id JOIN games g ON g.game_id = v.game_id WHERE t.visibility = 'public' AND t.ended IS NULL AND t.created > ? AND v.revoked IS NULL AND g.listed_name = v.name AND (? IS NULL OR v.game_id = ?) ORDER BY t.created DESC, t.rowid DESC LIMIT 100",
         now - PUBLIC_TABLE_MAX_AGE_MS, gameId, gameId,
       ),
-    /** Public tables of a cleared game that still wait for players at this pace, the oldest first. Tables made by "Play with people" are
-     * the only ones once `madeForThis`. */
-    waitingTables: (gameId: string, pace: Pace, madeForThis: boolean, now = Date.now()) =>
+    /** Public tables of a cleared game that still wait for players at this pace, the oldest first. */
+    waitingTables: (gameId: string, pace: Pace, now = Date.now()) =>
       all<Table>(
         `SELECT t.* FROM tables t JOIN versions v ON v.version_id = t.version_id JOIN games g ON g.game_id = v.game_id
           WHERE v.game_id = ? AND t.visibility = 'public' AND t.started IS NULL AND t.ended IS NULL AND t.created > ? AND v.revoked IS NULL AND g.listed_name = v.name
-          AND COALESCE(t.pace, CASE WHEN t.turn_seconds >= ? THEN 'slow' ELSE 'live' END) = ? AND (t.pace IS NOT NULL OR ? = 0) ORDER BY t.created, t.rowid`,
-        gameId, now - WAITS_FOR_MS[pace], SLOW_FROM_SECONDS, pace, madeForThis ? 1 : 0),
+          AND t.pace = ? ORDER BY t.created, t.rowid`,
+        gameId, now - WAITS_FOR_MS[pace], pace),
+    /** Matches at this pace that have started with this player seated as a guest, the newest first. */
+    startedWith(testerId: string, gameId: string, pace: Pace, now = Date.now()) {
+      return all<Table>(
+        `SELECT t.* FROM seats s JOIN tables t ON t.table_id = s.table_id JOIN versions v ON v.version_id = t.version_id
+          WHERE s.tester_id = ? AND s.player_id IS NULL AND s.token NOT LIKE 'revoked:%' AND v.game_id = ? AND v.revoked IS NULL AND t.visibility = 'public' AND t.pace = ?
+          AND t.started IS NOT NULL AND t.ended IS NULL AND s.joined > ? ORDER BY s.joined DESC, s.rowid DESC LIMIT 3`,
+        testerId, gameId, pace, now - WAITS_FOR_MS[pace]);
+    },
+    /** Tables that still wait for players, where this player sits. */
+    waitsAt(testerId: string) {
+      const me = players.identities(testerId);
+      return all<Table>(
+        `SELECT DISTINCT t.* FROM tables t JOIN seats s ON s.table_id = t.table_id WHERE t.pace IS NOT NULL AND t.started IS NULL AND t.ended IS NULL
+          AND (s.tester_id IN (${marks(me)}) OR 'player:' || s.player_id IN (${marks(me)}))`, ...me, ...me);
+    },
     /** The seat this player has, or had until a bot took it, at a table. */
     seatOf(testerId: string, tableId: string) {
       const me = players.identities(testerId);
-      return one<{ seat: string; token: string; nickname: string; player_id: string | null }>(
-        `SELECT seat, token, nickname, player_id FROM seats WHERE table_id = ? AND (tester_id IN (${marks(me)}) OR 'player:' || player_id IN (${marks(me)})) LIMIT 1`, tableId, ...me, ...me);
+      return one<{ seat: string; token: string; nickname: string; player_id: string | null; joined: number }>(
+        `SELECT seat, token, nickname, player_id, joined FROM seats WHERE table_id = ? AND (tester_id IN (${marks(me)}) OR 'player:' || player_id IN (${marks(me)})) LIMIT 1`, tableId, ...me, ...me);
     },
     seatsWithAlerts: (tableId: string) => all<{ seat: string }>('SELECT DISTINCT seat FROM push_subscriptions WHERE table_id = ?', tableId).map((r) => r.seat),
     /** People at public tables of this game with a move in the last few minutes, or null when they are too few to say. */

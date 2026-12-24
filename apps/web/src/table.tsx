@@ -285,6 +285,7 @@ export type TableInfo = {
   versionId: string;
   gameName?: string | null;
   phase?: 'waiting' | 'live' | 'ended';
+  /** Absent at a table strangers can find, and at its rematch. */
   linkToken?: string;
   frameUrl: string;
   /** The game's page itself, for a table on this device. It stands in for `frameUrl`. */
@@ -2037,7 +2038,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
                         ? `${nickname} (you)`
                         : name(seat);
                     const isSelf = !local && !bot && seat === activeSeatId && token !== null && !shared && !info?.linked;
-                    const canReissue = !bot && activeSeatId === 's0' && seat !== activeSeatId && occupied && token !== null && !shared;
+                    const canReissue = !bot && info?.linkToken !== undefined && activeSeatId === 's0' && seat !== activeSeatId && occupied && token !== null && !shared;
                     const personKey = `seat-${seat}`;
                     const isOther = !local && !bot && seat !== activeSeatId && occupied && token !== null && !shared;
                     return (

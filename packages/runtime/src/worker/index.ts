@@ -56,9 +56,10 @@ type Meta = {
   unreported?: string;
   /** Seats given up before the match, until a report that names them is accepted. */
   released?: ReleasedSeat[];
-  /** While the table waits: when each player took their seat, as the catalogue has it, and when their page was last known to be open. */
-  came?: Record<SeatId, { joined: number; seen: number }>;
-  /** At a table made by "Play with people", once the match has started: whose first move is still to come. */
+  /** While the table waits: when each player took their seat, as the catalogue has it, when their page was last known to be open, and the
+   * most players an alert has told them of since. */
+  came?: Record<SeatId, { joined: number; seen: number; told?: number }>;
+  /** At a public table, once the match has started: whose first move is still to come. */
   firstMoves?: { seconds: number; seats: SeatId[]; /** The clock now running is the short one. */ running?: boolean };
 };
 type RoomChat = { strangers: boolean; filter: boolean; reactionsOnly: boolean };
@@ -78,8 +79,6 @@ const SLOW_MOVE_MS = 2000;
 const COUNTS_EVERY_MS = 10_000;
 /** Due this long with no move on a turn with no clock, a seat may be handed to a bot (ADR 0009). A clock says for itself when a turn is over. */
 const STALLED_MS = 7 * 86_400_000;
-/** A player who took a seat this lately may still be opening the table. */
-const ON_THEIR_WAY_MS = 2 * 60_000;
 const BOT_HOLDS_SEAT = 'The match started without you, and a bot has that seat.';
 // One room action may chain this many bot moves; a game whose bots never yield stalls instead of hogging the room.
 const MAX_BOT_MOVES = 5000;
@@ -471,12 +470,12 @@ export class MatchRoom extends DurableObject<Env> {
   }
 
   /** A player leaves before the match: a bot will play their seat. If everyone left has joined, the match starts. */
-  private async leaveLobby(seat: SeatId): Promise<Response> {
+  private async leaveLobby(seat: SeatId, reason = 'You left this table.'): Promise<Response> {
     if (!this.lobby!.seats.includes(seat) || this.lobby!.bots.includes(seat))
       return Response.json({ error: 'That seat has already left the table.' }, { status: 409 });
     if (this.lobby!.quick) {
       if (!this.meta?.seatNames?.[seat]) return Response.json({ error: 'That seat has already left the table.' }, { status: 409 });
-      this.releaseSeats([seat], 'You left this table.');
+      this.releaseSeats([seat], reason);
       this.broadcastLobby();
       await this.report(this.waitingReport());
       return Response.json({ seq: 0, seat, bots: this.lobby!.bots, released: true });
@@ -760,6 +759,17 @@ export class MatchRoom extends DurableObject<Env> {
     if (!this.chat.strangers) return;
     const looking = this.seatsLooking();
     this.notifyPush(kind, waiting.filter((s) => !looking.has(s) && !this.called.includes(s)));
+  }
+
+  /** Of these players, those who haven't been told yet that so many are here. Without this, someone who sits down and leaves again and
+   * again would call them each time. */
+  private notYetTold(waiting: SeatId[]): SeatId[] {
+    const seated = Object.keys(this.meta!.seatNames ?? {}).length;
+    const came = { ...this.meta!.came };
+    const news = waiting.filter((s) => came[s] && (came[s].told ?? 0) < seated);
+    for (const s of news) came[s] = { ...came[s], told: seated };
+    this.meta = { ...this.meta, came };
+    return news;
   }
 
   send(ws: WebSocket, msg: ServerMessage) {
@@ -1205,10 +1215,11 @@ export class MatchRoom extends DurableObject<Env> {
       return new Response(null, { status: 101, webSocket: client } as ResponseInit);
     }
     // Which seats bots hold, as last committed. Not queued: it reads one saved fact and must never wait behind a move.
-    if (op === 'bots') {
+    // `opened` also asks whether the match has started, and who has ever opened it.
+    if (op === 'bots' || op === 'opened') {
       const rec = this.load();
       const bots = rec?.bots ?? this.lobby?.bots;
-      return bots ? Response.json({ bots, chat: this.meta?.chat }) : Response.json({ error: 'No such table.' }, { status: 404 });
+      return bots ? Response.json({ bots, ...(op === 'bots' ? { chat: this.meta?.chat } : { started: !!rec, opened: this.get('opened') ?? [] }) }) : Response.json({ error: 'No such table.' }, { status: 404 });
     }
     if (op === 'spectate') return this.spectate(new URL(req.url).searchParams.get('afterSeq'));
     return this.run(async () => {
@@ -1363,18 +1374,26 @@ export class MatchRoom extends DurableObject<Env> {
       if (op === 'seatname' && this.meta!.revoked) return Response.json({ error: `This game version was withdrawn: ${this.meta!.revoked}` }, { status: 410 });
       if (!rec) {
         if (op === 'seatname') {
-          const { seat, nickname, figure, joined, company, alerts } = (await req.json()) as { seat?: unknown; nickname?: unknown; figure?: unknown; joined?: number; company?: boolean; alerts?: SeatId[] };
+          const { seat, nickname, figure, joined, alerts } = (await req.json()) as { seat?: unknown; nickname?: unknown; figure?: unknown; joined?: number; alerts?: SeatId[] };
           const clean = typeof nickname === 'string' ? nickname.trim().slice(0, 40) : '';
           if (typeof seat !== 'string' || !this.lobby!.seats.includes(seat) || !clean)
             return Response.json({ error: 'Send a valid seat and nickname.' }, { status: 400 });
           if (this.lobby!.bots.includes(seat)) return Response.json({ error: BOT_HOLDS_SEAT }, { status: 409 });
           if (this.refuses(clean, 'name')) return Response.json(NAME_REFUSED, { status: 400 });
           const { quick } = this.lobby!;
+          const had = this.meta!.came?.[seat];
+          if (had && had.joined === joined) {
+            // They pressed again: the seat is theirs, and they are back.
+            this.meta = { ...this.meta, came: { ...this.meta!.came, [seat]: { joined, seen: Date.now() } } };
+            this.put('meta', this.meta);
+            return Response.json({ ok: true, started: false });
+          }
+          if (this.meta!.released?.some((r) => r.seat === seat && r.joined === joined))
+            return Response.json({ error: 'This seat was given up.', code: 'SEAT_RELEASED' }, { status: 409 });
           if (quick) {
             const gone = this.goneSeats((s) => (alerts?.includes(s) ? quick.goneWithAlertsMs : quick.goneMs));
             if (gone.length) this.releaseSeats(gone, 'You were away for a while.');
-          } else if (company && this.goneSeats(() => ON_THEIR_WAY_MS).length === Object.keys(this.meta!.came ?? {}).length)
-            return Response.json({ error: 'Nobody is at this table now.', code: 'NOBODY_HERE' }, { status: 409 });
+          }
           const before = this.meta;
           const now = Date.now();
           const waiting = Object.keys(before?.seatNames ?? {}).filter((s) => s !== seat);
@@ -1388,15 +1407,17 @@ export class MatchRoom extends DurableObject<Env> {
             this.meta = before; // the seat stays open, for this player or another to try again
             return started.refusal;
           }
+          const news = this.notYetTold(waiting);
           this.put('meta', this.meta);
           this.broadcastLobby();
-          this.tellWaiting('seated', waiting);
+          this.tellWaiting('seated', news);
           if (this.meta!.unreported) await this.report(this.meta!.unreported);
           return Response.json({ ok: true, started: false });
         }
         if (op === 'leave' || op === 'abandon') {
           if (this.meta!.revoked) return Response.json({ error: this.meta!.revoked }, { status: 410 });
-          return this.leaveLobby(((await req.json()) as { seat: SeatId }).seat);
+          const { seat, reason } = (await req.json()) as { seat: SeatId; reason?: string };
+          return this.leaveLobby(seat, reason);
         }
         if (op === 'log') return Response.json({ log: [] });
         return Response.json({ error: 'The match has not started yet.' }, { status: 409 });
@@ -1453,7 +1474,8 @@ export class MatchRoom extends DurableObject<Env> {
       }
       if (op === 'leave') {
         if (this.meta!.revoked) return Response.json({ error: this.meta!.revoked }, { status: 410 });
-        const { seat } = (await req.json()) as { seat: SeatId };
+        const { seat, waiting } = (await req.json()) as { seat: SeatId; waiting?: boolean };
+        if (waiting) return Response.json({ error: 'This match has already started.' }, { status: 409 });
         const res = await this.abandonSeat(host, rec, seat, [{ type: 'seat-left', seat, summary: 'left the table (bot took over)' }], 'You left this table.');
         return res.ok ? Response.json({ seq: res.seq, bots: res.bots }) : Response.json({ error: res.error }, { status: res.status });
       }
@@ -1854,7 +1876,7 @@ export class MatchRoom extends DurableObject<Env> {
       if (seat === null || this.isLetGo(ws)) return; // told when it was let go
       const came = this.meta!.came?.[seat];
       if (came) {
-        this.meta = { ...this.meta, came: { ...this.meta!.came, [seat]: { ...came, seen: Date.now() } } };
+        this.meta = { ...this.meta, came: { ...this.meta!.came, [seat]: { joined: came.joined, seen: Date.now() } } };
         this.put('meta', this.meta);
       }
       this.presenceChanged(seat, this.absent([...this.openSockets().filter((other) => other !== ws), ws]));

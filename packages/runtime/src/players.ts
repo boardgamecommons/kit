@@ -48,7 +48,7 @@ export function readTesterId(raw: unknown): string | null {
 /** Takes the place of a seat's own token. No token has a colon, and `holder` refuses one that does. */
 export const opensNothing = (why: 'linked' | 'revoked') => `${why}:${crypto.randomUUID()}`;
 const PLAYER = 'player:';
-const asPlayer = (playerId: string) => PLAYER + playerId;
+export const asPlayer = (playerId: string) => PLAYER + playerId;
 /** Stands for whoever is connected at a seat when it is linked. They all connect again, and only those whose token still opens the seat get in. */
 const EVERYONE = '';
 /** What a blocked player is called once their account is gone. */

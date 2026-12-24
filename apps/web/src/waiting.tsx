@@ -171,7 +171,7 @@ export function WaitingElsewhere({ here }: { here: string | null }) {
           : state === 'lost' ? `${game}: your seat was given up`
           : !lobby ? game
           : seated(lobby) < 2 ? `${game}: nobody else yet`
-          : `${game}: ${seated(lobby)} of ${lobby.seats.length} here`}
+          : `${game}: ${seated(lobby)} of ${lobby.seats.length} seated`}
       </span>
       {state === 'lost'
         ? <button type="button" className="quiet" onClick={() => setState('gone')}>Dismiss</button>
