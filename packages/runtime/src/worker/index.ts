@@ -102,8 +102,12 @@ const TOUCH_LIMIT = { count: 20, ms: 2_000 };
 /** Knocks and waves together. */
 const CALL_LIMIT = { count: 5, ms: 4_000 };
 const FIGURE_LIMIT = { count: 5, ms: 10_000 };
+/** How often one seat's coming and going is told as it happens. Past this, the table hears only how it stands, every PRESENCE_WAIT_MS. */
+const PRESENCE_LIMIT = { count: 8, ms: 10_000 };
+const PRESENCE_WAIT_MS = 2_000;
+const BAD_HAND = 'That touch was not one a table can show.';
 /** What a socket carries through the room's sleep. */
-type Attachment = { seat: SeatId | null; visitor?: string; request?: string; away?: true };
+type Attachment = { seat: SeatId | null; visitor?: string; request?: string; away?: true; letGo?: true };
 
 /** A rules call that gave no answer: 422 if the rules are at fault, 503 if the host is. */
 class RulesError extends Error {
@@ -126,6 +130,8 @@ export class MatchRoom extends DurableObject<Env> {
   seatMessageTimes = new Map<SeatId | null, number[]>();
   reactionTimes = new Map<SeatId, number>();
   private recentTimes = new Map<string, number[]>();
+  private handsUp = new Set<SeatId>();
+  private presenceTimer: ReturnType<typeof setTimeout> | undefined;
   private checker = chatCheckerFrom(this.env as Env);
   private checkTimes = new Map<SeatId, number[]>();
   /** Messages not sent out yet: one is being checked, or an earlier one is. */
@@ -275,7 +281,20 @@ export class MatchRoom extends DurableObject<Env> {
   }
 
   private openSockets(): WebSocket[] {
-    return (this.ctx.getWebSockets() as WebSocket[]).filter((ws) => ws.readyState <= 1); // not closing or closed
+    return (this.ctx.getWebSockets() as WebSocket[]).filter((ws) => ws.readyState <= 1 && !this.isLetGo(ws)); // not closing or closed
+  }
+
+  /** Ends a connection from this side. A client can ignore the close and go on sending, so the socket is marked first and `message` reads
+   * nothing more from it. */
+  private letGo(ws: WebSocket, code: number, reason: string) {
+    (ws as any).serializeAttachment({ ...((ws as any).deserializeAttachment() as Attachment), letGo: true } satisfies Attachment);
+    try {
+      ws.close(code, reason);
+    } catch {}
+  }
+
+  private isLetGo(ws: WebSocket): boolean {
+    return ((ws as any).deserializeAttachment() as Attachment | null)?.letGo === true;
   }
 
   /** Who came to the table and isn't looking at it now, going by these sockets. One page on show is enough to be here. Someone who has
@@ -297,11 +316,33 @@ export class MatchRoom extends DurableObject<Env> {
     if (Object.keys(absent).length) this.send(ws, { t: 'presence', absent });
   }
 
-  /** Tells everyone who is here now, if `before` says otherwise. */
-  private presenceChanged(before: Record<SeatId, Absence>, sockets: WebSocket[], except?: WebSocket) {
+  /** `seat` came, went, or hid its page: tells everyone who is here now, if `before` says otherwise. */
+  private presenceChanged(seat: SeatId, before: Record<SeatId, Absence>, except?: WebSocket) {
+    if (JSON.stringify(this.absent(this.openSockets())) === JSON.stringify(before)) return;
+    if (this.within('presence', seat, PRESENCE_LIMIT)) return this.tellPresence(except);
+    this.presenceTimer ??= setTimeout(() => {
+      this.presenceTimer = undefined;
+      try {
+        if (!this.erased) this.tellPresence();
+      } catch (e) {
+        this.log('internal-error', { op: 'presence', ...fault(e) });
+      }
+    }, PRESENCE_WAIT_MS);
+  }
+
+  private tellPresence(except?: WebSocket) {
+    this.load();
+    if (this.meta!.revoked) return;
+    const sockets = this.openSockets();
     const absent = this.absent(sockets);
-    if (this.meta?.revoked || JSON.stringify(absent) === JSON.stringify(before)) return;
     for (const ws of sockets) if (ws !== except) this.send(ws, { t: 'presence', absent });
+  }
+
+  /** Bots have taken these seats. Told even when nobody is absent now, because these players may have been shown as absent until now. A
+   * player who never opened the table was never shown. */
+  private botsSat(seats: SeatId[]) {
+    const opened = (this.get('opened') ?? []) as SeatId[];
+    if (seats.some((s) => opened.includes(s))) this.tellPresence();
   }
 
   /** Counts one more of `kind` from this seat, or says that it has had its share for now. */
@@ -319,9 +360,13 @@ export class MatchRoom extends DurableObject<Env> {
   private handSent(ws: WebSocket, seat: SeatId, msg: { t: 'touch' | 'knock' | 'wave' }) {
     const table = this.load() ?? this.lobby;
     if (!table || this.meta!.revoked || !table.seats.includes(seat) || table.bots.includes(seat)) return;
-    if (!(msg.t === 'touch' ? this.within('touch', seat, TOUCH_LIMIT) : this.within('call', seat, CALL_LIMIT))) return;
     const hand = readHand(msg);
-    if (!hand) return this.send(ws, { t: 'error', error: 'That touch was not one a table can show.' });
+    // Taking a hand away always gets through, or it would stay up. It counts once for each time the hand went up, so it can't be a flood.
+    if (hand?.t === 'touch' && !hand.at) {
+      if (!this.handsUp.delete(seat)) return;
+    } else if (!(msg.t === 'touch' ? this.within('touch', seat, TOUCH_LIMIT) : this.within('call', seat, CALL_LIMIT))) return;
+    if (!hand) return this.send(ws, { t: 'error', error: BAD_HAND });
+    if (hand.t === 'touch' && hand.at) this.handsUp.add(seat);
     const payload = JSON.stringify({ t: 'hand', seat, hand } satisfies ServerMessage);
     for (const other of this.ctx.getWebSockets() as WebSocket[]) {
       if (other === ws) continue;
@@ -332,14 +377,13 @@ export class MatchRoom extends DurableObject<Env> {
   }
 
   /** A page came on show or was hidden. Kept with the socket, so it lasts as long as the connection and no longer. */
-  private pageShown(ws: WebSocket, status: unknown) {
+  private pageShown(ws: WebSocket, seat: SeatId, status: unknown) {
     if (status !== 'here' && status !== 'away') return this.send(ws, { t: 'error', error: 'Say either here or away.' });
     this.load();
-    const sockets = this.openSockets();
-    const before = this.absent(sockets);
+    const before = this.absent(this.openSockets());
     const { away: _, ...kept } = (ws as any).deserializeAttachment() as Attachment;
     (ws as any).serializeAttachment(status === 'away' ? { ...kept, away: true } : kept);
-    this.presenceChanged(before, sockets);
+    this.presenceChanged(seat, before);
   }
 
   /** A player chooses the figure at their seat, at any time. */
@@ -351,15 +395,24 @@ export class MatchRoom extends DurableObject<Env> {
     this.put('meta', this.meta);
     this.invalidatePublicFrame();
     if (!rec) return this.broadcastLobby();
-    await this.broadcast(this.host(rec.version), rec, rec);
+    // The figure is kept, and the rules' own words about a view that failed are for nobody.
+    await this.broadcast(this.host(rec.version), rec, rec).catch((e) => this.log('frames-not-sent', { op: 'figure', ...fault(e) }));
+  }
+
+  /** The figures once somebody joins `seat`. Without a choice of their own, they don't get the last player's. */
+  private figuresWith(seat: SeatId, figure: unknown): Meta['figures'] {
+    const left = Object.entries(this.meta?.figures ?? {}).filter(([s]) => s !== seat);
+    if (isFigureId(figure)) left.push([seat, figure]);
+    return left.length ? Object.fromEntries(left) : undefined;
   }
 
   /** Takes these seats' figures back, for whoever sits there next. The caller saves `meta`. */
   private dropFigures(seats: SeatId[]) {
-    if (!seats.some((s) => this.meta?.figures?.[s])) return;
-    const left = Object.entries(this.meta!.figures!).filter(([s]) => !seats.includes(s));
-    this.meta = { ...this.meta, figures: left.length ? Object.fromEntries(left) : undefined };
-    this.invalidatePublicFrame();
+    for (const seat of seats) {
+      if (!this.meta?.figures?.[seat]) continue;
+      this.meta = { ...this.meta, figures: this.figuresWith(seat, null) };
+      this.invalidatePublicFrame();
+    }
   }
 
   private broadcastLobby() {
@@ -377,19 +430,18 @@ export class MatchRoom extends DurableObject<Env> {
   /** Starts the match. The commit that saves it is what ends the lobby, so a failure before then leaves the table waiting. */
   private async startFromLobby(bots: SeatId[]): Promise<{ ok: true; rec: MatchRecord } | { ok: false; refusal: Response }> {
     const host = this.host(this.lobby!.version);
+    const taken = bots.filter((s) => !this.lobby!.bots.includes(s));
     try {
       const settled = await this.bots(host, await startMatch(host, { ...this.lobby!, bots }));
+      this.dropFigures(bots); // saved with the match
       await this.commit(host, null, settled.rec, settled.status);
       await this.broadcast(host, null, settled.rec);
+      this.botsSat(taken);
     } catch (e) {
       if (!this.rec) return { ok: false, refusal: refused(e) };
       this.log('frames-not-sent', { op: 'start', ...fault(e) });
       // Whoever missed the first frame still shows the waiting table; a client that reconnects gets its frame.
-      for (const ws of this.ctx.getWebSockets() as WebSocket[]) {
-        try {
-          ws.close(1011, 'match started');
-        } catch {}
-      }
+      for (const ws of this.ctx.getWebSockets() as WebSocket[]) this.letGo(ws, 1011, 'match started');
     }
     return { ok: true, rec: this.rec! };
   }
@@ -407,6 +459,7 @@ export class MatchRoom extends DurableObject<Env> {
     this.put('lobby', this.lobby);
     this.put('meta', this.meta);
     this.closeSeat(seat, 'You left this table.');
+    this.botsSat([seat]);
     const { seats, bots } = this.lobby;
     if (bots.length < seats.length && !this.openSeats().length) {
       const started = await this.startFromLobby(bots);
@@ -668,9 +721,7 @@ export class MatchRoom extends DurableObject<Env> {
       const att = (ws as any).deserializeAttachment() as { seat: SeatId | null } | null;
       if (att?.seat === seat) {
         this.send(ws, { t: 'revoked', reason, kind: 'bot_takeover' });
-        try {
-          ws.close(4410, 'abandoned');
-        } catch {}
+        this.letGo(ws, 4410, 'abandoned');
       }
     }
   }
@@ -688,7 +739,11 @@ export class MatchRoom extends DurableObject<Env> {
     this.dropFigures([seat]); // saved with the match
     await this.commitWithTimeouts(host, rec, settled.rec, settled.status, undefined, { clear: [seat] });
     this.closeSeat(seat, closeReason);
-    await this.broadcastSteps(host, rec, settled.steps);
+    try {
+      await this.broadcastSteps(host, rec, settled.steps);
+    } finally {
+      this.botsSat([seat]);
+    }
     return { ok: true as const, seq: settled.rec.seq, bots: settled.rec.bots };
   }
 
@@ -766,9 +821,7 @@ export class MatchRoom extends DurableObject<Env> {
   private async erase() {
     for (const ws of this.ctx.getWebSockets() as WebSocket[]) {
       this.send(ws, { t: 'revoked', reason: 'This table was deleted after a long time without a move.' });
-      try {
-        ws.close(4410, 'deleted');
-      } catch {}
+      this.letGo(ws, 4410, 'deleted');
     }
     await this.ctx.storage.deleteAlarm();
     await this.ctx.storage.deleteAll();
@@ -980,10 +1033,10 @@ export class MatchRoom extends DurableObject<Env> {
         } else {
           void this.loadPublicFrame()
             .then(({ rec, revoked, frame }) => {
-              if (!rec && !this.lobby) return server.close(1011, 'no match');
+              if (!rec && !this.lobby) return this.letGo(server, 1011, 'no match');
               if (revoked) {
                 this.send(server, this.revokedMessage());
-                return server.close(4410, 'revoked');
+                return this.letGo(server, 4410, 'revoked');
               }
               if (frame) this.send(server, { t: 'frame', frame });
               const rematch = this.rematchMessage(null);
@@ -999,30 +1052,29 @@ export class MatchRoom extends DurableObject<Env> {
       const pair = new WebSocketPair();
       const [client, server] = Object.values(pair);
       this.load();
-      const others = this.openSockets();
-      const absent = this.absent(others);
+      const absent = this.absent(this.openSockets());
       this.ctx.acceptWebSocket(server);
       const visitor = req.headers.get('x-bgc-visitor');
       (server as any).serializeAttachment({ seat, ...(visitor ? { visitor } : {}), ...(request ? { request } : {}) });
       this.opened(seat, path[2], request);
-      this.presenceChanged(absent, [...others, server], server);
+      this.presenceChanged(seat, absent, server);
       void this.run(async () => {
         const rec = this.load();
-        if (!rec && !this.lobby) return server.close(1011, 'no match');
+        if (!rec && !this.lobby) return this.letGo(server, 1011, 'no match');
         if (this.meta!.revoked) {
           this.send(server, this.revokedMessage());
-          return server.close(4410, 'revoked');
+          return this.letGo(server, 4410, 'revoked');
         }
         if (!rec) {
           if (this.lobby!.bots.includes(seat)) {
             this.send(server, { t: 'revoked', reason: 'A bot has taken over this seat.', kind: 'bot_takeover' });
-            return server.close(4410, 'abandoned');
+            return this.letGo(server, 4410, 'abandoned');
           }
           return this.sendLobby(server, seat);
         }
         if (rec.bots.includes(seat)) {
           this.send(server, { t: 'revoked', reason: 'A bot has taken over this seat.', kind: 'bot_takeover' });
-          return server.close(4410, 'abandoned');
+          return this.letGo(server, 4410, 'abandoned');
         }
         this.send(server, { t: 'frame', frame: await this.makeFrame(this.host(rec.version), rec, seat) });
         this.sendChatSettings(server);
@@ -1125,16 +1177,16 @@ export class MatchRoom extends DurableObject<Env> {
       if (op === 'disconnect') {
         const { seat, passedOn } = (await req.json()) as { seat: SeatId; passedOn?: boolean };
         this.chatOwner.set(seat, (this.chatOwner.get(seat) ?? 0) + 1);
+        const before = this.absent(this.openSockets());
         let closed = 0;
         for (const ws of this.ctx.getWebSockets() as WebSocket[]) {
           const att = (ws as any).deserializeAttachment() as { seat?: SeatId } | null;
           if (att?.seat === seat) {
-            try {
-              ws.close(4403, 'seat-rotated');
-              closed++;
-            } catch {}
+            this.letGo(ws, 4403, 'seat-rotated');
+            closed++;
           }
         }
+        this.presenceChanged(seat, before);
         if (passedOn) {
           this.dropFigures([seat]);
           this.meta = { ...this.meta, passedOn: { ...this.meta!.passedOn, [seat]: this.lastChatRow() } };
@@ -1151,9 +1203,7 @@ export class MatchRoom extends DurableObject<Env> {
         await this.ctx.storage.deleteAlarm();
         for (const ws of this.ctx.getWebSockets() as WebSocket[]) {
           this.send(ws, this.revokedMessage());
-          try {
-            ws.close(4410, 'revoked');
-          } catch {}
+          this.letGo(ws, 4410, 'revoked');
         }
         return Response.json({ ok: true });
       }
@@ -1201,7 +1251,7 @@ export class MatchRoom extends DurableObject<Env> {
           if (this.lobby!.bots.includes(seat)) return Response.json({ error: BOT_HOLDS_SEAT }, { status: 409 });
           if (this.refuses(clean, 'name')) return Response.json(NAME_REFUSED, { status: 400 });
           const before = this.meta;
-          this.meta = { ...before, seatNames: { ...(before?.seatNames ?? {}), [seat]: clean }, ...(isFigureId(figure) ? { figures: { ...before?.figures, [seat]: figure } } : {}) };
+          this.meta = { ...before, seatNames: { ...(before?.seatNames ?? {}), [seat]: clean }, figures: this.figuresWith(seat, figure) };
           if (!this.openSeats().length) {
             const started = await this.startFromLobby(this.lobby!.bots);
             if (started.ok) return Response.json({ ok: true, started: true, seq: started.rec.seq });
@@ -1263,7 +1313,7 @@ export class MatchRoom extends DurableObject<Env> {
           return Response.json({ error: 'Send a valid seat and nickname.' }, { status: 400 });
         if (rec.bots.includes(seat)) return Response.json({ error: BOT_HOLDS_SEAT }, { status: 409 });
         if (this.refuses(clean, 'name')) return Response.json(NAME_REFUSED, { status: 400 });
-        this.meta = { ...this.meta, seatNames: { ...(this.meta?.seatNames ?? {}), [seat]: clean }, ...(isFigureId(figure) ? { figures: { ...this.meta?.figures, [seat]: figure } } : {}) };
+        this.meta = { ...this.meta, seatNames: { ...(this.meta?.seatNames ?? {}), [seat]: clean }, figures: this.figuresWith(seat, figure) };
         this.put('meta', this.meta);
         this.invalidatePublicFrame();
         await this.broadcast(host, rec, rec);
@@ -1477,6 +1527,7 @@ export class MatchRoom extends DurableObject<Env> {
   }
 
   private async message(ws: WebSocket, data: string | ArrayBuffer) {
+    if (this.isLetGo(ws)) return;
     if (frameByteLength(data) > MAX_WS_FRAME_BYTES) {
       return this.send(ws, { t: 'error', error: 'Message exceeds the maximum size limit.' });
     }
@@ -1546,7 +1597,8 @@ export class MatchRoom extends DurableObject<Env> {
     } catch {
       return this.send(ws, { t: 'error', error: 'That message was not valid JSON.' });
     }
-    if (msg?.t === 'presence') return this.pageShown(ws, msg.status);
+    if (msg?.t === 'presence') return this.pageShown(ws, seat, msg.status);
+    if (isHand(msg)) return this.send(ws, { t: 'error', error: BAD_HAND }); // too long to be one
     if (this.pendingJobs >= MAX_PENDING_JOBS) {
       this.moveFailed('busy', request);
       return this.send(ws, { t: 'error', error: 'The room is busy. Please try again shortly.' });
@@ -1554,6 +1606,7 @@ export class MatchRoom extends DurableObject<Env> {
     const clientMoveId = msg && msg.t === 'move' && typeof msg.clientMoveId === 'string' ? msg.clientMoveId : undefined;
     const clientMessageId = msg && msg.t === 'chat' && typeof msg.clientMessageId === 'string' ? msg.clientMessageId.trim() : undefined;
     await this.run(async () => {
+      if (this.isLetGo(ws)) return; // while this waited its turn
       const rec = this.load();
       const lobby = this.lobby;
       if (!rec && !lobby) return;
@@ -1562,10 +1615,7 @@ export class MatchRoom extends DurableObject<Env> {
       const activeSeats = rec ? rec.seats : lobby!.seats;
       if (seat !== null && bots.includes(seat)) {
         this.send(ws, { t: 'revoked', reason: 'A bot has taken over this seat.', kind: 'bot_takeover' });
-        try {
-          ws.close(4410, 'abandoned');
-        } catch {}
-        return;
+        return this.letGo(ws, 4410, 'abandoned');
       }
       if (msg?.t === 'sync') {
         if (!rec) return this.sendLobby(ws, seat);
@@ -1663,8 +1713,9 @@ export class MatchRoom extends DurableObject<Env> {
     if (this.erased) return;
     try {
       this.load();
-      const others = this.openSockets().filter((other) => other !== ws);
-      this.presenceChanged(this.absent([...others, ws]), others);
+      const { seat } = (ws as any).deserializeAttachment() as Attachment;
+      if (seat === null || this.isLetGo(ws)) return; // told when it was let go
+      this.presenceChanged(seat, this.absent([...this.openSockets().filter((other) => other !== ws), ws]));
     } catch (e) {
       this.log('internal-error', { op: 'close', ...fault(e) });
     }

@@ -11,8 +11,9 @@ export const RULES_PRELUDE = `delete globalThis.Date;
 Math.random = function random() { throw new Error('Math.random is not available to game rules; use the seeded rng from @boardgamecommons/core.'); };
 for (const o of [Object.prototype, Array.prototype, String.prototype, Number.prototype, Boolean.prototype, RegExp.prototype, Map.prototype, Set.prototype, Math, JSON]) Object.freeze(o);`;
 
-/** Names of things on a table, such as `trick:3`, `stone:6,-3` or `seat:s1`. */
-const THING = /^[a-z0-9:,_-]{1,32}$/i;
+/** What a thing on a table is called: its kind, and then a number, a place or a seat, as in `bag`, `crate:3`, `cell:6,-3` and `trick:s1`. No more
+ * than that, so that a name has no room for a message. */
+const THING = /^[a-z]{1,12}(:(s?\d{1,2}|-?\d{1,2},-?\d{1,2}))?$/;
 
 function readTouch(at: unknown): Touch | null {
   if (typeof at !== 'object' || at === null) return null;

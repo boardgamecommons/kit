@@ -147,16 +147,17 @@ the `x-bgc-tester` header, never in the address. With it and the token of a seat
 No answer carries another player's id. Muting is not the host's business: the shell keeps it in the browser, for that table.
 
 **Hands.** A seat sends `{t: 'touch', at}`, `{t: 'knock', at}` or `{t: 'wave'}`, and every other socket gets `{t: 'hand', seat, hand}`. `at` is `{on}`,
-the name of a thing on the table (up to 32 letters, digits and `:,_-`), or `{x, y}` on the bare table from that player's own side, where 1 is the
+the name of a thing on the table (its kind, then a number, a place or a seat: `bag`, `crate:3`, `cell:6,-3`, `trick:s1`), or `{x, y}` on the bare table from that player's own side, where 1 is the
 edge; `null` takes a touch away. The room builds the message again from those fields and refuses anything else with an `error`. It
 passes a hand on without waiting for the moves in its queue, and never stores or logs one. Past 20 touches in 2 seconds, or 5 knocks and waves in 4,
-the rest are dropped without an answer. Send a moving finger about every 150 ms. A game must send only what everyone can see: the room can't tell a private card's name from
+the rest are dropped without an answer, except the `null` that takes a hand away. Send a moving finger about every 150 ms. A game must send only what everyone can see: the room can't tell a private card's name from
 another. A screen ignores a name that isn't on its own table, and forgets a hand it hasn't heard from for a few seconds.
 
 **Presence.** `{t: 'presence', absent: {seat: 'away' | 'offline'}}` names each player who came to the table and isn't looking: `away` when all their pages
 are hidden, `offline` when none is connected. Everyone else is here, but for someone who joined a moment ago and has yet to open the table. It goes to all on a change, and on connect only when there is somebody to
 name. A page says `{t: 'presence', status: 'here' | 'away'}` when it is shown or hidden. A bot's seat has no presence, whatever was
 last said of it. A reload is a moment offline, and a phone that loses its signal is offline only once its connection is given up.
+Past 8 changes in 10 seconds from one seat, the table is told only how it stands, every 2 seconds.
 
 **Figures.** `figures: {seat: figure}` stands beside `seatNames` on a frame and a lobby, with only the seats whose player chose, and is left
 out when nobody has. `figureOf` gives the figure for any seat. A player chooses when joining, or later with `{t: 'figure', figure}`, up to 5 times

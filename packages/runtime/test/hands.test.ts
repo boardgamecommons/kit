@@ -2,7 +2,9 @@
 // room, and never written down (packages/host/test/logs.test.ts looks for them in both hosts' logs and storage).
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
+import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Frame, ServerMessage } from '@boardgamecommons/core';
@@ -13,6 +15,7 @@ const root = resolve(import.meta.dirname, '../../..');
 const dataDir = mkdtempSync(join(tmpdir(), 'bgc-hands-'));
 let stack: Awaited<ReturnType<typeof startStack>>;
 let linkToken: string;
+let three: string; // a game for three
 
 async function call(method: string, path: string, body?: unknown) {
   const res = await fetch(`${stack.apiUrl}/api/v1${path}`, { method, headers: { 'content-type': 'application/json' }, body: body === undefined ? undefined : JSON.stringify(body) });
@@ -25,6 +28,8 @@ before(async () => {
   const published = await call('POST', '/publish', { manifest: { ...manifest, minSeats: 2, maxSeats: 2 }, files: Object.fromEntries(Object.entries(files).map(([p, b]) => [p, Buffer.from(b).toString('base64')])) });
   assert.equal(published.status, 200, JSON.stringify(published.body));
   linkToken = published.body.linkToken;
+  const terraces = await bundleGame(join(root, 'packages/games/terraces'));
+  three = (await call('POST', '/publish', { manifest: { ...terraces.manifest, minSeats: 3, maxSeats: 3 }, files: Object.fromEntries(Object.entries(terraces.files).map(([p, b]) => [p, Buffer.from(b).toString('base64')])) })).body.linkToken;
 });
 after(async () => {
   await stack.stop();
@@ -53,6 +58,37 @@ function page(tableId: string, token?: string) {
     await next('chat-history');
   };
   return { ws, inbox, next, say, settled };
+}
+
+/** A page that takes no notice when the room closes its connection, and goes on sending. A WebSocket can't do that, so this writes the frames
+ * itself. */
+async function deaf(tableId: string, token: string) {
+  const { hostname, port } = new URL(stack.apiUrl);
+  const socket = connect(Number(port), hostname);
+  socket.on('error', () => {});
+  let got = Buffer.alloc(0);
+  let wake = () => {};
+  socket.on('data', (d) => ((got = Buffer.concat([got, d as Buffer])), wake()));
+  const until = async (seen: () => boolean, what: string) => {
+    for (const end = Date.now() + 5000; !seen(); ) {
+      if (Date.now() > end) throw new Error(`the raw connection never had ${what}`);
+      await new Promise<void>((done) => ((wake = done), setTimeout(done, 50)));
+    }
+  };
+  socket.write(`GET /api/v1/tables/${tableId}/ws?token=${token} HTTP/1.1\r\nHost: ${hostname}:${port}\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: ${randomBytes(16).toString('base64')}\r\n\r\n`);
+  await until(() => got.includes('"t":"frame"'), 'a frame');
+  const say = (msg: unknown) => {
+    const body = Buffer.from(JSON.stringify(msg));
+    const length = body.length < 126 ? [0x80 | body.length] : [0x80 | 126, body.length >> 8, body.length & 255];
+    socket.write(Buffer.concat([Buffer.from([0x81, ...length, 0, 0, 0, 0]), body])); // a mask of zeros leaves the body as it is
+  };
+  return { say, closed: () => until(() => got.includes('seat-rotated'), 'a close'), end: () => socket.destroy() };
+}
+
+async function sit(tableId: string, nickname: string) {
+  const joined = await call('POST', `/tables/${tableId}/join`, { nickname });
+  assert.equal(joined.status, 200, JSON.stringify(joined.body));
+  return joined.body as { seat: string; token: string };
 }
 
 async function table(join: object[] = [{}, {}]) {
@@ -179,4 +215,75 @@ test('changing figure over and over is slowed down', async () => {
   const { a } = await seated();
   for (const figure of ['bit', 'peg', 'bit', 'peg', 'bit', 'peg']) a.say({ t: 'figure', figure });
   assert.match((await a.next('error')).error, /Wait a moment/);
+});
+
+test('a player whose seat was passed on can’t play, talk or be seen, even on a connection that ignores being closed', async () => {
+  const { tableId, seats, a, b } = await seated();
+  const old = await deaf(tableId, seats[1].token);
+  assert.equal((await call('POST', `/tables/${tableId}/seats/s1/reissue`, { token: seats[0].token })).status, 200);
+  await old.closed();
+  b.ws.close();
+  const said = ['nobody should read this', 'peg'];
+  for (const msg of [{ t: 'touch', at: { x: 0, y: 0 } }, { t: 'wave' }, { t: 'presence', status: 'away' }, { t: 'figure', figure: said[1] }, { t: 'chat', text: said[0], clientMessageId: 'c1' }, { t: 'reaction', reaction: 'clap' }, { t: 'undo' }, { t: 'abandon' }]) old.say(msg);
+  for (let i = 0; i < 40; i++) old.say({ t: 'move', move: { q: i % 5, r: Math.floor(i / 5) }, clientMoveId: `old-${i}` });
+  await new Promise((done) => setTimeout(done, 500));
+  await a.settled();
+  const heard = JSON.stringify(a.inbox);
+  assert.deepEqual(a.inbox.filter((m) => ['hand', 'chat', 'reaction'].includes(m.t)), []);
+  for (const text of said) assert.ok(!heard.includes(text), text);
+  a.say({ t: 'sync' });
+  const { frame } = await a.next('frame', (m) => m.frame.seq >= 0);
+  assert.equal(frame.seq, 0);
+  assert.deepEqual(frame.bots, []);
+  old.end();
+});
+
+test('a page that keeps saying it is hidden and shown is told to nobody more than a few times, and then as it is', async () => {
+  const { a, b } = await seated();
+  for (let i = 0; i < 100; i++) b.say({ t: 'presence', status: i % 2 ? 'here' : 'away' });
+  b.say({ t: 'presence', status: 'away' });
+  await b.settled();
+  await new Promise((done) => setTimeout(done, 2500));
+  await a.settled();
+  const told = a.inbox.filter((m) => m.t === 'presence');
+  assert.ok(told.length <= 9, `${told.length} were sent`);
+  assert.deepEqual(told.at(-1), { t: 'presence', absent: { s1: 'away' } });
+});
+
+test('nobody is shown as absent once a bot has their seat', async () => {
+  const { tableId, seats, a, b } = await seated();
+  b.ws.close();
+  assert.deepEqual((await a.next('presence')).absent, { s1: 'offline' });
+  assert.equal((await call('POST', `/tables/${tableId}/leave`, { token: seats[1].token })).status, 200);
+  assert.deepEqual((await a.next('presence')).absent, {});
+
+  const waiting = await call('POST', '/tables', { linkToken: three, seats: 3 });
+  assert.equal(waiting.status, 200, JSON.stringify(waiting.body));
+  const id = waiting.body.tableId;
+  const [host, guest] = [await sit(id, 'Host'), await sit(id, 'Guest')];
+  const h = page(id, host.token);
+  await h.next('lobby');
+  const g = page(id, guest.token);
+  await g.next('lobby');
+  g.ws.close();
+  assert.deepEqual((await h.next('presence')).absent, { [guest.seat]: 'offline' });
+  assert.equal((await call('POST', `/tables/${id}/leave`, { token: guest.token })).status, 200);
+  assert.deepEqual((await h.next('presence')).absent, {});
+});
+
+test('a hand always comes down, however many touches went before', async () => {
+  const { a, b } = await seated();
+  for (let i = 0; i < 100; i++) a.say({ t: 'touch', at: { x: 0, y: 0 } });
+  a.say({ t: 'touch', at: null });
+  await b.next('hand', (m) => m.hand.t === 'touch' && m.hand.at === null);
+  for (let i = 0; i < 100; i++) a.say({ t: 'touch', at: null });
+  await a.settled();
+  await b.settled();
+  assert.deepEqual(b.inbox.filter((m) => m.t === 'hand' && m.hand.t === 'touch' && m.hand.at === null), [], 'it only comes down once');
+});
+
+test('a hand too long to be one is refused as a hand', async () => {
+  const { a } = await seated();
+  a.say({ t: 'knock', at: { x: 0, y: 0 }, more: 'x'.repeat(300) });
+  assert.match((await a.next('error')).error, /touch/);
 });
