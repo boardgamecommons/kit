@@ -3,10 +3,10 @@
   "sizeHeadroomPct": 5,
   "perfHeadroomMultiplier": 4,
   "tarballs": {
-    "core": { "bytes": 28778, "budgetBytes": 30217 },
+    "core": { "bytes": 30263, "budgetBytes": 31777 },
     "tabletop": { "bytes": 3910, "budgetBytes": 4106 },
     "sandbox": { "bytes": 7396, "budgetBytes": 7766 },
-    "runtime": { "bytes": 285429, "budgetBytes": 299701 },
+    "runtime": { "bytes": 302068, "budgetBytes": 317172 },
     "cli": { "bytes": 371401, "budgetBytes": 389972 },
     "presentation": { "bytes": 93764, "budgetBytes": 97509 },
     "shell": { "bytes": 126678, "budgetBytes": 133012 },
@@ -17,7 +17,7 @@
     "app.css": { "rawBytes": 87773, "gzipBytes": 13711, "rawBudgetBytes": 92162, "gzipBudgetBytes": 14397 },
     "app.js": { "rawBytes": 448692, "gzipBytes": 137799, "rawBudgetBytes": 471127, "gzipBudgetBytes": 144689 },
     "app.js.LEGAL.txt": { "rawBytes": 2709, "gzipBytes": 943, "rawBudgetBytes": 2845, "gzipBudgetBytes": 991 },
-    "figure-kit.js": { "rawBytes": 22042, "gzipBytes": 9652, "rawBudgetBytes": 23144, "gzipBudgetBytes": 10135 },
+    "figure-kit.js": { "rawBytes": 22042, "gzipBytes": 9652, "rawBudgetBytes": 23145, "gzipBudgetBytes": 10135 },
     "generic-game/index.html": { "rawBytes": 288, "gzipBytes": 224, "rawBudgetBytes": 303, "gzipBudgetBytes": 236 },
     "generic-game/main.js": { "rawBytes": 12725, "gzipBytes": 4451, "rawBudgetBytes": 13362, "gzipBudgetBytes": 4674 },
     "icon.svg": { "rawBytes": 262, "gzipBytes": 186, "rawBudgetBytes": 276, "gzipBudgetBytes": 196 },
@@ -26,7 +26,7 @@
     "story-kit.js": { "rawBytes": 12824, "gzipBytes": 4698, "rawBudgetBytes": 13466, "gzipBudgetBytes": 4933 },
     "sw.js": { "rawBytes": 3167, "gzipBytes": 1124, "rawBudgetBytes": 3326, "gzipBudgetBytes": 1181 }
   },
-  "webDistTotal": { "rawBytes": 607440, "gzipBytes": 178813, "rawBudgetBytes": 637812, "gzipBudgetBytes": 187754 },
+  "webDistTotal": { "rawBytes": 607504, "gzipBytes": 178835, "rawBudgetBytes": 637880, "gzipBudgetBytes": 187777 },
   "a1": { "shellJsCssGzipBytes": 151510, "shellJsCssGzipBudgetBytes": 159086, "tableJsCssGzipBytes": 293225, "tableJsCssGzipBudgetBytes": 307886 },
   "perf": {
     "sandboxNormalCallMs": { "p50": 0.833, "p95": 1.039, "opsPerSec": 1200.5, "p95Budget": 10 },
