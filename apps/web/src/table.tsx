@@ -26,6 +26,8 @@ import { useModalIsolation } from './modal-shell.tsx';
 import { Tablist, TabPanel, type TabItem } from './tablist.tsx';
 import { inlineToolAriaLabel } from './tool-label.ts';
 import { ChangedOptions, optionsText } from './options.tsx';
+import { useVoiceKit } from './use-voice.ts';
+import { loadNote, noteIn, offersVoice, sendNote } from './voice/wire.ts';
 import { ChatSwitches, PersonActions, PersonName, ReportButton, usePeople } from './people.tsx';
 import { ReplayBar, type ReplaySpeed } from './replay-bar.tsx';
 import { MOVE_LOG_PAGE_SIZE, queryMoveLog, type LogSortOrder, type PublicLogEntry } from './move-log.ts';
@@ -432,9 +434,13 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
   const handsOn = useRef(false);
   const chatViewStateRef = useRef({ isHidden: (_seat: string): boolean => false, drawerOpen: false, drawerTab: 'table' as 'table' | 'chat' | 'rules' | 'report', chatMuted: false, mySeat: null as string | null, canReadChat: token !== null });
 
+  const [voiceArrived, setVoiceArrived] = useState<ChatMessage[]>([]);
+  useEffect(() => setVoiceArrived([]), [tableId]);
+
   const handleIncomingChat = useCallback((msg: ChatMessage) => {
     const st = chatViewStateRef.current;
     if (!st.canReadChat || st.isHidden(msg.seat)) return;
+    if (!st.chatMuted && msg.seat !== st.mySeat && noteIn(msg)) setVoiceArrived((all) => [...all, msg].slice(-5));
     if (!(st.drawerOpen && st.drawerTab === 'chat') && msg.seat !== st.mySeat) {
       setUnreadCount((c) => c + 1);
     }
@@ -740,6 +746,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
           reactionTimerRef.current = null;
         }
         setReactionToast(null);
+        setVoiceArrived([]);
       }
       return next;
     });
@@ -756,6 +763,13 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
     send({ t: 'chat', text, clientMessageId: lastSent.current.id });
     setChatDraft('');
   };
+  // A room that is still connecting hasn't said yet.
+  const voice = useVoiceKit(local || shared || token === null ? false : chatSettings === USUAL_CHAT ? null : offersVoice(chatSettings));
+  const loadVoice = useCallback((id: string) => loadNote(tableId, token!, id), [tableId, token]);
+  const voiceTalk = useCallback((seat: string | null, level: number) => {
+    const at = seat ?? chatViewStateRef.current.mySeat;
+    if (at) port.current?.postMessage({ t: 'talk', seat: at, level } satisfies ToHands);
+  }, []);
   const sendReaction = (reaction: ReactionId) => {
     if (token === null) return;
     send({ t: 'reaction', reaction });
@@ -941,6 +955,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
   const timedOutSeats = frame?.timedOutSeats ?? [];
   const activeSeatId = frame?.seat ?? lobby?.seat ?? null;
   const seatList = frame?.seats ?? lobby?.seats ?? [];
+  const canTalk = voice !== null && frame !== null && !arriving && !revoked && activeSeatId !== null;
   const isChatHost = token !== null && !shared && activeSeatId !== null && activeSeatId === seatList.find((s) => !effectiveBots.includes(s));
   const canLeave = token !== null && !shared && !lesson && !leftTable && !revoked && (frame ? !frame.outcome : !!lobby) && activeSeatId !== null && !effectiveBots.includes(activeSeatId);
   const botNumber = (seat: string) => {
@@ -1553,7 +1568,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
     target?.scrollIntoView({ behavior: 'smooth', block: 'start' });
   };
   const sharedBar = sharedAction?.(shown);
-  const showBottomBar = !arriving && (replayMode || (!actionsUp && showTurnControls) || Boolean(sharedBar));
+  const showBottomBar = !arriving && (replayMode || canTalk || (!actionsUp && showTurnControls) || Boolean(sharedBar));
 
   const confirmReady = pending !== null && !busy && yourTurn;
   const isMac = document.documentElement.dataset.platform === 'macos';
@@ -2298,8 +2313,8 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
           </TabPanel>
           <TabPanel id="panel-chat" labelledBy="tab-chat" active={drawerTab === 'chat'} className="drawer-panel drawer-panel-chat">
               <div className="chat-bar">
-                {isChatHost ? (
-                  <button type="button" className="quiet chat-mute-btn" data-testid="chat-settings-toggle" aria-expanded={chatSwitchesOpen} aria-controls={chatSwitchesOpen ? 'chat-switches' : undefined} onClick={() => setChatSwitchesOpen((o) => !o)}>
+                {isChatHost || canTalk ? (
+                  <button type="button" className="quiet chat-mute-btn" data-testid="chat-settings-toggle" aria-expanded={chatSwitchesOpen} aria-controls={chatSwitchesOpen ? 'chat-options' : undefined} onClick={() => setChatSwitchesOpen((o) => !o)}>
                     Chat settings
                   </button>
                 ) : <span className="chat-bar-title">Table Chat</span>}
@@ -2322,7 +2337,12 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
                   <span>{chatMuted ? 'Table chat muted' : 'Mute table chat'}</span>
                 </button>
               </div>
-              {isChatHost && chatSwitchesOpen && <ChatSwitches tableId={tableId} token={token!} settings={chatSettings} />}
+              {chatSwitchesOpen && (isChatHost || canTalk) && (
+                <div id="chat-options">
+                  {isChatHost && <ChatSwitches tableId={tableId} token={token!} settings={chatSettings} />}
+                  {canTalk && <voice.VoiceSettings figure={figureOf(seatList, activeSeatId, frame.figures)} muted={Boolean(settings().muted)} />}
+                </div>
+              )}
               <div ref={chatFeedRef} id="chat-feed" className="chat-feed" data-testid="chat-feed" role="log" aria-live="polite" aria-label="Table chat messages">
                 {token === null ? (
                   <div className="chat-empty">
@@ -2341,6 +2361,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
                     const mine = m.seat === activeSeatId;
                     const canAct = !mine && token !== null && !shared;
                     const personKey = `msg-${m.id}`;
+                    const note = noteIn(m);
                     return (
                       <article
                         key={m.id}
@@ -2358,7 +2379,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
                           </span>
                           <time className="chat-msg-time" dateTime={new Date(m.ts).toISOString()}>{formatChatTime(m.ts)}</time>
                         </div>
-                        <p className="chat-msg-text">{m.text}</p>
+                        {note && voice ? <voice.ChatNote note={note} from={name(m.seat)} seat={m.seat} load={loadVoice} onTalk={voiceTalk} /> : <p className="chat-msg-text">{m.text}</p>}
                         {canAct && openPerson === personKey && (
                           <PersonActions id={`person-${personKey}`} name={name(m.seat)} seat={m.seat} people={people} onHidden={(what) => setHiddenNotice({ seat: m.seat, name: name(m.seat), what })}>
                             <ReportButton tableId={tableId} token={token} messageId={m.id} />
@@ -2766,9 +2787,28 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
             onExit={exitReplay}
           />
         ) : (
-          <div className="actionbar" role="toolbar" aria-label="Turn actions" inert={overlayDrawer || summaryOpen}>
+          <div className="actionbar" role="toolbar" aria-label={canTalk ? 'Table actions' : 'Turn actions'} inert={overlayDrawer || summaryOpen}>
             {sharedBar}
             {!actionsUp && turnButtons}
+            {canTalk && (
+              <voice.TalkBar
+                key={tableId}
+                Figure={SeatFigure}
+                figure={figureOf(seatList, activeSeatId, frame.figures)}
+                arrived={voiceArrived.filter((m) => !people.isHidden(m.seat)).map((m) => ({ note: noteIn(m)!, seat: m.seat, from: name(m.seat), figure: figureOf(seatList, m.seat, frame.figures), place: Math.max(0, seatList.indexOf(m.seat)) }))}
+                onHeard={(id) => setVoiceArrived((all) => all.filter((m) => m.id !== id))}
+                send={(note) => sendNote(tableId, token!, note)}
+                load={loadVoice}
+                newId={newId}
+                onTalk={voiceTalk}
+                onSettings={() => {
+                  setDrawerTab('chat');
+                  setChatSwitchesOpen(true);
+                  setDrawer(true);
+                }}
+                muted={Boolean(settings().muted)}
+              />
+            )}
           </div>
         )
       )}

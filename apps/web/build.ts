@@ -34,10 +34,19 @@ async function bundle(options: BuildOptions) {
 // What only a finished game needs, and the figures, are files of their own, which the page asks for by name. Splitting the bundle would put React in a third file.
 const later: Plugin = {
   name: 'later',
-  setup: (b) => b.onResolve({ filter: /^\.\/(story|figure)-kit\.ts$/ }, ({ path }) => ({ path: `/${path.slice(2, -3)}.js`, external: true })),
+  setup: (b) => b.onResolve({ filter: /^\.\/(story|figure|voice)-kit\.ts$/ }, ({ path }) => ({ path: `/${path.slice(2, -3)}.js`, external: true })),
 };
 await bundle({ entryPoints: { app: join(src, 'main.tsx') }, outdir: dist, format: 'esm', jsx: 'automatic', plugins: [later] });
 await bundle({ entryPoints: { 'story-kit': join(src, 'story-kit.ts'), 'figure-kit': join(src, 'figure-kit.ts') }, outdir: dist, format: 'esm' });
+// Voice notes are React too, so their file borrows the page's own copy (main.tsx).
+const borrowed: Plugin = {
+  name: 'borrowed',
+  setup: (b) => {
+    b.onResolve({ filter: /^react(\/jsx-runtime)?$/ }, ({ path }) => ({ path, namespace: 'borrowed' }));
+    b.onLoad({ filter: /.*/, namespace: 'borrowed' }, ({ path }) => ({ contents: `module.exports = globalThis.bgcPage[${JSON.stringify(path)}];` }));
+  },
+};
+await bundle({ entryPoints: { 'voice-kit': join(src, 'voice-kit.ts') }, outdir: dist, format: 'esm', jsx: 'automatic', plugins: [later, borrowed] });
 // Character voices run in a worker of their own. A page asks for it by address, and only once the player has turned them on.
 await bundle({ entryPoints: [join(src, 'voice/worker.ts')], outfile: join(dist, 'voice/worker.js'), format: 'esm' });
 const css = await transform(TOKENS_CSS + readFileSync(join(src, 'app.css'), 'utf8'), { loader: 'css', minify: true });

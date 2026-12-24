@@ -25,10 +25,11 @@
     "manifest.webmanifest": { "rawBytes": 386, "gzipBytes": 233, "rawBudgetBytes": 406, "gzipBudgetBytes": 245 },
     "story-kit.js": { "rawBytes": 12824, "gzipBytes": 4698, "rawBudgetBytes": 13466, "gzipBudgetBytes": 4933 },
     "sw.js": { "rawBytes": 3167, "gzipBytes": 1124, "rawBudgetBytes": 3326, "gzipBudgetBytes": 1181 },
+    "voice-kit.js": { "rawBytes": 35882, "gzipBytes": 12870, "rawBudgetBytes": 37677, "gzipBudgetBytes": 13514 },
     "voice/worker.js": { "rawBytes": 100179, "gzipBytes": 41937, "rawBudgetBytes": 105188, "gzipBudgetBytes": 44034 },
     "voice/worker.js.LEGAL.txt": { "rawBytes": 218, "gzipBytes": 179, "rawBudgetBytes": 229, "gzipBudgetBytes": 188 }
   },
-  "webDistTotal": { "rawBytes": 722230, "gzipBytes": 225663, "rawBudgetBytes": 758342, "gzipBudgetBytes": 236947 },
+  "webDistTotal": { "rawBytes": 760700, "gzipBytes": 239481, "rawBudgetBytes": 798735, "gzipBudgetBytes": 251456 },
   "a1": { "shellJsCssGzipBytes": 161527, "shellJsCssGzipBudgetBytes": 169604, "tableJsCssGzipBytes": 309708, "tableJsCssGzipBudgetBytes": 325194 },
   "perf": {
     "sandboxNormalCallMs": { "p50": 0.833, "p95": 1.039, "opsPerSec": 1200.5, "p95Budget": 10 },

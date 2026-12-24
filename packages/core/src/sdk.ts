@@ -53,7 +53,9 @@ export type Settings = {
 export type AudioSettings = Pick<Settings, 'muted' | 'ambient' | 'volume'>;
 /** Other players' hands. `hands` comes first, and again on each change: whose are hidden here, and whether this player's may be sent. Until it
  * has come, the table shows no hands and sends none. */
-export type ToHands = { t: 'hands'; hidden: SeatId[]; share: boolean } | { t: 'hand'; seat: SeatId; hand: HandMoment };
+export type ToHands = { t: 'hands'; hidden: SeatId[]; share: boolean } | { t: 'hand'; seat: SeatId; hand: HandMoment }
+  /** How loud a player's own voice is right now, 0 to 1, while it really plays here. 0 ends it. */
+  | { t: 'talk'; seat: SeatId; level: number };
 /** Everything the shell sends on the port. connectToShell applies `settings`, `platform` and `panel-open` itself; the game UI sees only ToGame. */
 export type ToFrame =
   | ToGame
@@ -159,7 +161,7 @@ export function connectToShell(onFrame: (msg: ToGame) => void): Promise<ShellBri
         } else if (msg?.t === 'point') {
           pointed = msg.ids;
           for (const listener of pointListeners) listener(pointed, msg.focus === true);
-        } else if (msg?.t === 'hands' || msg?.t === 'hand') {
+        } else if (msg?.t === 'hands' || msg?.t === 'hand' || msg?.t === 'talk') {
           return hands(msg); // nothing changes size, so nothing is measured
         } else if (msg?.t === 'story') {
           tell(msg.frame).then(

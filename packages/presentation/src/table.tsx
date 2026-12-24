@@ -10,6 +10,7 @@ import { HandsLayer, makeHandsFeed, type HandsFeed, type TouchTable } from './ha
 import { LiveAnnouncerProvider, useLiveAnnouncer } from './live-announcer.ts';
 import { feel } from './feel.ts';
 import { anyRolled } from './roll.ts';
+import { talk } from './figures/seats.ts';
 import { Hand, type Drag } from './hand.ts';
 import { Labels } from './labels.tsx';
 import { isDarkSurface, paintSurface, surfaceColour, type Surface } from './materials.ts';
@@ -470,6 +471,7 @@ export function mount<S extends Scene>(ui: GameUi<S>): void {
     });
     s.onHands((m) => {
       if (m.t === 'hand') return feed.hear(m.seat, m.hand);
+      if (m.t === 'talk') return talk(m.seat, m.level);
       hands = { hidden: new Set(m.hidden), feed, send: m.share ? s.sendHand : undefined };
       render();
     });

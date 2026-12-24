@@ -122,7 +122,7 @@
         "TableBallot": "type TableBallot<M extends Json = Json> = { title: string; choices: { label: string; move: M; }[]; };",
         "ToFrame": "type ToFrame = ToGame | ToHands | { t: 'settings'; settings: Settings; } | { t: 'platform'; platform: Platform; } | { t: 'panel-open'; open: boolean; } | { t: 'tool'; id: string; } | { t: 'point'; ids: string[]; focus?: boolean; } | { t: 'story'; frame: Frame; };",
         "ToGame": "type ToGame = { t: 'frame'; frame: Frame; pending: Json | null; lapsed?: Json; };",
-        "ToHands": "type ToHands = { t: 'hands'; hidden: SeatId[]; share: boolean; } | { t: 'hand'; seat: SeatId; hand: HandMoment; };",
+        "ToHands": "type ToHands = { t: 'hands'; hidden: SeatId[]; share: boolean; } | { t: 'hand'; seat: SeatId; hand: HandMoment; } | { t: 'talk'; seat: SeatId; level: number; };",
         "TOKENS_CSS": "string",
         "ToShell": "type ToShell = { t: 'propose'; move: Json; about?: string; } | { t: 'cancel'; } | { t: 'keep'; seq: number; } | { t: 'confirm'; } | { t: 'undo'; } | { t: 'hud'; hud: HudInfo; } | { t: 'tool-closed'; id: string; } | { t: 'contrast'; contrast: 'more' | 'standard'; } | { t: 'audio'; audio: AudioSettings; } | { t: 'graphics'; graphics: GraphicsTier; } | { t: 'ready'; v?: number; catchUp?: true; } | { t: 'catch-up'; } | ({ t: 'story'; } & StoryAnswer) | { t: 'hand'; hand: HandMoment; } | { t: 'shown'; seq: number; } | { t: 'size'; height: number; viewport?: number; };",
         "Touch": "type Touch = { on: string; } | { x: number; y: number; };",
