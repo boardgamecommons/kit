@@ -4,7 +4,7 @@
 import type { FigureId } from './figures.ts';
 import { resolveOptions } from './options.ts';
 import { canonicalJson, createRng, jsonEqual, sha256Hex, stateHash } from './rng.ts';
-import { outcomeProblem, teamsProblem, teamTalk } from './teams.ts';
+import { outcomeProblem, teamsProblem, teamTalk, togetherHolds } from './teams.ts';
 import type { Action, BotDifficulty, Frame, Game, GameEvent, Json, LogEntry, MatchRecord, MoveResult, OptionValues, Outcome, Rng, SeatId, TableBallot } from './types.ts';
 
 export * from './types.ts';
@@ -267,7 +267,8 @@ export function frameFromView(
     ...(teamTalk(v, rec.seats, seat) ? { teamChat: true as const } : {}),
     log: entries.map((e) => ({ seq: e.seq, seat: e.seat, events: visible(e.events, seat) })),
     canUndo: !v.outcome && undoBlocker(rec, seat) === null,
-    outcome: v.outcome,
+    // Admission refuses a game that says the table won when only some of it did. One that slips past shows the winners it named.
+    outcome: togetherHolds(v.outcome, rec.seats) ? v.outcome : { ...v.outcome!, together: undefined },
     ...(opts?.turnDeadlineMs !== undefined ? { turnDeadlineMs: opts.turnDeadlineMs } : {}),
     ...(opts?.serverNowMs !== undefined ? { serverNowMs: opts.serverNowMs } : {}),
   };

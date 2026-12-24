@@ -100,6 +100,19 @@ test('a room gives itself up only if nothing has changed since it was asked, and
     assert.deepEqual(await purge(hiddenFrom), { messages: 1, hiddenFrom: null });
     assert.equal((await ask('talk', 'chatcontext', { id: 'taken back', by: 's0' })).status, 404);
     assert.equal((await ask('talk', 'chatcontext', { id: 'kept', by: 's0' })).body.messages.length, 1);
+
+    // The rules can't say who is on a team: the message comes back to its writer by its id, and tries count towards the chat limit.
+    const refusal = (id: string) => new Promise<string>((done) => {
+      ws.addEventListener('message', (e) => { const m = JSON.parse(String(e.data)); if (m.clientMessageId === id) done(m.error); });
+      ws.send(JSON.stringify({ t: 'chat', text: id, clientMessageId: id, to: 'team' }));
+    });
+    assert.equal((await ask('talk', 'start', { by: 's0' })).status, 200);
+    rulesWork = false;
+    assert.match(await refusal('busy'), /try again/);
+    let last = '';
+    for (let i = 0; i < 10; i++) last = await refusal(`busy ${i}`);
+    assert.doesNotMatch(last, /could not be reached/, 'the limit is met before the rules are asked');
+    rulesWork = true;
     ws.close();
 
     assert.equal(await erase('playing', stands), 200);

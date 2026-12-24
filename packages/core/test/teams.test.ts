@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import partners from '../../../checks/fixtures/partners/src/index.ts';
+import { togetherHolds } from '../src/teams.ts';
 import { act, admit, frameFor, hostOf, replay, startMatch, stateHash, teamTalk, type Game, type Json } from '../src/index.ts';
 
 const seats = ['s0', 's1', 's2', 's3'];
@@ -85,4 +86,24 @@ test('a shared result that contradicts itself is refused in words', async () => 
   await assert.rejects(async () => ends({ winners: [], together: { won: false, level: 6, levels: 5 } }), /level/);
   await assert.rejects(async () => ends({ winners: ['s0'], teamScores: { Red: 'lots' } }), /teamScores/);
   await assert.rejects(async () => hostOf({ ...game, teams: () => ({ s0: '' }) }).status(rec.state), /team's name/);
+});
+
+test('a team name that tells a secret in other letters is a leak', async () => {
+  const named = (name: string) => ({
+    teams: () => ({ s0: name }),
+    secretsFor: (s: Json, seat: string | null) => [...game.secretsFor!(s, seat), ...(seat === 's0' ? [] : ['traitor'])],
+  });
+  assert.ok((await leaks(named('Traitors'))).some((p) => p.message.includes('team name')));
+  assert.deepEqual(await leaks(named('Red')), []);
+});
+
+test('a table that wins together has every seat in winners, or admission refuses it and no frame says it won', async () => {
+  const some = { winners: ['s0', 's1'], together: { won: true } };
+  assert.ok(!togetherHolds(some, seats) && togetherHolds({ ...some, winners: seats }, seats));
+  const host = hostOf({ ...game, outcome: (s) => (game.outcome(s) ? some : null) });
+  assert.ok((await admit(host, seats)).problems.some((p) => p.message.includes('every seat')));
+  let rec = await start();
+  while (rec.seq < 12) rec = ((await act(host, rec, seats[rec.seq % 4], { kind: 'move', move: { type: 'pass' } })) as any).rec;
+  const { outcome } = await frameFor(host, rec, 's0');
+  assert.deepEqual([outcome!.winners, outcome!.together], [['s0', 's1'], undefined]);
 });

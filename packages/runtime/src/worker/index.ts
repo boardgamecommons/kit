@@ -47,6 +47,8 @@ type Meta = {
   dueSince?: Record<SeatId, number>;
   /** The last chat row from before the host passed a seat on. Whoever has the seat now can't take that chat back. */
   passedOn?: Record<SeatId, number>;
+  /** Seats the host has made a link for that nobody has opened yet. */
+  linkOut?: SeatId[];
   /** The last chat row from before the filter was last turned on. The chat checker is never sent what was said before it. */
   unfilteredTo?: number;
   /** Log positions an undo has replaced: a reader who stopped between `from` and `to` may hold entries that are gone. */
@@ -95,8 +97,8 @@ function frameByteLength(data: string | ArrayBuffer): number {
 }
 const CHAT_RATE_LIMIT = 5;
 const CHAT_RATE_WINDOW_MS = 10_000;
-/** Rows of `chat` that the bound seat was sent. */
-const HEARD = '(heard IS NULL OR EXISTS (SELECT 1 FROM json_each(heard) WHERE value = ?))';
+/** Rows of `chat` that the player at a seat was sent: bind the seat, then `heardFrom` it. */
+const HEARD = '(heard IS NULL OR (EXISTS (SELECT 1 FROM json_each(heard) WHERE value = ?) AND n > ?))';
 const chatMessage = (r: any): ChatMessage => ({ id: String(r.id), seat: String(r.seat), text: String(r.text), ts: Number(r.ts), ...(r.team === null ? {} : { team: String(r.team) }) });
 const NO_TEAM_CHAT = 'You can’t write to your team alone just now.';
 const CHAT_TOO_FAST = 'You are sending chat messages too quickly. Wait a few seconds and try again.';
@@ -907,10 +909,15 @@ export class MatchRoom extends DurableObject<Env> {
     }
   }
 
+  /** What a team said up to this row was for whoever had the seat before, and not for the player there now. */
+  private heardFrom(seat: SeatId | null): number {
+    return (seat !== null && this.meta?.passedOn?.[seat]) || 0;
+  }
+
   /** The latest messages `seat` was sent. A spectator, null, never sees what was said to a team. */
   chatHistory(seat: SeatId | null): ChatMessage[] {
     return this.ctx.storage.sql
-      .exec(`SELECT id, seat, text, ts, team FROM (SELECT * FROM chat WHERE hidden IS NULL AND ${HEARD} ORDER BY n DESC LIMIT ?) ORDER BY n ASC`, seat, CHAT_HISTORY_LIMIT)
+      .exec(`SELECT id, seat, text, ts, team FROM (SELECT * FROM chat WHERE hidden IS NULL AND ${HEARD} ORDER BY n DESC LIMIT ?) ORDER BY n ASC`, seat, this.heardFrom(seat), CHAT_HISTORY_LIMIT)
       .toArray()
       .map(chatMessage);
   }
@@ -1222,9 +1229,12 @@ export class MatchRoom extends DurableObject<Env> {
           closed++;
         }
         this.presenceChanged(seat, before);
-        if (passedOn) {
-          this.dropFigures([seat]);
-          this.meta = { ...this.meta, passedOn: { ...this.meta!.passedOn, [seat]: this.lastChatRow() } };
+        // Counted again when the link is opened: the host may open it, and must not read what the team said meanwhile.
+        const opened = device === undefined && !!this.meta?.linkOut?.includes(seat);
+        if (passedOn) this.dropFigures([seat]);
+        if (passedOn || opened) {
+          const linkOut = (this.meta!.linkOut ?? []).filter((s) => s !== seat);
+          this.meta = { ...this.meta, passedOn: { ...this.meta!.passedOn, [seat]: this.lastChatRow() }, linkOut: passedOn ? [...linkOut, seat] : linkOut };
           this.put('meta', this.meta);
         }
         return Response.json({ ok: true, closed });
@@ -1271,7 +1281,7 @@ export class MatchRoom extends DurableObject<Env> {
         // For a report: the room's own copy of the message and what led to it, never the reporter's, and only what the reporter was sent.
         const { id, by } = (await req.json()) as { id: string; by: SeatId };
         const messages = this.ctx.storage.sql
-          .exec(`SELECT id, seat, text, ts, team FROM (SELECT * FROM chat WHERE n <= (SELECT n FROM chat WHERE id = ?) AND ${HEARD} ORDER BY n DESC LIMIT ?) ORDER BY n`, id, by, REPORT_CONTEXT + 1)
+          .exec(`SELECT id, seat, text, ts, team FROM (SELECT * FROM chat WHERE n <= (SELECT n FROM chat WHERE id = ?) AND ${HEARD} ORDER BY n DESC LIMIT ?) ORDER BY n`, id, by, this.heardFrom(by), REPORT_CONTEXT + 1)
           .toArray()
           .map(chatMessage);
         if (messages.at(-1)?.id !== id) return Response.json({ error: 'That message is no longer here to report.' }, { status: 404 });
@@ -1468,12 +1478,11 @@ export class MatchRoom extends DurableObject<Env> {
     if (this.waiting.has(clientMessageId)) return; // sent again before it was answered: the first one will be
     if (this.chatHeldBack(ws, seat, clientMessageId)) return;
     if (this.refuses(text)) return refuse('Not sent: that has a word this table doesn’t allow.');
-    const team = to === 'team' ? await this.teamOf(seat) : undefined;
-    if (team === null) return refuse(NO_TEAM_CHAT);
     const checks = !!this.checker && this.filterOn;
     const waits = checks || this.waiting.size > 0;
-    if (waits) {
-      // Waiting and refused messages are not in the chat table, so they are counted here: a check is a paid call.
+    if (waits || to) {
+      // Waiting and refused messages are not in the chat table, so they are counted here: a check is a paid call, and asking who is on
+      // a team runs the game's rules.
       const now = Date.now();
       const recent = (this.checkTimes.get(seat) ?? []).filter((t) => t > now - CHAT_RATE_WINDOW_MS);
       if (recent.length >= CHAT_RATE_LIMIT) return refuse(CHAT_TOO_FAST);
@@ -1481,6 +1490,9 @@ export class MatchRoom extends DurableObject<Env> {
     }
     const over = await this.overLimit(ws, 'chat');
     if (over) return refuse(over);
+    const team = to === 'team' ? await this.teamOf(seat).catch((e) => (this.log('internal-error', { request: this.request, op: 'chat', ...fault(e) }), 'busy' as const)) : undefined;
+    if (team === 'busy') return refuse('The table could not be reached. Please try again shortly.');
+    if (team === null) return refuse(NO_TEAM_CHAT);
     if (!waits) return this.publishChat(seat, clientMessageId, text, team);
 
     const { request } = this;
@@ -1516,9 +1528,9 @@ export class MatchRoom extends DurableObject<Env> {
   private chatHeldBack(ws: WebSocket, seat: SeatId, clientMessageId: string): boolean {
     const refuse = (error: string) => (this.send(ws, { t: 'error', error, clientMessageId }), true);
     const sql = this.ctx.storage.sql;
-    const existing = sql.exec('SELECT id, seat, text, ts, hidden, team FROM chat WHERE id = ?', clientMessageId).toArray()[0] as any;
+    const existing = sql.exec('SELECT n, id, seat, text, ts, hidden, team FROM chat WHERE id = ?', clientMessageId).toArray()[0] as any;
     if (existing) {
-      if (existing.seat !== seat) return refuse('Chat messages need a valid message id.'); // somebody else's, perhaps for their team alone
+      if (existing.seat !== seat || (existing.team !== null && existing.n <= this.heardFrom(seat))) return refuse('Chat messages need a valid message id.'); // somebody else's, perhaps for their team alone
       if (existing.hidden !== null) return refuse('That message was removed.');
       this.send(ws, { t: 'chat', message: chatMessage(existing) });
       return true;

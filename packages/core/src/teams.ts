@@ -23,6 +23,10 @@ export function outcomeProblem(o: Outcome | null): string | null {
   return t.won === o!.winners.length > 0 ? null : 'A table that wins together has every seat in winners, and one that loses has none.';
 }
 
+/** Whether `together` agrees with `winners`: everyone at the table, or nobody. */
+export const togetherHolds = (o: Outcome | null, seats: readonly SeatId[]): boolean =>
+  !o?.together || (o.together.won ? seats.every((s) => o.winners.includes(s)) : !o.winners.length);
+
 /** The team `seat` may write to alone just now, and every seat that hears it. Null when it may not, has no team or is a spectator. */
 export function teamTalk(status: { teams?: Record<SeatId, string>; teamChat?: SeatId[] }, seats: readonly SeatId[], seat: SeatId | null): { team: string; seats: SeatId[] } | null {
   const team = seat === null || !status.teamChat?.includes(seat) ? undefined : status.teams?.[seat];

@@ -27,7 +27,8 @@ and always calls the game's `applyMove` for an illegal move so the game's own re
 Undo replays the log without its last entry; it is allowed only while the match has no `outcome`, only for the seat
 that made that entry, never on an `abandon` entry, and only when the entry's `seq` is above `revealBarrierSeq`.
 That number rises with each move that sets `reveal: true`, and with each one whose `applyMove` used `rng` (its log entry has `drew`), so no
-undo crosses a roll or a draw.
+undo crosses a roll or a draw. A version built with an older Kit never says `drew`, so its rolls can still be undone unless they set
+`reveal: true`: publish it again with this Kit.
 
 **Teams and shared wins.** Each is optional, and a game without them has the frames, log and state hash it always had.
 
@@ -35,7 +36,7 @@ undo crosses a roll or a draw.
 - What a team knows goes through `visibleTo`, `secretsFor` and `secretAudiences`, as any shared secret does, and the leak fuzzer checks it.
 - `teamChat(state)` returns the seats that may write to their team alone now. Their frames have `teamChat: true`.
 - A team that wins has all its seats in `outcome.winners`; `outcome.teamScores` is `{team: number}`.
-- `outcome.together` is `{won, level?, levels?}`, for a table that plays against the game: every seat is in `winners`, or none.
+- `outcome.together` is `{won, level?, levels?}`, for a table that plays against the game: every seat is in `winners`, or none. Admission refuses anything between.
 - `teams.split`, `teams.side` and `teams.outcome` in `packages/tabletop` build these.
 - `packages/core/test/corpus.json` holds whole matches of the reference games, recorded before this. `replay-corpus.test.ts` replays them to
   the same hashes and frames, so a change to the contract can't change a game that is already out. Add to it; never record it again.
@@ -202,7 +203,8 @@ The shell keeps a player's choice in this browser (`bgc:figure`) and sends it at
 
 **Team chat.** `{t: 'chat', text, clientMessageId, to: 'team'}` goes to the sender's team alone, and arrives with `message.team`. The room asks the
 game whether that seat may, and refuses with an `error` if not: it never sends the message to everyone instead. It keeps who a message was sent
-to, so a rival's or a spectator's `chat-history` leaves it out. No log, replay or push text holds any chat.
+to, so a rival's or a spectator's `chat-history` leaves it out. So does that of a player who opens a link the host made for a seat: what the
+team said before then was for the player who had it. No log, replay or push text holds any chat.
 
 **Word filter.** Names and chat holding a word in `packages/runtime/src/filter-words.ts` are refused, not starred out. It is on at every
 table; only the host of a private one can turn it off. It knows strong words in about 20 languages.
@@ -230,6 +232,7 @@ Playtest analytics (R-6, ADR 0003):
 - `POST /api/v1/tables/:id/feedback {token, rating 1-5, comment? (at most 1,000 chars)}` returns `201 {seat, rating}`. Errors: 403 for a bad seat token, 400 for a bad rating or comment, 409 while the match is unfinished, and 409 for a second rating from the same seat.
 - `GET /api/v1/games/:gameId/analytics` with `Authorization: Bearer <linkToken>` (404 otherwise) returns, newest version first:
   `{gameId, name, versions: [{versionId, semver, created, revoked, matches: {total, completed, abandoned, inProgress, revoked}, abandonmentRate, matchLength: {avgMoves, medianMoves, avgDurationSeconds, medianDurationSeconds}, winRateBySeat: [{seat, matches, wins, ties, winRate}], byOption: [{id, label, values: [{value, text, default, matches, medianMoves, winRateBySeat}]}], feedback: {count, avgRating, entries: [{seat, rating, comment, submitted}]}}]}`
+  `ties` counts every shared win: a tie, a team's win and a whole table's. Each winner's share of the rate is 1 divided by the winners.
 - `GET /api/v1/links/:token` also returns `gameId`.
 - Dashboard page `/g/:linkToken/dashboard`. Selectors:
   - `analytics-dashboard`, and `version-analytics` (with `data-version-id`, `data-semver`)

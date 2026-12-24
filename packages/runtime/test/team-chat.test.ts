@@ -78,3 +78,49 @@ test('team chat reaches the team alone', async () => {
     for (const b of back) b.s.close();
   });
 });
+
+test('a player who opens a link the host made reads nothing the team said before', async () => {
+  await withStack(async (stack) => {
+    const { linkToken } = await push(stack, `${root}/checks/fixtures/partners`);
+    const { tableId } = await createTable(stack, linkToken, 4);
+    const tokens: string[] = [];
+    for (const n of ['Ana', 'Ben', 'Cleo', 'Dev']) tokens.push((await join(stack, tableId, n)).token);
+    const post = (path: string, body: object) => api(stack, 'POST', `/api/v1/tables/${tableId}${path}`, body);
+    const ben = new Seat(stack, tableId, tokens[1]);
+    const dev = new Seat(stack, tableId, tokens[3]);
+    await ben.connect();
+    await dev.connect();
+    const say = async (from: Seat, id: string, to?: 'team') => {
+      const heard = from.next(isChat(id));
+      from.send({ t: 'chat', text: id, clientMessageId: id, ...(to && { to }) });
+      await heard;
+    };
+    await say(dev, 'hello');
+    await say(dev, 'dev before', 'team');
+    await say(ben, 'ben before', 'team');
+
+    // Ana hosts, on the other team. She makes a link for Dev's seat, Ben goes on writing, and she opens it herself.
+    const link = (await post('/seats/s3/reissue', { token: tokens[0] })).body;
+    await say(ben, 'ben meanwhile', 'team');
+    const { token } = (await post('/reclaim', { token: link.reclaimToken })).body;
+    const taken = new Seat(stack, tableId, token);
+    const history = taken.next((m) => m.t === 'chat-history');
+    await taken.connect();
+    assert.deepEqual(((await history) as any).messages.map((m: any) => m.text), ['hello']);
+    assert.equal((await post('/message-reports', { token, messageId: 'ben before' })).status, 404);
+    const again = taken.next(refused('dev before'));
+    taken.send({ t: 'chat', text: 'x', clientMessageId: 'dev before' });
+    await again;
+    await say(ben, 'ben after', 'team');
+    assert.equal((await post('/message-reports', { token, messageId: 'ben after' })).body.sent, 2);
+    assert.ok(!taken.raw.some((r) => /before|meanwhile/.test(r) && !r.includes('"error"')));
+
+    // A player who moves their own seat to another browser keeps what they were sent.
+    const own = (await post('/reclaim-token', { token })).body;
+    const moved = new Seat(stack, tableId, (await post('/reclaim', { token: own.reclaimToken })).body.token);
+    const kept = moved.next((m) => m.t === 'chat-history');
+    await moved.connect();
+    assert.deepEqual(((await kept) as any).messages.map((m: any) => m.text), ['hello', 'ben after']);
+    for (const s of [ben, dev, taken, moved]) s.close();
+  });
+});
