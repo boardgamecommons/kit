@@ -57,7 +57,8 @@ Use once `bgc rules check <game folder>` passes. `src/index.ts` must default-exp
   - end with `teams.outcome(t, ['Red'], { Red: 12, Blue: 9 })`: every seat of the team wins.
 - A game the whole table plays against ends with `{ winners: seats, together: { won: true, level: 3, levels: 5 } }`, or with `winners: []` and
   `won: false`. Leave the levels out if it has none.
-- Use `@boardgamecommons/tabletop` (`deck`, `hand`, `zones`, `counters`, `dice`, `teams`, `squareGrid`, `hexGrid`, `graphMap`) before writing your own helpers.
+- Use `@boardgamecommons/tabletop` (`deck`, `hand`, `zones`, `counters`, `dice`, `teams`, `playingCards`, `tricks`, `squareGrid`, `hexGrid`, `graphMap`) before writing your own helpers. `tricks` holds the rules
+  of trick-taking: who must follow suit, who wins with or without trumps, and whose turn is next.
 
 ## Check as you go
 

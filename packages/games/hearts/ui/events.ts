@@ -1,26 +1,17 @@
 // Plain-text Move Log formatter for Hearts events. No HTML, no DOM dependencies.
 import type { GameEvent, SeatId } from '@boardgamecommons/core';
-
-const SUIT_SYM: Record<string, string> = { C: '♣', D: '♦', S: '♠', H: '♥' };
-const SUIT_WORD: Record<string, string> = { C: 'clubs', D: 'diamonds', S: 'spades', H: 'hearts' };
-const RANK_WORD: Record<string, string> = { J: 'Jack', Q: 'Queen', K: 'King', A: 'Ace' };
-const NUMBER = ['', '', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten'];
-
-const suit = (c: string) => c.slice(-1);
-const rank = (c: string) => c.slice(0, -1);
-const cardName = (c: string) => `${RANK_WORD[rank(c)] ?? NUMBER[Number(rank(c))] ?? rank(c)} of ${SUIT_WORD[suit(c)] ?? suit(c)}`;
-const shortCard = (c: string) => `${rank(c)}${SUIT_SYM[suit(c)] ?? suit(c)}`;
+import { cardName, cardShort } from '@boardgamecommons/presentation';
 
 export function describeEvent(event: GameEvent, seatNames: Record<SeatId, string>): string | null {
   const who = (seat: unknown) => (typeof seat === 'string' ? seatNames[seat] ?? seat : 'Unknown');
   switch (event.type) {
     case 'hearts.play':
-      return typeof event.card === 'string' ? `played ${cardName(event.card)} (${shortCard(event.card)})` : null;
+      return typeof event.card === 'string' ? `played ${cardName(event.card)} (${cardShort(event.card)})` : null;
     case 'hearts.trick-won': {
       const cards = Array.isArray(event.cards) ? event.cards.filter((c): c is string => typeof c === 'string') : [];
       const pts = typeof event.points === 'number' ? event.points : 0;
       const ptLabel = pts > 0 ? `+${pts} pt${pts === 1 ? '' : 's'}` : '0 pts';
-      const detail = cards.length ? `${ptLabel}: ${cards.map(shortCard).join(', ')}` : ptLabel;
+      const detail = cards.length ? `${ptLabel}: ${cards.map(cardShort).join(', ')}` : ptLabel;
       return `${who(event.seat)} won the trick (${detail})`;
     }
     case 'hearts.hand-scored': {
@@ -38,7 +29,7 @@ export function describeEvent(event: GameEvent, seatNames: Record<SeatId, string
       return 'chose a card to pass';
     case 'hearts.pass-received': {
       const cards = Array.isArray(event.cards) ? event.cards.filter((c): c is string => typeof c === 'string') : [];
-      return cards.length ? `${who(event.seat)} received ${cards.map(shortCard).join(', ')} from ${who(event.from)}` : null;
+      return cards.length ? `${who(event.seat)} received ${cards.map(cardShort).join(', ')} from ${who(event.from)}` : null;
     }
     case 'hearts.pass-done':
       return typeof event.direction === 'string' ? `passing ${event.direction} complete` : 'passing complete';
