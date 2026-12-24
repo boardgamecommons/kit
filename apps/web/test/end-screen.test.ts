@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
-import { Seat, browser, createTable, push, root, withStack, type Stack } from '../../../checks/lib.ts';
+import { Seat, browser, createTable, drawn, push, root, withStack, type Stack } from '../../../checks/lib.ts';
 
 const axeSource = readFileSync(join(root, 'node_modules/axe-core/axe.min.js'), 'utf8');
 const shots = process.env.BGC_END_SHOTS;
@@ -113,6 +113,7 @@ test('two people finish Hex, see what swung it, share the board without a name, 
 
       // One tap each, two at most, and both are at the same new table.
       await id(page, 'view-summary').click();
+      await drawn(page);
       await rematch(page, 'Rematch', tableId);
       await rematch(ben.page, 'Join rematch', tableId);
       assert.equal(new URL(ben.page.url()).pathname, new URL(page.url()).pathname);
@@ -149,10 +150,32 @@ test('Hearts and Terraces show the same screen on a phone, on its side and on a 
           if (shots) await page.screenshot({ path: join(shots, `${game}-${where}-share.png`) });
           await id(page, 'share-back').click();
         }
-        // What the host answers for a game with publicReplay: false.
-        await page.route('**/replay/frame**', (r) => r.fulfill({ status: 403, json: { error: 'This game keeps its raw replay private.' } }));
-        await page.reload();
-        await id(page, 'post-game-summary').waitFor();
+        // The story comes late, or never, as for a game with publicReplay: false. Rematch stays under the finger either way.
+        for (const [width, height] of [[390, 844], [844, 390], [1440, 900]]) {
+          await page.setViewportSize({ width, height });
+          for (const told of [true, false]) {
+            const asked = Promise.withResolvers<void>();
+            const held = Promise.withResolvers<void>();
+            await page.unroute('**/replay/frame**');
+            await page.route('**/replay/frame**', async (r) => {
+              asked.resolve();
+              await held.promise;
+              await (told ? r.continue() : r.fulfill({ status: 403, json: { error: 'This game keeps its raw replay private.' } }));
+            });
+            await page.reload();
+            await asked.promise;
+            // Measured inside the backdrop: the top bar above it can differ by a pixel or two with what it shows.
+            const place = () => id(page, 'summary-rematch').evaluate((el) => {
+              const [button, backdrop] = [el, el.closest('.summary-backdrop')!].map((e) => e.getBoundingClientRect());
+              return [button.x - backdrop.x, button.y - backdrop.y];
+            });
+            const before = await place();
+            assert.equal(await id(page, 'summary-how').count(), 0);
+            held.resolve();
+            await (told ? id(page, 'summary-how').waitFor() : id(page, 'summary-turns').waitFor({ state: 'detached' }));
+            assert.deepEqual(await place(), before, `${game} ${width}x${height}: Rematch moved when the story ${told ? 'came' : 'did not come'}`);
+          }
+        }
         await id(page, 'summary-turns').waitFor({ state: 'detached' });
         for (const t of ['summary-how', 'summary-share', 'summary-turn', 'best-s0']) assert.equal(await id(page, t).count(), 0, t);
         assert.ok(await id(page, 'summary-rematch').isVisible());

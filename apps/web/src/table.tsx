@@ -81,7 +81,7 @@ function useSeat(
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [chatSettings, setChatSettings] = useState(USUAL_CHAT);
   const [revoked, setRevoked] = useState('');
-  const [revokedKind, setRevokedKind] = useState<'withdrawn' | 'bot_takeover' | null>(null);
+  const [revokedKind, setRevokedKind] = useState<'withdrawn' | 'bot_takeover' | 'closed' | null>(null);
   const [rematch, setRematch] = useState<{ tableId: string; initiatedBy: string } | null>(null);
   const [online, setOnline] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -180,7 +180,8 @@ function useSeat(
         } else if (m.t === 'revoked') {
           stopped = true;
           setRevoked(m.reason);
-          setRevokedKind(m.kind ?? 'withdrawn');
+          // Without a kind the table itself is gone, as when an old one is deleted, and the reason says why.
+          setRevokedKind(m.kind ?? 'closed');
         } else if (m.t === 'rematch') {
           setRematch({ tableId: m.tableId, initiatedBy: m.initiatedBy });
         }
@@ -636,6 +637,8 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
   const drawerOpen = drawer ?? (!shared && Boolean(frame) && !arriving && openSeats > 0);
   const overlayDrawer = drawerOpen && !wideDrawer;
   const revokedReason = revoked || info?.revoked || '';
+  // A finished game keeps its last board, if the page still has it.
+  const closed = Boolean(revokedReason) && revokedKind !== 'bot_takeover' && !docked && !(frame?.outcome && ready);
   const summaryOpen = Boolean(frame?.outcome && !moreToCome && !revokedReason && !summaryDismissed && !drawerOpen && !replayMode && !arriving && !lesson);
   chatViewStateRef.current = { isHidden: people.isHidden, drawerOpen, drawerTab, chatMuted, mySeat: frame?.seat ?? lobby?.seat ?? null, canReadChat: token !== null };
   useEffect(() => {
@@ -925,7 +928,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
   const lobbyTurnDuration = lobby?.turnSeconds ? formatTurnDuration(lobby.turnSeconds) : '';
   const banner = replayMode ? `Move ${replayIndex} of ${replayTotal}`
     : leftTable ? (local ? 'You left this table' : 'You left this table · Bot took over')
-    : revokedReason ? (revokedKind === 'bot_takeover' ? revokedReason : `Withdrawn: ${revokedReason}`)
+    : revokedReason ? (revokedKind === 'bot_takeover' || revokedKind === 'closed' ? revokedReason : `Withdrawn: ${revokedReason}`)
     : outdated ? 'This game needs an update to play on this table.'
     : loadError && !info ? 'Could not load table'
     : lobby && !frame ? (lobbyOpenSeats > 0 ? `Waiting for ${lobbyOpenSeats} more ${lobbyOpenSeats === 1 ? 'player' : 'players'}` : 'Starting match…')
@@ -1400,7 +1403,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
   const canRate = !!frame?.outcome && !revokedReason && token !== null && !local;
   const canRematch = !lesson && !!frame?.outcome && (token !== null || Boolean(shared));
   const canReplay = !lesson && !!frame?.outcome && !revokedReason;
-  const showTurnControls = !lobby && (token !== null || canRematch || canReplay);
+  const showTurnControls = !lobby && !revokedReason && (token !== null || canRematch || canReplay);
   const visibleUnread = token !== null && !chatMuted ? unreadCount : 0;
   const drawerLabel = drawerOpen
     ? 'Close table menu'
@@ -2386,7 +2389,6 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
                 <div className="summary-head">
                   <div className="summary-head-copy">
                     <h2 id="summary-title">{headline}</h2>
-                    {told?.story && <p className="summary-how" data-testid="summary-how">{withNames(told.story.how, names)}</p>}
                     <p className="summary-meta" data-testid="summary-meta">{metaParts.join(' · ')}</p>
                   </div>
                   <button
@@ -2420,6 +2422,8 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
                     <button ref={shareButton} type="button" className="secondary" data-testid="summary-share" disabled={!told} onClick={() => setSharing(true)}>Share board</button>
                   )}
                 </div>
+                {/* What comes with the story goes below the actions, so it never moves a button under someone's finger. */}
+                {told?.story && <p className="summary-how" data-testid="summary-how">{withNames(told.story.how, names)}</p>}
                 <div className="summary-standings">
                   <table data-testid="summary-standings">
                     <thead>
@@ -2518,7 +2522,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
         {info ? (
           <GameFrame frameRef={frameEl} src={info.frameUrl} page={info.page} onLoad={onFrameLoad}
             loading={waiting ? 'waiting' : ready ? undefined : 'game'}
-            inert={overlayDrawer || summaryOpen || waiting || !ready}
+            inert={overlayDrawer || summaryOpen || waiting || !ready || closed}
             style={fits ? undefined : { height: content }} />
         ) : loadError ? (
           <div className="load-error-wrap" inert={overlayDrawer || summaryOpen}>
@@ -2540,7 +2544,18 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
             </section>
           </div>
         ) : null}
-        {arrival?.(info)}
+        {closed && (
+          <div className="load-error-wrap" inert={overlayDrawer}>
+            <section className="card load-error" data-testid="table-closed" aria-labelledby="closed-title">
+              <h2 id="closed-title">{revokedKind === 'closed' ? 'This table is closed' : 'This game was withdrawn'}</h2>
+              <p>{revokedReason}</p>
+              <div className="load-error-actions">
+                <a className="btn secondary" href="/queue">Your turn queue</a>
+              </div>
+            </section>
+          </div>
+        )}
+        {(info || !loadError) && arrival?.(info)}
         {lesson && !revokedReason && <LessonPanel tableId={tableId} linkToken={info?.linkToken} gameTitle={gameTitle} onPoint={pointAt} inert={overlayDrawer} />}
         <div className="live" aria-live="assertive" inert={overlayDrawer}>
           {rematchError ? (

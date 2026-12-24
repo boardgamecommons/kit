@@ -102,7 +102,7 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean, local: str
     // for that, so its tiles are left to the seat's label and its name goes under the player.
     const slim = !wide && n > 2;
     const stand = wide ? 92 : slim ? 46 : 54;
-    items.push({ id: `seat:${seat}`, kind: 'seat', x, y, ...plate, label: `${name}: ${score} points, ${tiles} tiles`, tiles: slim ? 0 : tiles, active, back: wide ? 22 : 20, aside: stand * 0.86 });
+    items.push({ id: `seat:${seat}`, kind: 'seat', x, y, ...plate, label: `${name}: ${score} points, ${tiles} tiles`, tiles: slim ? 0 : tiles, active, back: wide ? 22 : 20, aside: stand * 0.95 });
     figures.push({ seat, x: x + plate.w - stand / 2 - (wide ? 4 : 0), y: y + (slim ? 40 : plate.h - (wide ? 8 : 5)), size: stand });
     const ink = '#2a1c10';
     labels.push(

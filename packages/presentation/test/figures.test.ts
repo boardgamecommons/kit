@@ -5,9 +5,9 @@ import { join } from 'node:path';
 import { build } from 'esbuild';
 import { FIGURE_IDS, SEAT_SHAPES, type Frame } from '@boardgamecommons/core';
 import { browser } from '../../../checks/lib.ts';
-import { cupboard } from '../src/figures/cupboard.ts';
 import { draw, MARKS } from '../src/figures/draw.ts';
 import { actsBetween, perform, seated, stateOf, takeSeat } from '../src/figures/seats.ts';
+import { woodcuts } from '../src/figures/woodcuts.ts';
 
 const at = (seq: number, more: Partial<Frame> = {}) =>
   ({ seq, seat: 's0', seats: ['s0', 's1', 's2'], bots: ['s1'], seatNames: { s0: 'Priya' }, activeSeats: ['s0'], log: [], outcome: null, ...more }) as unknown as Frame;
@@ -51,31 +51,25 @@ test('perform reaches the figure at that seat, and nothing once it has left', ()
 });
 
 test('every id has a drawing, on a base for each seat shape, and only a bot has a key', () => {
-  assert.deepEqual(Object.keys(cupboard).sort(), [...FIGURE_IDS].sort());
+  assert.deepEqual(Object.keys(woodcuts).sort(), [...FIGURE_IDS].sort());
   assert.equal(MARKS.length, SEAT_SHAPES.length);
   assert.equal(new Set(MARKS).size, MARKS.length);
   for (const id of FIGURE_IDS) {
-    assert.ok(draw(cupboard[id], { seat: 3, bot: true }).includes('class="key"'), `${id} as a bot`);
-    const player = draw(cupboard[id], { seat: 3, bot: false });
+    assert.ok(draw(woodcuts[id], { seat: 3, bot: true }).includes('class="key"'), `${id} as a bot`);
+    const player = draw(woodcuts[id], { seat: 3, bot: false });
     assert.ok(!player.includes('class="key"'), `${id} as a player`);
     assert.ok(player.includes(MARKS[3]), `${id} stands on its seat’s shape`);
   }
 });
 
-test('two figures on a page never share a gradient, even the same one twice', () => {
-  const ids = [...FIGURE_IDS, ...FIGURE_IDS].map((id) => [...draw(cupboard[id], { seat: 0, bot: false }).matchAll(/ id="([^"]+)"/g)].map((m) => m[1]));
-  assert.equal(new Set(ids.flat()).size, ids.flat().length);
-  for (const id of FIGURE_IDS) {
-    const svg = draw(cupboard[id], { seat: 0, bot: true });
-    const own = new Set([...svg.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]));
-    for (const [, used] of svg.matchAll(/url\(#([^)]+)\)/g)) assert.ok(own.has(used), `${id} uses ${used}, which it does not define`);
-  }
+test('a drawing names nothing on the page, so the same figure can sit at two seats', () => {
+  for (const id of FIGURE_IDS) assert.doesNotMatch(draw(woodcuts[id], { seat: 0, bot: true }), / id="|url\(/, id);
 });
 
 test('every figure can do every act and then settles; with motion off it holds one still pose', async () => {
   const dir = join(import.meta.dirname, '../src/figures');
   const out = await build({
-    stdin: { contents: `export { Figure, ACTS } from './rig.ts'; export { cupboard } from './cupboard.ts';`, resolveDir: dir, loader: 'ts' },
+    stdin: { contents: `export { Figure, ACTS } from './rig.ts'; export { woodcuts } from './woodcuts.ts';`, resolveDir: dir, loader: 'ts' },
     bundle: true, format: 'iife', globalName: 'figures', write: false,
   });
   const b = await browser();
@@ -86,20 +80,20 @@ test('every figure can do every act and then settles; with motion off it holds o
     await page.setContent('<body style="--tone: #56B4E9; --deep: #123"></body>');
     await page.addScriptTag({ content: out.outputFiles[0].text });
     const faults = await page.evaluate(async () => {
-      const { Figure, ACTS, cupboard } = (globalThis as any).figures;
+      const { Figure, ACTS, woodcuts } = (globalThis as any).figures;
       const found: string[] = [];
       const pose = (f: any) => [...f.svg.querySelectorAll('[data-p], [data-sign]')].map((e) => `${e.dataset.p ?? e.dataset.sign} ${e.getAttribute('transform')} ${e.getAttribute('d')} ${e.style.display} ${e.style.opacity}`).join('\n');
       const make = (id: string) => {
         const host = document.body.appendChild(document.createElement('div'));
         host.style.cssText = 'width:120px;display:inline-block';
-        return new Figure(host, cupboard[id], { seat: 0, bot: false });
+        return new Figure(host, woodcuts[id], { seat: 0, bot: false });
       };
       // Steps by hand, so the test does not wait for time to pass or race the page's own frames.
       globalThis.requestAnimationFrame = () => 1;
       let clock = 0;
       performance.now = () => clock;
       const step = (f: any) => ((clock += 1000 / 60), f.step(1 / 60));
-      for (const id of Object.keys(cupboard)) {
+      for (const id of Object.keys(woodcuts)) {
         const f = make(id);
         const settle = () => {
           let n = 0;
@@ -127,7 +121,7 @@ test('every figure can do every act and then settles; with motion off it holds o
         f.remove();
       }
       document.documentElement.dataset.motion = 'off';
-      for (const id of Object.keys(cupboard)) {
+      for (const id of Object.keys(woodcuts)) {
         const f = make(id);
         const rest = pose(f);
         for (const act of Object.keys(ACTS)) {

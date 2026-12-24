@@ -129,6 +129,14 @@ test("a press on the board while a bot's move waits lands on the player's own tu
     const b = await browser();
     try {
       const page = await b.newPage({ viewport: { width: 1280, height: 860 } });
+      await page.addInitScript(() => {
+        window.WebSocket = class extends WebSocket {
+          constructor(...from: ConstructorParameters<typeof WebSocket>) {
+            super(...from);
+            this.addEventListener('message', ({ data }) => ((window as any).__newest = JSON.parse(data).frame?.seq ?? (window as any).__newest));
+          }
+        };
+      });
       await onHost(page, stack, linkToken, 2);
       await waitYourTurn(page);
       const cells = board(page).locator('[data-move-index]');
@@ -139,6 +147,8 @@ test("a press on the board while a bot's move waits lands on the player's own tu
       await waitSeq(page, 1);
       assert.equal(await page.getByTestId('seat-view').getAttribute('data-your-turn'), 'false');
       await page.mouse.move(corner.x + corner.width / 2, corner.y + corner.height / 2);
+      // A press while the bot still thinks is not on the player's turn: there is no move waiting yet.
+      await page.waitForFunction(() => (window as any).__newest === 2);
       await page.mouse.down();
       await page.waitForTimeout(80); // as long as a quick finger
       await page.mouse.up();

@@ -3,23 +3,26 @@
 import { figureOf, SEAT_SHAPES, type FigureId, type Frame, type SeatId } from '@boardgamecommons/core';
 import { useEffect, useRef, type CSSProperties } from 'react';
 import type { FigureSpot, Scene } from '../scene.ts';
-import { cupboard } from './cupboard.ts';
 import { Figure, type FigureState, type Point } from './rig.ts';
 import { actsBetween, perform, seated, stateOf, takeSeat } from './seats.ts';
+import { woodcuts } from './woodcuts.ts';
 
 function Seat({ spot, scene, id, place, bot, state, towards }: { spot: FigureSpot; scene: Scene; id: FigureId; place: number; bot: boolean; state: FigureState; towards: () => Point | null }) {
   const ref = useRef<HTMLDivElement>(null);
   const figure = useRef<Figure>(null);
   const { seat } = spot;
+  const make = woodcuts[id];
+  // A piece with a front looks in at the table.
+  const flip = Boolean(make.faces) && spot.x < scene.width / 2;
   useEffect(() => {
-    const made = new Figure(ref.current!, cupboard[id], { seat: place, bot });
+    const made = new Figure(ref.current!, make, { seat: place, bot, flip });
     figure.current = made;
     const leave = takeSeat(seat, (act, at) => made.perform(act, { towards: at }));
     return () => {
       leave();
       made.remove();
     };
-  }, [seat, id, place, bot]);
+  }, [seat, make, place, bot, flip]);
   useEffect(() => {
     figure.current!.set(state);
     figure.current!.look(towards());
