@@ -2,6 +2,7 @@
 // legal moves run through the same kernel and host the rooms use; every frame is searched for leaks, and each
 // match must rerun and replay to the same states. Runs through any GameHost, so the runtime runs it in the sandbox.
 import { act, frameFor, replay, startMatch, type GameHost } from './index.ts';
+import { togetherHolds } from './teams.ts';
 import type { OptionRun } from './options.ts';
 import { createRng, sha256Hex, stateHash } from './rng.ts';
 import type { Frame, GameEvent, Json, MatchRecord, SeatId } from './types.ts';
@@ -59,8 +60,14 @@ async function leaksAfterMove(host: GameHost, rec: MatchRecord, alt: GameEvent[]
     const frame = frames.get(viewer)!;
     if (JSON.stringify(frame).includes(rec.seed)) found.push(`the seed reached ${who} at move ${rec.seq}`);
     const secrets = declared.get(viewer)!;
-    const visibleState = { view: frame.view, legalMoves: frame.legalMoves, tableBallot: frame.tableBallot, activeSeats: frame.activeSeats, outcome: frame.outcome };
+    const visibleState = { view: frame.view, legalMoves: frame.legalMoves, tableBallot: frame.tableBallot, teams: frame.teams, activeSeats: frame.activeSeats, outcome: frame.outcome };
     const current = JSON.stringify(visibleState);
+    // A team's name is the Designer's own words, so it may tell a secret without repeating it: 'Traitors' for 'traitor'.
+    const names = [...new Set(Object.values(frame.teams ?? {}))];
+    for (const secret of secrets) {
+      const name = secret.length > 2 && names.find((n) => n !== secret && n.toLowerCase().includes(secret.toLowerCase()));
+      if (name) found.push(`${JSON.stringify(secret)} is hidden from ${who}, and the team name ${JSON.stringify(name)} tells it, at move ${rec.seq}`);
+    }
     const fresh = frame.log.slice(logSeen).map((e) => {
       const entry = rec.log.find((x) => x.seq === e.seq)!;
       return { events: JSON.stringify(e.events), exempt: entry.reveal ? JSON.stringify(entry.move) : '' };
@@ -125,6 +132,7 @@ async function play(host: GameHost, seats: SeatId[], options: OptionRun['options
     }
     logSeen = rec.log.length;
     const status = await host.status(rec.state);
+    if (!togetherHolds(status.outcome, seats)) problems.push({ kind: 'stuck', message: 'together.won needs every seat in winners', seed: i, seq: rec.seq });
     if (status.outcome || n >= moves) break;
     const ready: { seat: SeatId; legal: Json[] }[] = [];
     for (const seat of status.activeSeats) {

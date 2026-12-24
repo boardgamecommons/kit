@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import type { Game } from '../packages/core/src/types.ts';
 import { api, cli, core, GAMES, push, root, withStack } from './lib.ts';
 
-const LEAKY = ['leaky', 'leaky-deal', 'leaky-liar'];
+const LEAKY = ['leaky', 'leaky-deal', 'leaky-liar', 'leaky-partners'];
 
 test('push admits the reference games after 50-turn matches, and rejects every leaky fixture with the reason', async () => {
   await withStack(async (stack) => {

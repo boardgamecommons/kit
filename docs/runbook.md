@@ -215,7 +215,8 @@ or a 503 at tables of different games. The health check answers 503 and names th
 **Do:**
 
 1. If it began with a deploy, fix the code and deploy again. Don't roll the host back: the new one may already have changed what its
-   rooms save, and the old one would not understand it. The website alone can be rolled back. To stop new tables meanwhile, set
+   rooms save, and the old one would not understand it. A Kit from before team chat would also show what a team said to itself to everyone at the table
+   and to spectators. If a host was rolled back past that, put the newer Kit back at once: what was already sent out can't be taken back. The website alone can be rolled back. To stop new tables meanwhile, set
    `monthlyTables` to 0 with `POST /api/v1/limits`, if the host still answers.
 2. If not, look at [Cloudflare's status page](https://www.cloudflarestatus.com/). Moves are saved before they are shown, so
    tables come back at the last move they showed.

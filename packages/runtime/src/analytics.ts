@@ -18,7 +18,8 @@ function statusOf(t: Table, v: Version, now: number, staleMs: number) {
 
 type FeedbackEntry = { seat: string; rating: number; comment: string | null; submitted: number };
 
-/** A solo win is 1, a shared win 1/winners for each winner, so a seat's rates over decided matches sum to 1. */
+/** A solo win is 1, a shared win 1/winners for each winner, so the seats' rates over decided matches sum to 1.
+ * `ties` counts every shared win: a tie, a team's win and a whole table's. The catalogue keeps who won, not whether it was as a team. */
 function winRates(done: Table[]) {
   const seats = new Map<string, { seat: string; matches: number; wins: number; ties: number; credit: number }>();
   for (const t of done) {

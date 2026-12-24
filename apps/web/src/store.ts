@@ -13,6 +13,8 @@ export type SeatEntry = {
   endedAt?: number;
   /** Taken as a guest or recovered by someone signed in: it stays out of their account, and so does its rematch. */
   guest?: true;
+  /** The game's link, at a table of strangers: the host keeps it off such a table, and practising meanwhile needs it. */
+  link?: string;
 };
 type Seats = Record<string, SeatEntry>;
 export type LocalSeat = { token: string; nickname: string; id?: string };
@@ -59,6 +61,7 @@ export function saveSeat(tableId: string, token: string, nickname: string, game?
     nickname,
     ...(game ? { game } : prev[tableId]?.game ? { game: prev[tableId].game } : {}),
     ...(guest ? { guest: true } : {}),
+    ...(prev[tableId]?.link ? { link: prev[tableId].link } : {}),
   };
   memorySeats[tableId] = entry;
   const all = { ...prev, [tableId]: entry };

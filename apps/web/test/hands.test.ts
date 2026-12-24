@@ -72,9 +72,13 @@ test('two people at each game see each other point, knock and wave, and see who 
         if (shots) await ben.screenshot({ path: `${shots}/${name}-point.png` });
         for (const dx of [40, -10, 40, -10, 40]) await ana.mouse.move(x + dx, y, { steps: 3 });
         await sees(ben, 's0:open');
-        await game(ben).getByText('Ana waved').waitFor({ state: 'attached' });
+        await game(ben).locator('[data-live-announcer=hands]', { hasText: 'Ana waved' }).waitFor({ state: 'attached' });
+        const spoken = await game(ben).locator('[data-live-announcer=polite]').textContent();
+        assert.doesNotMatch(spoken ?? '', /waved/, 'what the game says keeps its own place');
         await ana.mouse.up();
         await sees(ben, '');
+        // The first tap on the table counts, even when it takes the focus from a button.
+        await game(ana).locator('button:not([disabled])').first().focus();
         await ana.mouse.click(x, y);
         await sees(ben, 's0:fist');
         await sees(ben, '');

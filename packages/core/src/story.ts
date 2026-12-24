@@ -29,9 +29,9 @@ export const plainNames = (frame: Pick<Frame, 'seats' | 'bots'>): Record<SeatId,
  * event and nobody's name but those in `names`. Null for any other frame. */
 export function storyFrame(frame: Frame, names: Record<SeatId, string> = plainNames(frame)): Frame | null {
   if (frame.seat !== null || !frame.outcome) return null;
-  const { seq, version, seats, bots, view, outcome } = frame;
+  const { seq, version, seats, bots, view, outcome, teams } = frame;
   const log = frame.log.map((e) => ({ seq: e.seq, seat: e.seat, events: e.events.filter((ev) => !ev.visibleTo) }));
-  return { seq, version, seat: null, seats, bots, seatNames: names, activeSeats: [], view, legalMoves: [], log, canUndo: false, outcome };
+  return { seq, version, seat: null, seats, bots, seatNames: names, activeSeats: [], view, legalMoves: [], log, canUndo: false, outcome, ...(teams ? { teams } : {}) };
 }
 
 /** The `count` weightiest of `moments`, in the order they were played. Between equals the later one counts for more. */

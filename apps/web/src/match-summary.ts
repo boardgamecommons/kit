@@ -1,7 +1,9 @@
 // Pure post-game summary & queue outcome helpers: ranked standings, how a match ended for one seat, and duration/date formatting.
 import type { Outcome, SeatId } from '@boardgamecommons/core';
 
-/** `shared`: one of several winners, whether they tied or won as a team. `none`: nobody won, as when a co-op table loses. */
+type Teams = Record<SeatId, string>;
+
+/** `shared`: one of several winners who aren't one team, or the whole table. `none`: nobody won. */
 export type MatchOutcomeResult = 'win' | 'shared' | 'loss' | 'none';
 
 export type StandingRow = {
@@ -13,20 +15,53 @@ export type StandingRow = {
 };
 
 /** Classifies a completed match outcome for a seated player, or null for spectators. */
-export function computeMatchResult(winners: readonly SeatId[], seat: SeatId | null): MatchOutcomeResult | null {
+export function computeMatchResult(outcome: Outcome, seat: SeatId | null, teams?: Teams): MatchOutcomeResult | null {
   if (!seat) return null;
-  if (winners.includes(seat)) return winners.length > 1 ? 'shared' : 'win';
+  const { winners, together } = outcome;
+  if (together) return together.won ? 'win' : 'loss';
+  if (winners.includes(seat)) return winners.length > 1 && winningTeams(outcome, teams)?.length !== 1 ? 'shared' : 'win';
   return winners.length === 0 ? 'none' : 'loss';
+}
+
+/** The teams that won, when the winners are whole teams, or null. */
+function winningTeams({ winners }: Outcome, teams?: Teams): string[] | null {
+  if (!teams || !winners.length) return null;
+  const won = [...new Set(winners.map((s) => teams[s]))];
+  const whole = Object.keys(teams).filter((s) => won.includes(teams[s]));
+  return won.every(Boolean) && whole.length === winners.length ? won : null;
+}
+
+/** Who won, when that is a team or the whole table: null when it is a list of players, or nobody. */
+export function sideResult(outcome: Outcome, teams?: Teams): { who: string; won: boolean; several: boolean } | null {
+  if (outcome.together) return { who: 'The table', won: outcome.together.won, several: false };
+  const won = winningTeams(outcome, teams);
+  return won && { who: won.length > 1 ? `${won.slice(0, -1).join(', ')} and ${won.at(-1)}` : won[0], won: true, several: won.length > 1 };
+}
+
+/** "Level 3 of 5", for a table that plays together. */
+export function levelLabel({ together }: Outcome): string | null {
+  if (together?.level === undefined) return null;
+  return `Level ${together.level}${together.levels === undefined ? '' : ` of ${together.levels}`}`;
 }
 
 export function outcomeLabel(result: MatchOutcomeResult): string {
   return { win: 'Win', shared: 'Shared win', loss: 'Loss', none: 'No winner' }[result];
 }
 
-/** Builds ranked standings from `seats` and `outcome`, sorting lowest-first or highest-first so winners land at rank 1. */
-export function buildStandings(seats: readonly SeatId[], outcome: Outcome): { rows: StandingRow[]; hasScores: boolean } {
+/** Builds ranked standings from `seats` and `outcome`, sorting lowest-first or highest-first so winners land at rank 1.
+ * With team scores, each player stands beside their partners, at the team's rank and with its score. */
+export function buildStandings(seats: readonly SeatId[], outcome: Outcome, teams?: Teams): { rows: StandingRow[]; hasScores: boolean } {
+  const standings = rankSeats(seats, outcome, teams);
+  if (!teams || !winningTeams(outcome, teams)) return standings;
+  // A rank counts the teams ahead, not their players.
+  const { rows } = standings;
+  return { ...standings, rows: rows.map((r) => ({ ...r, rank: 1 + new Set(rows.filter((o) => o.rank < r.rank).map((o) => teams[o.seat])).size })) };
+}
+
+function rankSeats(seats: readonly SeatId[], outcome: Outcome, teams?: Teams): { rows: StandingRow[]; hasScores: boolean } {
   const winners = new Set(outcome.winners);
-  const scores = outcome.scores;
+  const byTeam = teams && outcome.teamScores;
+  const scores = byTeam ? Object.fromEntries(seats.map((s) => [s, byTeam[teams[s]]])) : outcome.scores;
   const hasScores = Boolean(
     scores && seats.some((s) => typeof scores[s] === 'number' && Number.isFinite(scores[s])),
   );
@@ -80,7 +115,8 @@ export function buildStandings(seats: readonly SeatId[], outcome: Outcome): { ro
       }
       if (a.score !== null && b.score === null) return -1;
       if (a.score === null && b.score !== null) return 1;
-      return a.seatIndex - b.seatIndex;
+      const [mine, theirs] = byTeam ? [teams[a.seat] ?? '', teams[b.seat] ?? ''] : ['', ''];
+      return mine === theirs ? a.seatIndex - b.seatIndex : mine < theirs ? -1 : 1;
     });
 
   const rows: StandingRow[] = [];

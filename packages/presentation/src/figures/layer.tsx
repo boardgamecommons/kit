@@ -17,7 +17,7 @@ function Seat({ spot, scene, id, place, bot, state, towards }: { spot: FigureSpo
   useEffect(() => {
     const made = new Figure(ref.current!, make, { seat: place, bot, flip });
     figure.current = made;
-    const leave = takeSeat(seat, (act, at) => made.perform(act, { towards: at }));
+    const leave = takeSeat(seat, (act, at) => made.perform(act, { towards: at }), (level) => made.talk(level));
     return () => {
       leave();
       made.remove();

@@ -60,8 +60,13 @@ export type MoveResult<S> =
   | { ok: false; /** plain-text reason a player can read (T-4) */ error: string };
 
 export interface Outcome {
+  /** Every seat that won. A team that wins has all its seats here; a table that wins together has everyone, and one that loses together nobody. */
   winners: SeatId[];
   scores?: Record<SeatId, number>;
+  /** A score for each team, by the names `teams` gives. */
+  teamScores?: Record<string, number>;
+  /** The whole table played against the game: whether it won, and the level it reached, out of `levels` when there is a last one. */
+  together?: { won: boolean; level?: number; levels?: number };
 }
 
 export type TableBallot<M extends Json = Json> = {
@@ -100,6 +105,11 @@ export interface Game<S extends Json = Json, M extends Json = Json, V extends Js
   outcome(state: S): Outcome | null;
   /** Leak-fuzzer hook: string tokens hidden from `viewer` in this state (card ids in other hands, deck order). */
   secretsFor?(state: S, viewer: SeatId | null): string[];
+  /** The team each seat plays for, by the name players read, such as `{ s0: 'Red', s1: 'Blue' }`. Everyone sees it, spectators too: while sides
+   * are secret, leave those seats out. Omit it in a game without teams. */
+  teams?(state: S): Record<SeatId, string>;
+  /** Seats that may write to their team alone just now. Omit it where partners may not talk in private, as in most partnership card games. */
+  teamChat?(state: S): SeatId[];
   /** Intended audiences for tokens shared privately. Spectators are never in a private audience. */
   secretAudiences?(state: S): Record<string, SeatId[]>;
 }
@@ -113,6 +123,8 @@ export interface LogEntry {
   move: Json;
   events: GameEvent[];
   reveal: boolean;
+  /** The rules used the kernel's `rng` for this move, so undo can't cross it. Absent on a move that didn't, and on one from an older Kit. */
+  drew?: true;
   /** Client-chosen id, so a resent move after a reconnect is applied once (T-5). */
   clientMoveId?: string;
 }
@@ -129,7 +141,7 @@ export interface MatchRecord {
   seq: number;
   state: Json;
   log: LogEntry[];
-  /** Highest seq whose move revealed hidden information. Undo cannot cross it (T-3). */
+  /** Highest seq whose move revealed hidden information or drew on chance. Undo cannot cross it (T-3). */
   revealBarrierSeq: number;
 }
 
@@ -151,6 +163,10 @@ export interface Frame {
   view: Json;
   legalMoves: Json[];
   tableBallot?: PublicBallot;
+  /** Each seat's team, in a game with teams. The same for everyone. */
+  teams?: Record<SeatId, string>;
+  /** This seat may write to its team alone now. */
+  teamChat?: true;
   log: { seq: number; seat: SeatId; events: GameEvent[] }[];
   canUndo: boolean;
   outcome: Outcome | null;
@@ -174,6 +190,8 @@ export interface ChatMessage {
   seat: SeatId;
   text: string;
   ts: number;
+  /** Set on a message only this team was sent. */
+  team?: string;
 }
 
 export interface ReactionEvent {
@@ -197,8 +215,18 @@ export interface ChatSettings {
  * a place on the bare table measured from the player's own side, where 1 is the edge. */
 export type Touch = { on: string } | { x: number; y: number };
 
-/** What a player does with a hand on the table. A touch of null takes the hand away. */
-export type HandMoment = { t: 'touch'; at: Touch | null } | { t: 'knock'; at: Touch } | { t: 'wave' };
+/** What a player does with a hand on the table. A touch of null takes the hand away. `raise` asks for a high five from anyone but
+ * the seats this player `hides`, and `nudge` reminds the player who is due to move. `power` is how hard the table is shaken, 0.35 to 1. */
+export type HandMoment =
+  | { t: 'touch'; at: Touch | null }
+  | { t: 'knock'; at: Touch }
+  | { t: 'wave' }
+  | { t: 'raise'; hides?: SeatId[] }
+  | { t: 'shake'; power: number }
+  | { t: 'nudge'; to: SeatId };
+
+/** What the table is told of it. Every screen makes the same rattle from `seed`. Two hands up at once are a high five. */
+export type HandShown = Exclude<HandMoment, { t: 'shake' | 'raise' }> | { t: 'raise' } | { t: 'shake'; power: number; seed: number } | { t: 'five'; with: SeatId };
 
 /** A seated player who isn't looking: their page is hidden, or no page of theirs is connected. */
 export type Absence = 'away' | 'offline';
@@ -209,12 +237,15 @@ export type ClientMessage =
   | { t: 'undo'; rev?: number }
   | { t: 'sync' }
   | { t: 'abandon' }
-  | { t: 'chat'; text: string; clientMessageId: string }
+  | { t: 'chat'; text: string; clientMessageId: string; /** Only to the sender's team. */ to?: 'team' }
   | { t: 'reaction'; reaction: ReactionId }
   | { t: 'figure'; figure: FigureId }
   /** Whether this page is on show. A connection that never says so is. */
   | { t: 'presence'; status: 'here' | 'away' }
   | HandMoment;
+
+/** `slow`: take your time, with a day or so for a turn. */
+export type Pace = 'live' | 'slow';
 
 export interface LobbyState {
   version: string;
@@ -224,6 +255,10 @@ export interface LobbyState {
   seatNames: Record<SeatId, string>;
   figures?: Record<SeatId, FigureId>;
   turnSeconds?: number;
+  /** Set at a table made for whoever arrives next. A seat given up there is open again, and chat waits for the match. */
+  pace?: Pace;
+  /** Who may start the match now, where that isn't whoever has the first seat no bot has. Null while nobody is seated. */
+  host?: SeatId | null;
 }
 
 export type ServerMessage =
@@ -231,13 +266,16 @@ export type ServerMessage =
   | { t: 'frame'; frame: Frame; logFromSeq?: number; dropped?: string }
   | { t: 'lobby'; lobby: LobbyState }
   | { t: 'error'; error: string; clientMoveId?: string; clientMessageId?: string }
-  | { t: 'revoked'; reason: string; kind?: 'withdrawn' | 'bot_takeover' }
+  | { t: 'revoked'; reason: string; kind?: 'withdrawn' | 'bot_takeover' | /** Somebody else may have the seat: the match had not started. */ 'released' }
   | { t: 'chat'; message: ChatMessage }
   | { t: 'chat-history'; messages: ChatMessage[] }
   | { t: 'chat-settings'; settings: ChatSettings }
   | { t: 'reaction'; event: ReactionEvent }
   /** Everyone who came to the table and isn't looking at it now. A connection that hears nothing has nobody to name. */
   | { t: 'presence'; absent: Record<SeatId, Absence> }
-  /** Another player's hand. Passed on and never kept. */
-  | { t: 'hand'; seat: SeatId; hand: HandMoment }
+  /** What a player's hand did. Passed on and never kept. The player hears their own `raise`, `shake`, `five` and `nudge` too: only the room
+   * knows whether they happened. */
+  | { t: 'hand'; seat: SeatId; hand: HandShown }
+  /** Not now: this player may try again in `ms`, or, when that is 0, not this turn. */
+  | { t: 'rest'; what: 'raise' | 'shake' | 'nudge'; ms: number }
   | { t: 'rematch'; tableId: string; initiatedBy: string; /** Everyone was moved round one seat. */ swapped?: boolean };

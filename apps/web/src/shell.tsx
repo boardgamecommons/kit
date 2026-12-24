@@ -2,10 +2,11 @@
 // the only client state worth keeping across them is the seat tokens in store.ts. Published as
 // @boardgamecommons/shell (ticket 62): a host mounts <Shell />; the Reference host's own page is main.tsx.
 import { Suspense, lazy, useCallback, useContext, useEffect, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import { useBackCloses } from './back.ts';
 import { BOT_DIFFICULTIES, SEAT_SHAPES, applySettings, type BotDifficulty, type Frame, type GameOption, type OptionValues, type Platform, type ServerMessage, type Settings } from '@boardgamecommons/core';
 import { SEAT_LOST, api, asTester, clearHotSeats, lastNickname, lastSeatToken, loadHotSeats, openSocket, playsLocally, pushWarnLowTime, removeSeat, request, saveHotSeats, saveSeat, saveSettings, seats, setApiBase, setLocalPlay, setPushWarnLowTime, settings, startTable, testerId, updateSeatMeta, type ApiError, type LocalSeat, type OpenTableListing, type SeatEntry, type TableVisibility } from './store.ts';
 import { TURN_TIMER_PRESETS, computeSkewMs, formatCountdown, isLowTime, remainingTurnMs } from './turn-clock.ts';
-import { disablePushSubscriptions, ensurePushSubscription, getExistingPushSubscription, getPushSupport, pushSupportMessage, removeSeatPushSubscription, sendTestPushAlert, syncAllSeatPushSubscriptions, syncSeatPushSubscription } from './push.ts';
+import { disablePushSubscriptions, enableAlerts, getExistingPushSubscription, getPushSupport, pushSupportMessage, removeSeatPushSubscription, sendTestPushAlert, syncAllSeatPushSubscriptions, syncSeatPushSubscription } from './push.ts';
 import { goToTable } from './local/games.ts';
 import { TOKEN as LOCAL_TOKEN, deleteLocalTable, hasLesson, isLesson, isLocal, shortId as shortTableId, type TableSocket } from './local/room.ts';
 import { BlockedPlayers } from './people.tsx';
@@ -14,6 +15,7 @@ import { SHELL_RULEBOOKS, rulebookFor, type RuleSectionId } from './rules.ts';
 import { clampBotCount, formatBotDifficulty, landingSeatSummary, normalizeBotSeats, resizeBotSeats, seatPreviewEntries, toggleBotSeat, trailingBotIndices } from './seats.ts';
 import { computeMatchResult, formatCompletionDate, outcomeLabel, type MatchOutcomeResult } from './match-summary.ts';
 import { ModalShell } from './modal-shell.tsx';
+import { WaitingElsewhere } from './waiting.tsx';
 import { SharedBallot } from './shared-ballot.tsx';
 import { AccountContext, useSeating, type ShellAccount } from './account.tsx';
 import { Arrival } from './arrival.tsx';
@@ -87,6 +89,7 @@ function App() {
           <Settings />
         </>
       )}
+      below={<WaitingElsewhere here={m && path.startsWith('/t/') ? m[1] : null} />}
     >
       <main>{page}</main>
       <HelpDialog key={helpGame} game={helpGame} open={helpOpen} onClose={() => setHelpOpen(false)} />
@@ -95,6 +98,7 @@ function App() {
 }
 
 function HelpDialog({ game = 'harbour-watch', open, onClose }: { game?: string; open: boolean; onClose(): void }) {
+  useBackCloses(open, onClose);
   const ref = useRef<HTMLDialogElement>(null);
   const [gameId, setGameId] = useState(game);
   const [section, setSection] = useState<RuleSectionId>('overview');
@@ -852,7 +856,7 @@ type Item = {
   order: number;
   turnDeadlineMs?: number;
   skewMs?: number;
-  revokedKind?: 'withdrawn' | 'bot_takeover' | 'closed';
+  revokedKind?: 'withdrawn' | 'bot_takeover' | 'released' | 'closed';
   result?: MatchOutcomeResult;
   score?: number | null;
   endedAt?: number;
@@ -931,7 +935,7 @@ function peek(tableId: string, token: string): { promise: Promise<PeekResult>; c
       try { m = JSON.parse(e.data) as ServerMessage; } catch { return; }
       if (m.t === 'revoked') {
         const revokedKind = m.kind ?? 'closed';
-        const status = { bot_takeover: 'Bot took over your seat', withdrawn: 'Withdrawn by its creator', closed: 'Table closed' }[revokedKind];
+        const status = { bot_takeover: 'Bot took over your seat', withdrawn: 'Withdrawn by its creator', released: 'Your seat was given up', closed: 'Table closed' }[revokedKind];
         updateSeatMeta(tableId, { status: m.reason || status });
         return finish({
           yourTurn: false,
@@ -962,7 +966,7 @@ function peek(tableId: string, token: string): { promise: Promise<PeekResult>; c
       const yours = !f.outcome && f.seat !== null && f.activeSeats.includes(f.seat);
       const hasTimer = !f.outcome && typeof f.turnDeadlineMs === 'number';
       if (f.outcome) {
-        const result = computeMatchResult(f.outcome.winners, f.seat);
+        const result = computeMatchResult(f.outcome, f.seat, f.teams);
         const rawScore = f.seat !== null ? f.outcome.scores?.[f.seat] : undefined;
         const score = typeof rawScore === 'number' && Number.isFinite(rawScore) ? rawScore : null;
         const status = result ? outcomeLabel(result) : 'Finished';
@@ -1448,6 +1452,7 @@ function Settings() {
       Boolean(cur.muted) !== Boolean(s.muted) ||
       cur.turnSound !== s.turnSound ||
       cur.shareTouch !== s.shareTouch ||
+      cur.shakes !== s.shakes ||
       cur.notifications !== s.notifications ||
       cur.graphics !== s.graphics ||
       cur.vibration !== s.vibration
@@ -1460,6 +1465,7 @@ function Settings() {
         muted: Boolean(s.muted),
         turnSound: s.turnSound,
         shareTouch: s.shareTouch,
+        shakes: s.shakes,
         notifications: s.notifications,
         graphics: s.graphics,
         vibration: s.vibration,
@@ -1509,40 +1515,12 @@ function Settings() {
       }
       return;
     }
-    const support = getPushSupport();
-    if (support === 'ios-home-screen-required' || support === 'unsupported' || support === 'denied') {
-      setNotifHint(pushSupportMessage(support));
-      return;
-    }
     setPushBusy(true);
-    try {
-      let perm = Notification.permission;
-      if (perm !== 'granted') {
-        perm = await Notification.requestPermission();
-      }
-      if (perm !== 'granted') {
-        setNotifHint('Browser notification permission was not granted.');
-        return;
-      }
-      if (support === 'push-unsupported') {
-        setS((cur) => ({ ...cur, notifications: true }));
-        setNotifHint(pushSupportMessage(support));
-        return;
-      }
-      const ensured = await ensurePushSubscription();
-      if (!ensured.subscription) {
-        setS((cur) => ({ ...cur, notifications: true }));
-        setNotifHint(ensured.error ?? 'Could not subscribe to background push; tab alerts remain enabled.');
-        return;
-      }
-      setPushSubscribed(true);
-      setS((cur) => ({ ...cur, notifications: true }));
-      await syncAllSeatPushSubscriptions({ subscription: ensured.subscription, warnLowTime });
-    } catch {
-      setNotifHint('Could not enable push alerts.');
-    } finally {
-      setPushBusy(false);
-    }
+    const { on, subscribed, hint } = await enableAlerts();
+    setPushBusy(false);
+    setNotifHint(hint);
+    if (subscribed) setPushSubscribed(true);
+    if (on) setS((cur) => ({ ...cur, notifications: true }));
   };
   const toggleWarnLowTime = (checked: boolean) => {
     setWarnLowTime(checked);
@@ -1647,6 +1625,24 @@ function Settings() {
             className="toggle-switch"
             data-testid="setting-share-touch"
             onClick={() => setS((cur) => ({ ...cur, shareTouch: cur.shareTouch === false }))}
+          >
+            <span className="toggle-track" aria-hidden="true">
+              <span className="toggle-thumb" />
+            </span>
+          </button>
+        </div>
+        <div className="settings-toggle">
+          <div className="settings-toggle-copy">
+            <span className="settings-toggle-label" id="setting-shakes-label">Others can shake my table</span>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={s.shakes !== false}
+            aria-labelledby="setting-shakes-label"
+            className="toggle-switch"
+            data-testid="setting-shakes"
+            onClick={() => setS((cur) => ({ ...cur, shakes: cur.shakes === false }))}
           >
             <span className="toggle-track" aria-hidden="true">
               <span className="toggle-thumb" />

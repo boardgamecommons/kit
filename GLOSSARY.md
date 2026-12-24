@@ -80,6 +80,14 @@ Something a table may change about a **Game** when it is set up, such as Hex's b
 default. A table that changes nothing plays the game as it comes, and one that changes something says so.
 _Avoid_: variant, setting (settings belong to the player), house rule.
 
+**Team**:
+Seats that win or lose as one in a **Game**. The game names them, and says whether partners may write to each other alone.
+_Avoid_: side, party, alliance
+
+**Shared win**:
+A **Game** the whole table wins or loses, against the game itself.
+_Avoid_: co-op victory, group win
+
 **Tutorial**:
 What teaches a **Game** by playing it: a fixed seed, scripted moves for the other seats, and steps that each say one thing.
 Data beside the game, in `tutorial.json`.

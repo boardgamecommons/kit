@@ -23,7 +23,7 @@ const game: Game<State, Move, State> = {
     if (move.kind === 'keep') return { ok: true, state: { ...s, dice: dice.keep(s.dice, [move.die]) }, events: [{ type: 'kept', value: s.dice[move.die].value }] };
     if (move.kind === 'roll') {
       const rolled = dice.roll(s.dice, rng);
-      return { ok: true, state: { ...s, dice: rolled }, events: [{ type: 'rolled', dice: dice.values(rolled) }], reveal: true };
+      return { ok: true, state: { ...s, dice: rolled }, events: [{ type: 'rolled', dice: dice.values(rolled) }] };
     }
     const total = dice.total(s.dice);
     const turn = s.turn + 1;

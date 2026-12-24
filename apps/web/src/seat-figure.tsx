@@ -3,7 +3,14 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { FIGURE_IDS, type FigureId } from '@boardgamecommons/core';
 
-export function SeatFigure({ id, place, bot = false, act }: { id: FigureId; place: number; bot?: boolean; act?: 'win' | 'lose' | 'wave' }) {
+export function SeatFigure({ id, place, bot = false, act, level }: {
+  id: FigureId;
+  place: number;
+  bot?: boolean;
+  act?: 'win' | 'lose' | 'wave';
+  /** Given what to call with the loudness of this player's voice, 0 to 1, and returns what stops that. */
+  level?: (hear: (level: number) => void) => () => void;
+}) {
   const ref = useRef<HTMLSpanElement>(null);
   useEffect(() => {
     let leave = () => {};
@@ -11,14 +18,18 @@ export function SeatFigure({ id, place, bot = false, act }: { id: FigureId; plac
     import('./figure-kit.ts').then(({ Figure, woodcuts }) => {
       if (gone) return;
       const figure = new Figure(ref.current!, woodcuts[id], { seat: place, bot });
-      leave = () => figure.remove();
+      const quiet = level?.((loud) => figure.talk(loud));
+      leave = () => {
+        quiet?.();
+        figure.remove();
+      };
       if (act) figure.perform(act);
     }, () => {});
     return () => {
       gone = true;
       leave();
     };
-  }, [id, place, bot, act]);
+  }, [id, place, bot, act, level]);
   return <span ref={ref} className="seat-figure" data-figure={id} aria-hidden="true" />;
 }
 
