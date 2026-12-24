@@ -26,7 +26,14 @@ async function sit(b: Browser, joinUrl: string, options: object) {
   const open = (what: string) => game.locator(`.mirror [aria-label*="${what}"]`).evaluateAll((all) => all.map((e) => (e as HTMLElement).dataset.item!));
   const goes = async () => [...(await open('land here')), ...(await open('take off'))];
   const confirms = () => page.locator('[data-testid=confirm-move]:enabled').isVisible();
-  return { page, game, middle, open, goes, confirms };
+  /** Plays one step, and waits until the table has it: the status names what is left, or the whole turn, which can then be confirmed. */
+  const step = async (act: () => Promise<unknown>) => {
+    const before = await status(page);
+    await act();
+    await page.waitForFunction((was) => document.querySelector('[data-testid=seated]')?.textContent !== was, before);
+    if (!/left to play/.test((await status(page))!)) await page.locator('[data-testid=confirm-move]:enabled').waitFor();
+  };
+  return { page, game, middle, open, goes, confirms, step };
 }
 
 test('a turn is dragged, tapped or keyed one checker at a time and confirmed once, and the cube is offered and answered', { timeout: 240_000 }, async () => {
@@ -35,43 +42,41 @@ test('a turn is dragged, tapped or keyed one checker at a time and confirmed onc
     const b = await browser();
     try {
       const phone = await sit(b, (await createTable(stack, linkToken, 2, [1])).joinUrl, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
-      const { page, game, middle, open, goes, confirms } = phone;
+      const { page, game, middle, open, goes, confirms, step } = phone;
       const cdp = await page.context().newCDPSession(page);
       const touch = (type: 'touchStart' | 'touchMove' | 'touchEnd', at?: At) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: at ? [{ x: at[0], y: at[1] }] : [] });
-      const drag = async (from: string, to?: string) => {
-        const [x, y] = await middle(from);
-        await touch('touchStart', [x, y]);
-        for (let i = 1; i <= 4; i++) await touch('touchMove', [x + i * 4, y]);
-        await game.locator('.mirror[data-holding]').waitFor();
-        await game.locator('.landing > span').first().waitFor();
-        const [there] = to ? [to] : await goes();
-        // A piece this small rides above the finger.
-        const [tx, ty] = await middle(there);
-        for (let i = 1; i <= 10; i++) await touch('touchMove', [x + ((tx - x) * i) / 10, y + ((ty + 60 - y) * i) / 10]);
-        await game.locator('.landing [data-over]').waitFor();
-        await page.waitForTimeout(200);
-        await touch('touchEnd');
-        await page.waitForTimeout(100);
+      const drag = async (from: string, to?: string, back = false) => {
+        let there = '';
+        await step(async () => {
+          const [x, y] = await middle(from);
+          await touch('touchStart', [x, y]);
+          for (let i = 1; i <= 4; i++) await touch('touchMove', [x + i * 4, y]);
+          await game.locator('.mirror[data-holding]').waitFor();
+          await game.locator('.landing > span').first().waitFor();
+          [there] = to ? [to] : back ? await open('put back') : await goes();
+          // A piece this small rides above the finger.
+          const [tx, ty] = await middle(there);
+          for (let i = 1; i <= 10; i++) await touch('touchMove', [x + ((tx - x) * i) / 10, y + ((ty + 60 - y) * i) / 10]);
+          await game.locator('.landing [data-over]').waitFor();
+          await page.waitForTimeout(200);
+          await touch('touchEnd');
+        });
         return there;
       };
       const men = (id: string) => game.locator(`[data-item="${id}"]`).getAttribute('aria-label');
 
-      // Every checker by finger. The last of them is dragged home again and back out before the one Confirm.
+      // One checker plays both dice by finger: from 13 it always can on a first turn. Its last step is dragged back and out again before the one
+      // Confirm.
       let at = await seqOf(page);
-      for (let n = 0; n < 4 && !(await confirms()); n++) await drag((await open('can move'))[0]);
+      const halfway = await drag('point:13');
+      await drag(halfway);
       const played = (await status(page))!;
+      assert.match(played, /^Your turn: 13\/\d+\.$/);
       const last = (await game.locator('.mirror [aria-pressed=true]').getAttribute('data-item'))!;
-      await touch('touchStart', await middle(last));
-      const [x, y] = await middle(last);
-      for (let i = 1; i <= 4; i++) await touch('touchMove', [x + i * 4, y]);
-      const [home] = await (async () => { await game.locator('.mirror [aria-label*="put back"]').waitFor({ state: 'attached' }); return open('put back'); })();
-      const [hx, hy] = await middle(home);
-      for (let i = 1; i <= 10; i++) await touch('touchMove', [x + ((hx - x) * i) / 10, y + ((hy + 60 - y) * i) / 10]);
-      await page.waitForTimeout(200);
-      await touch('touchEnd');
+      assert.equal(await drag(last, undefined, true), halfway);
       await page.locator('[data-testid=confirm-move]:disabled').waitFor();
       assert.match((await status(page))!, /left to play/);
-      await drag(home, last);
+      await drag(halfway, last);
       assert.equal(await status(page), played);
       assert.equal(await seqOf(page), at, 'nothing is played before Confirm');
       await confirmMove(page);
@@ -85,9 +90,7 @@ test('a turn is dragged, tapped or keyed one checker at a time and confirmed onc
       for (let n = 0; n < 4 && !(await confirms()); n++) {
         await page.touchscreen.tap(...(await middle((await open('can move'))[0])));
         await game.locator('.mirror [aria-label*=", chosen"]').waitFor();
-        await page.touchscreen.tap(...(await middle((await goes())[0])));
-        await game.locator('.mirror [aria-label*=", chosen"]').waitFor({ state: 'detached' });
-        await page.waitForTimeout(100);
+        await step(async () => page.touchscreen.tap(...(await middle((await goes())[0]))));
       }
       await confirmMove(page);
       await waitSeq(page, at + 1, at + 9);
@@ -118,7 +121,8 @@ test('a turn is dragged, tapped or keyed one checker at a time and confirmed onc
           await wide.game.locator('.mirror [aria-label*="can move"]').first().waitFor();
           for (let n = 0; n < 4 && !(await wide.confirms()); n++) {
             await press((await wide.open('can move'))[0]);
-            await press((await wide.goes())[0]);
+            await wide.game.locator('.mirror [aria-label*=", chosen"]').waitFor();
+            await wide.step(async () => press((await wide.goes())[0]));
           }
           // The checker just put down has the keyboard, and Enter there again confirms.
           await wide.page.keyboard.press('Enter');
