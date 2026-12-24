@@ -155,6 +155,27 @@ test('after a hand its last trick and who was right are shown, and nothing of th
   assert.equal(next.items.filter((i: any) => i.id.startsWith('hand:')).length, 2);
 });
 
+test('a score of three figures stays clear of the cards played, for every number of players', async () => {
+  for (const n of [3, 4, 5, 6, 7]) {
+    const frame = await frameFor(host, await start(n, 'room'), 's0');
+    const view = frame.view as any;
+    const scored = { ...frame, view: { ...view, phase: 'play', bids: Object.fromEntries(view.seats.map((s: string) => [s, 1])), scores: Object.fromEntries(view.seats.map((s: string) => [s, 188])) } };
+    for (const narrow of [false, true]) {
+      const scene = model({ t: 'frame', frame: scored, pending: null }, narrow, null, null);
+      for (const l of scene.labels.filter((l: any) => l.id.startsWith('score:'))) {
+        const wide = l.size * 0.62 * 3;
+        const [x, y] = [l.x - (l.align === 'end' ? wide : l.align === 'start' ? 0 : wide / 2), l.y - l.size / 2];
+        for (const p of scene.places) {
+          // How far a card laid askew reaches past its own box, and the line round its place.
+          const lean = (Math.abs(p.tilt) * Math.PI) / 180;
+          const [dx, dy] = [(Math.sin(lean) * scene.card.h) / 2 + 3, (Math.sin(lean) * scene.card.w) / 2 + 3];
+          assert.ok(x + wide <= p.x - dx || p.x + scene.card.w + dx <= x || y + l.size <= p.y - dy || p.y + scene.card.h + dy <= y, `${n} players${narrow ? ' on a phone' : ''}: ${l.id} and the card at ${p.x}, ${p.y}`);
+        }
+      }
+    }
+  }
+});
+
 test('the final board shows every score and no cards, for seven', async () => {
   const { frame } = await finished(game, 7, 'over-1');
   for (const narrow of [false, true]) {
