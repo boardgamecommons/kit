@@ -9,7 +9,7 @@ async function playOut(stack: Stack, tableId: string, token: string) {
   for (let i = 0; !f.outcome; i++) {
     assert.ok(i < 400, 'the match ended');
     s.send({ t: 'move', move: f.legalMoves[0], clientMoveId: `m${i}` });
-    f = await s.frameAtLeast(f.seq + 1, 30_000);
+    f = await s.turnAfter(f.seq, 30_000);
   }
   s.close();
   return f;
