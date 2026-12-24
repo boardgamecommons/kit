@@ -15,6 +15,16 @@ body { font-family: var(--bgc-font); background: var(--bgc-surface); color: var(
 .table[data-surface=dark] :is(.hud-strip, .tray, .labels) { --bgc-ink: #f8f1e3; --bgc-ink-soft: #ded5c3; --bgc-surface: #1b1510; --bgc-line: #8d8471; --bgc-legal: #f0c060; --bgc-legal-bg: #1b1510; }
 .table[data-surface=light] :is(.hud-strip, .tray, .labels) { --bgc-ink: #1d1712; --bgc-ink-soft: #40362b; --bgc-surface: #fffaf0; --bgc-line: #7a6d5b; --bgc-legal: #245a31; --bgc-legal-bg: #fffaf0; }
 
+/* A player's figure at each seat: its feet at the point the Scene gives, its base in the seat's colour. */
+.figures { position: absolute; inset: 0; pointer-events: none; }
+.figure { --deep: color-mix(in srgb, var(--tone) 38%, #0b0f0d); position: absolute; aspect-ratio: 140 / 176; transform: translate(-50%, -88.6%); }
+.figure svg { display: block; width: 100%; height: 100%; overflow: visible; }
+.figure :is(.ring, .talk) { display: none; }
+.figure [data-state=turn] .ring, .figure [data-talk] .talk { display: inline; }
+.figure [data-state=offline] { filter: grayscale(1) brightness(0.72); }
+.figure [data-state=offline] .drop { display: none; }
+:root[data-contrast=more] .figure svg { filter: drop-shadow(1px 0 0 #fff) drop-shadow(-1px 0 0 #fff) drop-shadow(0 1px 0 #fff) drop-shadow(0 -1px 0 #fff); }
+
 /* Words on the stage, placed in scene units, never under 12 px, and as many times larger as the player's text setting says. */
 .labels { position: absolute; inset: 0; pointer-events: none; container-type: inline-size; color: var(--bgc-ink); }
 .label { position: absolute; transform: translate(var(--pull), -50%); font-size: max(calc(var(--size) * 100cqw), 0.75rem); line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
@@ -79,6 +89,9 @@ body { font-family: var(--bgc-font); background: var(--bgc-surface); color: var(
   .stage { min-width: var(--min-width, var(--min-width-fine, 0)); }
 }
 .mirror-zone { pointer-events: none; }
+.mirror-handle { position: absolute; translate: -50% -50%; border-radius: 12px; touch-action: none; }
+[data-drag] { cursor: grab; }
+.mirror[data-holding], .mirror[data-holding] * { cursor: grabbing; }
 /* Two-colour focus ring (WCAG C40 / G195): dark inner and outer halo paired with a high-contrast ring. */
 .mirror-target:focus-visible {
   z-index: 2;
@@ -105,7 +118,11 @@ body { font-family: var(--bgc-font); background: var(--bgc-surface); color: var(
   @keyframes point { 50% { outline-offset: 8px; } }
 }
 @media (forced-colors: active) { .pointed > span { outline-color: Highlight; } }
-.mirror-zone[data-over] { outline: 3px dashed #f0c060; outline-offset: -6px; }
+/* Where the piece in the hand may lie. A dashed line and a solid one, so the two never differ by colour alone. */
+.landing { position: absolute; inset: 0; pointer-events: none; }
+.landing > span { position: absolute; translate: -50% -50%; border-radius: 10px; outline: 2px dashed rgb(240 192 96 / 0.7); outline-offset: 1px; }
+.landing > span[data-over] { outline: 3px solid #f0c060; box-shadow: 0 0 0 5px rgb(0 0 0 / 0.35); }
+@media (forced-colors: active) { .landing > span { outline-color: Highlight; } }
 
 .tray { flex: none; display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: var(--bgc-space-2); }
 .tray:empty { display: none; }

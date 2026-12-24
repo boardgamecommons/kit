@@ -6,7 +6,6 @@ import { resolve } from 'node:path';
 import { build } from 'esbuild';
 import { Miniflare, Response as MfResponse } from 'miniflare';
 import { api, createTable, join, push, root, Seat, withStack } from '../../../checks/lib.ts';
-import { LAPS } from '../../../checks/fixtures/relay/src/index.ts';
 
 const workerEntry = resolve(import.meta.dirname, '../src/worker/index.ts');
 const ROOM_KEY = 'turn-clock-test-key';
@@ -23,36 +22,43 @@ const bundleWorker = () =>
     logLevel: 'silent',
   }).then((r) => r.outputFiles[0].text));
 
-const timeouts = async (stack: Parameters<Parameters<typeof withStack>[0]>[0], tableId: string) =>
-  (await api(stack, 'GET', `/api/v1/tables/${tableId}/log`)).body.log
-    .filter((e: any) => e.events.some((ev: any) => ev.type === 'turn-timeout')).length;
-
 test('an alarm queued behind a move does not time out the next turn', async () => {
-  await withStack(async (stack) => {
-    const { linkToken } = await push(stack, `${root}/checks/fixtures/relay`);
-    const { tableId } = await createTable(stack, linkToken, 2, [1], { turnSeconds: 1 });
-    const { token } = await join(stack, tableId, 'runner');
-    const seat = new Seat(stack, tableId, token);
-    const first = await seat.connect();
-    const started = Date.now();
-    seat.send({ t: 'move', move: 'go', clientMoveId: 'go' });
-    await seat.frameAtLeast(first.seq + 1 + LAPS, 30_000);
-    const held = Date.now() - started;
-    assert.ok(held > 1200, `the bot laps held the room ${held} ms; raise LAPS so the 1 s alarm fires mid-move`);
-
-    // The move reset the clock to a fresh second, so nothing may time out yet.
-    await new Promise((r) => setTimeout(r, 300));
-    assert.equal(await timeouts(stack, tableId), 0, 'a stale alarm timed out the turn that had just begun');
-
-    // The fresh clock still fires.
-    let fired = 0;
-    for (let i = 0; i < 40 && !fired; i++) {
-      await new Promise((r) => setTimeout(r, 250));
-      fired = await timeouts(stack, tableId);
+  const active = (s: { turn: number; seats: string[] }) => [s.seats[s.turn % s.seats.length]];
+  const vote = { title: 'Go', choices: [{ label: 'Go', move: { kind: 'go' } }] };
+  /** When the bot at s1 had moved, and when the clock first played for s0: this machine's own times, so a slow one cannot confuse them. */
+  let botMoved = 0;
+  let playedFor = 0;
+  let deadline = 0;
+  const { mf, roomFetch } = await startStubRoom('alarm-queued', async (op, args) => {
+    if (op === 'setup') return { value: { turn: 0, seats: args.seats } };
+    if (op === 'status') return { value: { activeSeats: active(args.state), outcome: null } };
+    if (op === 'bot') {
+      if (active(args.state)[0] === 's0') playedFor ||= Date.now();
+      else if (!botMoved) {
+        // The bot thinks for longer than the turn lasts, so the first turn's alarm fires while this move holds the room.
+        await new Promise((r) => setTimeout(r, deadline - Date.now() + 300));
+        botMoved = Date.now();
+      }
+      return { value: { kind: 'go' } };
     }
-    assert.ok(fired > 0, 'the reset turn clock fired');
-    seat.close();
+    if (op === 'apply') return { value: { ok: true, state: { ...args.state, turn: args.state.turn + 1 }, events: [{ type: 'step', seat: args.seat }] } };
+    if (op === 'view') return { value: { activeSeats: active(args.state), view: { turn: args.state.turn }, legalMoves: [{ kind: 'go' }], tableBallot: vote, outcome: null } };
+    return { error: `unsupported op ${op}` };
   });
+  try {
+    assert.equal((await roomFetch('init', { version: 'alarm@1.0.0', seats: ['s0', 's1'], bots: ['s1'], seed: 'seed-q', turnSeconds: 2 })).status, 200);
+    const first = (await (await roomFetch('spectate')).json()) as any;
+    deadline = first.turnDeadlineMs;
+    assert.equal((await roomFetch('ballot', { key: first.tableBallot.key, entries: [{ seat: 's0', choice: 0 }] })).status, 200);
+    assert.ok(botMoved > deadline, 'the bot held the room past the first turn’s alarm');
+
+    // The move reset the clock, so s0 has a whole turn from when the bot had moved; then that clock fires.
+    for (let i = 0; i < 100 && !playedFor; i++) await new Promise((r) => setTimeout(r, 100));
+    assert.ok(playedFor, 'the reset turn clock fired');
+    assert.ok(playedFor - botMoved >= 1900, `a stale alarm timed out the turn that had just begun, ${playedFor - botMoved} ms into its 2 seconds`);
+  } finally {
+    await mf.dispose();
+  }
 });
 
 test('MatchRoom attaches turnDeadlineMs and serverNowMs on timed tables and clears on completion', async () => {
@@ -96,9 +102,10 @@ test('MatchRoom attaches turnDeadlineMs and serverNowMs on timed tables and clea
   });
 });
 
+type StubAnswer = { value?: unknown; error?: string; status?: number };
 async function startStubRoom(
   tableId: string,
-  sandbox: (op: string, args: any) => { value?: unknown; error?: string; status?: number },
+  sandbox: (op: string, args: any) => StubAnswer | Promise<StubAnswer>,
   onTelemetry?: () => void,
 ) {
   const mf = new Miniflare({
@@ -110,7 +117,7 @@ async function startStubRoom(
     serviceBindings: {
       async SANDBOX(req: any) {
         const { op, args } = await req.json();
-        const res = sandbox(op, JSON.parse(args));
+        const res = await sandbox(op, JSON.parse(args));
         return res.error
           ? new MfResponse(JSON.stringify({ error: res.error }), { status: res.status ?? 422 })
           : new MfResponse(JSON.stringify({ value: JSON.stringify(res.value) }));

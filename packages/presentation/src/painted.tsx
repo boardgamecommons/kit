@@ -1,7 +1,8 @@
 // painted(art): one painting, both renderers. Spread it into mount():
 //   mount({ model, ...painted(art), board: 'Hex board' })
 import { useEffect, useRef, type ReactNode } from 'react';
-import type { Aim, Drag } from './mirror.tsx';
+import type { Drag } from './hand.ts';
+import type { Aim } from './mirror.tsx';
 import { surfaceColour } from './materials.ts';
 import { Motion, type Pose } from './motion.ts';
 import { explained, litKey, makePaint, motionOff, motionSpeed, Paintings, SPILL, type Lit, type TableArt } from './paint.ts';

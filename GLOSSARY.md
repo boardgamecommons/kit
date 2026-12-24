@@ -64,6 +64,11 @@ _Avoid_: session, login token, player token
 A seat that belongs to a **Player id**, so each of that person's browsers can hold a **Seat token** of its own for it.
 _Avoid_: claimed seat, owned seat, registered seat
 
+**Figure**:
+The character that stands at a seat for the person or bot who plays there. A seat gets one by its place at the table until its
+player chooses another.
+_Avoid_: avatar, mascot, profile picture
+
 ## Games
 
 **Game**:

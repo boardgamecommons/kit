@@ -46,6 +46,7 @@ export const art: TableArt<HeartsScene> = {
   boardKey: (s) => `${s.card.w}:${s.places.length}`,
 
   piece(g, t, p) {
+    if (t.kind === 'zone') return;
     if (t.kind === 'card') {
       playingCard(g, t.w, t.h, { rank: rank(t.card), suit: suit(t.card) }, p);
       const radius = t.w * 0.09;
@@ -102,6 +103,7 @@ export const art: TableArt<HeartsScene> = {
 
   look: (t) => {
     if (t.kind === 'card') return `card:${t.card}:${t.w}:${t.shade}:${Boolean(t.selected || t.won)}:${t.moveIndex !== undefined}`;
+    if (t.kind === 'zone') return 'zone';
     if (t.kind === 'taken') return `taken:${t.w}:${t.tricks}`;
     return t.kind === 'seat' ? `seat:${t.w}:${t.cards}:${t.active}:${t.you}` : `sheet:${t.w}`;
   },

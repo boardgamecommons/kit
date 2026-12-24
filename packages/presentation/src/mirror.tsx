@@ -1,15 +1,16 @@
 // The accessibility mirror: a real button over every item a player can try, pixel-aligned with the stage, at
 // least 44 px, in reading order, with keyboard focus. The canvas and the compat SVG are aria-hidden; this is
 // what screen readers, keyboards and the checks use; items with nothing to press become the group's description. Dragging (@dnd-kit) is an extra: every drag has a tap.
-import { DndContext, PointerSensor, useDraggable, useDroppable, useSensor, useSensors, type DragEndEvent, type DragMoveEvent, type DragStartEvent } from '@dnd-kit/core';
-import { useRef, type CSSProperties, type MouseEvent, type PointerEvent } from 'react';
+import { DndContext, PointerSensor, useDraggable, useSensor, useSensors, type DragStartEvent } from '@dnd-kit/core';
+import { useEffect, useRef, useSyncExternalStore, type CSSProperties, type MouseEvent, type PointerEvent } from 'react';
+import { restOn, targetsOf, type Hand } from './hand.ts';
+import { motionOff } from './paint.ts';
 import { pressable } from './point.ts';
 import type { Pointer } from './pointer.ts';
 import { LIFT, targetAriaLabel, type Item, type Scene } from './scene.ts';
 
 /** A finger aiming at an item on a board with `Scene.aim`: where it is on the stage, in CSS px, and how wide the stage is. */
 export interface Aim { id: string; x: number; y: number; width: number }
-export type Drag = { id: string; dx: number; dy: number } | null;
 
 export const place = (s: Scene, i: Item): CSSProperties => ({
   left: `${((i.x + i.w / 2) / s.width) * 100}%`,
@@ -22,18 +23,14 @@ export const place = (s: Scene, i: Item): CSSProperties => ({
 });
 
 function Target({ scene, item, onPick, onConfirm, pointer }: { scene: Scene; item: Item; onPick: (i: Item) => void; onConfirm?: () => void; pointer?: Pointer }) {
-  const drag = useDraggable({ id: item.id, disabled: !item.draggable });
-  const drop = useDroppable({ id: `drop:${item.id}`, disabled: !item.dropTarget });
+  const held = item.draggable || item.brings !== undefined;
+  const drag = useDraggable({ id: item.id, disabled: !held });
   const data = Object.fromEntries(Object.entries(item.data ?? {}).map(([k, v]) => [`data-${k}`, v]));
-  const ref = (el: HTMLElement | null) => {
-    drag.setNodeRef(el);
-    drop.setNodeRef(el);
-  };
-  // A drop-only area is not something to press, so it is no button and screen readers skip it.
-  if (item.move === undefined && item.select === undefined) return <div ref={ref} className="mirror-zone" style={place(scene, item)} aria-hidden="true" data-over={drop.isOver || undefined} {...data} />;
+  // Something to pick up that is no choice by itself, such as your heap of stones. Its places have the buttons, so screen readers skip it.
+  if (!pressable(item)) return <div ref={drag.setNodeRef} className={held ? 'mirror-handle' : 'mirror-zone'} style={place(scene, item)} aria-hidden="true" data-drag={held || undefined} {...data} {...(held ? drag.listeners : {})} />;
   return (
     <button
-      ref={ref}
+      ref={drag.setNodeRef}
       type="button"
       className="mirror-target"
       style={place(scene, item)}
@@ -42,9 +39,9 @@ function Target({ scene, item, onPick, onConfirm, pointer }: { scene: Scene; ite
       data-item={item.id}
       data-move-index={item.moveIndex}
       data-legal={item.moveIndex !== undefined}
-      data-over={drop.isOver || undefined}
+      data-drag={held || undefined}
       {...data}
-      {...(item.draggable ? drag.listeners : {})}
+      {...(held ? drag.listeners : {})}
       aria-describedby={item.draggable ? drag.attributes['aria-describedby'] : undefined}
       onClick={() => onPick(item)}
       // Enter chooses and Enter again confirms, or Confirm is a Tab past every other move on the board. A screen reader's
@@ -67,30 +64,101 @@ function Target({ scene, item, onPick, onConfirm, pointer }: { scene: Scene; ite
 /** A tap on it chooses something, and does not yet play it. */
 const onlyChoice = (i: Item) => i.select !== undefined && i.move === undefined;
 
-/** `onDrag` reports where a dragged item is, so the renderers can draw it under the pointer. `onConfirm` plays the chosen move; it is left out while none waits. */
-export function Mirror({ scene, label, onPick, onConfirm, onDrag, onAim, pointer }: { scene: Scene; label: string; onPick: (i: Item) => void; onConfirm?: () => void; onDrag: (d: Drag) => void; onAim?: (a: Aim | null) => void; pointer?: Pointer }) {
+/** The status line already says what a drag did, so the drag library adds nothing for a screen reader. */
+const QUIET = { onDragStart: () => undefined, onDragOver: () => undefined, onDragEnd: () => undefined, onDragCancel: () => undefined };
+
+/** Outlines where the piece in the hand may come to lie, and more strongly where letting go would put it now. A place with a
+ * preview lights itself. */
+function Landing({ scene, hand }: { scene: Scene; hand: Hand }) {
+  const item = useSyncExternalStore(hand.listen, () => hand.item);
+  const over = useSyncExternalStore(hand.listen, () => hand.over);
+  if (!item) return null;
+  const all = targetsOf(scene, item);
+  // On a board of many places, only the one it is over.
+  const shown = (all.length > 3 ? all.filter((t) => t.id === over?.id) : all).filter((t) => !t.preview && (t.rest || t.w <= item.w * 1.6));
+  return (
+    <div className="landing" aria-hidden="true">
+      {shown.map((t) => {
+        const { x, y, tilt } = restOn(t);
+        const { w, h } = t.rest ?? t;
+        return <span key={t.id} data-over={t.id === over?.id || undefined} style={place(scene, { ...t, x: x - w / 2, y: y - h / 2, w, h, tilt, selected: false })} />;
+      })}
+    </div>
+  );
+}
+
+/** `onDrop` hears which item was let go over which place. `onConfirm` plays the chosen move; it is left out while none waits. */
+export function Mirror({ scene, label, hand, onPick, onConfirm, onDrop, onAim, pointer }: { scene: Scene; label: string; hand: Hand; onPick: (i: Item) => void; onConfirm?: () => void; onDrop: (item: Item, target: Item, brought?: Item) => void; onAim?: (a: Aim | null) => void; pointer?: Pointer }) {
   // A short press is a tap; only a move of 8 px starts a drag.
   const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 8 } }));
-  const unit = (e: DragMoveEvent) => {
-    const box = (e.activatorEvent.target as HTMLElement).closest('.stage')!.getBoundingClientRect();
-    return { id: String(e.active.id), dx: (e.delta.x / box.width) * scene.width, dy: (e.delta.y / box.height) * scene.height };
+  const root = useRef<HTMLDivElement>(null);
+  const latest = useRef({ scene, onDrop, onPick });
+  latest.current = { scene, onDrop, onPick };
+  const letGoOf = useRef<(() => void) | null>(null);
+  useEffect(() => void hand.sync(scene), [scene]);
+  useEffect(() => () => letGoOf.current?.(), []);
+
+  /** Follows one pointer from the moment its piece is lifted. The hand moves once a frame, however often the pointer reports. */
+  const follow = (from: Item, e: { pointerId: number; pointerType: string; clientX: number; clientY: number }) => {
+    const at = (p: { clientX: number; clientY: number }) => {
+      const box = root.current!.getBoundingClientRect();
+      const unit = box.width / latest.current.scene.width;
+      return { x: (p.clientX - box.left) / unit, y: (p.clientY - box.top) / unit, unit };
+    };
+    const items = latest.current.scene.items;
+    const item = from.brings === undefined ? from : items.find((i) => i.id === from.brings && i.draggable);
+    if (!item) return;
+    const { x, y, unit } = at(e);
+    letGoOf.current?.();
+    hand.lift(item, { x, y, fromX: x, fromY: y, unit, touch: e.pointerType !== 'mouse', still: motionOff(), brought: from === item ? undefined : from });
+    root.current!.dataset.holding = '';
+    const move = (p: globalThis.PointerEvent) => {
+      if (p.pointerId !== e.pointerId) return;
+      // A phone reports several positions a frame. All of them count towards how fast a card was thrown.
+      const all = p.getCoalescedEvents?.() ?? [];
+      for (const c of all.length ? all : [p]) hand.move(at(c).x, at(c).y, c.timeStamp);
+    };
+    let last = performance.now();
+    let frame = 0;
+    const beat = (t: number) => {
+      frame = requestAnimationFrame(beat);
+      hand.step(t - last, latest.current.scene);
+      last = t;
+      pointer?.set(hand.over?.id ?? null);
+      if (!hand.item) letGoOf.current?.();
+    };
+    frame = requestAnimationFrame(beat);
+    const key = (k: KeyboardEvent) => k.key === 'Escape' && letGoOf.current?.();
+    window.addEventListener('pointermove', move);
+    window.addEventListener('keydown', key);
+    letGoOf.current = () => {
+      letGoOf.current = null;
+      cancelAnimationFrame(frame);
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('keydown', key);
+      hand.drop();
+      pointer?.set(null);
+      if (root.current) delete root.current.dataset.holding;
+    };
   };
-  const end = (e: DragEndEvent) => {
-    onDrag(null);
-    pointer?.set(null);
-    const item = scene.items.find((i) => i.id === e.active.id);
-    if (!item || !e.over) return;
-    // A piece that is a choice was chosen when the drag began, so the place it lands on holds the move.
-    const target = scene.items.find((i) => `drop:${i.id}` === e.over!.id);
-    onPick(item.select !== undefined && target?.move !== undefined ? target : item);
+  const release = (t: number) => {
+    const done = hand.release(t, latest.current.scene);
+    letGoOf.current?.();
+    if (done?.refused) latest.current.onPick(done.item);
+    else if (done?.target) latest.current.onDrop(done.item, done.target, done.brought);
   };
   const start = (e: DragStartEvent) => {
     const item = scene.items.find((i) => i.id === e.active.id);
-    if (item && onlyChoice(item) && !item.selected) onPick(item);
+    if (!item) return;
+    // A tile is chosen as it is picked up, and its square holds the move. A card for a pile is chosen by laying it there.
+    const pile = item.onto !== undefined && !targetsOf(scene, item).some(pressable);
+    if (onlyChoice(item) && !item.selected && !pile) onPick(item);
+    follow(item, e.activatorEvent as globalThis.PointerEvent);
   };
-  const targets = scene.items.filter((i) => pressable(i) || i.dropTarget);
+  const end = () => release(performance.now());
+  const targets = scene.items.filter((i) => pressable(i) || i.dropTarget || i.draggable);
   // Aiming goes by whose centre is nearest, never by which 44 px button happens to lie on top.
-  const aiming = useRef<{ item: Item | null; finger: number } | null>(null);
+  const aiming = useRef<{ item: Item | null; finger: number; x: number; y: number; held: boolean; from: Item | null } | null>(null);
   const lifted = useRef(-Infinity);
   const nearest = (e: PointerEvent<HTMLElement>): Aim & { item: Item | null } => {
     const box = e.currentTarget.getBoundingClientRect();
@@ -106,7 +174,14 @@ export function Mirror({ scene, label, onPick, onConfirm, onDrag, onAim, pointer
   };
   const track = (e: PointerEvent<HTMLElement>) => {
     const { item, ...at } = nearest(e);
-    aiming.current = { item, finger: e.pointerId };
+    aiming.current = { x: e.clientX, y: e.clientY, held: false, from: item, ...aiming.current, item, finger: e.pointerId };
+    const a = aiming.current;
+    // Sliding from an empty space brings a piece to the finger. A tap there still only chooses.
+    if (a.from?.brings !== undefined) {
+      if (Math.hypot(e.clientX - a.x, e.clientY - a.y) < 8) return pointer?.set(item?.id ?? null);
+      a.held = true;
+      return follow(a.from, { pointerId: e.pointerId, pointerType: e.pointerType, clientX: a.x, clientY: a.y });
+    }
     pointer?.set(item?.id ?? null);
     onAim?.(item && at);
   };
@@ -117,28 +192,29 @@ export function Mirror({ scene, label, onPick, onConfirm, onDrag, onAim, pointer
   };
   const aim = scene.aim && {
     onPointerDownCapture(e: PointerEvent<HTMLElement>) {
-      if (e.pointerType === 'mouse' || !e.isPrimary) return;
+      if (e.pointerType === 'mouse' || !e.isPrimary || (e.target as HTMLElement).closest('.mirror-handle')) return;
       e.stopPropagation();
       e.currentTarget.setPointerCapture(e.pointerId);
       track(e);
     },
-    onPointerMove: (e: PointerEvent<HTMLElement>) => aiming.current?.finger === e.pointerId && track(e),
+    onPointerMove: (e: PointerEvent<HTMLElement>) => aiming.current?.finger === e.pointerId && !aiming.current.held && track(e),
     onPointerUp(e: PointerEvent<HTMLElement>) {
       // Sliding off the board and lifting there chooses nothing.
-      const item = aiming.current?.item;
       if (aiming.current?.finger !== e.pointerId) return;
+      const { item, held } = aiming.current;
       lifted.current = performance.now();
       letGo();
+      if (held) return release(e.timeStamp);
       if (item) onPick(item);
     },
-    onPointerCancel: (e: PointerEvent<HTMLElement>) => aiming.current?.finger === e.pointerId && letGo(),
+    onPointerCancel: (e: PointerEvent<HTMLElement>) => aiming.current?.finger === e.pointerId && (letGoOf.current?.(), letGo()),
     // The browser's own click follows a lift; the lens has already chosen. Enter and a screen reader's press have no click count.
     onClickCapture: (e: MouseEvent<HTMLElement>) => e.detail > 0 && performance.now() - lifted.current < 500 && e.stopPropagation(),
   };
   const facts = scene.items.filter((i) => !pressable(i));
   return (
-    <DndContext sensors={sensors} onDragStart={start} onDragMove={(e) => (onDrag(unit(e)), pointer?.set(e.over ? String(e.over.id).slice('drop:'.length) : null))} onDragEnd={end} onDragCancel={() => (onDrag(null), pointer?.set(null))} accessibility={{ restoreFocus: true, screenReaderInstructions: { draggable: 'Press to choose it, or drag it onto the table.' } }}>
-      <div className="mirror" role="group" data-aim={scene.aim || undefined} {...aim} aria-label={label} aria-describedby="board-facts">
+    <DndContext sensors={sensors} onDragStart={start} onDragEnd={end} onDragCancel={() => letGoOf.current?.()} accessibility={{ restoreFocus: true, announcements: QUIET, screenReaderInstructions: { draggable: 'Press to choose it, or drag it onto the table.' } }}>
+      <div ref={root} className="mirror" role="group" data-aim={scene.aim || undefined} {...aim} aria-label={label} aria-describedby="board-facts">
         <p id="board-facts" hidden>
           {facts.map((i) => i.label).filter(Boolean).join('. ')}
         </p>
@@ -146,6 +222,7 @@ export function Mirror({ scene, label, onPick, onConfirm, onDrag, onAim, pointer
           <Target key={item.id} scene={scene} item={item} onPick={onPick} onConfirm={onConfirm} pointer={pointer} />
         ))}
       </div>
+      <Landing scene={scene} hand={hand} />
     </DndContext>
   );
 }
