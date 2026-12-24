@@ -355,7 +355,7 @@ test('floating .live .msg alerts dismiss on click or Escape, Rematch guards doub
         assert.equal(await msg.count(), 0, 'alert closed on Escape');
 
         // 3. Invite clipboard fallback when clipboard.writeText rejects.
-        await page.locator('[data-testid=summary-inspect]').click();
+        await page.locator('[data-testid=summary-close]').click();
         if (!(await drawer.isVisible())) {
           await openDrawer(page);
         }

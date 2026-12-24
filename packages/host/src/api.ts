@@ -6,6 +6,7 @@ import { admit, type GameHost, type OptionRun, type Problem, type SeatId } from 
 import { HttpError, handleApi } from '@boardgamecommons/runtime/api';
 import { catalogOn, type Db } from '@boardgamecommons/runtime/catalog';
 import { addressHash, isRateAction, seatVisitor, takeTurn } from '@boardgamecommons/runtime/limits';
+import { REQUEST_HEADER, countsFrom, fault, log, requestId } from '@boardgamecommons/runtime/log';
 import { dispatchPushForTable, type PushRuntime } from '@boardgamecommons/runtime/push';
 import { sweepBatch } from '@boardgamecommons/runtime/retention';
 import { MatchRoom as Room } from '@boardgamecommons/runtime/room';
@@ -30,6 +31,8 @@ export interface Env {
   VAPID_PUBLIC_KEY?: string;
   VAPID_PRIVATE_KEY_JWK?: string;
   VAPID_SUBJECT?: string;
+  /** A Worker secret that turns on the chat checker (packages/runtime/src/chat-check.ts). It sends chat to TypeSafe, so it is off without one. */
+  CHAT_CHECK_KEY?: string;
 }
 
 const DAY = 86_400_000;
@@ -58,11 +61,11 @@ export class MatchRoom extends Room {
     return this.env.SANDBOX as unknown as RulesSandbox;
   }
 
-  run<T>(job: () => Promise<T>): Promise<T> {
+  run<T>(job: () => Promise<T>, request?: string): Promise<T> {
     return super.run(() => {
       this.rules.allow(ACTION_MS);
       return job();
-    });
+    }, request);
   }
 
   async bots(...args: Parameters<Room['bots']>): ReturnType<Room['bots']> {
@@ -89,13 +92,14 @@ export class Catalog extends DurableObject<Env> {
     super(ctx, env);
     void ctx.storage.getAlarm()
       .then((at) => (at === null ? ctx.storage.setAlarm(Date.now() + SWEEP_PAUSE_MS) : undefined))
-      .catch((e) => console.error(`sweep not scheduled: ${(e as Error).message}`));
+      .catch((e) => log('sweep-failed', { op: 'schedule', ...fault(e) }));
   }
 
-  protected async room(tableId: string, op: string, body?: unknown): Promise<{ status: number; body: any }> {
+  protected async room(tableId: string, op: string, body?: unknown, request?: string): Promise<{ status: number; body: any }> {
     const { ROOMS } = this.env;
     const res = await ROOMS.get(ROOMS.idFromName(tableId)).fetch(`http://room/room/${tableId}/${op}`, {
       method: body === undefined ? 'GET' : 'POST',
+      headers: request ? { [REQUEST_HEADER]: request } : {},
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     return { status: res.status, body: await res.json() };
@@ -107,11 +111,21 @@ export class Catalog extends DurableObject<Env> {
     try {
       if (!(await sweepBatch({ catalog: this.catalog, room: (...args) => this.room(...args) }))) await this.ctx.storage.setAlarm(Date.now() + SWEEP_PAUSE_MS);
     } catch (e) {
-      console.error(`sweep failed: ${(e as Error).message}`);
+      log('sweep-failed', fault(e));
     }
   }
 
+  /** A failure leaves here without its own words: Cloudflare logs an exception with its message. */
   async fetch(req: Request): Promise<Response> {
+    try {
+      return await this.answer(req);
+    } catch (e) {
+      log('internal-error', { request: req.headers.get(REQUEST_HEADER) ?? undefined, op: 'catalogue', ...fault(e) });
+      throw new Error('The catalogue failed.');
+    }
+  }
+
+  private async answer(req: Request): Promise<Response> {
     const url = new URL(req.url);
     const { catalog, env } = this;
     // Internal routes: only this Worker's own code holds the stub, and the public fetch forwards only /api/v1/.
@@ -120,6 +134,7 @@ export class Catalog extends DurableObject<Env> {
       const table = catalog.table(tableId);
       const token = url.searchParams.get('token') ?? '';
       const seat = table && token ? catalog.seatFor(tableId, token) : null;
+      if (table && token && !seat) catalog.count({ refusedJoins: 1 });
       return Response.json({ exists: Boolean(table), seat: seat ?? null, visitor: seat ? addressHash(catalog, clientAddress(req)) : null, revoked: table ? catalog.version(table.version_id)?.revoked ?? null : null });
     }
     if (url.pathname === '/internal/version') {
@@ -157,6 +172,12 @@ export class Catalog extends DurableObject<Env> {
       }
       if (!waiting) catalog.recordMoves(tableId, moves as number, winners as string[] | null, Date.now(), (scores as Record<string, number> | null | undefined) ?? null);
       if (Array.isArray(bots)) catalog.seatsToBots(tableId, bots);
+      return Response.json({});
+    }
+    if (url.pathname === '/internal/counts') {
+      const counts = req.method === 'POST' ? countsFrom(await req.json().catch(() => null)) : null;
+      if (!counts) return Response.json({ error: 'Invalid counts.' }, { status: 400 });
+      catalog.count(counts);
       return Response.json({});
     }
     // A chat message or reaction, from the room it was sent in.
@@ -209,7 +230,7 @@ export class Catalog extends DurableObject<Env> {
       // Sent as bytes: a string with one character outside Latin-1 doubles in size, past what a call may carry.
       admit: (rules, seats, runs) =>
         (this.ctx as unknown as { exports: { Admission: Admission } }).exports.Admission.admit(new TextEncoder().encode(rules), seats, runs).catch((e: Error) => {
-          console.error(`admission did not run: ${e.message}`);
+          log('admission-failed', { request: req.headers.get(REQUEST_HEADER) ?? undefined, ...fault(e) });
           throw new HttpError(503, 'The host could not check this version. Try again.');
         }),
       shellUrl: env.SHELL_URL,
@@ -272,7 +293,10 @@ export class Admission extends WorkerEntrypoint<Env> {
       secrets: (state, seat) => call('secrets', { state, seat }),
     };
     const result = await admit(host, seats, { matches: runs.length, runs }).catch((e: Error) => ({ problems: [{ kind: 'stuck', message: e.message }] as Problem[], moves: 0, matches: 0 }));
-    if (hostFault) throw hostFault;
+    if (hostFault) {
+      log('admission-failed', { op: 'rules', ...fault(hostFault) });
+      throw new Error('The rules engine failed.'); // the engine's own words stay out of Cloudflare's log
+    }
     return result;
   }
 }
@@ -284,33 +308,50 @@ export class TelemetryEntrypoint extends WorkerEntrypoint<Env> {
     if (req.method !== 'POST') return new Response('Method not allowed', { status: 405 });
     if (url.pathname === '/commit') return catalogOf(this.env).fetch(new Request('http://catalog/internal/commit', { method: 'POST', body: req.body }));
     if (url.pathname === '/push') return catalogOf(this.env).fetch(new Request('http://catalog/internal/push', { method: 'POST', body: req.body }));
+    if (url.pathname === '/counts') return catalogOf(this.env).fetch(new Request('http://catalog/internal/counts', { method: 'POST', body: req.body }));
     if (url.pathname === '/visit') return catalogOf(this.env).fetch(new Request('http://catalog/internal/visit', { method: 'POST', body: req.body }));
     return new Response('Not found', { status: 404 });
   }
 }
 
+async function openSocket(req: Request, env: Env, tableId: string, request: string): Promise<Response> {
+  if (req.headers.get('upgrade') !== 'websocket') return new Response('Expected a WebSocket upgrade.', { status: 426 });
+  const { searchParams } = new URL(req.url);
+  const token = searchParams.get('token') ?? '';
+  const q = new URLSearchParams({ table: tableId, token });
+  const address = clientAddress(req);
+  const { exists, seat, visitor, revoked } = (await (await catalogOf(env).fetch(`http://catalog/internal/seat?${q}`, { headers: address ? { 'cf-connecting-ip': address } : {} })).json()) as { exists: boolean; seat: string | null; visitor: string | null; revoked: string | null };
+  const refusal = !exists ? 404 : token && !seat ? 403 : revoked ? 410 : null;
+  if (refusal) {
+    log('socket-refused', { request, table: exists ? tableId : undefined, status: refusal });
+    return new Response({ 404: 'Not Found', 403: 'Forbidden', 410: 'Gone' }[refusal], { status: refusal });
+  }
+  const headers = new Headers(req.headers);
+  headers.set(REQUEST_HEADER, request);
+  headers.delete('x-bgc-seat');
+  headers.delete('x-bgc-visitor');
+  if (seat) headers.set('x-bgc-seat', seat);
+  if (visitor) headers.set('x-bgc-visitor', visitor);
+  return env.ROOMS.get(env.ROOMS.idFromName(tableId)).fetch(new Request(`http://room/room/${tableId}/ws`, { headers }));
+}
+
 export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     const url = new URL(req.url);
+    const request = requestId(req.headers);
     // No WebSocket proxy when hosted: the upgrade goes straight to the table's MatchRoom with the seat its token proves (or none for spectators).
     const ws = url.pathname.match(/^\/api\/v1\/tables\/([0-9a-f]{32})\/ws$/);
-    if (ws) {
-      if (req.headers.get('upgrade') !== 'websocket') return new Response('Expected a WebSocket upgrade.', { status: 426 });
-      const token = url.searchParams.get('token') ?? '';
-      const q = new URLSearchParams({ table: ws[1], token });
-      const address = clientAddress(req);
-      const { exists, seat, visitor, revoked } = (await (await catalogOf(env).fetch(`http://catalog/internal/seat?${q}`, { headers: address ? { 'cf-connecting-ip': address } : {} })).json()) as { exists: boolean; seat: string | null; visitor: string | null; revoked: string | null };
-      if (!exists) return new Response('Not Found', { status: 404 });
-      if (token && !seat) return new Response('Forbidden', { status: 403 });
-      if (revoked) return new Response('Gone', { status: 410 });
-      const headers = new Headers(req.headers);
-      headers.delete('x-bgc-seat');
-      headers.delete('x-bgc-visitor');
-      if (seat) headers.set('x-bgc-seat', seat);
-      if (visitor) headers.set('x-bgc-visitor', visitor);
-      return env.ROOMS.get(env.ROOMS.idFromName(ws[1])).fetch(new Request(`http://room/room/${ws[1]}/ws`, { headers }));
+    if (ws || url.pathname.startsWith('/api/v1/')) {
+      try {
+        if (ws) return await openSocket(req, env, ws[1], request);
+        const headers = new Headers(req.headers);
+        headers.set(REQUEST_HEADER, request);
+        return await catalogOf(env).fetch(new Request(req, { headers }));
+      } catch (e) {
+        log('catalogue-unreachable', { request, ...(ws ? { op: 'ws' } : {}), ...fault(e) });
+        return Response.json({ error: 'The host could not be reached. Please try again shortly.' }, { status: 503, headers: { [REQUEST_HEADER]: request, 'cache-control': 'no-store' } });
+      }
     }
-    if (url.pathname.startsWith('/api/v1/')) return catalogOf(env).fetch(req);
     const asset = await env.ASSETS.fetch(req);
     const headers = new Headers(asset.headers);
     for (const [k, v] of Object.entries(shellSecurityHeaders(env.FRAMES_URL))) headers.set(k, v);

@@ -2,6 +2,7 @@
 // catalogue and each room hold separate halves of a table, so a table's room is always dealt with first and its catalogue
 // rows last: until those say so, the table is still due, and a sweep that stopped in between does it again.
 import type { Catalog } from './catalog.ts';
+import { fault, log } from './log.ts';
 
 const DAY = 86_400_000;
 
@@ -126,7 +127,7 @@ export async function sweepBatch({ catalog, room }: SweepCtx, now = Date.now()):
       }
     } catch (e) {
       progress.failed++;
-      console.error(`sweep left table ${id}: ${(e as Error).message}`);
+      log('sweep-left-table', { table: id, ...fault(e) });
     }
     progress.after = n;
     save();

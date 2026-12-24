@@ -16,7 +16,7 @@ jobs:
           cache: npm
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
       - run: npm ci
-      - run: npx playwright-core install --with-deps chromium-headless-shell firefox
+      - run: npx playwright-core install --with-deps chromium-headless-shell firefox webkit
       - run: npm run typecheck
       - run: npm run check -- --verbose
   bench:

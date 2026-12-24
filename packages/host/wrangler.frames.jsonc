@@ -1,6 +1,8 @@
 // The hosted host's frame Worker, on a hostname of its own. It reads the API Worker's Catalog and the same R2 bucket.
 {
   "name": "bgc-host-frames",
+  // Invocation logs stay off: they record each address, and a table socket's holds its seat token (docs/runbook.md).
+  "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } },
   "main": "src/frames.ts",
   "compatibility_date": "2026-07-01",
   "assets": { "directory": "../../apps/web/dist", "binding": "ASSETS", "run_worker_first": true },
