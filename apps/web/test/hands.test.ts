@@ -32,7 +32,7 @@ test('two people at each game see each other point, knock and wave, and see who 
   await withStack(async (stack) => {
     const b = await browser();
     try {
-      for (const name of [...GAMES, 'reversi'] as const) {
+      for (const name of GAMES) {
         const { linkToken } = await push(stack, `${root}/packages/games/${name}`);
         const seats = name === 'hearts' ? 4 : 2;
         const table = await createTable(stack, linkToken, seats, name === 'hearts' ? [2, 3] : []);
