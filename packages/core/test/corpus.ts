@@ -29,6 +29,7 @@ export const start = (host: GameHost, m: Pick<Stored, 'seats' | 'seed' | 'option
 
 const SETUPS: [game: string, seats: number, options?: OptionValues][] = [
   ['hearts', 4], ['hearts', 4, { passing: false }], ['hex', 2], ['hex', 2, { size: 7 }], ['terraces', 2], ['terraces', 3], ['terraces', 4], ['go', 2], ['reversi', 2],
+  ['draughts', 2], ['draughts', 2, { rules: 'international' }],
 ];
 const MOVES = 260;
 

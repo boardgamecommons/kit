@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { browser, createTable, join as sit, push, root, withStack } from '../../../checks/lib.ts';
 
 const SIZES = [['a phone', 390, 844], ['a phone on its side', 844, 390], ['a wide screen', 1440, 900]] as const;
-const TABLES = [['hearts', 4], ['hex', 2], ['terraces', 2], ['terraces', 4], ['reversi', 2]] as const;
+const TABLES = [['hearts', 4], ['hex', 2], ['terraces', 2], ['terraces', 4], ['reversi', 2], ['draughts', 2]] as const;
 const LONG = 'Wilhelmina Featherston';
 
 test('every seat has its figure, and none covers what a player reads', { timeout: 180_000 }, async () => {

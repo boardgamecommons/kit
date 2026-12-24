@@ -13,8 +13,8 @@ for (const name of GAMES) {
     const { admit, describeProblem, hostOf } = await core();
     const host = hostOf(game);
     const seats = seatsOf(game);
-    // Hex and Reversi hide nothing.
-    if (name !== 'hex' && name !== 'reversi') {
+    // Hex, Reversi and Draughts hide nothing.
+    if (!['hex', 'reversi', 'draughts'].includes(name)) {
       const initial = await host.setup(seats, '0'.repeat(64));
       const secrets = await host.secrets!(initial, null);
       assert.ok(secrets.length > 0, `${name}.secretsFor never reported a secret, so the fuzzer checked nothing`);

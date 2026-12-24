@@ -209,3 +209,10 @@ export function after(b: Board, cells: Cells, play: Play): Cells {
   next[play.path[play.path.length - 1]] = crowns(b, cells, play) ? man + 2 : man;
   return next;
 }
+
+/** Turns, both players' counted, that only kings may move for with nothing taken. */
+export const QUIET: Record<Rules, number> = { english: 80, international: 50 };
+
+const CODE: Record<string, number> = { b: 1, w: 2, B: 3, W: 4 };
+/** The board of the game's state as numbers. */
+export const cellsOf = (board: (string | null)[]): Cells => Int8Array.from(board, (man) => (man ? CODE[man[0]] : 0));

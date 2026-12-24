@@ -27,6 +27,7 @@ export { play } from './sound.ts';
 export { perform } from './figures/seats.ts';
 export type { ActId, FigureState } from './figures/rig.ts';
 export { feel, recorded } from './feel.ts';
+export { motionOff, motionSpeed } from './motion-setting.ts';
 export type { Recorded } from './feel.ts';
 export type { Moment, Stuff } from './pulses.ts';
 export type { Drag } from './hand.ts';

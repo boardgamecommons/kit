@@ -14,7 +14,7 @@ import type { Page } from 'playwright-core';
 import type { ClientMessage, Frame, Game, ServerMessage } from '../packages/core/src/types.ts';
 
 export const root = resolve(import.meta.dirname, '..');
-export const GAMES = ['hearts', 'hex', 'terraces', 'reversi'] as const;
+export const GAMES = ['hearts', 'hex', 'terraces', 'reversi', 'draughts'] as const;
 /** Go too, for the rows that need no push or share one: its options take the Reference host about a minute to admit. Its table in a browser
  * is in apps/web/test/go.test.ts. */
 export const EVERY_GAME = [...GAMES, 'go'] as const;

@@ -72,4 +72,11 @@ square it lands on: `6x13x22`.
 
 ## The bots
 
-BOTS
+All three levels read ahead, and Hard reads furthest. Over 400 games each, with a draw counted as half a win:
+
+| Rules | Normal against Easy | Hard against Normal |
+| ----- | ------------------- | ------------------- |
+| English | 96% | 98% |
+| International | 96% | 91% |
+
+How they do against people is not yet known.

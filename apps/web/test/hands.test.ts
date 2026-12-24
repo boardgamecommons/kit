@@ -6,7 +6,7 @@ import { GAMES, api, browser, createTable, join, openDrawer, push, root, withSta
 
 const shots = process.env.CAPTURE_SCREENSHOTS; // a folder to put pictures in
 /** Bare table, as parts of the stage's width and height. */
-const BARE = { hearts: [0.4, 0.62], hex: [0.55, 0.05], terraces: [0.1, 0.97], reversi: [0.12, 0.4] } as const;
+const BARE = { hearts: [0.4, 0.62], hex: [0.55, 0.05], terraces: [0.1, 0.97], reversi: [0.12, 0.4], draughts: [0.1, 0.25] } as const;
 
 const game = (page: Page) => page.frameLocator('iframe[data-testid=game-frame], iframe').first();
 const canvas = (page: Page) => game(page).locator('canvas.hands');

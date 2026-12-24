@@ -3,8 +3,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRng, type Game } from '@boardgamecommons/core';
-import { after, BOARDS, opening, plays, type Board, type Cells, type Rules, type Side } from '../src/board.ts';
-import rules, { cellsOf, QUIET, type State } from '../src/index.ts';
+import { after, BOARDS, cellsOf, opening, plays, QUIET, type Board, type Cells, type Rules, type Side } from '../src/board.ts';
+import rules, { type State } from '../src/index.ts';
 
 const game = rules as unknown as Game<any, any, any>;
 const rng = createRng('draughts-test');

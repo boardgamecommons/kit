@@ -8,7 +8,7 @@ import type { Item } from '../src/scene.ts';
 import { towards } from '../src/keys.ts';
 
 const WAYS: [number, number][] = [[-1, 0], [1, 0], [0, -1], [0, 1]];
-const GAMES = [{ name: 'hex', seats: 2 }, { name: 'terraces', seats: 2 }, { name: 'reversi', seats: 2 }, { name: 'go', seats: 2, options: { size: 'small' } }, { name: 'hearts', seats: 4 }];
+const GAMES = [{ name: 'hex', seats: 2 }, { name: 'terraces', seats: 2 }, { name: 'reversi', seats: 2 }, { name: 'draughts', seats: 2 }, { name: 'draughts', seats: 2, options: { rules: 'international' } }, { name: 'go', seats: 2, options: { size: 'small' } }, { name: 'hearts', seats: 4 }];
 
 for (const { name, seats, options = {} } of GAMES)
   test(`the arrow keys reach every legal move of ${name} from anywhere, through whole games`, async () => {
@@ -23,9 +23,12 @@ for (const { name, seats, options = {} } of GAMES)
         const [seat] = game.activeSeats(state);
         const frame = await frameFor(host, { ...rec, state } as any, seat);
         for (const narrow of [false, true]) {
-          const items: Item[] = model({ frame, pending: null }, narrow, null, null).items;
+          let items: Item[] = model({ frame, pending: null }, narrow, null, null).items;
+          // Where a man is picked up before it goes anywhere, look on every other turn at the table with one in hand.
+          const first = items.find((i) => pressable(i) && i.select !== undefined);
+          if (turn % 2 && first) ({ items } = model({ frame, pending: null }, narrow, first.select, null));
           const buttons = items.filter((i) => pressable(i) || i.dropTarget || i.draggable);
-          const legal = buttons.filter((i) => pressable(i) && i.moveIndex !== undefined);
+          const legal = buttons.filter((i) => pressable(i) && (i.moveIndex ?? i.select) !== undefined);
           // Backwards from one legal place to all that lead to it, then forwards from it to the rest.
           const to = new Map(buttons.map((i) => [i, WAYS.flatMap((way) => towards(items, i, way) ?? [])]));
           const from = new Map<Item, Item[]>(buttons.map((i) => [i, []]));

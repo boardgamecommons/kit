@@ -1,7 +1,7 @@
 // Draughts (public domain): English on 8×8, and international on 10×10 as an option. Rules in ../RULES.md. s0 moves first, which is Black
 // in the English game and White in the international one.
 import type { BotDifficulty, Game, GameEvent, Json, MoveResult, SeatId } from '@boardgamecommons/core';
-import { after, BOARDS, crowns, jumps, opening, plays, walks, type Board, type Cells, type Play, type Rules, type Side } from './board.ts';
+import { after, BOARDS, cellsOf, crowns, jumps, opening, plays, QUIET, walks, type Board, type Cells, type Play, type Rules, type Side } from './board.ts';
 import { choosePlay } from './bot.ts';
 
 export type Why = 'repeat' | 'quiet' | 'few';
@@ -31,12 +31,6 @@ export type View = Omit<State, 'history'>;
 /** Every square the man stands on, from the one it leaves to the one it stays on, numbered from 1. */
 export type Move = { path: number[] };
 
-/** Turns, both players' counted, that only kings may move for with nothing taken. */
-export const QUIET: Record<Rules, number> = { english: 80, international: 50 };
-
-const CODE: Record<string, number> = { b: 1, w: 2, B: 3, W: 4 };
-/** The board of the game's state as numbers. */
-export const cellsOf = (board: (string | null)[]): Cells => Int8Array.from(board, (man) => (man ? CODE[man[0]] : 0));
 const sideOf = (s: Pick<State, 'sides'>, seat: SeatId): Side => (seat === s.sides[0] ? 1 : 2);
 const other = (s: State, seat: SeatId) => (seat === s.sides[0] ? s.sides[1] : s.sides[0]);
 const numbered = ({ path }: Play): Move => ({ path: path.map((i) => i + 1) });

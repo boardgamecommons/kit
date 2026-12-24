@@ -48,7 +48,7 @@ if (!isMainThread) {
   const { values, positionals } = parseArgs({ allowPositionals: true, options: { games: { type: 'string', default: '1000' }, seats: { type: 'string' } } });
   const games = Number(values.games);
   const cores = availableParallelism();
-  for (const name of positionals.length ? positionals : ['hearts', 'hex', 'terraces', 'go', 'reversi']) {
+  for (const name of positionals.length ? positionals : ['hearts', 'hex', 'terraces', 'go', 'reversi', 'draughts']) {
     const seats = Number(values.seats ?? (name === 'hearts' ? 4 : 2));
     const fair = highSeats(seats, 0).length / seats;
     for (const [high, low] of STEPS) {
