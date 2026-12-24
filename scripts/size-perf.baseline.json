@@ -1,21 +1,21 @@
 {
-  "commit": "ca25a26",
+  "commit": "6838155",
   "sizeHeadroomPct": 5,
   "perfHeadroomMultiplier": 4,
   "tarballs": {
-    "core": { "bytes": 35189, "budgetBytes": 36949 },
-    "tabletop": { "bytes": 16110, "budgetBytes": 16916 },
-    "sandbox": { "bytes": 7395, "budgetBytes": 7765 },
-    "runtime": { "bytes": 377237, "budgetBytes": 396099 },
-    "cli": { "bytes": 379244, "budgetBytes": 398207 },
-    "presentation": { "bytes": 445886, "budgetBytes": 468181 },
-    "shell": { "bytes": 432436, "budgetBytes": 454058 },
-    "host": { "bytes": 250283, "budgetBytes": 262798 }
+    "core": { "bytes": 35190, "budgetBytes": 36950 },
+    "tabletop": { "bytes": 16114, "budgetBytes": 16920 },
+    "sandbox": { "bytes": 7398, "budgetBytes": 7768 },
+    "runtime": { "bytes": 377537, "budgetBytes": 396414 },
+    "cli": { "bytes": 379345, "budgetBytes": 398313 },
+    "presentation": { "bytes": 447585, "budgetBytes": 469965 },
+    "shell": { "bytes": 432687, "budgetBytes": 454322 },
+    "host": { "bytes": 250284, "budgetBytes": 262799 }
   },
-  "tarballsTotal": { "bytes": 1943780, "budgetBytes": 2040969 },
+  "tarballsTotal": { "bytes": 1946140, "budgetBytes": 2043447 },
   "webDist": {
     "app.css": { "rawBytes": 98519, "gzipBytes": 15327, "rawBudgetBytes": 103445, "gzipBudgetBytes": 16094 },
-    "app.js": { "rawBytes": 510810, "gzipBytes": 159223, "rawBudgetBytes": 536351, "gzipBudgetBytes": 167185 },
+    "app.js": { "rawBytes": 512105, "gzipBytes": 159518, "rawBudgetBytes": 537711, "gzipBudgetBytes": 167494 },
     "app.js.LEGAL.txt": { "rawBytes": 2709, "gzipBytes": 945, "rawBudgetBytes": 2845, "gzipBudgetBytes": 993 },
     "figure-kit.js": { "rawBytes": 22042, "gzipBytes": 9652, "rawBudgetBytes": 23145, "gzipBudgetBytes": 10135 },
     "generic-game/index.html": { "rawBytes": 288, "gzipBytes": 224, "rawBudgetBytes": 303, "gzipBudgetBytes": 236 },
@@ -53,8 +53,8 @@
     "voice/worker.js.LEGAL.txt": { "rawBytes": 218, "gzipBytes": 179, "rawBudgetBytes": 229, "gzipBudgetBytes": 188 },
     "voice-kit.js": { "rawBytes": 37981, "gzipBytes": 13588, "rawBudgetBytes": 39881, "gzipBudgetBytes": 14268 }
   },
-  "webDistTotal": { "rawBytes": 1020263, "gzipBytes": 461142, "rawBudgetBytes": 1071277, "gzipBudgetBytes": 484200 },
-  "a1": { "shellJsCssGzipBytes": 174550, "shellJsCssGzipBudgetBytes": 183278, "tableJsCssGzipBytes": 327885, "tableJsCssGzipBudgetBytes": 344280 },
+  "webDistTotal": { "rawBytes": 1021558, "gzipBytes": 461437, "rawBudgetBytes": 1072636, "gzipBudgetBytes": 484509 },
+  "a1": { "shellJsCssGzipBytes": 174845, "shellJsCssGzipBudgetBytes": 183588, "tableJsCssGzipBytes": 328880, "tableJsCssGzipBudgetBytes": 345324 },
   "perf": {
     "sandboxNormalCallMs": { "p50": 0.833, "p95": 1.039, "opsPerSec": 1200.5, "p95Budget": 10 },
     "sandboxLoopKillMs": { "p50": 26.603, "p95": 26.671, "opsPerSec": 37.6, "p95Budget": 150 },
