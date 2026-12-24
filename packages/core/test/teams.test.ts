@@ -2,7 +2,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import partners from '../../../checks/fixtures/partners/src/index.ts';
-import leaky from '../../../checks/fixtures/leaky-partners/src/index.ts';
 import { act, admit, frameFor, hostOf, replay, startMatch, stateHash, teamTalk, type Game, type Json } from '../src/index.ts';
 
 const seats = ['s0', 's1', 's2', 's3'];
@@ -35,8 +34,12 @@ test('what is said to a team is heard by that team and no one else', () => {
 
 test('admission passes a game that keeps its teams’ secrets, and catches one that tells a rival', async () => {
   assert.deepEqual((await admit(hostOf(game), seats)).problems, []);
-  const { problems } = await admit(hostOf(leaky), seats);
-  assert.ok(problems.some((p) => p.kind === 'leak' && /reached s\d's log/.test(p.message)), JSON.stringify(problems));
+  // A log entry to the seat beside the player, not the one across.
+  const beside: Game['applyMove'] = (s, seat, move, rng) => {
+    const res = game.applyMove(s, seat, move, rng);
+    return res.ok ? { ...res, events: res.events.map((e) => (e.type === 'code' ? { ...e, visibleTo: [seat, seats[(seats.indexOf(seat) + 1) % 4]] } : e)) } : res;
+  };
+  assert.ok((await leaks({ applyMove: beside })).some((p) => /reached s\d's log/.test(p.message)));
 
   // A rival's view, a team name, and a spectator's view.
   const codes = (s: Json) => (s as any).codes as Record<string, string>;

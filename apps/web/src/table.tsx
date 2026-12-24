@@ -425,6 +425,8 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
   const [unreadCount, setUnreadCount] = useState(0);
   const [chatMuted, setChatMuted] = useState<boolean>(() => readSessionMute());
   const [chatDraft, setChatDraft] = useState('');
+  const draftRef = useRef('');
+  draftRef.current = chatDraft;
   const [toTeam, setToTeam] = useState(false);
   const [reactionToast, setReactionToast] = useState<ReactionEvent | null>(null);
   const reactionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -461,7 +463,9 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
     onHand: (seat, hand) => handsOn.current && !people.isHidden(seat) && port.current?.postMessage({ t: 'hand', seat, hand } satisfies ToHands),
     onLost,
     onChatRefused: (id) => { // back in the box, to change and send again
-      if (lastSent.current?.id === id) setChatDraft((now) => now || lastSent.current!.text);
+      if (lastSent.current?.id !== id || draftRef.current) return;
+      setChatDraft(lastSent.current.text);
+      setToTeam(lastSent.current.toTeam); // to those it was written for
     },
   });
   const away = useAbsence(absent);

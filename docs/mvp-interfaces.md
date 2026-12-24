@@ -11,7 +11,7 @@ and in the checks in the same commit, and say why in the commit message.
 | ---- | ------- |
 | `packages/core/src/types.ts` | `Game`, `MatchRecord`, `Frame`, `LogEntry`, `Action`, wire messages. Package subpath `./room` (`src/room.ts`): replay frames and what is run before a game's rules, for any code that holds a table |
 | `packages/core/src/index.ts` | the types, plus `createRng(seed)`, `stateHash(json)` (SHA-256 of canonical JSON), `hostOf(game)`, `startMatch(host, {version, seats, bots, seed})`, `act(host, rec, seat, action)` → `{ok: true, rec}` or `{ok: false, error}`, `frameFor(host, rec, seat \| null)`, `playBots(host, rec)` (bot seats move until a human must act or the game ends), `replay(host, {version, seats, bots, seed}, log)` → `{state, hash}` (a move that no longer applies throws, with its `seq`), `admit(host, seats, {matches, moves, first})` → `{problems}`, each `{kind, message, seed, seq}`, and `describeProblem(p)`. A game made by `bgc init` has `test/game.test.ts`, an example `node:test` file using these |
-| `packages/tabletop/src/index.ts` | `deck`, `hand`, `zones`, `counters`, `dice`, `squareGrid`, `hexGrid`, `graphMap`, `importComponents({csv, images})` → `{components: [{id, image, fields}]}`; tests in `packages/tabletop/test/` |
+| `packages/tabletop/src/index.ts` | `deck`, `hand`, `zones`, `counters`, `dice`, `teams`, `squareGrid`, `hexGrid`, `graphMap`, `importComponents({csv, images})` → `{components: [{id, image, fields}]}`; tests in `packages/tabletop/test/` |
 | `packages/games/<hearts\|hex\|terraces\|go\|reversi>/src/index.ts` | default export: a `Game` |
 | `packages/sandbox/src/index.ts` | `@boardgamecommons/sandbox`: QuickJS-Wasm worker pool that runs a game's rules with no I/O. Subpath `./realm` (`src/realm.ts`) is the same engine inside one thread, for hosts without worker threads |
 | `packages/presentation/src/index.ts` | `@boardgamecommons/presentation`: shared table UI (`mount`, mirror, PixiJS stage, Adaptive Quality, sound). Subpath `./figures` (`src/figures/index.ts`): the figures alone, for a page around the game |
@@ -26,6 +26,19 @@ tests) and against the sandbox (rooms). The kernel validates the actor and seat 
 and always calls the game's `applyMove` for an illegal move so the game's own reason reaches the player.
 Undo replays the log without its last entry; it is allowed only while the match has no `outcome`, only for the seat
 that made that entry, never on an `abandon` entry, and only when the entry's `seq` is above `revealBarrierSeq`.
+That number rises with each move that sets `reveal: true`, and with each one whose `applyMove` used `rng` (its log entry has `drew`), so no
+undo crosses a roll or a draw.
+
+**Teams and shared wins.** Each is optional, and a game without them has the frames, log and state hash it always had.
+
+- `teams(state)` returns `{seat: name}`. It is public: every frame carries it as `frame.teams`, so a game with hidden sides leaves them out.
+- What a team knows goes through `visibleTo`, `secretsFor` and `secretAudiences`, as any shared secret does, and the leak fuzzer checks it.
+- `teamChat(state)` returns the seats that may write to their team alone now. Their frames have `teamChat: true`.
+- A team that wins has all its seats in `outcome.winners`; `outcome.teamScores` is `{team: number}`.
+- `outcome.together` is `{won, level?, levels?}`, for a table that plays against the game: every seat is in `winners`, or none.
+- `teams.split`, `teams.side` and `teams.outcome` in `packages/tabletop` build these.
+- `packages/core/test/corpus.json` holds whole matches of the reference games, recorded before this. `replay-corpus.test.ts` replays them to
+  the same hashes and frames, so a change to the contract can't change a game that is already out. Add to it; never record it again.
 
 ## Game package
 
@@ -113,7 +126,7 @@ All commands take `--json` and then print one JSON line last.
 | `POST /api/v1/tables/:id/block` `{token, seat, testerId}` | `{id, seat}`; blocks the player who took that seat, for the browser `testerId` names; 400 for your own seat, 403 for non-seat, 404 for a seat nobody took, 409 if that player's browser sent no id |
 | `GET /api/v1/blocks` with `x-bgc-tester` | `{blocks: [{id, nickname, created}]}`, newest first |
 | `DELETE /api/v1/blocks/:id` with `x-bgc-tester` | `{id, removed: true}`; 404 unless that browser made the block |
-| `POST /api/v1/tables/:id/message-reports` `{token, messageId}` | 201 `{messageId, sent}`; the host keeps its own copy of that chat message and up to ten before it; 400 for your own message, 403 for non-seat, 404 once the message is gone, 429 after 5 in 10 minutes |
+| `POST /api/v1/tables/:id/message-reports` `{token, messageId}` | 201 `{messageId, sent}`; the host keeps its own copy of that chat message and up to ten before it, only ones the caller was sent; 400 for your own message, 403 for non-seat, 404 once the message is gone, 429 after 5 in 10 minutes |
 | Hosted host only, admin: `GET /api/v1/message-reports` (`?before=<id>` for older ones) | `{reports: [{id, tableId, by, reported, messageId, messages, seatNames, seq, submitted}]}`, newest first, 100 at a time. Not shown to the game's creator |
 | `POST /api/v1/tables/:id/start` `{token}` (or `Authorization: Bearer`) | `{seq, bots}`; the host of a waiting table starts it now, with bots in its open seats. The host is whoever holds the first seat no bot has; 403 for anyone else, 409 once the match has started, 410 if revoked |
 | `POST /api/v1/tables/:id/rematch` `{token, swap?}` | `{tableId, joinUrl, swapped}`; keeps each player's seat for them, or with `swap: true` moves everyone round one seat, bots too (whoever opens the rematch first decides); finished tables only, creates or joins the linked rematch table and broadcasts `{t: 'rematch', tableId, initiatedBy, swapped?}`; 403 for non-seat, 409 while unfinished, 410 if revoked, 429 on room or monthly cap |
@@ -187,11 +200,15 @@ out when nobody has. `figureOf` gives the figure for any seat. A player chooses 
 in 10 seconds. The choice goes when a bot takes the seat, the host passes it on, or the player's name is removed.
 The shell keeps a player's choice in this browser (`bgc:figure`) and sends it at each table they join. A table on the device reads it from there.
 
+**Team chat.** `{t: 'chat', text, clientMessageId, to: 'team'}` goes to the sender's team alone, and arrives with `message.team`. The room asks the
+game whether that seat may, and refuses with an `error` if not: it never sends the message to everyone instead. It keeps who a message was sent
+to, so a rival's or a spectator's `chat-history` leaves it out. No log, replay or push text holds any chat.
+
 **Word filter.** Names and chat holding a word in `packages/runtime/src/filter-words.ts` are refused, not starred out. It is on at every
 table; only the host of a private one can turn it off. It knows strong words in about 20 languages.
 
 **Chat checker.** Off unless the hosted host has a `CHAT_CHECK_KEY` secret (or `startStack` is given `chatCheck`). It then sends each chat
-message that passed the word filter, with the four before it and nothing about who wrote them, to TypeSafe, and refuses what that finds
+message that passed the word filter, with the four before it (for a message to everyone, only others to everyone) and nothing about who wrote them, to TypeSafe, and refuses what that finds
 hateful, threatening, cruel, sexual or obscene. It is never sent anything said while the filter was off, or by a seat's owner before
 this one. It follows the word filter's switch. If it fails, or takes more than 1.5 seconds, the
 message goes out. It never holds up a move. Names are checked by the word filter only. `packages/runtime/src/chat-check.ts` holds the
@@ -237,6 +254,7 @@ Playtest analytics (R-6, ADR 0003):
 | `[data-testid=seat]` | one per seat, `data-bot` `true`/`false`, bot seats show the word "Bot" |
 | `/queue`, `[data-testid=queue-item]` | the Your-turn queue: `data-table-id`, `data-your-turn` |
 | `[data-testid=person-<seat>]`, `[data-testid=chat-person]` | another player's name, in the seat list and on a message: opens `[data-testid=person-actions]` with `mute-player`, `block-player` and, on a message, `report-message` |
+| `[data-testid=chat-to-table]`, `[data-testid=chat-to-team]` | who the next message goes to, while the game has team chat; `chat-message-team` marks one that only a team was sent, and `team-<seat>` is a seat's side in the seat list |
 | `[data-testid=chat-settings-toggle]` | the host's chat switches: `chat-reactions-only`, and `chat-filter` at a private table |
 | `[data-testid=rematch]` | one-click rematch on a finished table |
 | `[data-testid=summary-swap]` | on the end screen: a rematch with everyone moved round one seat |
