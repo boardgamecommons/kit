@@ -143,10 +143,10 @@ test('the story gives the score and the largest captures, all from the log', asy
 });
 
 test('the move log is in plain words', () => {
-  const say = (e: object) => describeEvent(e as any, {});
+  const say = (e: object) => describeEvent(e as any, { s1: 'Alex' });
   assert.equal(say({ type: 'placed', seat: 's0', x: 3, y: 3, at: 'D16', taken: 0 }), 'placed at D16');
   assert.equal(say({ type: 'placed', seat: 's0', x: 3, y: 3, at: 'D16', taken: 1 }), 'placed at D16 and took 1 stone');
   assert.equal(say({ type: 'marked', at: 'C3', stones: 4, dead: true }), 'marked 4 stones at C3 dead');
-  assert.equal(say({ type: 'won', seat: 's1', by: 3.5 }), 'won by 3.5');
+  assert.equal(say({ type: 'won', seat: 's1', by: 3.5 }), 'Alex won by 3.5');
   assert.equal(say({ type: 'turn-timeout' }), null);
 });

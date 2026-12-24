@@ -2,10 +2,10 @@
 // least 44 px, in reading order, with keyboard focus. The canvas and the compat SVG are aria-hidden; this is
 // what screen readers, keyboards and the checks use; items with nothing to press become the group's description. Dragging (@dnd-kit) is an extra: every drag has a tap.
 import { DndContext, PointerSensor, useDraggable, useSensor, useSensors, type DragStartEvent } from '@dnd-kit/core';
-import { useEffect, useRef, useSyncExternalStore, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent, type PointerEvent } from 'react';
+import { useEffect, useRef, useSyncExternalStore, type CSSProperties, type MouseEvent, type PointerEvent } from 'react';
 import { restOn, targetsOf, type Hand } from './hand.ts';
 import { motionOff } from './paint.ts';
-import { ARROWS, pressable, towards } from './point.ts';
+import { pressable } from './point.ts';
 import type { Pointer } from './pointer.ts';
 import { LIFT, targetAriaLabel, type Item, type Scene } from './scene.ts';
 
@@ -212,17 +212,9 @@ export function Mirror({ scene, label, hand, onPick, onConfirm, onDrop, onAim, p
     onClickCapture: (e: MouseEvent<HTMLElement>) => e.detail > 0 && performance.now() - lifted.current < 500 && e.stopPropagation(),
   };
   const facts = scene.items.filter((i) => !pressable(i));
-  const onArrow = (e: ReactKeyboardEvent<HTMLElement>) => {
-    if (!(e.key in ARROWS) || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
-    const from = scene.items.find((i) => i.id === (e.target as HTMLElement).dataset.item);
-    if (!from) return;
-    e.preventDefault();
-    const to = towards(scene.items, from, e.key);
-    if (to) root.current!.querySelector<HTMLElement>(`[data-item="${CSS.escape(to.id)}"]`)?.focus();
-  };
   return (
     <DndContext sensors={sensors} onDragStart={start} onDragEnd={end} onDragCancel={() => letGoOf.current?.()} accessibility={{ restoreFocus: true, announcements: QUIET, screenReaderInstructions: { draggable: 'Press to choose it, or drag it onto the table.' } }}>
-      <div ref={root} className="mirror" role="group" data-aim={scene.aim || undefined} onKeyDown={onArrow} {...aim} aria-label={label} aria-describedby="board-facts">
+      <div ref={root} className="mirror" role="group" data-aim={scene.aim || undefined} {...aim} aria-label={label} aria-describedby="board-facts">
         <p id="board-facts" hidden>
           {facts.map((i) => i.label).filter(Boolean).join('. ')}
         </p>

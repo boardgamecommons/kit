@@ -3,7 +3,7 @@ import type { GameEvent, SeatId } from '@boardgamecommons/core';
 
 export const plural = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`;
 
-export function describeEvent(event: GameEvent, _seatNames: Record<SeatId, string>): string | null {
+export function describeEvent(event: GameEvent, seatNames: Record<SeatId, string>): string | null {
   const at = typeof event.at === 'string' ? event.at : null;
   switch (event.type) {
     case 'placed':
@@ -19,7 +19,7 @@ export function describeEvent(event: GameEvent, _seatNames: Record<SeatId, strin
     case 'resumed':
       return 'chose to play on';
     case 'won':
-      return typeof event.by === 'number' ? `won by ${event.by}` : 'won the game';
+      return `${seatNames[String(event.seat)] ?? 'The other player'} won by ${event.by}`;
     default:
       return null;
   }

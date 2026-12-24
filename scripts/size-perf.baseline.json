@@ -1,18 +1,18 @@
 {
-  "commit": "7cf7146",
+  "commit": "445347a",
   "sizeHeadroomPct": 5,
   "perfHeadroomMultiplier": 4,
   "tarballs": {
     "core": { "bytes": 29249, "budgetBytes": 30712 },
-    "tabletop": { "bytes": 3910, "budgetBytes": 4106 },
-    "sandbox": { "bytes": 7396, "budgetBytes": 7766 },
-    "runtime": { "bytes": 289385, "budgetBytes": 303855 },
+    "tabletop": { "bytes": 3911, "budgetBytes": 4107 },
+    "sandbox": { "bytes": 7397, "budgetBytes": 7767 },
+    "runtime": { "bytes": 289386, "budgetBytes": 303856 },
     "cli": { "bytes": 372410, "budgetBytes": 391031 },
-    "presentation": { "bytes": 96636, "budgetBytes": 101468 },
+    "presentation": { "bytes": 96138, "budgetBytes": 100945 },
     "shell": { "bytes": 131779, "budgetBytes": 138368 },
     "host": { "bytes": 249340, "budgetBytes": 261807 }
   },
-  "tarballsTotal": { "bytes": 1180105, "budgetBytes": 1239111 },
+  "tarballsTotal": { "bytes": 1179610, "budgetBytes": 1238591 },
   "webDist": {
     "app.css": { "rawBytes": 90606, "gzipBytes": 14122, "rawBudgetBytes": 95137, "gzipBudgetBytes": 14829 },
     "app.js": { "rawBytes": 463155, "gzipBytes": 143141, "rawBudgetBytes": 486313, "gzipBudgetBytes": 150299 },

@@ -1,12 +1,12 @@
 // Go in a browser. On a 390 px phone, all 361 points of a 19×19 board are put on show by a tap and measured, and a stone is placed for
-// real. On a wide screen a 9×9 game is played by dragging and by keyboard, to the count and the end. One push serves both: Go's is slow.
+// real. On a wide screen a 9×9 game opens with a drag and is played to the count and the end. One push serves both: Go's is slow.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import type { Locator } from 'playwright-core';
 import { browser, confirmMove, createTable, push, root, waitSeq, withStack, waitYourTurn } from '../../../checks/lib.ts';
 
-test('every point of a 19×19 board can be placed at 390 px through a target of at least 44 px, and a 9×9 game is dragged and typed to its end', { timeout: 240_000 }, async () => {
+test('every point of a 19×19 board can be placed at 390 px through a target of at least 44 px, and a 9×9 game is dragged and played to its end', { timeout: 240_000 }, async () => {
   await withStack(async (stack) => {
     const { linkToken } = await push(stack, join(root, 'packages/games/go'));
     const { joinUrl } = await createTable(stack, linkToken, 2, [1], { options: { size: 'full' } });
@@ -78,14 +78,6 @@ test('every point of a 19×19 board can be placed at 390 px through a target of 
       await waitSeq(wide, 1, 2);
       assert.equal(await item('point:4,4').getAttribute('aria-label'), 'E5, Black', 'letting go played it');
       await waitYourTurn(wide);
-      // Arrow keys walk the board, and off its edge to Pass.
-      await item('point:4,4').focus();
-      await wide.keyboard.press('ArrowLeft');
-      await wide.keyboard.press('ArrowUp');
-      assert.equal(await board.locator(':focus').getAttribute('data-item'), 'point:3,3');
-      await item('point:8,8').focus();
-      await wide.keyboard.press('ArrowRight');
-      assert.equal(await board.locator(':focus').getAttribute('data-item'), 'tag:pass');
       // The bot passes too when it is ahead, and otherwise plays on, so pass until the count.
       for (let k = 0; k < 40 && !(await item('tag:agree').isVisible()); k++) {
         const seq = Number(await wide.locator('[data-testid=seat-view]').getAttribute('data-seq'));

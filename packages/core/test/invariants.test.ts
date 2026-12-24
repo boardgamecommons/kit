@@ -95,7 +95,8 @@ test('undo barriers: randomized undo restores stateHash before reveals and is re
     }
 
     assert.ok(sawAcceptedUndo, failCtx(game.id, 0, 0, 'never exercised an accepted undo'));
-    if (game.id !== 'hex') assert.ok(sawRevealBarrier, failCtx(game.id, 0, 0, 'never encountered a reveal barrier'));
+    // Hex, Go and Reversi hide nothing.
+    if (!['hex', 'go', 'reversi'].includes(game.id)) assert.ok(sawRevealBarrier, failCtx(game.id, 0, 0, 'never encountered a reveal barrier'));
   }
 });
 
