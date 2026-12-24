@@ -40,6 +40,8 @@ agent skills, a sandbox, and the Reference host for local play. Names are in `GL
   Compatibility renderer and the accessibility mirror. Never a plain HTML/CSS game UI. Shared UI code lives in
   `packages/presentation`, which the templates and the Reference games import (ticket 60); never copy it back into a
   game.
+- For production game art and interaction checks, follow [the production guide](packages/cli/skills/bgc-presentation/production-art.md)
+  from `bgc-art-direction` through `bgc-presentation` and `bgc-visual-refine`.
 - Tables follow `packages/cli/skills/bgc-presentation/table-design-rules.md`: game actions are played on in-world objects,
   only chrome uses buttons, text lives in DOM, one chrome row at compact width. It ships with the skills, so Designers get it too.
   The shell's visual system is `DESIGN.md`.

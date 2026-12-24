@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { choose } from '../src/choose.ts';
+import { choose, unreachableMoves } from '../src/choose.ts';
 
 type Move = { lamp: string; to: string; face: number };
 const legal: Move[] = [
@@ -65,4 +65,14 @@ test('a choice survives a rival choosing at the same time when the game names th
 test('a settled move may name its fields in any order', () => {
   const c = pick(at(1), pick(at(1), null).tap('lamp', 'a').select!);
   assert.equal(c.tap('to', '1', () => ({ face: 1, to: '1', lamp: 'a' })).moveIndex, 1);
+});
+
+test('coverage follows local choices through cycles and checks the actual move', () => {
+  const missing = unreachableMoves(legal, local => [
+    { select: local ? 'back' : 'next' },
+    { moveIndex: 0, move: legal[0] },
+    { moveIndex: 1, move: legal[2] },
+    ...(local === 'next' ? [{ moveIndex: 3, move: legal[3] }] : []),
+  ]);
+  assert.deepEqual(missing, [legal[1], legal[2]]);
 });

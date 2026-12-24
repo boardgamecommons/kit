@@ -18,6 +18,7 @@ The stack is fixed (ADR 0005): React 19, Base UI (`@base-ui/react`), Motion (`mo
 Howler.js and PixiJS v8. **Never replace it with a plain HTML/CSS page**, and never write a second game for devices
 without WebGL: the Compatibility renderer draws the same model.
 
+For production art, ImageGen briefs and decision coverage, follow [production-art.md](production-art.md).
 Read `table-design-rules.md` beside this file first: game actions are played on in-world objects, chrome is pressed,
 and text lives in DOM. Only if you write a stage of your own, read the upstream skill `node_modules/pixi.js/skills/pixijs/SKILL.md` and the topic files
 it routes you to. Don't copy it here.
