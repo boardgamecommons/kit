@@ -99,12 +99,12 @@ before(async () => {
 });
 after(() => rmSync(tmp, { recursive: true, force: true, maxRetries: 5 }));
 
-test('three games in progress move to an empty host and play on with the same private views', async () => {
+test('games in progress move to an empty host and play on with the same private views', async () => {
   const newHost = join(tmp, 'new');
   const imported = await cli(['host', 'import', backup, newHost, '--json']);
   assert.equal(imported.code, 0, imported.stderr);
   assert.deepEqual(jsonOut(imported), jsonOut(exported));
-  assert.equal(jsonOut(imported).rooms, 3);
+  assert.equal(jsonOut(imported).rooms, GAMES.length);
 
   // The first host starts again too, so each game goes on twice from the same point.
   const [first, second] = await Promise.all([startStack({ dataDir: oldHost }), startStack({ dataDir: newHost })]);
@@ -169,7 +169,7 @@ test('two imports into one folder: one wins, and the other leaves its games alon
   const dir = join(tmp, 'raced');
   const results = await Promise.allSettled([importHost(backup, dir), importHost(backup, dir)]);
   assert.deepEqual(results.map((r) => r.status).sort(), ['fulfilled', 'rejected']);
-  assert.equal((await exportHost(dir, join(tmp, 'raced.bgcbackup'))).rooms, 3);
+  assert.equal((await exportHost(dir, join(tmp, 'raced.bgcbackup'))).rooms, GAMES.length);
 });
 
 test('a host that fails to start lets go of its folder', async () => {
@@ -218,7 +218,7 @@ test('a backup from an older Kit is brought up to date', async () => {
   await exportHost(dir, join(tmp, 'older.bgcbackup'));
   await importHost(join(tmp, 'older.bgcbackup'), join(tmp, 'upgraded'));
   const upgraded = new DatabaseSync(join(tmp, 'upgraded', 'catalog.sqlite'), { readOnly: true });
-  assert.deepEqual(upgraded.prepare('SELECT COUNT(*) AS n FROM tables WHERE started = created').get()!.n, 3);
+  assert.deepEqual(upgraded.prepare('SELECT COUNT(*) AS n FROM tables WHERE started = created').get()!.n, GAMES.length);
   upgraded.close();
 });
 
