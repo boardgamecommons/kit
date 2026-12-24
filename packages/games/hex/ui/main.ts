@@ -4,12 +4,14 @@ import { mount, painted, play } from '@boardgamecommons/presentation';
 import { art } from './art.ts';
 import { describeEvent } from './events.ts';
 import { model } from './model.ts';
+import { touch } from './touch.ts';
 
 const stones = (v: unknown) => (v as { board: { cells: (string | null)[] } }).board.cells.filter(Boolean).length;
 
 mount({
   model,
   ...painted(art),
+  touch,
   board: 'Hex board',
   describeEvent,
   story: async (frame) => (await import('./story.ts')).story(frame),

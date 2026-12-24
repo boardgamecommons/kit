@@ -70,6 +70,18 @@ animation code and no PixiJS code.
 - **`aim: true`** on a board of many small cells opens a lens under a finger, so the whole board fits a phone. Give each cell
   a `short` name.
 
+## Let players see each other's hands
+
+Give `mount()` a `touch(scene, frame)` and a finger on the bare table shows as a hand on every other screen: a tap knocks, a hold points and a
+wiggle waves. Make it with `sceneTouch`, which needs each player's place, the bare table as an ellipse, and `name(item)`.
+
+- **`name` is what keeps secrets.** Name only an item that everyone at the table sees, the same on every screen: a kind, then a number, a
+  place or a seat, such as `trick:s1`. Return `undefined` for the rest, such as a card in the hand. What a player can choose now is
+  never sent, named or not.
+- Leave out an empty place where a finger would show what the player is thinking of.
+- `fixed: true` says the board lies the same way up for everyone. Without it, a place is turned to each player's own side.
+- Test it: press every private item and every legal choice in a match from a fixed seed, and check that `touchAt` gives null.
+
 ## Tell the story when it ends
 
 Give `mount()` a `story(frame)`: `how` it was won, the two or three `turns` that swung it and each seat's `best` moment, each

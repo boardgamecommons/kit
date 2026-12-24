@@ -2,10 +2,11 @@
 // stage (PixiJS, or the Compatibility SVG renderer), the accessibility mirror and the HUD together. A game gives
 // it a model (frame to Scene), a PixiJS draw function and a Compatibility component, all reading the same Scene.
 // PixiJS and the draw function load only when a GPU tier first draws: a Compatibility device never downloads them.
-import { canonicalJson, connectToShell, useTokens, type Frame, type GameEvent, type GameStory, type GraphicsTier, type HudInfo, type HudTool, type Json, type SeatId, type Settings, type ShellBridge, type ToGame } from '@boardgamecommons/core';
+import { canonicalJson, connectToShell, useTokens, type Frame, type GameEvent, type GameStory, type GraphicsTier, type HandMoment, type HudInfo, type HudTool, type Json, type SeatId, type Settings, type ShellBridge, type ToGame } from '@boardgamecommons/core';
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type CSSProperties, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
+import { HandsLayer, makeHandsFeed, type HandsFeed, type TouchTable } from './hands/index.ts';
 import { LiveAnnouncerProvider, useLiveAnnouncer } from './live-announcer.ts';
 import { feel } from './feel.ts';
 import { anyRolled } from './roll.ts';
@@ -48,6 +49,9 @@ export interface GameUi<S extends Scene> {
    * lapses when anything happens at the table. While this stays the same, and the move stays legal, a rival's move leaves it waiting. It must
    * change with every new question, even one with the same answers. */
   decision?(frame: Frame): string | number | undefined;
+  /** What a player may be seen touching, so that others see their hand there. `sceneTouch` makes one. List only what everyone at the table
+   * sees: whatever has no name is private and never sent. Leave it out and the table shows no hands. */
+  touch?(scene: S, frame: Frame): TouchTable;
   /** Name of the board for screen readers, such as "Hex board". */
   board: string;
   /** Game-specific HUD facts above the stage (scores, seats, last trick); the status line goes to the shell banner. */
@@ -158,6 +162,13 @@ function TableTop({ surface }: { surface: Surface }) {
   return <canvas ref={ref} className="table-top" aria-hidden="true" />;
 }
 
+/** Whose hands to show, and how to send this player's, once the shell has said. */
+interface AtTable {
+  hidden: ReadonlySet<SeatId>;
+  feed: HandsFeed;
+  send?: (m: HandMoment) => void;
+}
+
 /** Draws a renderer again as the piece in the hand moves, and nothing else on the table. */
 function Holding({ hand, children }: { hand: Hand; children: (drag: Drag) => ReactNode }) {
   return children(useSyncExternalStore(hand.listen, hand.now));
@@ -194,6 +205,7 @@ function Table<S extends Scene>({
   displayOpen,
   onCloseDisplay,
   point,
+  hands,
 }: {
   ui: GameUi<S>;
   Stage: Stage<S>;
@@ -208,6 +220,7 @@ function Table<S extends Scene>({
   displayOpen: boolean;
   onCloseDisplay: () => void;
   point: Point;
+  hands: AtTable | null;
 }) {
   const decision = ui.decision?.(sent.frame);
   const was = useRef<Decision>(undefined);
@@ -299,6 +312,8 @@ function Table<S extends Scene>({
   const extra = ui.useExtra ? ui.useExtra(msg) : undefined;
   // Dragging and aiming re-render many times a second; the Scene stays the same one until the game or the layout changes.
   const scene = useMemo(() => ui.model(msg, narrow, local, extra), [ui, msg, narrow, local, extra, themeTick]);
+  const touch = useMemo(() => (hands ? ui.touch?.(scene, msg.frame) : undefined), [ui, scene, msg.frame, hands === null]);
+  const names = useMemo(() => buildSeatNames(msg.frame), [msg.frame]);
   const logSummaries = useMemo(() => {
     if (!ui.describeEvent) return undefined;
     const seatNames = buildSeatNames(msg.frame);
@@ -349,6 +364,8 @@ function Table<S extends Scene>({
     if (to) tableRef.current!.querySelector<HTMLElement>(`[data-item="${CSS.escape(to.id)}"]`)?.focus();
   }, [point.focus]);
   const fineMinWidth = minWidthFine(scene);
+  // The lens picks the nearest place, so a finger can use a board drawn at any size.
+  const aimed = scene.aim ? '0px' : undefined;
   return (
     <LiveAnnouncerProvider>
       <Said ui={ui} frame={msg.frame} />
@@ -360,7 +377,7 @@ function Table<S extends Scene>({
           </div>
         )}
         <div className="stage-area" ref={area} data-scroll-x>
-          <div className="stage" data-renderer={tier === 'compatibility' ? 'compat' : 'pixi'} data-tier={tier} style={{ '--aspect': scene.width / scene.height, '--min-width': scene.minWidth && `${scene.minWidth}px`, '--min-width-fine': fineMinWidth !== undefined ? `${fineMinWidth}px` : undefined } as CSSProperties}>
+          <div className="stage" data-renderer={tier === 'compatibility' ? 'compat' : 'pixi'} data-tier={tier} style={{ '--aspect': scene.width / scene.height, '--min-width': scene.minWidth ? `${scene.minWidth}px` : aimed, '--min-width-fine': fineMinWidth !== undefined ? `${fineMinWidth}px` : undefined } as CSSProperties}>
             {tier === 'compatibility' ? (
               <Holding hand={hand}>{(drag) => <ui.Compat scene={scene} drag={drag} contrast={contrast} pointer={pointer} textScale={textScale} />}</Holding>
             ) : (
@@ -375,6 +392,9 @@ function Table<S extends Scene>({
             {scene.figures && <Suspense fallback={null}><Figures scene={scene} frame={msg.frame} /></Suspense>}
             {scene.labels && <Labels scene={scene} labels={scene.labels} pointer={pointer} textScale={textScale} />}
             <Mirror scene={scene} label={ui.board} onPick={pick} onConfirm={msg.pending === null ? undefined : confirm} hand={hand} onDrop={dropOn} onAim={setAim} pointer={pointer} />
+            {hands && touch && (
+              <HandsLayer table={touch} width={scene.width} height={scene.height} seats={msg.frame.seats} me={msg.frame.seat} hidden={hands.hidden} feed={hands.feed} send={hands.send} nameOf={(seat) => names[seat] ?? seat} contrast={contrast} />
+            )}
             {point.ids.length > 0 && <Pointed scene={scene} ids={point.ids} place={place} />}
             {aim && ui.Lens && <ui.Lens scene={scene} aim={aim} contrast={contrast} textScale={textScale} />}
           </div>
@@ -395,6 +415,8 @@ export function mount<S extends Scene>(ui: GameUi<S>): void {
   let lastMsg: ToGame | null = null;
   let displayOpen = false;
   let point: Point = { ids: [], focus: 0 };
+  let hands: AtTable | null = null;
+  const feed = makeHandsFeed();
   const propose = (m: Json, about?: string) => shell?.propose(m, about);
   const cancel = () => shell?.cancel();
   const confirm = () => shell?.confirm();
@@ -423,6 +445,7 @@ export function mount<S extends Scene>(ui: GameUi<S>): void {
             render();
           }}
           point={point}
+          hands={hands}
         />,
       ),
     );
@@ -443,6 +466,11 @@ export function mount<S extends Scene>(ui: GameUi<S>): void {
     if (document.documentElement.dataset.muted === 'true') setMuted(true);
     s.onPoint((ids, focus) => {
       point = { ids, focus: point.focus + (focus ? 1 : 0) };
+      render();
+    });
+    s.onHands((m) => {
+      if (m.t === 'hand') return feed.hear(m.seat, m.hand);
+      hands = { hidden: new Set(m.hidden), feed, send: m.share ? s.sendHand : undefined };
       render();
     });
     s.onTool((id) => {

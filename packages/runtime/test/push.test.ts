@@ -259,6 +259,41 @@ test('the player whose turn opens the match is alerted when the last friend join
   );
 });
 
+test('a player whose pages are all hidden is alerted, and one with a page on show is not', async () => {
+  const sent: PushSendRequest[] = [];
+  await withPushStack({ onSend: async (req) => (sent.push(req), { status: 201 }) }, async (stack) => {
+    const { linkToken } = await push(stack, `${root}/packages/games/hex`);
+    const { tableId } = await createTable(stack, linkToken, 2, [], { turnSeconds: 86_400 });
+    const [s0, s1] = [await joinSeat(stack, tableId, 'alice'), await joinSeat(stack, tableId, 'bob')];
+    await api(stack, 'PUT', `/api/v1/tables/${tableId}/push-subscription`, { token: s1.token, subscription: await makeFakeSubscription() });
+    const alice = new Seat(stack, tableId, s0.token);
+    const phone = new Seat(stack, tableId, s1.token);
+    const laptop = new Seat(stack, tableId, s1.token);
+    let frame = await alice.connect();
+    await Promise.all([phone.connect(), laptop.connect()]);
+    let n = 0;
+    const move = async (from: Seat) => {
+      from.send({ t: 'move', move: frame.legalMoves[0], clientMoveId: `m-${++n}` });
+      const seen = await Promise.all([alice, phone].map((s) => s.frameAtLeast(n)));
+      frame = seen.find((f) => f.legalMoves.length > 0)!;
+      await new Promise((r) => setTimeout(r, 150)); // an alert is sent after the move
+    };
+
+    phone.send({ t: 'presence', status: 'away' });
+    await move(alice);
+    assert.equal(sent.length, 0, 'the laptop shows the table');
+    await move(phone);
+    laptop.send({ t: 'presence', status: 'away' });
+    await move(alice);
+    assert.deepEqual(sent.map((p) => [p.seat, p.payload.kind]), [['s1', 'turn']]);
+    await move(phone);
+    phone.send({ t: 'presence', status: 'here' });
+    await move(alice);
+    assert.equal(sent.length, 1, 'the phone shows the table again');
+    for (const s of [alice, phone, laptop]) s.close();
+  });
+});
+
 test('MatchRoom sends one pre-timeout warning push at 25% remaining before auto-playing on timeout', async () => {
   const sent: PushSendRequest[] = [];
 

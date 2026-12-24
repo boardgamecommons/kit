@@ -133,7 +133,7 @@ test("a press on the board while a bot's move waits lands on the player's own tu
         window.WebSocket = class extends WebSocket {
           constructor(...from: ConstructorParameters<typeof WebSocket>) {
             super(...from);
-            this.addEventListener('message', ({ data }) => ((window as any).__newest = JSON.parse(data).frame?.seq ?? (window as any).__newest));
+            this.addEventListener('message', ({ data }) => ((window as any).__newest = JSON.parse(data).frame ?? (window as any).__newest));
           }
         };
       });
@@ -141,14 +141,17 @@ test("a press on the board while a bot's move waits lands on the player's own tu
       await waitYourTurn(page);
       const cells = board(page).locator('[data-move-index]');
       const spot = async (i: number) => (await cells.nth(i).boundingBox())!;
-      const [middle, corner] = [await spot(60), await spot(1)];
+      const [middle, ...corners] = [await spot(60), await spot(1), await spot(119)];
       await page.mouse.click(middle.x + middle.width / 2, middle.y + middle.height / 2);
       await confirmMove(page);
       await waitSeq(page, 1);
       assert.equal(await page.getByTestId('seat-view').getAttribute('data-your-turn'), 'false');
-      await page.mouse.move(corner.x + corner.width / 2, corner.y + corner.height / 2);
       // A press while the bot still thinks is not on the player's turn: there is no move waiting yet.
-      await page.waitForFunction(() => (window as any).__newest === 2);
+      await page.waitForFunction(() => (window as any).__newest?.seq === 2);
+      // The bot may have played on the very space the test would press, and that press is refused.
+      const taken = await page.evaluate(() => !(window as any).__newest.legalMoves.some((m: { q?: number; r?: number }) => m.q === 1 && m.r === 0));
+      const corner = corners[taken ? 1 : 0];
+      await page.mouse.move(corner.x + corner.width / 2, corner.y + corner.height / 2);
       await page.mouse.down();
       await page.waitForTimeout(80); // as long as a quick finger
       await page.mouse.up();

@@ -105,7 +105,8 @@ export function playersOn(db: Db) {
     holder,
     isLinked: (tableId: string, seat: string) => !!one('SELECT 1 AS n FROM seats WHERE table_id = ? AND seat = ? AND player_id IS NOT NULL', tableId, seat),
 
-    claim(playerId: string, browser: Browser, { tableId, token }: Claim, now: number): ClaimResult {
+    /** `fresh`: the seat was taken this moment, so nobody has connected at it yet. */
+    claim(playerId: string, browser: Browser, { tableId, token }: Claim, now: number, fresh = false): ClaimResult {
       return db.transaction(() => {
         if (!greet(playerId, browser)) return 'ended';
         const held = holder(tableId, token);
@@ -122,7 +123,7 @@ export function playersOn(db: Db) {
         run('UPDATE push_subscriptions SET device_id = ? WHERE table_id = ? AND seat = ?', browser.deviceId, tableId, held.seat);
         giveToken(tableId, held.seat, browser.deviceId, token, now);
         // A connection opened before says nothing of its browser, so ending one could not close it.
-        run('INSERT OR REPLACE INTO seat_devices (token_hash, table_id, seat, device_id, created, ended) VALUES (?, ?, ?, ?, ?, ?)', opensNothing('linked'), tableId, held.seat, EVERYONE, now, now);
+        if (!fresh) run('INSERT OR REPLACE INTO seat_devices (token_hash, table_id, seat, device_id, created, ended) VALUES (?, ?, ?, ?, ?, ?)', opensNothing('linked'), tableId, held.seat, EVERYONE, now, now);
         return 'linked';
       });
     },

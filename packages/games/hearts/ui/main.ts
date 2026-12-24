@@ -7,6 +7,7 @@ import { art } from './art.ts';
 import { describeEvent, sayEvent } from './events.ts';
 import { Hud } from './hud.tsx';
 import { model, type LastTrick } from './model.ts';
+import { touch } from './touch.ts';
 
 type HeartsView = { handNo: number; phase: string; tricksDone: number; trick: unknown[]; lastTrick: LastTrick | null };
 const played = (v: unknown) => (v as HeartsView).trick.length;
@@ -55,6 +56,7 @@ mount({
   model,
   useExtra: useTrickHold,
   ...painted(art),
+  touch,
   Hud,
   board: 'Hearts table',
   // Everyone passes at once.

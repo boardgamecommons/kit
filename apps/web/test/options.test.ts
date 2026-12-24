@@ -44,8 +44,7 @@ test('options stay folded, are set by keyboard, and are said on the invite, at t
       assert.ok(replay.log.length <= 50, 'a 7×7 board holds 49 stones and one swap');
 
       await page.goto(`${stack.shellUrl}/t/${all.body.tableId}?watch=1`);
-      await page.locator('[data-testid=post-game-summary]').waitFor();
-      assert.match((await page.locator('[data-testid=post-game-summary]').textContent())!, /Board size 7/);
+      await page.locator('[data-testid=post-game-summary]', { hasText: 'Board size 7' }).waitFor(); // the options come with the table's details, after its board
       await page.locator('[data-testid=summary-close]').click();
       await openDrawer(page);
       assert.equal(await page.locator('.side [data-testid=table-options]').first().textContent(), 'Board size 7');

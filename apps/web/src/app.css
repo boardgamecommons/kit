@@ -856,6 +856,8 @@ form .playing-as, .dock .playing-as { margin: 0; overflow-wrap: anywhere; }
   border-left: 4px solid var(--shell-legal, var(--bgc-legal));
   box-shadow: var(--bgc-chrome-highlight, none), 0 10px 28px rgb(0 0 0 / 0.42);
 }
+/* Behind the end screen or the drawer, which make it inert. */
+.rematch-banner[inert] { z-index: 2; }
 .rematch-banner-copy { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .rematch-banner-copy p { margin: 0; font-size: var(--bgc-text-sm); line-height: 1.35; }
 .rematch-banner-icon { flex: none; color: var(--shell-legal, var(--bgc-legal)); }
@@ -1054,6 +1056,9 @@ html.immersive .side .invite .url, html.immersive .side .invite .invite-status {
 .seats .shape { color: var(--seat); font-size: 1.05em; flex: none; }
 .seat-figure { --tone: var(--seat); --deep: color-mix(in srgb, var(--seat) 38%, #0b0f0d); flex: none; width: 40px; height: 50px; }
 .seat-figure svg { display: block; width: 100%; height: 100%; overflow: visible; transform: translateY(-9%); }
+.figure-choice > div { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: var(--bgc-space-2); margin: var(--bgc-space-2) 0 var(--bgc-space-4); }
+.figure-choice > div > button { flex-direction: column; gap: 2px; padding: var(--bgc-space-2) 4px; font-size: var(--bgc-text-sm); }
+.figure-choice > div > button[aria-pressed="true"] { border-color: var(--shell-accent, var(--bgc-accent)); box-shadow: inset 0 0 0 1px var(--shell-accent, var(--bgc-accent)); }
 .seat-figure :is(.ring, .talk) { display: none; }
 .seats .who { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .seats li[data-bot="true"] .who { font-weight: 600; }
@@ -1502,6 +1507,7 @@ html.immersive .side .invite .url, html.immersive .side .invite .invite-status {
 }
 .summary-actions { display: flex; flex-wrap: wrap; gap: var(--bgc-space-2); }
 .summary-share .summary-actions { justify-content: flex-end; }
+.summary-seats { display: grid; place-items: center; min-height: var(--bgc-target); padding-inline: var(--bgc-space-3); color: var(--shell-ink-soft, var(--bgc-ink-soft)); }
 @media (max-height: 500px) and (min-width: 600px) {
   .summary-share { grid-template-columns: auto minmax(0, 1fr); align-items: end; }
   .summary-share-image { grid-row: 1 / span 2; height: 46dvh; }
@@ -1511,7 +1517,10 @@ html.immersive .side .invite .url, html.immersive .side .invite .invite-status {
   .summary-dialog { padding: var(--bgc-space-4); gap: var(--bgc-space-3); }
   .summary-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   /* Share board can go when there is no picture to share. Rematch keeps its width, so no other button takes its place. */
-  .summary-actions > .primary:is(:only-child, :has(+ a)), .summary-actions > a:last-child { grid-column: 1 / -1; }
+  .summary-actions > .primary:is(:only-child, :has(+ a)), .summary-actions > a:last-child,
+  .summary-actions > :is([data-testid="summary-swap"], .summary-seats) + button:last-child { grid-column: 1 / -1; }
+  .summary-standings :is(th, td) { padding-inline: var(--bgc-space-2); }
+  .summary-standings .col-rank { width: 2.75rem; }
   .view-summary-btn { padding: 0 8px !important; }
 }
 @media (prefers-reduced-transparency: reduce) {

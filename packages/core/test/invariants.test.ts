@@ -2,13 +2,15 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import hearts from '@boardgamecommons/game-hearts';
 import hex from '@boardgamecommons/game-hex';
+import go from '@boardgamecommons/game-go';
+import reversi from '@boardgamecommons/game-reversi';
 import terraces from '@boardgamecommons/game-terraces';
 import {
   act, botMove, canonicalJson, createRng, frameFor, hostOf, playBots, replay, sha256Hex, startMatch, stateHash,
   type Game, type GameHost, type Json, type MatchInit, type SeatId,
 } from '../src/index.ts';
 
-const GAMES: Game[] = [hearts as unknown as Game, hex as unknown as Game, terraces as unknown as Game];
+const GAMES: Game[] = [hearts as unknown as Game, hex as unknown as Game, terraces as unknown as Game, go, reversi as unknown as Game];
 const seatsOf = (game: Game): SeatId[] => Array.from({ length: game.maxSeats }, (_, i) => `s${i}`);
 const seedHex = (suite: string, gameId: string, seed: number) => sha256Hex(`invariants:${suite}:${gameId}:${seed}`);
 const failCtx = (gameId: string, seed: number, seq: number, msg: string) => `[${gameId} seed=${seed} seq=${seq}] ${msg}`;
@@ -93,7 +95,8 @@ test('undo barriers: randomized undo restores stateHash before reveals and is re
     }
 
     assert.ok(sawAcceptedUndo, failCtx(game.id, 0, 0, 'never exercised an accepted undo'));
-    if (game.id !== 'hex') assert.ok(sawRevealBarrier, failCtx(game.id, 0, 0, 'never encountered a reveal barrier'));
+    // Hex, Go and Reversi hide nothing.
+    if (!['hex', 'go', 'reversi'].includes(game.id)) assert.ok(sawRevealBarrier, failCtx(game.id, 0, 0, 'never encountered a reveal barrier'));
   }
 });
 
