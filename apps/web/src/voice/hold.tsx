@@ -124,11 +124,15 @@ export function HoldToTalk({ onNote, onTalking, onActive, onProblem, muted = fal
     go('ending');
     const note = await rec.stop().catch(() => null);
     go('idle');
-    if (!note || note.silent) return props.current.onProblem(SAYS[note ? 'silent' : 'unreadable']);
-    cue('send', props.current.muted);
-    props.current.onNote(note);
+    if (!note || note.silent) props.current.onProblem(SAYS[note ? 'silent' : 'unreadable']);
+    else {
+      cue('send', props.current.muted);
+      props.current.onNote(note);
+    }
+    if (press.current) void again.current(false); // pressed again while the last of the sound came in
   }, [go]);
 
+  const again = useRef<(handsFree: boolean) => Promise<unknown>>(async () => {});
   const begin = async (handsFree: boolean) => {
     if (live.current.phase !== 'idle') return;
     const take = ++live.current.take;
@@ -185,6 +189,8 @@ export function HoldToTalk({ onNote, onTalking, onActive, onProblem, muted = fal
     cue('start', props.current.muted);
     go(press.current && !handsFree ? 'held' : 'free');
   };
+
+  again.current = begin;
 
   const move = useCallback((x: number, y: number) => {
     if (live.current.phase !== 'held') return;
@@ -283,7 +289,7 @@ export function HoldToTalk({ onNote, onTalking, onActive, onProblem, muted = fal
   }, [phase]);
 
   const onPointerDown = (e: PointerEvent) => {
-    if (e.button || press.current || disabled || phase !== 'idle') return;
+    if (e.button || press.current || disabled || (phase !== 'idle' && phase !== 'ending')) return;
     press.current = { id: e.pointerId, x: e.clientX, y: e.clientY, at: performance.now() };
     void begin(false);
   };
