@@ -4,6 +4,7 @@
 import { DndContext, PointerSensor, useDraggable, useSensor, useSensors, type DragStartEvent } from '@dnd-kit/core';
 import { useEffect, useRef, useSyncExternalStore, type CSSProperties, type MouseEvent, type PointerEvent } from 'react';
 import { restOn, targetsOf, type Hand } from './hand.ts';
+import { useBoardKeys } from './keys.ts';
 import { motionOff } from './motion-setting.ts';
 import { pressable } from './point.ts';
 import type { Pointer } from './pointer.ts';
@@ -28,13 +29,14 @@ function Target({ scene, item, onPick, onConfirm, pointer }: { scene: Scene; ite
   const data = Object.fromEntries(Object.entries(item.data ?? {}).map(([k, v]) => [`data-${k}`, v]));
   // Something to pick up that is no choice by itself, such as your heap of stones. Its places have the buttons, so screen readers skip it.
   if (!pressable(item)) return <div ref={drag.setNodeRef} className={held ? 'mirror-handle' : 'mirror-zone'} style={place(scene, item)} aria-hidden="true" data-drag={held || undefined} {...data} {...(held ? drag.listeners : {})} />;
+  const name = targetAriaLabel(item.label, item.tag);
   return (
     <button
       ref={drag.setNodeRef}
       type="button"
       className="mirror-target"
       style={place(scene, item)}
-      aria-label={targetAriaLabel(item.label, item.tag)}
+      aria-label={name}
       aria-pressed={Boolean(item.selected || item.pressed)}
       data-item={item.id}
       data-move-index={item.moveIndex}
@@ -56,6 +58,8 @@ function Target({ scene, item, onPick, onConfirm, pointer }: { scene: Scene; ite
       onFocus={(e) => e.currentTarget.matches(':focus-visible') && pointer?.set(item.id)}
       onBlur={() => pointer?.id === item.id && pointer.set(null)}
     >
+      {/* Chrome on Android gives TalkBack no name for a pressed or unpressed button with nothing written in it, whatever its label. */}
+      <span className="sr-only">{name}</span>
       {item.tag && <span className="card-tag" aria-hidden="true">{item.tag}</span>}
     </button>
   );
@@ -211,10 +215,11 @@ export function Mirror({ scene, label, hand, onPick, onConfirm, onDrop, onAim, p
     // The browser's own click follows a lift; the lens has already chosen. Enter and a screen reader's press have no click count.
     onClickCapture: (e: MouseEvent<HTMLElement>) => e.detail > 0 && performance.now() - lifted.current < 500 && e.stopPropagation(),
   };
+  const keys = useBoardKeys(root, scene.items);
   const facts = scene.items.filter((i) => !pressable(i));
   return (
     <DndContext sensors={sensors} onDragStart={start} onDragEnd={end} onDragCancel={() => letGoOf.current?.()} accessibility={{ restoreFocus: true, announcements: QUIET, screenReaderInstructions: { draggable: 'Press to choose it, or drag it onto the table.' } }}>
-      <div ref={root} className="mirror" role="group" data-aim={scene.aim || undefined} {...aim} aria-label={label} aria-describedby="board-facts">
+      <div ref={root} className="mirror" role="group" {...keys} data-aim={scene.aim || undefined} {...aim} aria-label={label} aria-describedby="board-facts">
         <p id="board-facts" hidden>
           {facts.map((i) => i.label).filter(Boolean).join('. ')}
         </p>
