@@ -98,7 +98,8 @@ export interface Game<S extends Json = Json, M extends Json = Json, V extends Js
   getLegalMoves(state: S, seat: SeatId): M[];
   /** For moves too many to list, such as a flick at any angle: whether `seat` may make one that `getLegalMoves` left out. `getLegalMoves` then
    * returns a sample, at least one whenever the seat is active, for bots, lessons and random play. `view` is what `projectView` gives the seat,
-   * so a refusal can't tell the player anything hidden. The move comes from the player unchecked and goes into the log as it is: check
+   * so this answer can't tell the player anything hidden; the reason for a refusal is still `applyMove`'s `error`, which must say only what
+   * the seat can see. `applyMove` has to play whatever this allows. The move comes from the player unchecked and goes into the log as it is: check
    * every field, and refuse one with a field you don't know. Only `true` allows it. A listed move is never asked about. */
   allowsMove?(view: V, seat: SeatId, move: Json): boolean;
   applyMove(state: S, seat: SeatId, move: M, rng: Rng): MoveResult<S>;

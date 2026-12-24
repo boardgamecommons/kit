@@ -118,7 +118,7 @@
         "startLesson": "(host: GameHost, tutorial: Tutorial, version: string) => Promise<Lesson>",
         "startMatch": "(host: GameHost, init: MatchInit) => Promise<MatchRecord>",
         "stateHash": "(state: Json) => string",
-        "Status": "interface Status { activeSeats: SeatId[]; outcome: Outcome | null; publicReplay?: false; turnSeconds?: number | null; phaseKey?: string; teams?: Record<SeatId, string>; teamChat?: SeatId[]; }",
+        "Status": "interface Status { activeSeats: SeatId[]; outcome: Outcome | null; publicReplay?: false; turnSeconds?: number | null; phaseKey?: string; teams?: Record<SeatId, string>; teamChat?: SeatId[]; unlisted?: true; }",
         "StoryAnswer": "type StoryAnswer = { story: GameStory | null; picture: Blob | null; };",
         "storyFrame": "(frame: Frame, names?: Record<string, string> | undefined) => Frame | null",
         "StoryMoment": "interface StoryMoment { seq: number; text: string; }",

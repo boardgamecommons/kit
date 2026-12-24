@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import fixture, { type State } from '../../../checks/fixtures/thrower/src/index.ts';
-import { act, admit, callGame, frameFor, hostOf, replay, startMatch, stateHash, type Game, type Json, type SeatId } from '../src/index.ts';
+import { act, admit, checkTutorial, playInLesson, startLesson, callGame, frameFor, hostOf, replay, startMatch, stateHash, type Game, type Json, type SeatId } from '../src/index.ts';
 
 const asked: { view: Json; seat: SeatId; move: Json }[] = [];
 /** The fixture, writing down what it is asked. */
@@ -57,7 +57,7 @@ test('only small, plain JSON reaches the game', () => {
     'a prototype': JSON.parse('{"__proto__": {"far": 1}}'),
     nothing: undefined,
   };
-  const easy = { ...thrower, allowsMove: (...a: [Json, SeatId, Json]) => (asked.push({ view: a[0], seat: a[1], move: a[2] }), true) };
+  const easy = { ...thrower, applyMove: (s: State) => ({ ok: true, state: s, events: [] }), allowsMove: (...a: [Json, SeatId, Json]) => (asked.push({ view: a[0], seat: a[1], move: a[2] }), true) };
   for (const [name, move] of Object.entries(big)) {
     asked.length = 0;
     assert.equal(apply(easy, move).legal, false, name);
@@ -96,4 +96,46 @@ test('admission plays from the listed moves, and refuses a game that lists none'
   assert.deepEqual((await admit(hostOf(as(thrower)), seats)).problems, []);
   const { problems } = await admit(hostOf(as({ ...thrower, getLegalMoves: () => [] })), seats, { matches: 1 });
   assert.match(problems[0].message, /no active seat has a legal move/);
+});
+
+test('a move the rules allowed and then could not play fails in fixed words, whatever they say', () => {
+  const says = { ok: false as const, error: 'hidden: secret-7' };
+  const throws = () => { throw new Error('hidden: secret-7'); };
+  for (const applyMove of [() => says, throws]) assert.throws(() => apply({ ...thrower, applyMove }, { kind: 'throw', far: 500 }), { message: "The game's rules allowed this move and then could not play it." });
+  // A listed move keeps the behaviour it has always had.
+  assert.deepEqual(apply({ ...thrower, applyMove: () => says }, { kind: 'throw', far: 1 }), { ...says, legal: true });
+});
+
+test('what the game does to the view and move it is asked about changes nothing', () => {
+  const rude = { ...fixture, projectView: (s: State) => s, allowsMove: (view: any, _: SeatId, move: any) => ((view.at = 9e9), (move.far = 9), true) };
+  assert.equal((apply(rude, { kind: 'throw', far: 500 }) as unknown as { state: State }).state.at, 500);
+});
+
+test("admission plays the bots' unlisted moves, and refuses a game that takes unknown fields", async () => {
+  const blurts = { ...fixture, applyMove: (s: State, seat: SeatId, m: any, rng: any) => { const r = fixture.applyMove(s, seat, m, rng); return r.ok && m.far > 2 ? { ...r, events: [{ type: 'thrown', note: s.secret }] } : r; } };
+  assert.match((await admit(hostOf(as(blurts)), seats, { matches: 1 })).problems[0].message, /secret-/);
+  const loose = { ...fixture, allowsMove: (_v: Json, _s: SeatId, m: any) => Number.isInteger(m.far), applyMove: (s: State, _s: SeatId, m: any) => ({ ok: true, state: { ...s, turn: s.turn + 1, at: s.at + m.far }, events: [] }) };
+  assert.match((await admit(hostOf(as(loose)), seats, { matches: 1 })).problems[0].message, /refuse unknown fields/);
+});
+
+test('a lesson can ask for an unlisted move, and never leads into a dead end', async () => {
+  // Past 1000 nobody may throw but by 1 or 2, and past 5000 not at all: there the next step can't be played.
+  const allowsMove = (v: any, s: SeatId, m: Json) => v.at <= 1000 && fixture.allowsMove!(v, s, m);
+  const fussy = { ...fixture, allowsMove, getLegalMoves: (s: State, seat: SeatId) => (s.at > 5000 ? [] : fixture.getLegalMoves(s, seat)) };
+  const host = hostOf(as(fussy));
+  const lesson = {
+    seats: 2, seed: 'x', steps: [
+      { text: 'Throw.', moves: [{ kind: 'throw' }], instead: 'Not so far.' },
+      { others: [{ seat: 's1', move: { kind: 'throw', far: 1 } }], text: 'Now exactly 500.', moves: [{ kind: 'throw', far: 500 }] },
+      { text: 'Done.' },
+    ],
+  };
+  assert.deepEqual((await checkTutorial(host, lesson)).problems, []);
+  const l = await startLesson(host, lesson, 'x');
+  const far = (n: number) => playInLesson(host, l, { kind: 'throw', far: n });
+  assert.deepEqual(await far(9000), { ok: false, error: 'Not so far.' }, "the other seat's move could not be played");
+  assert.deepEqual(await far(1000), { ok: false, error: 'Not so far.' }, 'the next step could not be played');
+  const on = await far(900);
+  assert.ok(on.ok);
+  assert.ok((await playInLesson(host, on.lesson, { kind: 'throw', far: 500 })).ok);
 });

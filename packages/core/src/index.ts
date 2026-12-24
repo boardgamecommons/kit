@@ -31,6 +31,8 @@ export interface Status {
   teams?: Record<SeatId, string>;
   /** Seats that may write to their team alone now. */
   teamChat?: SeatId[];
+  /** The game takes moves it doesn't list (Game.allowsMove). For admission; no frame carries it. */
+  unlisted?: true;
 }
 
 export type HostView = Status & { view: Json; legalMoves: Json[]; tableBallot?: TableBallot };
@@ -70,17 +72,21 @@ function plainMove(move: unknown): boolean {
   return plain(move);
 }
 
-/** Whether the game takes a move it doesn't list. It is asked with what the seat sees, so its answer can't tell the player more than that. */
+/** Whether the game takes a move it doesn't list. It is asked with a copy of what the seat sees, so its answer can't tell the player more than
+ * that, and nothing it does to the copy reaches the match. */
 function allowed(game: Game, state: Json, seat: SeatId, move: Json): boolean {
   if (!game.allowsMove || !plainMove(move) || !game.activeSeats(state).includes(seat)) return false;
-  const view = game.projectView(state, seat);
+  const asked = JSON.stringify([game.projectView(state, seat), move]);
   try {
-    return game.allowsMove(view, seat, move) === true;
+    const [view, copy] = JSON.parse(asked);
+    return game.allowsMove(view, seat, copy) === true;
   } catch {
     return false;
   }
 }
 
+/** Said when the rules allowed a move they can't play, in place of their own words. */
+const BROKEN = "The game's rules allowed this move and then could not play it.";
 const NOT_LEGAL = 'That move is not one of your legal moves right now.';
 
 /** The same rng, telling `used` when it is asked for anything. */
@@ -111,6 +117,7 @@ export function callGame(game: Game, op: string, a: any): Json {
     }
     if (game.teams) res.teams = game.teams(state);
     if (game.teamChat) res.teamChat = game.teamChat(state);
+    if (game.allowsMove) res.unlisted = true;
     const problem = teamsProblem(res.teams, res.teamChat) ?? outcomeProblem(res.outcome);
     if (problem) throw new Error(problem);
     return res;
@@ -124,7 +131,8 @@ export function callGame(game: Game, op: string, a: any): Json {
     }
     case 'apply': {
       const legalMoves = game.getLegalMoves(a.state, a.seat);
-      const legal = legalMoves.some((m) => jsonEqual(m, a.move)) || allowed(game, a.state, a.seat, a.move);
+      const listed = legalMoves.some((m) => jsonEqual(m, a.move));
+      const legal = listed || allowed(game, a.state, a.seat, a.move);
       let res: MoveResult<Json>;
       let drew = false;
       try {
@@ -132,10 +140,13 @@ export function callGame(game: Game, op: string, a: any): Json {
       } catch (e) {
         // A malformed move may trip the game's code; that is just an illegal move. A legal move that throws
         // is a game fault or a sandbox limit (stack, CPU, memory), which must reach the caller as such.
-        if (legal) throw e;
+        if (listed) throw e;
+        if (legal) throw new Error(BROKEN);
         res = { ok: false, error: NOT_LEGAL };
       }
       if (!legal) return { ok: false, legal, error: !res.ok && typeof res.error === 'string' && res.error.trim() ? res.error : NOT_LEGAL };
+      // A player can try a million of these, looking for one whose failure tells them something.
+      if (!listed && !res.ok) throw new Error(BROKEN);
       return { ...res, legal, ...(drew ? { drew } : {}) } as unknown as Json;
     }
     case 'view': {
