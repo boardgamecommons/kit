@@ -174,6 +174,82 @@ test('a voice note never goes out by surprise', { timeout: 240_000 }, async (t) 
         assert.match(host.paths.at(-1)!, /\/voice\/n1%2F\.\.%2Fx$/);
       });
 
+      await t.test('a phone that moves while its player talks shakes nothing, and shakes the table again afterwards', async () => {
+        const { host, open } = await table(stack, linkToken);
+        const page = await open(b, 'Ana', { ...phone, before: (p) => p.addInitScript(() => {
+          if (origin !== 'null') return;
+          const post = MessagePort.prototype.postMessage;
+          MessagePort.prototype.postMessage = function (this: MessagePort, ...args: any) {
+            if (args[0]?.t === 'ready') (window as any).shell = this;
+            return post.apply(this, args);
+          };
+        }) });
+        await open(b, 'Ben');
+        const board = page.frames().find((f) => f !== page.mainFrame())!;
+        const piece = (on: boolean) => board.evaluate((on) => (window as any).shell.postMessage({ t: 'holding', on }), on);
+        const swing = () => page.evaluate(async () => {
+          for (let t = 0; t < 1200; t += 16) {
+            const x = Math.sin((t / 1000) * 4 * 2 * Math.PI) * 25;
+            dispatchEvent(Object.assign(new Event('devicemotion'), { accelerationIncludingGravity: { x, y: 0, z: 9.8 } }));
+            await new Promise((done) => setTimeout(done, 16));
+          }
+        });
+        const shakes = () => host.told.filter((m) => m.t === 'shake').length;
+        await openDrawer(page);
+        await page.getByTestId('shake-table').waitFor(); // this game can be shaken
+        await page.locator('.side-close').click();
+
+        const box = (await talkButton(page).boundingBox())!;
+        await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        await page.mouse.down();
+        await swing();
+        await phase(page, 'held');
+        await page.mouse.up();
+        await sent(page, host, 1);
+        assert.equal(shakes(), 0, 'while a finger holds the button');
+
+        // Playing on while talking: the piece is down, and they talk on.
+        await handsFree(page);
+        await piece(true);
+        await piece(false);
+        await page.waitForTimeout(1200);
+        await swing();
+        assert.equal(shakes(), 0, 'hands-free, after a piece was put down');
+        await page.getByTestId('talk-delete').click();
+        await phase(page, 'idle');
+
+        await page.waitForTimeout(1200);
+        await swing();
+        assert.equal(shakes(), 1, 'once they have stopped');
+      });
+
+      await t.test('the talk button and the table’s own gestures keep out of each other’s way on a phone', async () => {
+        const { open } = await table(stack, linkToken);
+        await open(b, 'Ben');
+        for (const viewport of [phone.viewport, { width: 844, height: 390 }]) {
+          const page = await open(b, 'Ana', { viewport, hasTouch: true, isMobile: true });
+          await talkButton(page).waitFor();
+          const shots = process.env.SHOTS;
+          if (shots) await page.screenshot({ path: `${shots}/gestures-${viewport.width}-closed.png` });
+          await openDrawer(page);
+          const names = ['shake-table', 'high-five'];
+          await page.getByTestId('high-five').scrollIntoViewIfNeeded();
+          await page.waitForTimeout(400);
+          if (shots) await page.screenshot({ path: `${shots}/gestures-${viewport.width}.png` });
+          const seen = await page.evaluate((names) => names.map((id) => {
+            const el = document.querySelector(`[data-testid=${id}]`)!, { left, top, right, bottom, height } = el.getBoundingClientRect();
+            const corners = [[left + 4, top + 8], [right - 4, top + 8], [left + 4, bottom - 8], [right - 4, bottom - 8]];
+            return { height, clear: corners.every(([x, y]) => el.contains(document.elementFromPoint(x, y))) };
+          }), names);
+          for (const s of seen) assert.ok(s.clear && s.height >= 44, `${viewport.width}: ${JSON.stringify(seen)}`);
+          // The drawer goes to show the shake, and the button is ready again.
+          await page.getByTestId('high-five').click();
+          await page.locator('#table-drawer[data-open="true"]').waitFor({ state: 'detached' });
+          await page.getByTestId('talk-button').and(page.locator(':enabled')).click({ trial: true });
+          await page.context().close();
+        }
+      });
+
       await t.test('no button once the seat has gone to a bot', async () => {
         const { open } = await table(stack, linkToken);
         const page = await open(b, 'Ana');

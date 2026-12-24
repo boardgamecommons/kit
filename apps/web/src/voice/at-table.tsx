@@ -51,6 +51,8 @@ export interface TalkBarProps {
   /** How loud a player's voice is now, for the figure at their seat. `seat` is null for this player. 0 ends it. */
   onTalk(seat: string | null, level: number): void;
   onSettings(): void;
+  /** From the first touch, which is also while the browser asks for the microphone, until the recording is over. */
+  onRecording(on: boolean): void;
   /** Something lies over the bar, so nobody could stop a recording. */
   covered: boolean;
   /** The game's own sounds are off, so the button makes none either. */
@@ -144,12 +146,12 @@ function useLevel(seat: string) {
 
 type Sending = { at: 'idle' } | { at: 'checking' } | { at: 'failed'; error: string; again?: () => void };
 
-export function TalkBar({ Figure, figure, arrived, onHeard, send, load, newId, onTalk, onSettings, muted, covered, teamOnly = false }: TalkBarProps) {
+export function TalkBar({ Figure, figure, arrived, onHeard, send, load, newId, onTalk, onSettings, onRecording, muted, covered, teamOnly = false }: TalkBarProps) {
   const voices = useChanger();
   const [sending, setSending] = useState<Sending>({ at: 'idle' });
   const [recording, setRecording] = useState(false);
-  const now = useRef({ figure, send, onTalk, live: true });
-  now.current = { ...now.current, figure, send, onTalk };
+  const now = useRef({ figure, send, onTalk, onRecording, live: true });
+  now.current = { ...now.current, figure, send, onTalk, onRecording };
   useEffect(() => {
     now.current.live = true;
     if (characterVoice() && changer.state().at === 'off') changer.start({ download: false });
@@ -188,6 +190,7 @@ export function TalkBar({ Figure, figure, arrived, onHeard, send, load, newId, o
   const active = useCallback((on: boolean) => {
     if (on) inCharacter.current = changer.state().at !== 'off' || characterVoice();
     setRecording(on);
+    now.current.onRecording(on);
   }, []);
 
   const deliverNote = async (id: string, note: Recorded, changed: boolean) => {

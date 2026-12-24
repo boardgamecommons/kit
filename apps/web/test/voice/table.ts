@@ -14,6 +14,8 @@ export class Host {
   /** Every request for a recording, with the seat's token. */
   asked: string[] = [];
   paths: string[] = [];
+  /** What the pages told the room. */
+  told: any[] = [];
   private rooms = new Set<WebSocketRoute>();
   private kept = new Map<string, Buffer>();
   readonly seats: Record<string, string>;
@@ -30,6 +32,10 @@ export class Host {
     await page.routeWebSocket(/\/ws/, (ws) => {
       const room = ws.connectToServer();
       let told = false;
+      ws.onMessage((m) => {
+        this.told.push(JSON.parse(String(m)));
+        room.send(m);
+      });
       room.onMessage((m) => {
         ws.send(m);
         if (told) return;
