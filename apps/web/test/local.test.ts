@@ -4,7 +4,8 @@ import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { build } from 'esbuild';
-import type { BrowserContext, Page } from 'playwright-core';
+import { existsSync } from 'node:fs';
+import { firefox, webkit, type BrowserContext, type Page } from 'playwright-core';
 import { Miniflare } from 'miniflare';
 import { replay, stateHash, type GameHost, type MatchRecord } from '@boardgamecommons/core';
 import { createSandboxPool } from '@boardgamecommons/sandbox';
@@ -136,7 +137,7 @@ test('Hearts against bots plays to the end with no host, through a reload halfwa
 
       // What a table with nobody else at it does not offer.
       assert.equal(await page.locator('.summary-feedback').count(), 0);
-      await page.getByTestId('summary-inspect').click();
+      await page.getByTestId('summary-close').click();
       await openDrawer(page);
       for (const id of ['tab-chat', 'drawer-tab-report', 'copy-seat-link', 'invite-qr']) assert.equal(await page.getByTestId(id).count(), 0, id);
 
@@ -210,6 +211,33 @@ const rules = ({ view = 'null', apply = '', bot = '' } = {}) => `globalThis.__bg
   };
   return JSON.stringify(run());
 };`;
+
+// Other engines are stricter about what a page with no origin may do: Firefox once left every one of these on "Connecting…".
+for (const engine of [firefox, webkit]) {
+  const name = engine.name();
+  test(`every Reference game opens in ${name}, and a bot answers there`, { skip: !process.env.CI && !existsSync(engine.executablePath()) && `${name} is not installed: npx playwright-core install ${name}` }, async () => {
+    await withStack(async (stack) => {
+      const b = await engine.launch({ headless: true });
+      try {
+        await Promise.all(['hex', 'hearts', 'terraces'].map(async (game) => {
+          const { linkToken } = await push(stack, `${root}/packages/games/${game}`);
+          const page = await (await b.newContext({ viewport: { width: 412, height: 800 }, reducedMotion: 'reduce' })).newPage();
+          const errors = watch(page);
+          await start(page, stack, linkToken);
+          if (game === 'hex') {
+            await playOne(page);
+            await waitSeq(page, 2, Infinity);
+            await page.reload();
+            await waitYourTurn(page);
+          }
+          assert.deepEqual(errors, [], game);
+        }));
+      } finally {
+        await b.close();
+      }
+    });
+  });
+}
 
 test("a game on the device can't reach the site, its storage or the network, from its rules or its page", async () => {
   await withStack(async (stack) => {

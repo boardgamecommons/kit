@@ -148,10 +148,10 @@ test('a storage failure is retried, told apart from a fault in the rules, and ne
   const rules = bundle(`return 'played';`);
   const played = { status: 200, value: 'played' };
   assert.deepEqual(await post('/storage', { version: 'blip@1.0.0', failures: 1, rules }), [played, played]);
-  assert.deepEqual(await post('/storage', { version: 'down@1.0.0', failures: 3, rules }), [{ status: 503, error: 'The host could not load this game. Try again.' }, played]);
-  const stopped = { status: 503, error: 'The host could not load this game. Try again.' };
+  assert.deepEqual(await post('/storage', { version: 'down@1.0.0', failures: 3, rules }), [{ status: 503, error: 'The host could not load this game. Try again.', code: 'host' }, played]);
+  const stopped = { status: 503, error: 'The host could not load this game. Try again.', code: 'host' };
   assert.deepEqual(await post('/storage', { version: 'engine@1.0.0', failures: 0, rules, noMemory: 1 }), [stopped, played], 'nor is an engine that would not start');
-  const missing = { status: 422, error: 'The rules for gone@1.0.0 are missing.' };
+  const missing = { status: 422, error: 'The rules for gone@1.0.0 are missing.', code: 'missing' };
   assert.deepEqual(await post('/storage', { version: 'gone@1.0.0', failures: 0, rules: null }), [missing, missing]);
 });
 
@@ -160,7 +160,7 @@ test('a turn of many calls has a limit of its own', async () => {
   const answers = await post('/storage', { version: 'bots@1.0.0', failures: 0, rules, times: 12, allow: 50 });
   const stopped = answers.findIndex((a: any) => a.status !== 200);
   assert.ok(stopped > 1, `stopped at call ${stopped}`);
-  for (const a of answers.slice(stopped)) assert.deepEqual(a, { status: 422, error: "The game's rules took too long over one turn and were stopped." });
+  for (const a of answers.slice(stopped)) assert.deepEqual(a, { status: 422, error: "The game's rules took too long over one turn and were stopped.", code: 'turn' });
 });
 
 // The hosted host is held to the room's real limits: 25 ms for a move, a view or a status, 1 s for setup and bots. The

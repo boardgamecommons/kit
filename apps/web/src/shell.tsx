@@ -18,7 +18,7 @@ import { SharedBallot } from './shared-ballot.tsx';
 import { Arrival } from './arrival.tsx';
 import { LearnPage } from './lesson.tsx';
 import { OptionsFold, optionsText, optionsToSend } from './options.tsx';
-import { GameArt, KnownTable, Table, type TableInfo } from './table.tsx';
+import { GameArt, KnownTable, MoreGamesLink, Table, type MoreGames, type TableInfo } from './table.tsx';
 
 /** Detect host OS family once for HUD chrome material tokens (ADR 0007). Never branch game layouts on this. */
 function detectPlatform(): Platform {
@@ -1638,10 +1638,12 @@ const noArt = () => null;
 
 /** The table shell. `apiBase` is where /api/v1 lives: this origin unless a host names another. data-bgc-shell marks
  * the root that High Contrast always reaches, whatever theme the host sets (ticket 70). */
-export function Shell({ apiBase = '', gameArt = noArt, table = null, localPlay = false }: {
+export function Shell({ apiBase = '', gameArt = noArt, table = null, localPlay = false, moreGames }: {
   apiBase?: string;
   /** Start a table for one person and bots on this device, where it plays with no connection. */
   localPlay?: boolean;
+  /** The address of `Something else` on the end-of-game screen, for the people and the time the last game took. Without it there is no such link. */
+  moreGames?: MoreGames;
   /** A picture of a game's table, by game id. It fills the stage until the game has drawn. */
   gameArt?: (gameId: string) => ReactNode;
   /** What `GET /api/v1/tables/:id` said about the table at this address, if the host asked while serving the page. The
@@ -1654,7 +1656,7 @@ export function Shell({ apiBase = '', gameArt = noArt, table = null, localPlay =
     <GameArt value={gameArt}>
       <KnownTable value={table}>
         <div data-bgc-shell="" style={{ display: 'contents' }}>
-          <App />
+          <MoreGamesLink value={moreGames ?? null}><App /></MoreGamesLink>
         </div>
       </KnownTable>
     </GameArt>

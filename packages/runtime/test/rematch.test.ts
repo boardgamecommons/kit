@@ -175,7 +175,7 @@ test('browser rematch broadcasts live banner, joins in one click with saved nick
       assert.equal((await pageAlex.locator('[data-testid=rematch]').textContent())?.trim(), 'Join rematch');
       await pageAlex.locator('[data-testid=feedback-form]').waitFor();
       assert.equal((await pageAlex.locator('[data-testid=summary-rematch]').textContent())?.trim(), 'Join rematch');
-      await pageAlex.locator('[data-testid=summary-inspect]').click();
+      await pageAlex.locator('[data-testid=summary-close]').click();
 
       // Verify immersive viewport does not scroll and banner does not overlap the top header bar.
       const layout = await pageAlex.evaluate(() => {
@@ -203,7 +203,7 @@ test('browser rematch broadcasts live banner, joins in one click with saved nick
       assert.equal((await pageAlex.locator('[data-testid=rematch]').textContent())?.trim(), 'Join rematch');
 
       // Alex joins the rematch in one click without seeing the manual Join form.
-      await pageAlex.locator('[data-testid=summary-inspect]').click();
+      await pageAlex.locator('[data-testid=summary-close]').click();
       await pageAlex.locator('[data-testid=rematch-join]').click();
       await pageAlex.waitForURL((u) => u.pathname === `/t/${nextTableId}`);
       await pageAlex.locator('[data-testid=seated]').waitFor();

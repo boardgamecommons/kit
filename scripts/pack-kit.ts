@@ -27,7 +27,7 @@ const ENTRIES: Record<(typeof KIT)[number], string[]> = {
 const SOURCE_EXPORTS: Partial<Record<(typeof KIT)[number], Record<string, string | { types: string; default: string }>>> = {
   core: { './room': { types: './dist/room.d.ts', default: './dist/room.js' } }, // compiled: the sandbox imports it in Node too
   sandbox: { './realm': './src/realm.ts' },
-  runtime: { './api': './src/api.ts', './catalog': './src/catalog.ts', './limits': './src/limits.ts', './local': './src/local.ts', './push': './src/push.ts', './room': './src/worker/index.ts', './security': './src/security.ts' },
+  runtime: { './api': './src/api.ts', './catalog': './src/catalog.ts', './health': './src/health.ts', './limits': './src/limits.ts', './local': './src/local.ts', './log': './src/log.ts', './push': './src/push.ts', './retention': './src/retention.ts', './room': './src/worker/index.ts', './security': './src/security.ts' },
 };
 const EXTRA: Partial<Record<(typeof KIT)[number], string[]>> = { cli: ['skills', 'templates', 'schemas'], runtime: ['src'], sandbox: ['src'] };
 // Unexported files omitted when staging source folders (shell exports ./dist/app.css; runtime exports ./dist/stack.js; sandbox exports ./dist/index.js & ./dist/worker.js).

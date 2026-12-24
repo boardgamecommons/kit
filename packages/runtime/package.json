@@ -7,9 +7,12 @@
     ".": "./src/stack.ts",
     "./api": "./src/api.ts",
     "./catalog": "./src/catalog.ts",
+    "./health": "./src/health.ts",
     "./limits": "./src/limits.ts",
     "./local": "./src/local.ts",
+    "./log": "./src/log.ts",
     "./push": "./src/push.ts",
+    "./retention": "./src/retention.ts",
     "./room": "./src/worker/index.ts",
     "./security": "./src/security.ts"
   },

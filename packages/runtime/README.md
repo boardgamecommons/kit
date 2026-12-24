@@ -1,7 +1,7 @@
 # @boardgamecommons/runtime
 
 The local-only match runtime (ADR 0001 (a), (b), (e), (f)). `startStack({dataDir, budget?})` starts it all in
-one Node process and returns `{apiUrl, shellUrl, sandboxUrl, dataDir, restart(), stop()}`. The HTTP API and
+one Node process and returns `{apiUrl, shellUrl, sandboxUrl, dataDir, sweep(), restart(), stop()}`. The HTTP API and
 WebSocket protocol are in `docs/mvp-interfaces.md`.
 
 | Part | File | What it does |
@@ -12,6 +12,8 @@ WebSocket protocol are in `docs/mvp-interfaces.md`.
 | Rules sandbox | `env.SANDBOX` in `src/stack.ts` | A Node function that loads a version's `rules.js` from R2 (`<dataDir>/r2`) and runs it in `@boardgamecommons/sandbox` |
 | Game for a browser to run | `src/local.ts` | `/bundle/<versionId>/local.json` on the frame origin: the rules, the page and the list of files, for a table on the player's own device |
 | Game frame origin | `serveFrame` in `src/stack.ts` | `http://127.0.0.1:<port>/bundle/<versionId>/{ui,assets}/*` from R2, under a CSP with `connect-src 'none'` and `frame-ancestors <shell>`, and `access-control-allow-origin: *` so the opaque-origin frame can upload its own images to WebGL |
+| Health and the log | `src/health.ts`, `src/log.ts` | `GET /api/v1/health`, and the JSON lines both hosts write: fixed fields only, one request id from the API into the room, never an error's message. `docs/runbook.md` lists every line |
+| Deleting old data | `src/retention.ts` | How long each kind of player data is kept, and the hourly sweep that deletes it in small batches. A table's room goes first and its catalogue rows last, so a sweep that stops halfway does that table again. `docs/runbook.md` lists the periods |
 | Backups | `src/backup.ts`, `src/worker/restore.ts` | `exportHost` and `importHost`: a stopped host's catalogue, bundles and rooms to one private file and back. Tables are read by name, so a new one needs no change here; `docs/runbook.md` says how to use them |
 
 ## A move

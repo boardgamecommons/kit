@@ -14,9 +14,12 @@ import type { SandboxPool } from '@boardgamecommons/sandbox';
 import { handleApi, type Budget } from './api.ts';
 import type { Catalog } from './catalog.ts';
 import { holdDataDir, openCatalog } from './catalog-node.ts';
+import { HEALTH, HEALTH_RULES } from './health.ts';
 import { LOCAL_GAME, localGame } from './local.ts';
+import { REQUEST_HEADER, countsFrom, fault, log, requestId, setLogLevel, type LogLevel } from './log.ts';
 import { COMPATIBILITY_DATE, bundleStorage, bundleWorker, catalogFile, loadLocalDep, roomStorage } from './miniflare.ts';
 import { dispatchPushForTable, type PushRuntime } from './push.ts';
+import { keepDaysProblem, setKeepDays, sweepBatch, type KeepDays } from './retention.ts';
 import { shellSecurityHeaders } from './security.ts';
 
 export { exportHost, importHost, type HostBackup } from './backup.ts';
@@ -28,6 +31,8 @@ const packedShell = resolve(here, '../shell');
 const webDist = existsSync(packedShell) ? packedShell : resolve(here, '../../../apps/web/dist');
 const HOST = '127.0.0.1';
 const POOL_SIZE = 4;
+const FIRST_SWEEP_MS = 60_000;
+const SWEEP_EVERY_MS = 3_600_000;
 
 const TYPES: Record<string, string> = {
   '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.mjs': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8',
@@ -68,16 +73,24 @@ export interface StackOptions {
   budget?: Partial<Budget>;
   /** Quiet time after which an unfinished table counts as abandoned in the analytics (R-6); default 7 days. */
   analyticsStaleMs?: number;
+  /** Reads chat in context, through a service outside this host (chat-check.ts). Off unless given: it sends messages there. */
+  chatCheck?: { key: string; url?: string };
   /** Optional Web Push VAPID config or test transport. */
   push?: PushRuntime;
   /** Minimum turnSeconds before scheduling a 25% pre-timeout warning alarm (default 3600 s). */
   pushWarningMinSeconds?: number;
+  /** Days to keep each kind of player data, where they differ from the defaults (retention.ts). Saved in the data folder. */
+  keepDays?: Partial<KeepDays>;
+  /** The least serious lines to log. The default, 'warn', keeps a terminal quiet; 'info' adds every request and move. It holds for the whole process. */
+  logLevel?: LogLevel;
 }
 
 export async function startStack(opts: StackOptions) {
   const { Miniflare, Response: MfResponse } = await loadLocalDep('miniflare', () => import('miniflare'));
   const { build } = await loadLocalDep('esbuild', () => import('esbuild'));
   const { createSandboxPool, SandboxError } = await loadLocalDep('@boardgamecommons/sandbox', () => import('@boardgamecommons/sandbox'));
+  const logLevel = opts.logLevel ?? 'warn';
+  setLogLevel(logLevel);
   const dataDir = resolve(opts.dataDir);
   mkdirSync(dataDir, { recursive: true });
   // A fresh checkout has no shell build; make one rather than serve the "not built" page.
@@ -89,7 +102,9 @@ export async function startStack(opts: StackOptions) {
   const analyticsStaleMs = opts.analyticsStaleMs ?? 7 * 86_400_000;
   const ports = { api: 0, sandbox: 0 };
   let urls = { shellUrl: '', sandboxUrl: '' };
-  let running: { stop(): Promise<void> } | null = null;
+  const badDays = opts.keepDays && keepDaysProblem(opts.keepDays);
+  if (badDays) throw new Error(badDays);
+  let running: { stop(): Promise<void>; sweep(now?: number): Promise<void> } | null = null;
 
   async function boot() {
     // What is open so far, so that a host that can't start lets go of its folder.
@@ -109,12 +124,13 @@ export async function startStack(opts: StackOptions) {
     const key = randomBytes(16).toString('hex');
     const catalog = openCatalog(catalogFile(dataDir));
     open.push(() => catalog.close());
+    if (opts.keepDays) setKeepDays(catalog, opts.keepDays);
     const pool: SandboxPool = createSandboxPool({ size: POOL_SIZE });
     open.push(() => pool.close());
     // A slot's first call runs on cold WASM (about 30 ms measured against the 25 ms move cap), so warm them all.
     const warm = 'var s=0;for(var i=0;i<20000;i++)s+=JSON.stringify([i]).length;globalThis.__bgc=function(){return String(s)}';
     await Promise.all(Array.from({ length: POOL_SIZE * 2 }, () => pool.run(warm, 'warm', '{}', { cpuMs: 2000 })));
-    const rulesCache = new Map<string, Promise<string>>();
+    const rulesCache = new Map<string, Promise<string | null>>([[HEALTH, Promise.resolve(HEALTH_RULES)]]);
     let bucket: any;
     const mf = new Miniflare({
       modules: true,
@@ -126,6 +142,8 @@ export async function startStack(opts: StackOptions) {
       ...bundleStorage(dataDir),
       bindings: {
         INTERNAL_KEY: key,
+        ...(opts.chatCheck ? { CHAT_CHECK_KEY: opts.chatCheck.key, ...(opts.chatCheck.url ? { CHAT_CHECK_URL: opts.chatCheck.url } : {}) } : {}),
+        LOG_LEVEL: logLevel,
         ...(opts.pushWarningMinSeconds !== undefined ? { PUSH_WARNING_MIN_SECONDS: String(opts.pushWarningMinSeconds) } : {}),
       },
       serviceBindings: {
@@ -135,17 +153,17 @@ export async function startStack(opts: StackOptions) {
           try {
             let rules = rulesCache.get(version);
             if (!rules) {
-              rules = bucket.get(`bundle/${version}/rules.js`).then((o: any) => {
-                if (!o) throw new SandboxError('error', `The rules for ${version} are missing.`);
-                return o.text();
-              });
-              rulesCache.set(version, rules!);
-              rules!.catch(() => rulesCache.delete(version));
+              rules = bucket.get(`bundle/${version}/rules.js`).then((o: any) => (o ? o.text() : null)) as Promise<string | null>;
+              rulesCache.set(version, rules);
+              rules.then((text) => text ?? rulesCache.delete(version), () => rulesCache.delete(version));
             }
-            return new MfResponse(JSON.stringify({ value: await pool.run(await rules!, op, args, { cpuMs }) }));
+            const text = await rules;
+            if (text === null) return new MfResponse(JSON.stringify({ error: `The rules for ${version} are missing.`, code: 'missing' }), { status: 422 });
+            return new MfResponse(JSON.stringify({ value: await pool.run(text, op, args, { cpuMs }) }));
           } catch (e) {
             const message = e instanceof SandboxError ? e.message : `The rules sandbox failed: ${(e as Error).message}`;
-            return new MfResponse(JSON.stringify({ error: message }), { status: 422 });
+            if (!(e instanceof SandboxError)) log('rules-unavailable', { version, op, ...fault(e) });
+            return new MfResponse(JSON.stringify({ error: message, code: e instanceof SandboxError ? e.code : 'host' }), { status: 422 });
           }
         },
         // The room reports each commit here (R-6): log length, bot seats, and the winners and optional scores once the match has an outcome. Push alerts come on /push.
@@ -156,6 +174,11 @@ export async function startStack(opts: StackOptions) {
             if (typeof tableId === 'string' && (kind === 'turn' || kind === 'low-time') && Array.isArray(seats)) {
               await dispatchPushForTable(catalog, { tableId, kind, seats, remainingMs, runtime: opts.push });
             }
+            return new MfResponse('{}');
+          }
+          if (pathname === '/counts') {
+            const counts = countsFrom(await req.json());
+            if (counts) catalog.count(counts);
             return new MfResponse('{}');
           }
           const { tableId, moves, winners, bots, scores } = await req.json();
@@ -187,10 +210,10 @@ export async function startStack(opts: StackOptions) {
       return admit(host, seats, { matches: runs.length, runs });
     };
 
-    const room = async (tableId: string, op: string, body?: unknown) => {
+    const room = async (tableId: string, op: string, body?: unknown, request?: string) => {
       const res = await mf.dispatchFetch(`http://room/room/${tableId}/${op}`, {
         method: body === undefined ? 'GET' : 'POST',
-        headers: { 'x-bgc-key': key },
+        headers: { 'x-bgc-key': key, ...(request ? { [REQUEST_HEADER]: request } : {}) },
         body: body === undefined ? undefined : JSON.stringify(body),
       });
       return { status: res.status, body: await res.json() };
@@ -209,15 +232,15 @@ export async function startStack(opts: StackOptions) {
           }
           return void handleApi(request, { catalog, bucket, room, admit: admitRules, budget, analyticsStaleMs, push: opts.push, ...urls })
             .then((r) => writeResponse(res, r))
-            .catch((e) => (console.error(e), res.destroy()));
+            .catch((e) => (log('internal-error', fault(e)), res.destroy()));
         }
         void serveShell(req, res, catalog, urls.sandboxUrl).catch((e) => {
-          console.error(e);
+          log('internal-error', { op: 'shell', ...fault(e) });
           if (!res.headersSent) res.writeHead(500, { ...shellSecurityHeaders(urls.sandboxUrl), 'content-type': 'text/plain' }).end('Internal Server Error');
           else res.destroy();
         });
       } catch (e) {
-        console.error(e);
+        log('internal-error', { op: 'shell', ...fault(e) });
         if (!res.headersSent) res.writeHead(500, { ...shellSecurityHeaders(urls.sandboxUrl), 'content-type': 'text/plain' }).end('Internal Server Error');
         else res.destroy();
       }
@@ -227,6 +250,8 @@ export async function startStack(opts: StackOptions) {
       socket.on('close', () => sockets.delete(socket));
       socket.on('error', () => socket.destroy());
       const refuse = (status: number, text: string) => socket.end(`HTTP/1.1 ${status} ${text}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n`);
+      const sent = req.headers[REQUEST_HEADER];
+      const request = requestId({ get: () => (typeof sent === 'string' ? sent : null) });
       try {
         const url = parseUrl(req.url, urls.shellUrl);
         if (!url) return refuse(400, 'Bad Request');
@@ -236,12 +261,16 @@ export async function startStack(opts: StackOptions) {
         if (!table) return refuse(404, 'Not Found');
         const token = url.searchParams.get('token') ?? '';
         const seat = token ? catalog.seatFor(m[1], token) : null;
-        if (token && !seat) return refuse(403, 'Forbidden');
-        if (catalog.version(table.version_id)?.revoked) return refuse(410, 'Gone');
+        const refusal = token && !seat ? 403 : catalog.version(table.version_id)?.revoked ? 410 : null;
+        if (refusal) {
+          log('socket-refused', { request, table: m[1], status: refusal });
+          if (refusal === 403) catalog.count({ refusedJoins: 1 });
+          return refuse(refusal, refusal === 403 ? 'Forbidden' : 'Gone');
+        }
         // Forward the upgrade to the room's worker as raw bytes, adding the seat the token proved (if any).
         const target = new URL(mfUrl);
         const up = connect(Number(target.port), target.hostname, () => {
-          let head1 = `GET /room/${m[1]}/ws HTTP/1.1\r\nHost: ${target.host}\r\nx-bgc-key: ${key}\r\n`;
+          let head1 = `GET /room/${m[1]}/ws HTTP/1.1\r\nHost: ${target.host}\r\nx-bgc-key: ${key}\r\n${REQUEST_HEADER}: ${request}\r\n`;
           if (seat) head1 += `x-bgc-seat: ${seat}\r\n`;
           for (let i = 0; i < req.rawHeaders.length; i += 2) {
             const name = req.rawHeaders[i].toLowerCase();
@@ -257,7 +286,7 @@ export async function startStack(opts: StackOptions) {
         socket.on('close', () => up.destroy());
       } catch (e) {
         if (e instanceof TypeError || e instanceof URIError) return refuse(400, 'Bad Request');
-        console.error(e);
+        log('internal-error', { request, op: 'ws', ...fault(e) });
         refuse(500, 'Internal Server Error');
       }
     });
@@ -279,7 +308,29 @@ export async function startStack(opts: StackOptions) {
     ports.sandbox = await listen(frames, ports.sandbox);
     urls = { shellUrl: `http://localhost:${ports.api}`, sandboxUrl: `http://${HOST}:${ports.sandbox}` };
 
-    running = { stop: shut };
+    // The hosted host sweeps from its catalogue's alarm; here the control plane keeps the time.
+    let stopping = false;
+    let sweeping: Promise<void> = Promise.resolve();
+    const sweep = (now?: number) => {
+      const next = sweeping.then(async () => {
+        while (!stopping && !(await sweepBatch({ catalog, room }, now)));
+      });
+      sweeping = next.catch(() => {});
+      return next;
+    };
+    let timer: NodeJS.Timeout;
+    const later = (ms: number) => {
+      timer = setTimeout(() => void sweep().catch((e) => log('sweep-failed', fault(e))).then(() => stopping || later(SWEEP_EVERY_MS)), ms);
+      timer.unref();
+    };
+    later(FIRST_SWEEP_MS);
+    open.push(() => {
+      stopping = true;
+      clearTimeout(timer);
+      return sweeping;
+    });
+
+    running = { stop: shut, sweep };
   }
 
   await boot();
@@ -288,6 +339,10 @@ export async function startStack(opts: StackOptions) {
     get shellUrl() { return urls.shellUrl; },
     get sandboxUrl() { return urls.sandboxUrl; },
     dataDir,
+    /** Deletes what is past its period now, or would be at `now`. It also runs by itself every hour. */
+    async sweep(now?: number) {
+      await running?.sweep(now);
+    },
     /** Stops everything and starts it again on the same ports and storage: every room wakes from SQLite. */
     async restart() {
       await running?.stop();

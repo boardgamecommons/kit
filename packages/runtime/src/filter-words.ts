@@ -8,7 +8,10 @@
 export const ANYWHERE = [
   'fuck', 'cunt', 'nigger', 'nigga', 'faggot', 'cocksuck', 'arsehole', 'asshole', 'motherfuck', 'blowjob', 'handjob',
   'pedophil', 'paedophil', 'dickhead', 'wetback', 'raghead', 'towelhead', 'sandnig', 'siegheil', 'heilhitler', 'shemale',
-  'killyourself', 'killurself', 'kilyourself',
+  'killyourself', 'killurself', 'kilyourself', 'killyourselves',
+  // other languages: see OTHER_LANGUAGES. These are joined to other words, or written with no spaces between words.
+  'hurensohn', 'arschloch', 'kankerlijer', 'vaffanculo', 'skurwysyn', 'pierdol', 'pierdal', 'madarchod', 'behenchod', 'bhenchod', 'bhosdik', 'putangina', 'gilipollas', 'hijueputa',
+  '씨발', '씨이발', '씨팔', '개새끼', '느금마', '操你妈', '操你媽', '操他妈', '操他媽', '幹你娘', '干你娘', '傻逼', '婊子', '草泥马', '鸡巴', '死ねよ',
 ];
 
 /**
@@ -46,15 +49,47 @@ export const WHOLE = [
   'kys', 'molest', 'paedo', 'pedo', 'rape', 'raped', 'raping', 'rapist', 'rapeyou', 'rapeu',
 ];
 
+/**
+ * Strong words in other languages, refused as whole words. Left out on purpose, because they are ordinary words, names or places in
+ * that language or another: pute (turkey, in German), ibne (son of, in Bengali names), coño (cono), porra, troia, kanker, suka, sik, piç (pic), lund, randi, gago, anjing, pula, kurva, fitta, 보지.
+ */
+export const OTHER_LANGUAGES = [
+  // Spanish, Portuguese
+  'puta', 'puto', 'maricon', 'cabron', 'mierda', 'chingada', 'malparido', 'malparida', 'sudaca', 'suicidate', 'caralho', 'buceta', 'viado', 'arrombado', 'fodase',
+  // French, Italian
+  'salope', 'connard', 'connasse', 'encule', 'bougnoule', 'stronzo', 'stronza', 'puttana', 'cazzo', 'frocio', 'coglione',
+  // German, Dutch
+  'fotze', 'wichser', 'missgeburt', 'schlampe', 'neger', 'kutwijf', 'hoerenzoon', 'klootzak', 'tyfuslijer',
+  // Polish, Russian and Ukrainian, in both alphabets
+  'kurwa', 'jebac', 'jebany', 'jebana', 'chuj', 'pizda', 'хуй', 'хуйня', 'нахуй', 'похуй', 'пизда', 'пиздец', 'блять', 'блядь', 'сука', 'ебать', 'ебаный', 'ебаная', 'пидор', 'пидорас', 'мудак',
+  'еблан', 'blyat', 'cyka', 'pizdec', 'pidor', 'pidoras',
+  // Turkish, Arabic, Hebrew
+  'orospu', 'siktir', 'yarrak', 'شرموطة', 'شرموطه', 'كسمك', 'قحبة', 'sharmuta', 'זונה',
+  // Hindi and Urdu, Filipino, Indonesian
+  'chutiya', 'gaandu', 'bhosdi', 'मादरचोद', 'भेनचोद', 'चूतिया', 'tangina', 'kontol', 'memek', 'ngentot', 'jancok',
+  // Chinese, Japanese, Korean
+  '日你妈',
+  '死ね', 'しね', 'まんこ', 'キチガイ', '시발', '병신', '좆',
+];
+
+/** Refused in chat, but let through as part of a player's name of two words or more: these are surnames. */
+export const SURNAMES = ['neger', 'chuj'];
+
 /** Refused as phrases, with anything but letters and numbers between the words. */
-export const PHRASES = ['kill your self', 'kill yourself', 'kill urself', 'hang yourself', 'neck yourself', 'suck my dick', 'fuk you', 'fuk u', 'fuk off', 'fuk this', 'fuk that', 'heil hitler', 'sieg heil', 'gas the jews', 'white power'];
+export const PHRASES = ['kill your self', 'kill yourself', 'kill urself', 'hang yourself', 'neck yourself', 'suck my dick', 'fuk you', 'fuk u', 'fuk off', 'fuk this', 'fuk that', 'heil hitler', 'sieg heil', 'gas the jews', 'white power',
+  'kill yourselves', 'kill urselves', 'hijo de puta', 'hija de puta', 'chinga tu madre', 'chingas a tu madre', 'concha de tu madre', 'filho da puta', 'filha da puta', 'tomar no cu', 'foda se',
+  'nique ta mere', 'nique ta race', 'ferme ta gueule', 'fils de pute', 'sale pute', 'sales putes', 'petite pute', 'figlio di puttana', 'fick dich', 'fick deine mutter', 'verpiss dich', 'auslander raus', 'иди на хуй', 'иди в пизду', 'amina koyim', 'ananin ami',
+  'maa ki chut', 'putang ina', 'tang ina mo', 'كس امك', 'كس اختك', 'ابن الشرموطة', 'בן זונה', 'dit me may', 'jebem ti',
+];
 
 /** Ordinary words, names and places that hold a refused string, with or without numbers after them. A phrase allows only itself. */
 export const ALLOWED = [
   // places
-  'scunthorpe', 'dildo island', 'dildo newfoundland',
+  'scunthorpe', 'coon rapids', 'abo akademi', 'dildo island', 'dildo newfoundland',
   // names
-  'van dyke', 'jaap', 'kike hernandez', 'cummings',
+  'van dyke', 'jaap', 'kike hernandez', 'cummings', 'abbo', 'abbos',
   // everyday words and phrases
   'snigger', 'sniggers', 'sniggered', 'sniggering', 'sniggeringly', 'sniggerer', 'sniggerers', 'niggard', 'niggards', 'niggardly', 'rapped', 'rapping', 'chink in', 'chinks in', 'cum laude', 'offas dyke', 'cock a doodle', 'rape seed', 'cock and bull', 'coon cat', 'coon cats',
+  // everyday words in other languages: late in French, a subscription in German, a cherub in Italian, grated and drunk
+  'en retard', 'du retard', 'de retard', 'le retard', 'mon retard', 'ein abo', 'das abo', 'mein abo', 'im abo', 'putto', 'fromage rape', 'estoy pedo',
 ];

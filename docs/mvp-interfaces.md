@@ -15,7 +15,7 @@ and in the checks in the same commit, and say why in the commit message.
 | `packages/games/<hearts\|hex\|terraces>/src/index.ts` | default export: a `Game` |
 | `packages/sandbox/src/index.ts` | `@boardgamecommons/sandbox`: QuickJS-Wasm worker pool that runs a game's rules with no I/O. Subpath `./realm` (`src/realm.ts`) is the same engine inside one thread, for hosts without worker threads |
 | `packages/presentation/src/index.ts` | `@boardgamecommons/presentation`: shared table UI (`mount`, mirror, PixiJS stage, Adaptive Quality, sound) |
-| `packages/runtime/src/stack.ts` | `@boardgamecommons/runtime`: `startStack({dataDir, budget?: {maxRooms, maxBundleBytes}})` → `{apiUrl, shellUrl, sandboxUrl, dataDir, restart(), stop()}`; `restart()` keeps ports and storage, and a folder takes one host at a time. `exportHost(dataDir, file)` and `importHost(file, dataDir)` are `bgc host` (below). Subpaths `./api`, `./catalog`, `./limits`, `./push`, `./room`, `./security` ship source for Worker bundlers; `./local`: what `local.json` holds |
+| `packages/runtime/src/stack.ts` | `@boardgamecommons/runtime`: `startStack({dataDir, budget?: {maxRooms, maxBundleBytes}, keepDays?, logLevel?})` → `{apiUrl, shellUrl, sandboxUrl, dataDir, sweep(), restart(), stop()}`; `restart()` keeps ports and storage, and a folder takes one host at a time. `exportHost(dataDir, file)` and `importHost(file, dataDir)` are `bgc host` (below). Subpaths `./api`, `./catalog`, `./health`, `./limits`, `./log`, `./push`, `./retention`, `./room`, `./security` ship source for Worker bundlers; `./local`: what `local.json` holds |
 | `packages/runtime/src/worker/` | all code that runs inside workerd (rooms); no `setTimeout`/`setInterval` |
 | `packages/host` | `@boardgamecommons/host`: hosted Cloudflare Workers (`./api`, `./frames`), shipped as source. The API Worker runs rules itself (`src/rules.ts`): it needs `limits.cpu_ms`, and no sandbox binding |
 | `apps/web` | `@boardgamecommons/shell`: `<Shell apiBase gameArt table localPlay>` component (`.`): `gameArt(gameId)` is the picture shown until a game has drawn, `table` is a `TableInfo` the host already fetched and built stylesheet (`./shell.css`), and tables on this device (`./local`): see below |
@@ -44,9 +44,13 @@ which renderer drew. The template and every Reference game import the shared tab
 The story of a finished game: the shell sends a game frame `{t: 'story', frame}`, and it answers `{t: 'story', story, picture}`
 with a `GameStory` (`how`, `turns`, `best`) and a PNG of the final board, at most 2400 px a side. It never asks the frame on the
 table, which has held names and a hand: `apps/web/src/story-frame.ts` opens the game's page again for each question, in a shadow
-root where no other frame can reach it, and refuses while the page has a frame outside one. The `frame` is `storyFrame()` of the
+root, and refuses while the page has a frame outside one, so the shell never hands it names or a hand, or a way to a frame that has them.
+Two frames of a game written to cheat can still pass text by moving the page's shared `history.length`. The `frame` is `storyFrame()` of the
 host's `replay/frame` with no seat, so it holds no private event and no name, and a game with `publicReplay: false` is never asked.
 A game on an older Kit doesn't answer. `story.ts` asks and checks the answer; `share-image.ts` makes the image to share.
+Both load as `story-kit.js` when a game ends. The table's own frame and a device table's rules frame sit in shadow roots, so a page
+finds the first as `[data-testid=game-holder]` and only a Playwright locator finds the `iframe` in it. `<Shell moreGames>` gives the
+end-of-game screen its `Something else` link; a shell without it shows none.
 
 Move shapes the checks rely on: Hearts cards are strings like `"QS"`, `"10H"`; Hearts passes one card per
 move (`{kind: 'pass', card}`), plays are `{kind: 'play', card}`, and played cards appear in log events.
@@ -94,10 +98,11 @@ All commands take `--json` and then print one JSON line last.
 | Route | Result |
 | ----- | ------ |
 | `POST /api/v1/publish` `{manifest, files: {path: base64}}` (the manifest carries the game's `minSeats` and `maxSeats`, and its `options`, which `push` reads from the rules) | `{versionId, link, linkToken, admission: {matches, moves}}`; 409 if that `id@semver` already exists (versions are immutable; esbuild strips comments, so content alone cannot tell a re-push apart); 413 over `maxBundleBytes`; 422 `This version did not pass admission (n problems): …`, listing every problem with its seed and move when the rules leak, are nondeterministic or get stuck in admission (R-7, ADR 0004), and nothing is stored |
+| `GET /api/v1/health` | 200 `{ok, catalogue, room, rules}` when a table could be played now, 503 with the same body when not; `rules` is null when the room did not answer. An answer stands for 10 seconds |
 | `GET /api/v1/versions/:versionId` | `{versionId, ...}` |
 | `POST /api/v1/versions/:versionId/revoke` | stops live tables on it (`{t: 'revoked'}` then close) within 10 s; later joins and tables get 410 |
 | Hosted host only (ticket 63): `POST /api/v1/designers` `{name}` with the admin secret as `Authorization: Bearer` | 201 `{designerId, token}`; the token is shown once and only its hash is kept. `POST /api/v1/designers/:id/withdraw` withdraws it. On the hosted host, publish and revoke need `Authorization: Bearer <Designer token>` (401 without, 403 for another Designer's game; the admin may revoke anything), and publish refuses `licence` or `assetLicences` outside ADR 0006 (c) with 400. Both hosts refuse a `hostProtocol` they don't speak with 400 |
-| Hosted host only (ticket 72), admin: `GET /api/v1/status`; `POST /api/v1/limits` `{monthlyTables?, testersPerLink?, rates?}` | `{protocols: {spoken, live, missing}, monthlyTables: {limit, started}, testersPerLink, rates}`: a deploy must not go ahead while `missing` is non-empty. New tables past the month's limit (500 until set) get 429, and new testers past the link's limit (50 until set) get 403. `rates` holds the visitor limits below; send only the numbers to change, such as `{"rates": {"tables": {"browser": 40}}}` |
+| Hosted host only (ticket 72), admin: `GET /api/v1/status`; `POST /api/v1/limits` `{monthlyTables?, testersPerLink?, rates?, keepDays?}` | `{protocols: {spoken, live, missing}, monthlyTables: {limit, started}, testersPerLink, rates, keepDays, lastSweep: {started, finished, removed: {<kind>: n}, failed} \| null, counters: {<UTC day>: {failedMoves?, refusedMoves?, slowMoves?, reconnects?, refusedJoins?}}}`: a deploy must not go ahead while `missing` is non-empty. New tables past the month's limit (500 until set) get 429, and new testers past the link's limit (50 until set) get 403. `rates` holds the visitor limits below; send only the numbers to change, such as `{"rates": {"tables": {"browser": 40}}}`. `keepDays` holds how many days each kind of player data is kept (`docs/runbook.md`), changed the same way: `{"keepDays": {"chat": 7}}`. `finished` is null while a sweep has more to do |
 | `GET /api/v1/tables?visibility=public[&gameId=]` | leaves out tables a block keeps the caller from (see Blocks); `{tables: [{tableId, gameId, gameName, seats, humanSeatsTaken, botCount, openHumanSeats, hostNickname, turnSeconds, changedOptions, created, joinUrl}]}`: open, unfinished, unrevoked public tables for games cleared under their current name, newest first; a table appears once its host is seated, for 24 hours; 404 without `visibility=public` |
 | `POST /api/v1/games/:id/listing` `{listed}` | host admin only: `{gameId, listedName}`; clears the game for public tables under its current name, or takes it off. A later version with another name is not listed |
 | `POST /api/v1/tables` `{linkToken, seats, bots: [seatIndex], botDifficulty?, options?, turnSeconds?, visibility?, nickname?}` | 400 (`NAME_REFUSED`) for a `nickname` the join would refuse, before a table is made; `{tableId, joinUrl, visibility, botDifficulty}`; `normal` for a game without `botDifficulty`; `options` is `{id: value}`, holds only what to change, and gets 400 naming an unknown option, a value out of range or one that seat count can't change; `visibility` defaults to `private`, 403 (`PUBLIC_LISTING_NOT_ALLOWED`) if `public` on an unlisted game; uses the link's latest version; 400 outside the game's seat range; 429 past `maxRooms` |
@@ -118,6 +123,7 @@ All commands take `--json` and then print one JSON line last.
 | `POST /api/v1/tables/:id/reclaim` `{token, testerId?}` or `{code, testerId?}` | `{seat, token, nickname}`; redeems a recovery token or 6-character code and disconnects the prior session; the seat then belongs to the browser `testerId` names; 400 if both missing, 403 if invalid, used or expired, 410 if revoked |
 | `POST /api/v1/tables/:id/seats/:seat/reissue` `{token}` (or `Authorization: Bearer`) | `{seat, nickname, reclaimToken, code, reclaimUrl, expiresAt}`; table host (`s0`) rotates another human seat's token, disconnects them and issues a recovery link; 400 for bot seat, 403 if not `s0`, 404 if unoccupied, 410 if revoked |
 | `POST /api/v1/tables/:id/abandon` `{token}` | marks the caller's seat as abandoned (`handleAbandon`); 403 for non-seat, 410 if revoked |
+| `POST /api/v1/tables/:id/forget` `{token}` (or `Authorization: Bearer`) | `{seat, name, messages, subscriptions}`; at any table, in play or over: the caller's name becomes `name` (`Seat 1`), and their chat there disappears for everyone and their push subscriptions are deleted, at once. The chat can still be reported for 7 days, then it is deleted. After the host reissues a seat, its new holder can't remove what was said before. The seat and its token go on working. Blocks and message reports stay for their own period; 403 for non-seat |
 | `GET /api/v1/push/vapid-public-key` | `{publicKey}` for browser `PushManager.subscribe` |
 | `PUT /api/v1/tables/:id/push-subscription` `{token, subscription, warnLowTime?}` | `{ok: true, tableId, seat, warnLowTime}`; registers or updates a Web Push subscription bound to the caller's seat token (400 on invalid subscription, 403 for non-seat, 410 if revoked) |
 | `POST /api/v1/tables/:id/push-subscription` `{token, subscription, warnLowTime?}` | alias of `PUT /api/v1/tables/:id/push-subscription` |
@@ -141,12 +147,19 @@ the `x-bgc-tester` header, never in the address. With it and the token of a seat
 No answer carries another player's id. Muting is not the host's business: the shell keeps it in the browser, for that table.
 
 **Word filter.** Names and chat holding a word in `packages/runtime/src/filter-words.ts` are refused, not starred out. It is on at every
-table; only the host of a private one can turn it off.
+table; only the host of a private one can turn it off. It knows strong words in about 20 languages.
+
+**Chat checker.** Off unless the hosted host has a `CHAT_CHECK_KEY` secret (or `startStack` is given `chatCheck`). It then sends each chat
+message that passed the word filter, with the four before it and nothing about who wrote them, to TypeSafe, and refuses what that finds
+hateful, threatening, cruel, sexual or obscene. It is never sent anything said while the filter was off, or by a seat's owner before
+this one. It follows the word filter's switch. If it fails, or takes more than 1.5 seconds, the
+message goes out. It never holds up a move. Names are checked by the word filter only. `packages/runtime/src/chat-check.ts` holds the
+questions and how sure it must be; `node scripts/compare-chat-checkers.ts jev` measures them.
 
 **Visitor limits (hosted host only).** Each action counts by browser, by address and by game link, in a window of `seconds`
 that opens at the first call. A call past any of the three gets 429 with `Retry-After`, `code: 'RATE_LIMITED'`, `resetsAt` and a
 sentence for the player; on the socket, chat and reactions get the sentence as `{t: 'error'}`. The host admin and Designer tokens are
-exempt. The actions are `tables` (rematches too), `joins`, `chat`, `reactions`, `reports` (of messages too), `blocks`, `feedback`, `waitlist` and `recovery`;
+exempt. The actions are `tables` (rematches too), `joins`, `chat`, `reactions`, `reports` (of messages too), `blocks`, `feedback`, `waitlist`, `recovery` and `forgets`;
 `packages/runtime/src/limits.ts` holds the starting numbers. The browser is the `testerId` it sends, or the seat it plays. An
 address is stored only as a hash keyed with a secret that is replaced each UTC day.
 
