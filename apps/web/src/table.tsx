@@ -24,7 +24,9 @@ import { FigureChoice, SeatFigure } from './seat-figure.tsx';
 import { TurningPoints, useStory } from './end-story.tsx';
 import { GameFrame } from './game-frame.tsx';
 import { buildStandings, computeMatchResult, formatDuration, levelLabel, outcomeLabel, sideResult } from './match-summary.ts';
-import { liveTurnPhaseBadge, rulebookFor, type RuleSectionId } from './rules.ts';
+import type { RuleSectionId } from './rules.ts';
+import { liveTurnPhaseBadge } from './turn-phase.ts';
+import { useRules } from './use-rules.tsx';
 import { useModalIsolation } from './modal-shell.tsx';
 import { Tablist, TabPanel, type TabItem } from './tablist.tsx';
 import { WaitingActions, stopWaiting, useWaitingHere } from './waiting.tsx';
@@ -1699,7 +1701,8 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
   const gameId = (frame?.version ?? lobby?.version ?? info?.versionId ?? '').split('@')[0];
   const picture = useContext(GameArt)(gameId);
   const moreGames = useContext(MoreGamesLink);
-  const rulebook = rulebookFor(gameId);
+  const { rules, waiting: rulesWaiting } = useRules(drawerOpen && drawerTab === 'rules');
+  const rulebook = rules?.rulebookFor(gameId);
   const livePhaseBadge = liveTurnPhaseBadge(frame);
   const jumpToRuleSection = (sectionId: RuleSectionId) => {
     setActiveRuleSection(sectionId);
@@ -2097,7 +2100,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
         >
           <div className="side-head">
             <div className="side-title">
-              <h2>{drawerTab === 'rules' ? `${rulebook.title} Rules` : drawerTab === 'report' ? 'Report Bug' : 'Table'}</h2>
+              <h2>{drawerTab === 'rules' ? (rulebook ? `${rulebook.title} Rules` : 'Rules') : drawerTab === 'report' ? 'Report Bug' : 'Table'}</h2>
               {seatList.length ? <p className="side-subtitle">{seatList.length} {seatList.length === 1 ? 'Player' : 'Players'}</p> : null}
               {(drawerTab === 'table' || drawerTab === 'rules') && <ChangedOptions changed={info?.changedOptions} />}
             </div>
@@ -2619,7 +2622,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
           </TabPanel>
           <TabPanel id="panel-rules" labelledBy="tab-rules" active={drawerTab === 'rules'} className="rules-panel" testId="rules-panel">
               <nav className="rule-pills" aria-label="Rulebook sections">
-                {rulebook.sections.map((sec) => (
+                {rulebook?.sections.map((sec) => (
                   <a
                     key={sec.id}
                     href={`#rule-${sec.id}`}
@@ -2635,7 +2638,8 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
                 ))}
               </nav>
               <div className="rule-cards">
-                {rulebook.sections.map((sec) => {
+                {rulesWaiting}
+                {rulebook?.sections.map((sec) => {
                   const badge = sec.id === 'turn-phases' ? livePhaseBadge : sec.badge;
                   return (
                     <article key={sec.id} id={`rule-${sec.id}`} className="card rule-card">
