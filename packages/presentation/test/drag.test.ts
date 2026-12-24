@@ -81,13 +81,21 @@ async function drag(page: Page, f: Finger, from: At, to: At, hold = 250) {
   await f.up();
 }
 
+/** A stone brought to the finger by an empty space was never picked up, so it is chosen where it lands and asks for Confirm. */
+async function aimed(page: Page, at: number) {
+  await page.locator('[data-testid=confirm-move]:not([disabled])').waitFor();
+  await page.waitForTimeout(400);
+  assert.equal(await seq(page), at, 'a slide over empty spaces plays nothing by itself');
+  await confirmMove(page);
+}
+
 type Play = (stack: Stack, page: Page, f: Finger, small: boolean) => Promise<void>;
 
 /** How far below a place a finger must be for a piece it holds to be over it. A mouse holds a piece where it is. */
 const under = (small: boolean, w: number) => (!small ? 0 : w < 76 ? 34 + w * 0.725 : w * 0.28);
 const shot = (page: Page, name: string) => process.env.SHOTS && page.screenshot({ path: `${process.env.SHOTS}/${name}.png` });
 
-/** A stone from the heap, one brought to an empty space, and two drags that are called off. */
+/** A stone from the heap, one brought to the finger by an empty space, and two drags that are called off. */
 const hex: Play = async (stack, page, f, small) => {
   const game = await table(stack, page, 'hex', 2);
   // Any of the three stones in the heap can be picked up.
@@ -134,6 +142,7 @@ const hex: Play = async (stack, page, f, small) => {
   await page.waitForTimeout(250);
   await shot(page, `hex-${small ? 'finger' : 'mouse'}`);
   await f.up();
+  await aimed(page, then);
   await waitSeq(page, then + 1, then + 2);
   assert.match((await label(to))!, /occupied by/);
 };
@@ -199,7 +208,7 @@ const reversi: Play = async (stack, page, f, small) => {
     return { x: p.x, y: p.y + clear };
   };
   const label = (id: string) => game.locator(`[data-item="${id}"]`).getAttribute('aria-label');
-  // From the heap, then brought to the pointer by an empty square. Letting go plays each.
+  // From the heap, where letting go plays it, then brought to the pointer by an empty square, where it only chooses.
   let at = await seq(page);
   await drag(page, f, await spot(game, heap), await over('square:2,3'));
   await waitSeq(page, at + 1, at + 2);
@@ -209,6 +218,7 @@ const reversi: Play = async (stack, page, f, small) => {
   const open = (await game.locator('[data-item][data-legal=true]').first().getAttribute('data-item'))!;
   const p = await spot(game, `[data-item="${open}"]`);
   await drag(page, f, { x: p.x, y: p.y + 12 }, await over(open));
+  await aimed(page, at);
   await waitSeq(page, at + 1, at + 2);
   assert.notEqual(await label(open), null);
   await waitYourTurn(page);
@@ -288,6 +298,56 @@ const cribbage: Play = async (stack, page, f, small) => {
   await waitSeq(page, at + 1, at + 9);
 };
 
+/** Whatever each turn asks for, until every kind of move has been made: a tile let go anywhere on the table, one that fits both ends put at the
+ * end it is held over, a tile drawn from the boneyard into the hand, and one that does not fit and comes back. */
+const dominoes: Play = async (stack, page, f, small) => {
+  const game = await table(stack, page, 'dominoes', 2);
+  const made = new Set<string>();
+  for (let turn = 0; turn < 90 && !['play', 'end', 'draw', 'refused'].every((kind) => made.has(kind)); turn++) {
+    await game.locator('.mirror [data-move-index]').first().waitFor();
+    // The last tile has to come to rest before the next is picked up.
+    await page.waitForTimeout(500);
+    const at = await seq(page);
+    const [loose, fits] = await Promise.all(['[data-tile]:not([data-move-index])', '[data-tile][data-move-index]'].map((q) => game.locator(`.mirror ${q}`).evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.tile!))));
+    if (await game.getByRole('button', { name: 'Deal the next hand' }).count()) {
+      await game.getByRole('button', { name: 'Deal the next hand' }).click();
+      await confirmMove(page);
+    } else if (loose.length && !made.has('refused') && fits.length) {
+      await drag(page, f, await spot(game, `[data-tile="${loose[0]}"]`), await stage(game, 0.5, 0.45));
+      await page.waitForTimeout(400);
+      assert.equal(await seq(page), at, 'a tile that does not fit is not played');
+      assert.equal(await game.locator('.mirror[data-holding]').count(), 0);
+      made.add('refused');
+      continue;
+    } else if (!fits.length) {
+      const [draw, pass] = [game.getByRole('button', { name: /^Boneyard/ }), game.getByRole('button', { name: /^Pass/ })];
+      if (await pass.count()) await pass.click().then(() => confirmMove(page));
+      else {
+        const box = (await draw.boundingBox())!;
+        await drag(page, f, { x: box.x + box.width / 2, y: box.y + box.height / 2 }, await stage(game, 0.5, 0.93));
+        made.add('draw');
+      }
+    } else {
+      const from = await spot(game, `[data-tile="${fits[0]}"]`);
+      await f.down(from);
+      await f.to(await stage(game, 0.5, 0.45));
+      await page.waitForTimeout(150);
+      if (await game.locator('[data-end]').count()) {
+        const end = (await game.locator('[data-end=right]').boundingBox())!;
+        const clear = under(small, (await game.locator(`[data-tile="${fits[0]}"]`).boundingBox())!.width);
+        await f.to({ x: end.x + end.width / 2, y: end.y + end.height / 2 + clear });
+        await page.waitForTimeout(250);
+        made.add('end');
+      } else made.add('play');
+      await shot(page, `dominoes-${small ? 'finger' : 'mouse'}`);
+      await f.up();
+      await game.locator(`[data-tile="${fits[0]}"]`).waitFor({ state: 'detached' });
+    }
+    await waitSeq(page, at + 1, at + 40);
+  }
+  assert.deepEqual([...made].sort(), ['draw', 'end', 'play', 'refused']);
+};
+
 const PHONE = { viewport: { width: 412, height: 860 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 };
 const WIDE = { viewport: { width: 1280, height: 800 } };
 
@@ -314,7 +374,7 @@ for (const [name, small, engine, games] of [
     );
 }
 
-for (const [name, play] of [['Spades', spades], ['Cribbage', cribbage], ['Euchre', euchre]] as const)
+for (const [name, play] of [['Spades', spades], ['Cribbage', cribbage], ['Euchre', euchre], ['Dominoes', dominoes]] as const)
   test(`${name} is played by dragging with a finger and with a mouse`, { timeout: 180_000 }, () =>
     withStack(async (stack) => {
       const b = await browser();

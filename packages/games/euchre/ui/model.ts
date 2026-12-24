@@ -64,7 +64,7 @@ function callSpots(table: CardTable) {
   const x = narrow ? 112 : 477;
   const y = narrow ? 194 : 164;
   return {
-    turned: { x: narrow ? 10 : 334, y: y + (3 * h + 2 * gap - card.h) / 2 },
+    turned: { x: narrow ? 10 : 334, y: y + (3 * h + 2 * gap - card.h) / 2, w: card.w, h: card.h },
     bids: { x, y, w, h: 2 * h + gap, most: { w, h } },
     calls: { x, y: y + 2 * (h + gap), w, h },
   };

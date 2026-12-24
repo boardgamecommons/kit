@@ -4,6 +4,7 @@ import { join as pathJoin } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { api, browser, createTable, drawn, join, push, root, Seat, withStack } from '../../../checks/lib.ts';
+import { figureOf } from '@boardgamecommons/core';
 import { openCatalog } from '../src/catalog-node.ts';
 
 async function finishHexMatch(stack: Parameters<typeof createTable>[0], tableId: string, t0: string, t1: string) {
@@ -220,6 +221,37 @@ test('a signed-in player keeps their seat in the rematch on each of their device
   });
 });
 
+test('everybody keeps their figure through seat swaps, whether they chose it or not', async () => {
+  await withStack(async (stack) => {
+    const { linkToken } = await push(stack, `${root}/packages/games/hex`);
+    const { tableId } = await createTable(stack, linkToken, 2);
+    const p0 = await join(stack, tableId, 'Maya');
+    const p1 = await join(stack, tableId, 'Alex');
+    const sit = async (id: string, nickname: string, from: string, figure?: string) => (await api(stack, 'POST', `/api/v1/tables/${id}/join`, { nickname, from, figure })).body as { seat: string; token: string };
+    const again = async (id: string, token: string, swap: boolean) => (await api(stack, 'POST', `/api/v1/tables/${id}/rematch`, { token, swap })).body.tableId as string;
+    const shown = async (id: string) => {
+      const { seats, seatNames, figures } = (await api(stack, 'GET', `/api/v1/tables/${id}/public-frame`)).body;
+      return Object.fromEntries(seats.map((s: string) => [seatNames[s], figureOf(seats, s, figures)]));
+    };
+    await finishHexMatch(stack, tableId, p0.token, p1.token);
+    const first = await shown(tableId);
+    assert.notEqual(first.Maya, first.Alex);
+
+    const second = await again(tableId, p0.token, true);
+    const maya = await sit(second, 'Maya', p0.token);
+    const alex = await sit(second, 'Alex', p1.token);
+    assert.deepEqual([maya.seat, alex.seat], ['s1', 's0']);
+    assert.deepEqual(await shown(second), first);
+
+    // Again with the same seats, which are no longer the ones the figures came from. A choice made since counts for more.
+    await finishHexMatch(stack, second, alex.token, maya.token);
+    const third = await again(second, maya.token, false);
+    await sit(third, 'Maya', maya.token);
+    await sit(third, 'Alex', alex.token, 'mica');
+    assert.deepEqual(await shown(third), { ...first, Alex: 'mica' });
+  });
+});
+
 test('kept seats open to anyone after ten minutes, and a wins count does not pass to whoever takes one', async () => {
   await withStack(async (stack) => {
     const { linkToken } = await push(stack, `${root}/packages/games/hex`);
@@ -275,6 +307,10 @@ test('a swap moves the bots too, and a bot that takes a seat does not take its w
     const next = (await api(stack, 'POST', `/api/v1/tables/${tableId}/rematch`, { token, swap: true })).body.tableId;
     const read = async () => (await api(stack, 'GET', `/api/v1/tables/${next}`)).body;
     assert.deepEqual((await read()).seats.map((s: { bot: boolean }) => s.bot), [true, false, true]);
+    // The bots that sat second and third sit third and first, and look as they did.
+    const seated = async (id: string) => (await api(stack, 'GET', `/api/v1/tables/${id}/public-frame`)).body;
+    const [was, is] = [await seated(tableId), await seated(next)];
+    assert.deepEqual(['s2', 's0'].map((s) => figureOf(is.seats, s, is.figures)), ['s1', 's2'].map((s) => figureOf(was.seats, s, was.figures)));
     const seat = (await api(stack, 'POST', `/api/v1/tables/${next}/join`, { nickname: 'Maya', from: token })).body;
     assert.equal(seat.seat, 's1');
     const before = (await read()).session.wins;
@@ -315,7 +351,7 @@ test('a rematch opened by its link still gives a returning player their seat, an
         const { x, y, width } = el.getBoundingClientRect();
         return el.contains(document.elementFromPoint(x + width / 2, y + 4));
       }), 'the banner does not cover the end screen');
-      assert.equal(await one.page.locator('.rematch-banner').evaluate((el) => getComputedStyle(el).zIndex < getComputedStyle(document.querySelector('.summary-backdrop')!).zIndex), true);
+      assert.equal(await one.page.locator('.rematch-banner').isVisible(), false, 'nor does it show through from behind');
       if (process.env.BGC_SWAPPED_SCREENSHOT) await one.page.screenshot({ path: process.env.BGC_SWAPPED_SCREENSHOT });
       await one.page.locator('[data-testid=summary-close]').click();
       await one.page.locator('[data-testid=rematch-banner]', { hasText: 'Maya started a rematch, seats swapped' }).waitFor();
@@ -385,14 +421,15 @@ test('browser rematch broadcasts live banner, joins in one click with saved nick
       await pageMaya.locator('[data-testid=seated]').waitFor();
       const nextTableId = new URL(pageMaya.url()).pathname.split('/').at(-1)!;
 
-      // Without refreshing, Alex's summary offers the rematch and keeps the rating; the banner waits behind it.
+      // Without refreshing, Alex's summary offers the rematch and keeps the rating; the banner waits until it closes.
       const banner = pageAlex.locator('[data-testid=rematch-banner]');
-      await banner.waitFor({ timeout: 3000 });
-      assert.match(await banner.textContent() ?? '', /Maya started a rematch/);
+      await banner.waitFor({ state: 'attached', timeout: 3000 });
       assert.equal((await pageAlex.locator('[data-testid=rematch]').textContent())?.trim(), 'Join rematch');
       await pageAlex.locator('[data-testid=feedback-form]').waitFor();
       assert.equal((await pageAlex.locator('[data-testid=summary-rematch]').textContent())?.trim(), 'Join rematch');
       await pageAlex.locator('[data-testid=summary-close]').click();
+      await banner.waitFor({ timeout: 3000 });
+      assert.match(await banner.textContent() ?? '', /Maya started a rematch/);
 
       // Verify immersive viewport does not scroll and banner does not overlap the top header bar.
       const layout = await pageAlex.evaluate(() => {
@@ -416,11 +453,11 @@ test('browser rematch broadcasts live banner, joins in one click with saved nick
 
       // Reloading the finished table still shows the rematch banner and Join rematch button.
       await pageAlex.reload();
+      await pageAlex.locator('[data-testid=summary-close]').click();
       await pageAlex.locator('[data-testid=rematch-banner]', { hasText: 'Maya started a rematch' }).waitFor();
       assert.equal((await pageAlex.locator('[data-testid=rematch]').textContent())?.trim(), 'Join rematch');
 
       // Alex joins the rematch in one click without seeing the manual Join form.
-      await pageAlex.locator('[data-testid=summary-close]').click();
       await pageAlex.locator('[data-testid=rematch-join]').click();
       await pageAlex.waitForURL((u) => u.pathname === `/t/${nextTableId}`);
       await pageAlex.locator('[data-testid=seated]').waitFor();

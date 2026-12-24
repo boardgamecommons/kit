@@ -41,6 +41,8 @@ type Meta = {
   seatNames?: Record<SeatId, string>;
   /** The figures players chose, until their seat is somebody else's. */
   figures?: Record<SeatId, FigureId>;
+  /** At a rematch: the figures its players showed at the last table, for each to have again if they come back without choosing one. */
+  lastFigures?: Record<SeatId, FigureId>;
   /** What the host set for chat. Absent on a table made before there was a choice, which keeps the filter on for good. */
   chat?: RoomChat;
   /** The game ended long ago and its chat was deleted (retention.ts), so nobody can start it again. */
@@ -508,10 +510,12 @@ export class MatchRoom extends DurableObject<Env> {
     await this.broadcast(this.host(rec.version), rec, rec).catch((e) => this.log('frames-not-sent', { op: 'figure', ...fault(e) }));
   }
 
-  /** The figures once somebody joins `seat`. Without a choice of their own, they don't get the last player's. */
-  private figuresWith(seat: SeatId, figure: unknown): Meta['figures'] {
+  /** The figures once somebody joins `seat`. Without a choice of their own, they get the one they had at the last table if they are `back` from
+   * it, and never another player's. */
+  private figuresWith(seat: SeatId, chosen: unknown, back = false): Meta['figures'] {
+    const figure = isFigureId(chosen) ? chosen : back ? this.meta?.lastFigures?.[seat] : undefined;
     const left = Object.entries(this.meta?.figures ?? {}).filter(([s]) => s !== seat);
-    if (isFigureId(figure)) left.push([seat, figure]);
+    if (figure) left.push([seat, figure]);
     return left.length ? Object.fromEntries(left) : undefined;
   }
 
@@ -542,7 +546,7 @@ export class MatchRoom extends DurableObject<Env> {
     const taken = bots.filter((s) => !this.lobby!.bots.includes(s));
     try {
       const settled = await this.bots(host, await startMatch(host, { ...this.lobby!, bots }));
-      this.dropFigures(bots); // saved with the match
+      this.dropFigures(taken); // saved with the match
       const { quick } = this.lobby!;
       if (quick) this.meta = { ...this.meta, firstMoves: { seconds: quick.firstMoveSeconds, seats: settled.rec.seats.filter((s) => !settled.rec.bots.includes(s)) } };
       await this.commit(host, null, settled.rec, settled.status);
@@ -1333,7 +1337,7 @@ export class MatchRoom extends DurableObject<Env> {
     if (op === 'bots' || op === 'opened') {
       const rec = this.load();
       const bots = rec?.bots ?? this.lobby?.bots;
-      return bots ? Response.json({ bots, ...(op === 'bots' ? { chat: this.meta?.chat } : { started: !!rec, opened: this.get('opened') ?? [] }) }) : Response.json({ error: 'No such table.' }, { status: 404 });
+      return bots ? Response.json({ bots, ...(op === 'bots' ? { chat: this.meta?.chat, figures: this.meta?.figures } : { started: !!rec, opened: this.get('opened') ?? [] }) }) : Response.json({ error: 'No such table.' }, { status: 404 });
     }
     if (op === 'voicestart') {
       const { seat } = (await req.json()) as { seat: SeatId };
@@ -1355,8 +1359,10 @@ export class MatchRoom extends DurableObject<Env> {
       const rec = this.load();
       if (op === 'init') {
         if (rec || this.lobby) return Response.json({ error: 'This table has already started.' }, { status: 409 });
-        const { chat, ...init } = (await req.json()) as PendingLobby & { chat?: RoomChat };
-        this.meta = { tableId: path[2], ...(chat ? { chat } : {}), ...(init.turnSeconds ? { turnSeconds: init.turnSeconds } : {}) };
+        const { chat, lastFigures, ...init } = (await req.json()) as PendingLobby & { chat?: RoomChat; lastFigures?: Meta['lastFigures'] };
+        // Bots are at the table already, so theirs show from the start.
+        const bots = Object.entries(lastFigures ?? {}).filter(([seat]) => init.bots.includes(seat));
+        this.meta = { tableId: path[2], ...(chat ? { chat } : {}), ...(lastFigures ? { lastFigures } : {}), ...(bots.length ? { figures: Object.fromEntries(bots) } : {}), ...(init.turnSeconds ? { turnSeconds: init.turnSeconds } : {}) };
         if (init.seats.length - init.bots.length >= 2) {
           try {
             await startMatch(this.host(init.version), init); // a game that can't start says so now, not once friends have gathered
@@ -1520,7 +1526,7 @@ export class MatchRoom extends DurableObject<Env> {
       if (op === 'seatname' && this.meta!.revoked) return Response.json({ error: `This game version was withdrawn: ${this.meta!.revoked}` }, { status: 410 });
       if (!rec) {
         if (op === 'seatname') {
-          const { seat, nickname, figure, joined, alerts } = (await req.json()) as { seat?: unknown; nickname?: unknown; figure?: unknown; joined?: number; alerts?: SeatId[] };
+          const { seat, nickname, figure, back, joined, alerts } = (await req.json()) as { seat?: unknown; nickname?: unknown; figure?: unknown; back?: boolean; joined?: number; alerts?: SeatId[] };
           const clean = typeof nickname === 'string' ? nickname.trim().slice(0, 40) : '';
           if (typeof seat !== 'string' || !this.lobby!.seats.includes(seat) || !clean)
             return Response.json({ error: 'Send a valid seat and nickname.' }, { status: 400 });
@@ -1543,7 +1549,7 @@ export class MatchRoom extends DurableObject<Env> {
           const before = this.meta;
           const now = Date.now();
           const waiting = Object.keys(before?.seatNames ?? {}).filter((s) => s !== seat);
-          this.meta = { ...before, seatNames: { ...(before?.seatNames ?? {}), [seat]: clean }, came: { ...before?.came, [seat]: { joined: joined ?? now, seen: now } }, figures: this.figuresWith(seat, figure) };
+          this.meta = { ...before, seatNames: { ...(before?.seatNames ?? {}), [seat]: clean }, came: { ...before?.came, [seat]: { joined: joined ?? now, seen: now } }, figures: this.figuresWith(seat, figure, back) };
           if (!this.openSeats().length) {
             const started = await this.startFromLobby(this.lobby!.bots);
             if (started.ok) {
@@ -1606,13 +1612,13 @@ export class MatchRoom extends DurableObject<Env> {
         return Response.json({ seq: settled.rec.seq });
       }
       if (op === 'seatname') {
-        const { seat, nickname, figure } = (await req.json()) as { seat?: unknown; nickname?: unknown; figure?: unknown };
+        const { seat, nickname, figure, back } = (await req.json()) as { seat?: unknown; nickname?: unknown; figure?: unknown; back?: boolean };
         const clean = typeof nickname === 'string' ? nickname.trim().slice(0, 40) : '';
         if (typeof seat !== 'string' || !rec.seats.includes(seat) || !clean)
           return Response.json({ error: 'Send a valid seat and nickname.' }, { status: 400 });
         if (rec.bots.includes(seat)) return Response.json({ error: BOT_HOLDS_SEAT }, { status: 409 });
         if (this.refuses(clean, 'name')) return Response.json(NAME_REFUSED, { status: 400 });
-        this.meta = { ...this.meta, seatNames: { ...(this.meta?.seatNames ?? {}), [seat]: clean }, figures: this.figuresWith(seat, figure) };
+        this.meta = { ...this.meta, seatNames: { ...(this.meta?.seatNames ?? {}), [seat]: clean }, figures: this.figuresWith(seat, figure, back) };
         this.put('meta', this.meta);
         this.invalidatePublicFrame();
         await this.broadcast(host, rec, rec);

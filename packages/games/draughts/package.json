@@ -1,0 +1,13 @@
+{
+  "name": "@boardgamecommons/game-draughts",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "@boardgamecommons/core": "*",
+    "@boardgamecommons/tabletop": "*"
+  }
+}

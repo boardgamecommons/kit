@@ -24,7 +24,8 @@ Only chrome uses the shared button system.
   It never says just "Confirm".
 - **A drag is both.** Carrying a piece to its place and letting go is the choice and the confirmation, so a drop plays the
   move. A tap still stages it. Where a drop only fills in part of a move, such as the second of three cards to pass, it
-  stages too.
+  stages too. So does a slide that starts on an empty space, though a piece comes to the finger: nobody took hold of
+  one, and a stray slide must not cost a turn. A piece is only carried from where it lies, such as a heap, a bag or its square.
 - **In-world objects are still real controls.** Every legal target is a focusable control through the mirror
   (`move`/`moveIndex`, `data-move-index`) or a DOM overlay. Each has a role, an accessible name ("Nominate Greta"),
   selected and disabled states, a visible focus ring, keyboard access and a target of at least 44 × 44 px.
@@ -45,8 +46,9 @@ with an ellipsis instead of squashing.
 - **Lay out by window and input, not by device.** Compact is under 600 px wide, medium 600–839, expanded 840–1199
   and large 1200 and up. Combine these with orientation and `pointer`/`hover`. `model.ts` produces the layout; the
   shell never guesses the device.
-- **One chrome row.** At compact width the chrome is one row: turn status plus contextual actions, with secondary
-  actions in an overflow menu. Don't repeat in a HUD a count the board already shows.
+- **One chrome row.** At compact width the chrome is one row: whose turn it is, with secondary actions in an overflow menu.
+  What to do ("Choose a card") is in the bar under the table, in the place Confirm takes once there is a move to confirm.
+  The shell splits your one status line itself, so start it with "Your turn:". Don't repeat in a HUD a count the board already shows.
 - **Thumbs at the bottom.** The private hand, ballots and the current action sit in a bottom sheet or dock. It
   must not cover the public state the decision depends on.
 - **The stage fills the window.** There is no document scroll. Respect `env(safe-area-inset-*)`, and keep chrome

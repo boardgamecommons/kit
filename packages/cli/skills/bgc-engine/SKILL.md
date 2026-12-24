@@ -57,8 +57,9 @@ Use once `bgc rules check <game folder>` passes. `src/index.ts` must default-exp
   - end with `teams.outcome(t, ['Red'], { Red: 12, Blue: 9 })`: every seat of the team wins.
 - A game the whole table plays against ends with `{ winners: seats, together: { won: true, level: 3, levels: 5 } }`, or with `winners: []` and
   `won: false`. Leave the levels out if it has none.
-- Use `@boardgamecommons/tabletop` (`deck`, `hand`, `zones`, `counters`, `dice`, `teams`, `playingCards`, `tricks`, `trumps`, `auction`, `bidding`, `kitty`, `squareGrid`, `hexGrid`, `graphMap`) before writing your own helpers. `tricks` holds the rules
+- Use `@boardgamecommons/tabletop` (`deck`, `hand`, `zones`, `counters`, `dice`, `teams`, `playingCards`, `dominoes`, `tricks`, `trumps`, `auction`, `bidding`, `kitty`, `squareGrid`, `hexGrid`, `graphMap`) before writing your own helpers. `tricks` holds the rules
   of trick-taking: who must follow suit, who wins with or without trumps, and whose turn is next.
+- `dominoes` makes a set, joins tiles to the ends of a line and adds the ends up. Give `line.tiles` to `chainLayout` in the presentation package.
 - For two players who see everything, `search(duel, position, { budget, rng })` from `@boardgamecommons/tabletop` is the bot: you give it the moves, the
   next position and a score. `budget` counts positions, never time, so a replay plays the same move. Measure the busiest position before you set it.
 - For a card game with more than 52 plain cards:

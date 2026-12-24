@@ -1,5 +1,5 @@
 // Measures how often each bot level beats the one below, over many games played on every core.
-// Usage: node scripts/bot-levels.ts [hearts|hex|terraces|go|reversi|spades|cribbage|euchre] [--games 1000] [--seats n]
+// Usage: node scripts/bot-levels.ts [hearts|hex|terraces|go|reversi|chess|spades|cribbage|euchre|dominoes|oh-hell] [--games 1000] [--seats n] [--option pairs=true]…
 // The two levels share each table: half the seats each, or one seat against the rest at an odd table. A shared win counts by share, and partners
 // always play at the same level.
 import { availableParallelism } from 'node:os';
@@ -7,11 +7,11 @@ import { join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
 import { parseArgs } from 'node:util';
 import { Worker, isMainThread, parentPort, workerData } from 'node:worker_threads';
-import { createRng, type BotDifficulty, type Game } from '@boardgamecommons/core';
+import { createRng, resolveOptions, type BotDifficulty, type Game, type OptionValues } from '@boardgamecommons/core';
 
 const root = resolve(import.meta.dirname, '..');
 const STEPS: [BotDifficulty, BotDifficulty][] = [['normal', 'easy'], ['hard', 'normal']];
-type Job = { name: string; seats: number; high: BotDifficulty; low: BotDifficulty; from: number; to: number };
+type Job = { name: string; seats: number; options?: OptionValues; high: BotDifficulty; low: BotDifficulty; from: number; to: number };
 type Tally = { won: number; slowest: number };
 
 /** The seats the higher level takes in game `i`, so that over a run each level sits everywhere. */
@@ -21,16 +21,16 @@ function highSeats(n: number, i: number, partners: boolean): number[] {
   return [i % n];
 }
 
-async function play({ name, seats: n, high, low, from, to }: Job): Promise<Tally> {
+async function play({ name, seats: n, options, high, low, from, to }: Job): Promise<Tally> {
   const game = (await import(join(root, 'packages/games', name, 'src/index.ts'))).default as Game;
   const seats = Array.from({ length: n }, (_, i) => `s${i}`);
   // A game for pairs at one table size says {} at the others.
-  const partners = Object.keys(game.teams?.(game.setup({ seats, rng: createRng('teams') })) ?? {}).length > 0;
+  const partners = Object.keys(game.teams?.(game.setup({ seats, rng: createRng('teams'), options })) ?? {}).length > 0;
   let [won, slowest] = [0, 0];
   for (let i = from; i < to; i++) {
     const strong = highSeats(n, i, partners).map((x) => seats[x]);
     const rng = createRng(`levels:${name}:${i}`);
-    let state = game.setup({ seats, rng });
+    let state = game.setup({ seats, rng, options });
     for (let step = 0; !game.outcome(state); step++) {
       const seat = game.activeSeats(state)[0];
       const t = performance.now();
@@ -49,15 +49,22 @@ async function play({ name, seats: n, high, low, from, to }: Job): Promise<Tally
 if (!isMainThread) {
   parentPort!.postMessage(await play(workerData as Job));
 } else {
-  const { values, positionals } = parseArgs({ allowPositionals: true, options: { games: { type: 'string', default: '1000' }, seats: { type: 'string' } } });
+  const { values, positionals } = parseArgs({ allowPositionals: true, options: { games: { type: 'string', default: '1000' }, seats: { type: 'string' }, option: { type: 'string', multiple: true } } });
   const games = Number(values.games);
   const cores = availableParallelism();
-  for (const name of positionals.length ? positionals : ['hearts', 'hex', 'terraces', 'go', 'reversi', 'backgammon', 'spades', 'cribbage', 'euchre', 'crokinole']) {
-    const seats = Number(values.seats ?? (['hearts', 'spades', 'euchre'].includes(name) ? 4 : 2));
+  for (const name of positionals.length ? positionals : ['hearts', 'hex', 'terraces', 'go', 'reversi', 'chess', 'draughts', 'backgammon', 'spades', 'cribbage', 'euchre', 'crokinole', 'dominoes', 'oh-hell']) {
+    const seats = Number(values.seats ?? (['hearts', 'spades', 'euchre', 'oh-hell'].includes(name) ? 4 : 2));
+    let options: OptionValues | undefined;
+    if (values.option) {
+      const given = Object.fromEntries(values.option.map((o) => o.split('=')).map(([id, v]) => [id, v === 'true' ? true : v === 'false' ? false : /^\d+$/.test(v) ? Number(v) : v]));
+      const checked = resolveOptions(((await import(join(root, 'packages/games', name, 'src/index.ts'))).default as Game).options ?? [], given, seats);
+      if (!checked.ok) throw new Error(checked.error);
+      options = checked.values;
+    }
     const fair = highSeats(seats, 0, false).length / seats;
     for (const [high, low] of STEPS) {
       const parts = await Promise.all(Array.from({ length: cores }, (_, w) => new Promise<Tally>((done, fail) => {
-        const job: Job = { name, seats, high, low, from: Math.round((games * w) / cores), to: Math.round((games * (w + 1)) / cores) };
+        const job: Job = { name, seats, options, high, low, from: Math.round((games * w) / cores), to: Math.round((games * (w + 1)) / cores) };
         new Worker(new URL(import.meta.url), { workerData: job }).once('message', done).once('error', fail);
       })));
       const share = parts.reduce((sum, p) => sum + p.won, 0) / games;

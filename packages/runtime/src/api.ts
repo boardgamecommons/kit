@@ -5,6 +5,7 @@ import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { BOT_DIFFICULTIES, HOST_PROTOCOL_VERSIONS, changedOptions, describeProblem, knownOptions, licenceProblem, manifestProblem, optionRuns, optionsProblem, resolveOptions, type BotDifficulty, type ChatMessage, type GameOption, type OptionRun, type OptionValues, type Pace } from '@boardgamecommons/core';
 import QRCode from 'qrcode';
 import { gameAnalytics } from './analytics.ts';
+import { moveFigures, rematchSeats } from '@boardgamecommons/core/room';
 import { readBody } from './body.ts';
 import { scoreAt, seatLabel, type Catalog, type Table, type TableVisibility } from './catalog.ts';
 import { addressHash, rateLimits, rateLimitsProblem, seatVisitor, setRateLimits, takeTurn, type RateAction, type Visitor } from './limits.ts';
@@ -283,10 +284,10 @@ async function answer(req: Request, ctx: ApiCtx, request: string, seen: Seen): P
       }
     };
     /** Asks the room to confirm a seat the catalogue has just written, and takes the seat back (`undo`) if it won't. */
-    const takeSeat = async (s: { tableId: string; seat: string; token: string; nickname: string; joined: number; figure?: unknown }, undo = () => catalog.dropSeat(s.tableId, s.seat, s.joined)) => {
+    const takeSeat = async (s: { tableId: string; seat: string; token: string; nickname: string; joined: number; figure?: unknown; back?: boolean }, undo = () => catalog.dropSeat(s.tableId, s.seat, s.joined)) => {
       const asked = (async () => {
         await pendingRooms.get(s.tableId);
-        const r = await roomOrUndo(s.tableId, 'seatname', { seat: s.seat, nickname: s.nickname, figure: s.figure, joined: s.joined, alerts: catalog.seatsWithAlerts(s.tableId) }, undo);
+        const r = await roomOrUndo(s.tableId, 'seatname', { seat: s.seat, nickname: s.nickname, figure: s.figure, back: s.back, joined: s.joined, alerts: catalog.seatsWithAlerts(s.tableId) }, undo);
         if (r.status !== 200) undo();
         else if (r.body?.started) catalog.markStarted(s.tableId);
         return r;
@@ -708,11 +709,14 @@ async function answer(req: Request, ctx: ApiCtx, request: string, seen: Seen): P
             // A host that stopped between claiming the table and starting its room left a link to nothing: start it now.
             if (!claimed.created && (await ctx.room(nextTableId, 'bots')).status !== 404) return;
             const bots: number[] = JSON.parse(table(nextTableId).bots); // a swap moved them too
-            const chat = (await ctx.room(t.table_id, 'bots').catch(() => null))?.body?.chat; // the host's choice carries on
+            const last = (await ctx.room(t.table_id, 'bots').catch(() => null))?.body;
+            const chat = last?.chat; // the host's choice carries on
             const seatIds = Array.from({ length: t.seats }, (_, i) => `s${i}`);
+            const lastFigures = moveFigures(last?.figures, rematchSeats(seatIds, isSwapped(nextTableId)));
             const r = await roomOrUndo(nextTableId, 'init', {
               version: v.version_id,
               seats: seatIds,
+              ...(Object.keys(lastFigures).length ? { lastFigures } : {}),
               bots: bots.map((b) => seatIds[b]),
               ...(t.bot_difficulty ? { botDifficulty: t.bot_difficulty as BotDifficulty } : {}),
               ...(t.options ? { options: JSON.parse(t.options) as OptionValues } : {}),
@@ -780,7 +784,7 @@ async function answer(req: Request, ctx: ApiCtx, request: string, seen: Seen): P
         const joined = Date.now();
         catalog.addSeat({ token: seatToken, table_id: t.table_id, seat: `s${free}`, nickname: name, link_token: t.link_token, tester_id: testerId, joined });
         if (playerId && deviceId) catalog.players.claim(playerId, { deviceId, testerId }, { tableId: t.table_id, token: seatToken }, Date.now(), true);
-        const roomRes = await takeSeat({ tableId: t.table_id, seat: `s${free}`, token: seatToken, nickname: name, joined, figure });
+        const roomRes = await takeSeat({ tableId: t.table_id, seat: `s${free}`, token: seatToken, nickname: name, joined, figure, back: !!mine });
         if (roomRes.status !== 200) throw new HttpError(roomRes.status, roomRes.body?.error ?? 'That seat could not be taken. Please try again.', { code: roomRes.body?.code });
         if (!mine) catalog.passSeatsOn(t.table_id, [`s${free}`]);
         return send(200, { seat: `s${free}`, token: seatToken, gameName: v.name });

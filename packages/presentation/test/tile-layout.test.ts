@@ -7,7 +7,7 @@ import { loadUi } from '../../games/hex/test/load-model.ts';
 import game, { type State } from './tiles-game/src/index.ts';
 
 const file = (f: string) => loadUi(join(import.meta.dirname, f));
-const [{ chainLayout }, { rackLayout, mahjongName, MAHJONG_FACES }, { chipStacks, chipWords, chipRow }, { model, LINE }] = await Promise.all(['../src/dominoes.ts', '../src/mahjong.ts', '../src/chips.ts', './tiles-game/ui/model.ts'].map(file));
+const [{ chainLayout, dominoRack }, { rackLayout, mahjongName, MAHJONG_FACES }, { chipStacks, chipWords, chipRow }, { model, LINE }] = await Promise.all(['../src/dominoes.ts', '../src/mahjong.ts', '../src/chips.ts', './tiles-game/ui/model.ts'].map(file));
 
 type Box = { x: number; y: number; w: number; h: number };
 const inside = (p: Box, b: Box) => p.x >= b.x - 0.01 && p.y >= b.y - 0.01 && p.x + p.w <= b.x + b.w + 0.01 && p.y + p.h <= b.y + b.h + 0.01;
@@ -44,6 +44,21 @@ test('ends that touch show the same number', () => {
     const near = halves[i - 1].flatMap((a: any) => halves[i].map((b: any) => ({ a, b, far: Math.hypot(a.x - b.x, a.y - b.y) }))).sort((p: any, q: any) => p.far - q.far)[0];
     assert.equal(near.a.n, near.b.n, `tiles ${i - 1} and ${i}`);
   }
+});
+
+test('a hand of dominoes takes as few rows as keep each one wide enough for a finger, and never leaves its box', () => {
+  const o = { x: 210, bottom: 684, width: 412, height: 298, most: 54, least: 48 };
+  for (let n = 1; n <= 24; n++) {
+    const rack = dominoRack(n, o);
+    assert.equal(rack.length, n);
+    rack.forEach((t: Box, i: number) => {
+      assert.ok(inside(t, { x: 4, y: 386, w: 412, h: 298 }), `${n} tiles, ${i}: ${JSON.stringify(t)}`);
+      for (const u of rack.slice(0, i)) assert.ok(!crosses(t, u));
+      if (n <= 16) assert.ok(t.w >= 47, `${n} tiles are ${t.w} wide`);
+    });
+  }
+  const rows = (n: number) => new Set(dominoRack(n, o).map((t: Box) => t.y)).size;
+  assert.deepEqual([rows(7), rows(8), rows(16)], [1, 1, 2]);
 });
 
 test('tiles already down keep to the same way round as the line grows', () => {

@@ -1,7 +1,7 @@
 {
   "id": "cribbage",
   "name": "Cribbage",
-  "version": "1.0.0",
+  "version": "1.0.2",
   "rules": "src/index.ts",
   "ui": "ui/index.html",
   "ai": {

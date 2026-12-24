@@ -162,9 +162,9 @@ self.addEventListener('notificationclick', (event) => {
 );
 put(
   join(dist, 'index.html'),
-  '<!doctype html><html lang="en-AU"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">' +
+  '<!doctype html><html lang="en-AU"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">' +
     '<meta name="theme-color" content="#141311"><title>Board Game Commons</title><link rel="manifest" href="/manifest.webmanifest"><link rel="icon" type="image/svg+xml" href="/icon.svg"><link rel="stylesheet" href="/app.css"><script type="module" src="/app.js"></script></head>' +
-    '<body><div id="root"></div></body></html>',
+    '<body><div id="root"></div>', // the closing tags are optional, and this page has a byte budget
 );
 
 // The frame CSP allows scripts only from the sandbox origin, so the script is a file next to the page.
