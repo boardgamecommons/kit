@@ -30,6 +30,20 @@ That number rises with each move that sets `reveal: true`, and with each one who
 undo crosses a roll or a draw. A version built with an older Kit never says `drew`, so its rolls can still be undone unless they set
 `reveal: true`: publish it again with this Kit.
 
+**Moves too many to list.** `allowsMove(view, seat, move)` is optional. A game without it behaves as it always has.
+
+- A move is legal if `getLegalMoves` lists it, or if `allowsMove` returns `true`. It is asked only about a move that isn't listed, by a seat that is active.
+- It gets a copy of the seat's view, never the state, so the same view always gives the same answer. A refused player still reads `applyMove`'s
+  `error`, so that must say only what the seat can see. If `applyMove` refuses or throws on a move that was allowed, the player gets a fixed message.
+- The kernel asks only about plain JSON of at most 64 values, with no text over 200 characters. A throw is a refusal. The move goes into the log as
+  it was sent, so the game must refuse a field it doesn't know.
+- `getLegalMoves` still returns at least one move for an active seat. The plain UI and random play use that list. Admission also plays some of the bots' own
+  moves, and refuses a game that allows a listed move with an extra field.
+- In a lesson, an unlisted move counts if it matches the step and the next step can still be played after it.
+- The shell offers Confirm only for a listed move. It sends any other straight to the room, so the game's own UI must make sure the player means it.
+- Each published version carries its own kernel (`callGame` is bundled into `rules.js`), so a host or page built before this runs such a game too,
+  and `hostProtocol` stays 1. A game that uses it must be published with a `bgc` that has it.
+
 **Teams and shared wins.** Each is optional, and a game without them has the frames, log and state hash it always had.
 
 - `teams(state)` returns `{seat: name}`. It is public: every frame carries it as `frame.teams`, so a game with hidden sides leaves them out.
