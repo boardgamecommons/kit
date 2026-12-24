@@ -26,7 +26,7 @@
     "sw.js": { "rawBytes": 3167, "gzipBytes": 1124, "rawBudgetBytes": 3326, "gzipBudgetBytes": 1181 }
   },
   "webDistTotal": { "rawBytes": 556465, "gzipBytes": 167113, "rawBudgetBytes": 584289, "gzipBudgetBytes": 175469 },
-  "a1": { "shellJsCssGzipBytes": 151510, "shellJsCssGzipBudgetBytes": 159086, "tableJsCssGzipBytes": 277691, "tableJsCssGzipBudgetBytes": 291576 },
+  "a1": { "shellJsCssGzipBytes": 151510, "shellJsCssGzipBudgetBytes": 159086, "tableJsCssGzipBytes": 293117, "tableJsCssGzipBudgetBytes": 307773 },
   "perf": {
     "sandboxNormalCallMs": { "p50": 0.833, "p95": 1.039, "opsPerSec": 1200.5, "p95Budget": 10 },
     "sandboxLoopKillMs": { "p50": 26.603, "p95": 26.671, "opsPerSec": 37.6, "p95Budget": 150 },

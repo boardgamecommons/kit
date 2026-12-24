@@ -113,9 +113,12 @@ function DisplayDialog({ choice, tier, onChoice, onClose }: { choice: Tier | 'au
   );
 }
 
-/** The figures load once the table is up; a table without them still plays. */
+/** Until the browser has nothing more urgent to do. Safari has no idle callback. */
+const idle = () => new Promise<void>((done) => ('requestIdleCallback' in window ? requestIdleCallback(() => done(), { timeout: 2000 }) : setTimeout(done, 300)));
+
+/** The figures load once the board is up, so they never hold it back; a table without them still plays. */
 const Figures = lazy((): Promise<{ default: ComponentType<{ scene: Scene; frame: Frame }> }> =>
-  import('./figures/layer.tsx').then((m) => ({ default: m.Figures }), () => ({ default: () => null })),
+  idle().then(() => import('./figures/layer.tsx')).then((m) => ({ default: m.Figures }), () => ({ default: () => null })),
 );
 
 function Unavailable({ onSlower }: { onSlower: (t: Tier) => void }) {
