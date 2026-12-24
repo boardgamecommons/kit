@@ -54,7 +54,8 @@ export type AudioSettings = Pick<Settings, 'muted' | 'ambient' | 'volume'>;
 /** Other players' hands. `hands` comes first, and again on each change: whose are hidden here, and whether this player's may be sent. Until it
  * has come, the table shows no hands and sends none. */
 export type ToHands = { t: 'hands'; hidden: SeatId[]; share: boolean } | { t: 'hand'; seat: SeatId; hand: HandMoment }
-  /** How loud a player's own voice is right now, 0 to 1, while it really plays here. 0 ends it. */
+  /** How loud a player's own voice is right now, 0 to 1, while a note plays here. 0 ends it. For
+   * the player's own seat it says only that they are recording, always as the same number. */
   | { t: 'talk'; seat: SeatId; level: number };
 /** Everything the shell sends on the port. connectToShell applies `settings`, `platform` and `panel-open` itself; the game UI sees only ToGame. */
 export type ToFrame =

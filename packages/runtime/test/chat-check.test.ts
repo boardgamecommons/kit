@@ -229,3 +229,35 @@ test('an answer that quotes the message fails without its words, so they can be 
   }
   assert.equal(await jevChecker({ key: 'k', url: service.url })({ text: 'x', before: [] }).catch((e) => e.reason), 'no-answer');
 });
+
+test('the messages sent with one for everyone never include what a team said to itself', async () => {
+  const service = await standIn();
+  try {
+    await withStack(async (stack) => {
+      const { linkToken } = await push(stack, `${root}/checks/fixtures/partners`);
+      const { tableId } = (await post(stack, '/tables', { linkToken, seats: 4, testerId: 'ana' })).body;
+      const seats: Seat[] = [];
+      for (const who of ['Ana', 'Ben', 'Cleo', 'Dev']) {
+        const { token } = (await post(stack, `/tables/${tableId}/join`, { nickname: who, testerId: who.toLowerCase() })).body;
+        seats.push(new Seat(stack, tableId, token));
+      }
+      for (const s of seats) await s.connect();
+      const say = async (i: number, id: string, text: string, to?: 'team') => {
+        const heard = seats[i].next(isChat(id));
+        seats[i].send({ t: 'chat', text, clientMessageId: id, ...(to && { to }) });
+        await heard;
+      };
+      await say(0, 'a', 'hello all');
+      await say(0, 'b', 'only for red', 'team');
+      await say(1, 'c', 'only for blue', 'team');
+      await say(2, 'd', 'red again', 'team');
+      await say(1, 'e', 'good luck');
+      const earlier = (text: string) => service.asked.find((a) => a.state.message === text).state.earlier_messages;
+      assert.deepEqual(earlier('red again'), ['hello all', 'only for red']);
+      assert.deepEqual(earlier('good luck'), ['hello all']);
+      for (const s of seats) s.close();
+    }, { chatCheck: { key: 'test-key', url: service.url } });
+  } finally {
+    service.close();
+  }
+});

@@ -9,7 +9,7 @@ import { playNote } from './note.tsx';
 import { wavFile } from './note-file.ts';
 import type { Recorded } from './record.ts';
 
-const KEY = 'bgc:character-voice';
+export const KEY = 'bgc:character-voice';
 const MB = Math.round(Object.values(FILES).reduce((n, f) => n + f.bytes, 0) / 1e6);
 
 /** Whether this player asked for their character's voice. Kept in the browser, and off unless they did. */

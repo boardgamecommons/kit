@@ -3,12 +3,13 @@ import type { FigureId } from '@boardgamecommons/core';
 import { VOICE_RATE } from './changer.ts';
 import { noteFile } from './note-file.ts';
 import type { Recorded } from './record.ts';
-import { fill, holesIn, screamsOf, silence } from './scream.ts';
+import { before, fill, holesIn, screamsOf, silence } from './scream.ts';
 import type { Answer, Outgoing } from './wire.ts';
 
 type Samples = Float32Array<ArrayBuffer>;
-/** How much wider to cut, in seconds, each time the host still hears a refused word. */
-const WIDER = [0, 0.12, 0.3];
+/** How often the host may still hear a refused word, and how much wider, in seconds, each next cut there is. */
+const TRIES = 4;
+const WIDER = 0.12;
 const BARS = 32;
 
 /** The wave others see: how loud each part is against the loudest, 0 to 1. */
@@ -36,14 +37,16 @@ export async function deliver(id: string, note: Recorded, { figure, change, send
   const first = await voiced(note.pcm);
   let answer = await send({ id, file: change ? await noteFile(first) : note.file, levels: levelsOf(first), screams: [] });
   if (!('cut' in answer)) return answer;
-  const { cut } = answer;
+  let cut = answer.cut;
   const own = await screams(figure);
-  for (const wider of WIDER) {
-    const holes = holesIn(cut, note.pcm.length, wider);
+  for (let n = 1; n <= TRIES; n++) {
+    const holes = holesIn(cut, note.pcm.length);
     if (holes.reduce((n, [a, b]) => n + b - a, 0) > note.pcm.length - VOICE_RATE / 5) break; // nothing left to hear
     const made = fill(await voiced(silence(note.pcm, holes)), holes, own);
     answer = await send({ id, file: await noteFile(made.pcm), levels: levelsOf(made.pcm), screams: made.screams });
     if (!('cut' in answer)) return answer;
+    // What it still hears is a word cut too tight, or one it hadn't heard before.
+    cut = [...cut, ...before(answer.cut, holes, made.screams).map(([from, to]) => [from - WIDER * n, to + WIDER * n] as const)];
   }
   return { error: 'Your voice note wasn’t sent.', again: false };
 }

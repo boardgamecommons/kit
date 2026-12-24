@@ -46,8 +46,9 @@ export async function sendNote(tableId: string, token: string, note: Outgoing): 
     const res = await fetch(apiUrl(`/tables/${tableId}/voice`), { method: 'POST', body, signal: AbortSignal.timeout(60_000) });
     const json = await res.json().catch(() => ({}));
     if (!res.ok) return { error: json.error ?? 'Your voice note wasn’t sent.', again: res.status >= 500 || res.status === 429 };
+    if (json.cut === undefined) return { sent: true };
     const cut = list<Pair>(json.cut, isPair);
-    return cut.length ? { cut } : { sent: true };
+    return cut.length ? { cut } : { error: 'Your voice note wasn’t sent.', again: false }; // it was refused, and this page can't tell where
   } catch {
     return { error: 'No connection. Your voice note wasn’t sent.', again: true };
   }
@@ -55,7 +56,7 @@ export async function sendNote(tableId: string, token: string, note: Outgoing): 
 
 /** The recording itself. The seat's token goes in a header, because an address ends up in logs. */
 export async function loadNote(tableId: string, token: string, id: string): Promise<Blob> {
-  const res = await fetch(apiUrl(`/tables/${tableId}/voice/${id}`), { headers: { authorization: `Bearer ${token}` } });
+  const res = await fetch(apiUrl(`/tables/${tableId}/voice/${encodeURIComponent(id)}`), { headers: { authorization: `Bearer ${token}` } });
   if (!res.ok) throw new Error(`The recording answered ${res.status}.`);
   return res.blob();
 }

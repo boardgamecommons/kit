@@ -1,14 +1,15 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { buildStandings, computeMatchResult, formatCompletionDate, formatDuration, outcomeLabel } from '../src/match-summary.ts';
+import { resultLine } from '../src/share-image.ts';
+import { buildStandings, computeMatchResult, formatCompletionDate, formatDuration, levelLabel, outcomeLabel, sideResult } from '../src/match-summary.ts';
 
 test('computeMatchResult classifies a win, a shared win, a loss, no winner, and a spectator', () => {
-  assert.equal(computeMatchResult(['s0'], 's0'), 'win');
-  assert.equal(computeMatchResult(['s1'], 's0'), 'loss');
-  assert.equal(computeMatchResult(['s0', 's1'], 's0'), 'shared');
-  assert.equal(computeMatchResult(['s0', 's1'], 's2'), 'loss');
-  assert.equal(computeMatchResult([], 's0'), 'none');
-  assert.equal(computeMatchResult(['s0'], null), null);
+  assert.equal(computeMatchResult({ winners: ['s0'] }, 's0'), 'win');
+  assert.equal(computeMatchResult({ winners: ['s1'] }, 's0'), 'loss');
+  assert.equal(computeMatchResult({ winners: ['s0', 's1'] }, 's0'), 'shared');
+  assert.equal(computeMatchResult({ winners: ['s0', 's1'] }, 's2'), 'loss');
+  assert.equal(computeMatchResult({ winners: [] }, 's0'), 'none');
+  assert.equal(computeMatchResult({ winners: ['s0'] }, null), null);
   assert.equal(outcomeLabel('win'), 'Win');
   assert.equal(outcomeLabel('loss'), 'Loss');
   assert.equal(outcomeLabel('shared'), 'Shared win');
@@ -95,4 +96,29 @@ test('formatDuration and formatCompletionDate handle edge cases cleanly', () => 
   const older = new Date(2026, 11, 10, 10, 0, 0).getTime();
   assert.ok(formatCompletionDate(older, now));
   assert.equal(formatCompletionDate(null, now), null);
+});
+
+test('a team wins as one, and a table that plays together wins or loses as one', () => {
+  const seats = ['s0', 's1', 's2', 's3'];
+  const teams = { s0: 'Red', s1: 'Blue', s2: 'Red', s3: 'Blue' };
+  const blue = { winners: ['s1', 's3'], teamScores: { Red: 310, Blue: 505 } };
+  assert.equal(computeMatchResult(blue, 's3', teams), 'win');
+  assert.equal(computeMatchResult(blue, 's0', teams), 'loss');
+  assert.equal(resultLine(blue.winners, {}, sideResult(blue, teams)), 'Blue won');
+  assert.deepEqual(buildStandings(seats, blue, teams).rows.map((r) => [r.seat, r.rank, r.score]), [['s1', 1, 505], ['s3', 1, 505], ['s0', 2, 310], ['s2', 2, 310]]);
+  assert.deepEqual(buildStandings(seats, { winners: ['s0', 's2'] }, teams).rows.map((r) => [r.seat, r.rank]), [['s0', 1], ['s2', 1], ['s1', 2], ['s3', 2]]);
+
+  const tie = { winners: seats };
+  assert.equal(computeMatchResult(tie, 's0', teams), 'shared');
+  assert.equal(sideResult(tie, teams)!.who, 'Red and Blue');
+  // One player of a team, so it is that player who won.
+  assert.equal(sideResult({ winners: ['s0'] }, teams), null);
+  assert.equal(sideResult({ winners: ['s0', 's2'] }), null);
+
+  const won = { winners: seats, together: { won: true, level: 3, levels: 5 } };
+  const lost = { winners: [], together: { won: false, level: 0 } };
+  assert.equal(computeMatchResult(won, 's0'), 'win');
+  assert.equal(computeMatchResult(lost, 's0'), 'loss');
+  assert.deepEqual([won, lost].map((o) => resultLine(o.winners, {}, sideResult(o))), ['The table won', 'The table lost']);
+  assert.deepEqual([won, lost, tie].map(levelLabel), ['Level 3 of 5', 'Level 0', null]);
 });

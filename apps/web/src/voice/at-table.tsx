@@ -5,7 +5,7 @@ import type { FigureId } from '@boardgamecommons/core';
 import type { SeatFigure } from '../seat-figure.tsx';
 import { Switch } from '../switch.tsx';
 import { createChanger } from './changer.ts';
-import { CharacterVoice, characterVoice } from './character-voice.tsx';
+import { CharacterVoice, KEY, characterVoice } from './character-voice.tsx';
 import { deliver } from './deliver.ts';
 import { HoldToTalk } from './hold.tsx';
 import { VoiceNote, hush, type Talking, type VoiceNoteInfo } from './note.tsx';
@@ -25,6 +25,8 @@ function useChanger(): 'off' | 'waiting' | 'broken' | 'ready' {
 
 /** A figure hears its player's voice at most this often. */
 const TALK_MS = 60;
+/** How a figure moves while its own player records. */
+const MINE = 0.6;
 /** How long a note stays above the table once it has played, or without being played. */
 const AFTER_MS = 2500;
 const UNPLAYED_MS = 9000;
@@ -49,6 +51,8 @@ export interface TalkBarProps {
   /** How loud a player's voice is now, for the figure at their seat. `seat` is null for this player. 0 ends it. */
   onTalk(seat: string | null, level: number): void;
   onSettings(): void;
+  /** Something lies over the bar, so nobody could stop a recording. */
+  covered: boolean;
   /** The game's own sounds are off, so the button makes none either. */
   muted: boolean;
   /** The chat is set to this player's team. A note goes to the whole table, so the button is gone until they choose the table again. */
@@ -65,7 +69,7 @@ const CSS = `
 .talk-bar > .talk { flex: 0 1 auto; min-width: 0; }
 .talk-bar > .talk:is([data-phase="held"], [data-phase="free"]) { flex: 1; }
 .talk-name { display: none; color: var(--shell-ink-soft, var(--bgc-ink-soft)); font-weight: 600; }
-@media (min-height: 501px), (max-width: 599px) { .talk-bar:only-child:has(.talk:is([data-phase="idle"], [data-phase="arming"])) .talk-name { display: block; } }
+@media (min-height: 501px), (max-width: 599px) { .talk-bar:only-child:has(.talk:is([data-phase="idle"], [data-phase="arming"], [data-phase="ending"])) .talk-name { display: block; } }
 .talk-above { position: absolute; left: var(--bgc-space-3); bottom: calc(72px + env(safe-area-inset-bottom) + var(--bgc-space-3)); z-index: 3; display: grid; gap: var(--bgc-space-2); justify-items: start; width: min(calc(100% - 2 * var(--bgc-space-3)), 22rem); pointer-events: none; }
 .talk-above > * { pointer-events: auto; }
 /* At the top, because a player's own pieces and cards are at the bottom. */
@@ -140,7 +144,7 @@ function useLevel(seat: string) {
 
 type Sending = { at: 'idle' } | { at: 'checking' } | { at: 'failed'; error: string; again?: () => void };
 
-export function TalkBar({ Figure, figure, arrived, onHeard, send, load, newId, onTalk, onSettings, muted, teamOnly = false }: TalkBarProps) {
+export function TalkBar({ Figure, figure, arrived, onHeard, send, load, newId, onTalk, onSettings, muted, covered, teamOnly = false }: TalkBarProps) {
   const voices = useChanger();
   const [sending, setSending] = useState<Sending>({ at: 'idle' });
   const [recording, setRecording] = useState(false);
@@ -149,7 +153,15 @@ export function TalkBar({ Figure, figure, arrived, onHeard, send, load, newId, o
   useEffect(() => {
     now.current.live = true;
     if (characterVoice() && changer.state().at === 'off') changer.start({ download: false });
+    // Turned on or off in another tab.
+    const elsewhere = (e: StorageEvent) => {
+      if (e.key !== KEY && e.key !== null) return;
+      if (!characterVoice()) changer.stop();
+      else if (changer.state().at === 'off') changer.start({ download: false });
+    };
+    addEventListener('storage', elsewhere);
     return () => {
+      removeEventListener('storage', elsewhere);
       now.current.live = false;
       hush();
     };
@@ -163,22 +175,30 @@ export function TalkBar({ Figure, figure, arrived, onHeard, send, load, newId, o
     now.current.onTalk(seat, level);
     if (seat !== null) levels.get(seat)?.(level);
   }, []);
+  // The game's page is told only that this player is talking. How loud they are, in a recording they may yet delete, is their own.
+  const saying = useRef(false);
   const mine = useCallback((level: number | null) => {
-    if (level !== null) hush(); // or the microphone hears the note that is playing
-    setRecording(level !== null);
-    talk(null, level ?? 0);
-  }, [talk]);
+    if (saying.current === (level !== null)) return;
+    saying.current = level !== null;
+    if (saying.current) hush(); // or the microphone hears the note that is playing
+    now.current.onTalk(null, saying.current ? MINE : 0);
+  }, []);
+  /** Whose voice this recording goes in, as it was when it began. Trying again doesn't ask again. */
+  const inCharacter = useRef(false);
+  const active = useCallback((on: boolean) => {
+    if (on) inCharacter.current = changer.state().at !== 'off' || characterVoice();
+    setRecording(on);
+  }, []);
 
-  const deliverNote = async (id: string, note: Recorded) => {
+  const deliverNote = async (id: string, note: Recorded, changed: boolean) => {
     setSending({ at: 'checking' });
-    const changed = changer.state().at !== 'off' || characterVoice();
     const answer = await deliver(id, note, {
       figure: now.current.figure,
       change: changed ? changer.change : undefined,
       send: (out) => now.current.send(out),
-    }).catch((): Answer => ({ error: 'Your voice note wasn’t sent.', again: true }));
+    }).catch((): Answer => ({ error: changed && changer.state().at !== 'ready' ? 'Character voice is off. Your voice note wasn’t sent.' : 'Your voice note wasn’t sent.', again: true }));
     if (!now.current.live) return;
-    setSending('error' in answer ? { at: 'failed', error: answer.error, again: answer.again ? () => void deliverNote(id, note) : undefined } : { at: 'idle' });
+    setSending('error' in answer ? { at: 'failed', error: answer.error, again: answer.again ? () => void deliverNote(id, note, changed) : undefined } : { at: 'idle' });
   };
 
   const next = arrived[0];
@@ -187,11 +207,12 @@ export function TalkBar({ Figure, figure, arrived, onHeard, send, load, newId, o
       <style href="bgc-talk-bar" precedence="default">{CSS}</style>
       {!teamOnly && <span className="talk-name" aria-hidden="true">Hold to talk</span>}
       {!teamOnly && <HoldToTalk
-        onNote={(note) => void deliverNote(newId(), note)}
+        onNote={(note) => void deliverNote(newId(), note, inCharacter.current)}
         onTalking={mine}
+        onActive={active}
         onProblem={(error) => setSending({ at: 'failed', error })}
         muted={muted}
-        disabled={sending.at === 'checking' || voices === 'waiting' || voices === 'broken'}
+        disabled={covered || sending.at === 'checking' || voices === 'waiting' || voices === 'broken'}
       />}
       <div className="talk-above">
         <div role="status" className={sending.at === 'checking' || voices === 'waiting' ? 'talk-card' : 'sr-only'} data-testid="talk-status">
@@ -206,14 +227,15 @@ export function TalkBar({ Figure, figure, arrived, onHeard, send, load, newId, o
         {sending.at === 'failed' && (
           <div className="talk-card" data-testid="talk-problem">
             <span role="alert">{sending.error}</span>
-            {sending.again && <button type="button" className="secondary" data-testid="talk-again" onClick={sending.again}>Try again</button>}
+            {sending.again && !recording && <button type="button" className="secondary" data-testid="talk-again" onClick={sending.again}>Try again</button>}
             <button type="button" className="quiet talk-card-close" aria-label="Dismiss" onClick={() => setSending({ at: 'idle' })}>
               <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4L4 12" /></svg>
             </button>
           </div>
         )}
       </div>
-      <div role="status" className="talk-arrival">
+      <span className="sr-only" role="status" data-testid="talk-heard">{next ? `${next.from}, voice note: ${next.note.words.map((w) => w ?? 'scream').join(' ')}` : ''}</span>
+      <div className="talk-arrival">
         {next && <Arrival key={next.note.id} Figure={Figure} heard={next} wait={recording} load={load} onTalk={talk} onGone={() => onHeard(next.note.id)} />}
       </div>
     </div>

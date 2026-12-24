@@ -58,6 +58,21 @@ export function fill(pcm: Samples, holes: readonly Hole[], screams: readonly Sam
   return { pcm: out, screams: times };
 }
 
+/** Times in a recording that has been through fill(), as times in the one before it. Any part of a scream stands for its whole word. */
+export function before(times: readonly (readonly [number, number])[], holes: readonly Hole[], screams: readonly (readonly [number, number])[]): [number, number][] {
+  const back = (t: number, end: boolean) => {
+    let shift = 0;
+    for (const [i, [from, to]] of screams.entries()) {
+      const [a, b] = [holes[i][0] / VOICE_RATE, holes[i][1] / VOICE_RATE];
+      if (t < from) break;
+      if (t <= to) return end ? b : a;
+      shift = b - to;
+    }
+    return t + shift;
+  };
+  return times.map(([from, to]) => [back(from, false), back(to, true)]);
+}
+
 /** A yelp that shoots up, wobbles and falls, for a figure whose own screams don't load. */
 export function yelp(): Samples {
   const out = new Float32Array(Math.round(VOICE_RATE * 0.75));

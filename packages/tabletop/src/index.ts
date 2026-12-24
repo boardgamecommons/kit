@@ -4,5 +4,7 @@ export { dice } from './dice.ts';
 export type { Dice, Die } from './dice.ts';
 export { graphMap, hexGrid, squareGrid } from './grids.ts';
 export type { GraphMap, HexEdge, HexGrid, Pos, SquareGrid } from './grids.ts';
+export { teams } from './teams.ts';
+export type { Teams } from './teams.ts';
 export { importComponents } from './import.ts';
 export type { Component } from './import.ts';
