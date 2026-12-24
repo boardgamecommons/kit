@@ -4,7 +4,7 @@
 // rules through env.SANDBOX (a Node function in the control plane). No timers: the turn clock is an alarm.
 import { DurableObject } from 'cloudflare:workers';
 import { CHAT_HISTORY_LIMIT, CHAT_MAX_LENGTH, RAISE_MS, REACTION_IDS, act, botMove, frameFor, frameFromView, isFigureId, startMatch, stateHash, teamTalk } from '@boardgamecommons/core';
-import type { Absence, Action, BotDifficulty, ChatMessage, ChatSettings, ClientMessage, FigureId, Frame, GameEvent, GameHost, HandMoment, HandShown, Json, LobbyState, MatchRecord, OptionValues, ReactionId, SeatId, ServerMessage, Status } from '@boardgamecommons/core';
+import type { Absence, Action, BotDifficulty, ChatMessage, ChatSettings, ChatVoice, ClientMessage, FigureId, Frame, GameEvent, GameHost, HandMoment, HandShown, Json, LobbyState, MatchRecord, OptionValues, ReactionId, SeatId, ServerMessage, Status } from '@boardgamecommons/core';
 import { createRoomReplay, NUDGE_AFTER_MS, SHAKE_REST_MS, TABLE_REST_MS, isHand, passedFrame, playBotsInSteps, readHand, type RoomReplay } from '@boardgamecommons/core/room';
 import { seatLabel } from '../catalog.ts';
 import { ChatCheckError, chatCheckerFrom, type ChatCheckEnv } from '../chat-check.ts';
@@ -12,9 +12,10 @@ import { isRefused } from '../filter.ts';
 import { HEALTH, HEALTH_VALUE } from '../health.ts';
 import { REQUEST_HEADER, fault, log, setLogLevel, type Counter, type Counts, type LogEvent, type LogFields, type LogLevel } from '../log.ts';
 import type { QuickMatch, ReleasedSeat } from '../quick-match.ts';
+import { MOST_KEPT, OVER_SHARE, SAFE_MS, VoiceError, judge, transcriberFrom, type NoteSent, type VoiceEnv } from '../voice.ts';
 import { PRE_TIMEOUT_MIN_SECONDS, computeAlarmSchedule, type RoomAlertKind } from '../push.ts';
 
-interface Env extends ChatCheckEnv {
+interface Env extends ChatCheckEnv, VoiceEnv {
   ROOMS: any;
   SANDBOX: { fetch(url: string, init: object): Promise<Response> };
   TELEMETRY: { fetch(url: string, init: object): Promise<Response> };
@@ -113,9 +114,18 @@ const CHAT_RATE_LIMIT = 5;
 const CHAT_RATE_WINDOW_MS = 10_000;
 /** Rows of `chat` that the player at a seat was sent: bind the seat, then `heardFrom` it. */
 const HEARD = '(heard IS NULL OR (EXISTS (SELECT 1 FROM json_each(heard) WHERE value = ?) AND n > ?))';
-const chatMessage = (r: any): ChatMessage => ({ id: String(r.id), seat: String(r.seat), text: String(r.text), ts: Number(r.ts), ...(r.team === null ? {} : { team: String(r.team) }) });
+const chatMessage = (r: any): ChatMessage => ({ id: String(r.id), seat: String(r.seat), text: String(r.text), ts: Number(r.ts), ...(r.team === null ? {} : { team: String(r.team) }), ...(r.voice ? { voice: JSON.parse(r.voice) as ChatVoice } : {}) });
+/** The columns `chatMessage` reads. */
+const MESSAGE = 'id, seat, text, ts, team, voice';
 const NO_TEAM_CHAT = 'You can’t write to your team alone just now.';
 const CHAT_TOO_FAST = 'You are sending chat messages too quickly. Wait a few seconds and try again.';
+/** Notes from one seat being written out at once. */
+const NOTES_IN_HAND = 2;
+/** Recordings from one seat that may be written out in a minute, refused ones too: each is paid for, and each is another go at having a
+ * refused word misheard. One note with refused words takes up to five. */
+const WRITE_OUTS_A_MINUTE = 15;
+/** Refused recordings remembered for each seat. */
+const REFUSED_LIMIT = 50;
 /** How many messages before the new one the chat checker reads. */
 const CHAT_CHECK_BEFORE = 4;
 const REACTION_RATE_WINDOW_MS = 2_000;
@@ -135,6 +145,15 @@ const PRESENCE_LIMIT = { count: 6, ms: 5_000 };
 const BAD_HAND = 'That touch was not one a table can show.';
 /** What a socket carries through the room's sleep. `device` is the browser of a player with an account, so that one can be ended alone. */
 type Attachment = { seat: SeatId | null; device?: string; visitor?: string; request?: string; away?: true; letGo?: true };
+
+/** What the API passes on of a voice note once it has checked who sent it and what kind of file it is. `talker` is from `voicestart`. */
+type SentNote = { seat: SeatId; talker: string; note: NoteSent; type: string; base64: string };
+/** Plain, because two requests may wait for the same one. */
+type NoteAnswer = { status: number; body: { error?: string; cut?: [number, number][] } };
+const SENT: NoteAnswer = { status: 200, body: {} };
+const NOTE_REFUSED = 'Not sent: this table doesn’t allow messages like that.';
+/** The page offers to send it again after a 429 or a 5xx, and after no other. */
+const noteRefused = (error: string, status = 400): NoteAnswer => ({ status, body: { error } });
 
 /** A rules call that gave no answer: 422 if the rules are at fault, 503 if the host is. */
 class RulesError extends Error {
@@ -163,6 +182,13 @@ export class MatchRoom extends DurableObject<Env> {
   /** The seat whose last change the table has not been told. */
   private presenceOwed: SeatId | null = null;
   private checker = chatCheckerFrom(this.env as Env);
+  private transcriber = transcriberFrom(this.env as Env);
+  /** When each seat's last recordings were written out. */
+  private writeOuts = new Map<SeatId, number[]>();
+  /** Tells this room from the one that stood here before it was put away and woken, which counted `chatOwner` from nothing. */
+  private readonly woken = crypto.randomUUID();
+  /** Voice notes being written out, by id. */
+  private notes = new Map<string, { seat: SeatId; answer: Promise<NoteAnswer> }>();
   private checkTimes = new Map<SeatId, number[]>();
   /** Messages not sent out yet: one is being checked, or an earlier one is. */
   private waiting = new Set<string>();
@@ -214,10 +240,12 @@ export class MatchRoom extends DurableObject<Env> {
   private createTables() {
     this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS actions (n INTEGER PRIMARY KEY AUTOINCREMENT, seq INTEGER NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS chat (n INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, seat TEXT NOT NULL, text TEXT NOT NULL, ts INTEGER NOT NULL, hidden INTEGER, team TEXT, heard TEXT);`);
+      CREATE TABLE IF NOT EXISTS chat (n INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, seat TEXT NOT NULL, text TEXT NOT NULL, ts INTEGER NOT NULL, hidden INTEGER, team TEXT, heard TEXT, voice TEXT, said TEXT);
+      CREATE TABLE IF NOT EXISTS recordings (id TEXT PRIMARY KEY, ts INTEGER NOT NULL, type TEXT NOT NULL, base64 TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS refused (hash TEXT NOT NULL, id TEXT NOT NULL, seat TEXT NOT NULL, ts INTEGER NOT NULL, answer TEXT NOT NULL, PRIMARY KEY (hash, id));`);
     // Tables made by an older Kit. `team` and `heard`, the seats it was sent to as JSON, are null on a message for everyone.
     const has = new Set(this.ctx.storage.sql.exec('PRAGMA table_info(chat)').toArray().map((c) => c.name));
-    for (const [name, type] of [['hidden', 'INTEGER'], ['team', 'TEXT'], ['heard', 'TEXT']]) if (!has.has(name)) this.ctx.storage.sql.exec(`ALTER TABLE chat ADD COLUMN ${name} ${type}`);
+    for (const [name, type] of [['hidden', 'INTEGER'], ['team', 'TEXT'], ['heard', 'TEXT'], ['voice', 'TEXT'], ['said', 'TEXT']]) if (!has.has(name)) this.ctx.storage.sql.exec(`ALTER TABLE chat ADD COLUMN ${name} ${type}`);
   }
 
   /** Room work runs one job at a time: sandbox calls are awaits, and two moves must not interleave. */
@@ -302,13 +330,13 @@ export class MatchRoom extends DurableObject<Env> {
 
   private chatSettingsMessage(): ServerMessage {
     const { strangers, filter, reactionsOnly } = this.chat;
-    return { t: 'chat-settings', settings: { filter: filter || strangers, filterLocked: strangers, reactionsOnly } satisfies ChatSettings };
+    return { t: 'chat-settings', settings: { filter: filter || strangers, filterLocked: strangers, reactionsOnly, ...(this.transcriber ? { voice: true as const } : {}) } satisfies ChatSettings };
   }
 
-  /** Sent to one seat only when they aren't the usual ones (filter on, the host's to change), as an empty chat history isn't sent. */
+  /** Sent to one seat only when they aren't the usual ones (filter on, the host's to change, no voice notes), as an empty chat history isn't sent. */
   private sendChatSettings(ws: WebSocket) {
     const { strangers, filter, reactionsOnly } = this.chat;
-    if (this.meta?.chat && (strangers || !filter || reactionsOnly)) this.send(ws, this.chatSettingsMessage());
+    if (this.transcriber || (this.meta?.chat && (strangers || !filter || reactionsOnly))) this.send(ws, this.chatSettingsMessage());
   }
 
   /** Whether the table's filter refuses this name or message. */
@@ -965,13 +993,17 @@ export class MatchRoom extends DurableObject<Env> {
     return Number(this.ctx.storage.sql.exec('SELECT COALESCE(MAX(n), 0) AS n FROM chat').toArray()[0].n);
   }
 
-  /** Hides what this seat's player has said, and returns how many messages that was. */
+  /** Hides what this seat's player has said, and returns how many messages that was. Their recordings are deleted at once: only the words
+   * can still be reported. */
   private hideChat(seat: SeatId): number {
     this.chatOwner.set(seat, (this.chatOwner.get(seat) ?? 0) + 1);
     const { sql } = this.ctx.storage;
     const from = this.meta?.passedOn?.[seat] ?? 0;
     const n = Number(sql.exec('SELECT COUNT(*) AS n FROM chat WHERE seat = ? AND n > ? AND hidden IS NULL', seat, from).toArray()[0].n);
     if (n) sql.exec('UPDATE chat SET hidden = ? WHERE seat = ? AND n > ? AND hidden IS NULL', Date.now(), seat, from);
+    sql.exec('DELETE FROM recordings WHERE id IN (SELECT id FROM chat WHERE seat = ? AND n > ?)', seat, from);
+    sql.exec('DELETE FROM refused WHERE seat = ?', seat);
+    this.matchRecordings();
     return n;
   }
 
@@ -1071,9 +1103,25 @@ export class MatchRoom extends DurableObject<Env> {
   /** The latest messages `seat` was sent. A spectator, null, never sees what was said to a team. */
   chatHistory(seat: SeatId | null): ChatMessage[] {
     return this.ctx.storage.sql
-      .exec(`SELECT id, seat, text, ts, team FROM (SELECT * FROM chat WHERE hidden IS NULL AND ${HEARD} ORDER BY n DESC LIMIT ?) ORDER BY n ASC`, seat, this.heardFrom(seat), CHAT_HISTORY_LIMIT)
+      .exec(`SELECT ${MESSAGE} FROM (SELECT * FROM chat WHERE hidden IS NULL AND ${HEARD} ORDER BY n DESC LIMIT ?) ORDER BY n ASC`, seat, this.heardFrom(seat), CHAT_HISTORY_LIMIT)
       .toArray()
-      .map(chatMessage);
+      .map(chatMessage)
+      .flatMap((m) => this.asSentTo(seat, m) ?? []);
+  }
+
+  /** Someone who only watches gets the words of a voice note and never its recording, so nothing at all of one with no words. */
+  private asSentTo(seat: SeatId | null, message: ChatMessage): ChatMessage | null {
+    if (seat !== null || !message.voice) return message;
+    const { voice: _, ...words } = message;
+    return words.text ? words : null;
+  }
+
+  /** Deletes the recordings whose message is gone, and lets messages whose recording is gone be only words. */
+  private matchRecordings() {
+    const { sql } = this.ctx.storage;
+    sql.exec('DELETE FROM recordings WHERE id NOT IN (SELECT id FROM chat WHERE voice IS NOT NULL)');
+    sql.exec('UPDATE chat SET voice = NULL WHERE voice IS NOT NULL AND id NOT IN (SELECT id FROM recordings)');
+    sql.exec("DELETE FROM chat WHERE voice IS NULL AND text = ''"); // it was laughter, say, and nothing is left of it
   }
 
   /** The number of the last thing done at this table. It only goes up; `seq` goes back with an undo. */
@@ -1291,6 +1339,21 @@ export class MatchRoom extends DurableObject<Env> {
       const bots = rec?.bots ?? this.lobby?.bots;
       return bots ? Response.json({ bots, ...(op === 'bots' ? { chat: this.meta?.chat, figures: this.meta?.figures } : { started: !!rec, opened: this.get('opened') ?? [] }) }) : Response.json({ error: 'No such table.' }, { status: 404 });
     }
+    if (op === 'voicestart') {
+      const { seat } = (await req.json()) as { seat: SeatId };
+      const no = this.noVoiceFrom(seat);
+      return no ? Response.json(no.body, { status: no.status }) : Response.json({ talker: this.talker(seat) });
+    }
+    if (op === 'voice') {
+      const { status, body } = await this.noteSent((await req.json()) as SentNote, request);
+      return Response.json(body, { status });
+    }
+    if (op === 'recording') {
+      const { id, seat } = (await req.json()) as { id: string; seat: SeatId };
+      if (!this.playsHere(seat)) return Response.json({ error: 'Only a player seated at this table can hear its voice notes.' }, { status: 403 });
+      const found = this.ctx.storage.sql.exec('SELECT r.type, r.base64 FROM recordings r JOIN chat c ON c.id = r.id WHERE r.id = ? AND c.hidden IS NULL', id).toArray()[0];
+      return found ? Response.json(found) : Response.json({ error: 'That recording is no longer here.' }, { status: 404 });
+    }
     if (op === 'spectate') return this.spectate(new URL(req.url).searchParams.get('afterSeq'));
     return this.run(async () => {
       const rec = this.load();
@@ -1342,20 +1405,29 @@ export class MatchRoom extends DurableObject<Env> {
         return Response.json({ ok: true });
       }
       if (op === 'clear') {
-        const { chat, names, hiddenBefore } = (await req.json()) as { chat: boolean; names: boolean; hiddenBefore: number };
+        const { chat, names, hiddenBefore, recordingsBefore = null } = (await req.json()) as { chat: boolean; names: boolean; hiddenBefore: number; recordingsBefore?: number | null };
         const { sql } = this.ctx.storage;
         const messages = () => Number(sql.exec('SELECT COUNT(*) AS n FROM chat').toArray()[0].n);
+        const kept = () => Number(sql.exec('SELECT COUNT(*) AS n FROM recordings').toArray()[0].n);
         const had = messages();
+        const hadRecordings = kept();
         this.ctx.storage.transactionSync(() => {
           if (chat) {
             sql.exec('DELETE FROM chat');
             this.meta = { ...this.meta, chatClosed: true };
             this.put('meta', this.meta);
           } else sql.exec('DELETE FROM chat WHERE hidden <= ?', hiddenBefore);
+          if (recordingsBefore !== null) for (const table of ['recordings', 'refused']) sql.exec(`DELETE FROM ${table} WHERE ts <= ?`, recordingsBefore);
+          if (chat) sql.exec('DELETE FROM refused');
+          this.matchRecordings();
           if (names) this.dropNames(Object.keys(this.meta?.seatNames ?? {}));
         });
-        if (chat || names) await this.showForgotten(rec);
-        return Response.json({ messages: had - messages(), hiddenFrom: sql.exec('SELECT MIN(hidden) AS at FROM chat').toArray()[0].at });
+        const recordings = hadRecordings - kept();
+        if (chat || names || recordings) await this.showForgotten(rec);
+        return Response.json({
+          messages: had - messages(), hiddenFrom: sql.exec('SELECT MIN(hidden) AS at FROM chat').toArray()[0].at,
+          recordings, recordingsFrom: sql.exec('SELECT MIN(ts) AS at FROM (SELECT ts FROM recordings UNION ALL SELECT ts FROM refused)').toArray()[0].at,
+        });
       }
       if (op === 'forget') {
         const { seat } = (await req.json()) as { seat: SeatId };
@@ -1441,11 +1513,15 @@ export class MatchRoom extends DurableObject<Env> {
         // For a report: the room's own copy of the message and what led to it, never the reporter's, and only what the reporter was sent.
         const { id, by } = (await req.json()) as { id: string; by: SeatId };
         const messages = this.ctx.storage.sql
-          .exec(`SELECT id, seat, text, ts, team FROM (SELECT * FROM chat WHERE n <= (SELECT n FROM chat WHERE id = ?) AND ${HEARD} ORDER BY n DESC LIMIT ?) ORDER BY n`, id, by, this.heardFrom(by), REPORT_CONTEXT + 1)
+          .exec(`SELECT ${MESSAGE} FROM (SELECT * FROM chat WHERE n <= (SELECT n FROM chat WHERE id = ?) AND ${HEARD} ORDER BY n DESC LIMIT ?) ORDER BY n`, id, by, this.heardFrom(by), REPORT_CONTEXT + 1)
           .toArray()
           .map(chatMessage);
         if (messages.at(-1)?.id !== id) return Response.json({ error: 'That message is no longer here to report.' }, { status: 404 });
-        return Response.json({ messages, seq: rec?.seq ?? 0 });
+        // The host admin reads everything that was heard, also what a player's page said was a scream.
+        const told = new Map(this.ctx.storage.sql.exec('SELECT id, said FROM chat WHERE said IS NOT NULL').toArray().map((r) => [r.id, String(r.said)]));
+        for (const m of messages) m.text = told.get(m.id) ?? m.text;
+        const recording = this.ctx.storage.sql.exec("SELECT type || ',' || base64 AS sound FROM recordings WHERE id = ?", id).toArray()[0]?.sound ?? null;
+        return Response.json({ messages, seq: rec?.seq ?? 0, recording });
       }
       if (op === 'seatname' && this.meta!.revoked) return Response.json({ error: `This game version was withdrawn: ${this.meta!.revoked}` }, { status: 410 });
       if (!rec) {
@@ -1711,24 +1787,125 @@ export class MatchRoom extends DurableObject<Env> {
 
   /** Answers a message that can't go out whatever it says: sent already, or the chat is closed, for reactions only or too busy. */
   private chatHeldBack(ws: WebSocket, seat: SeatId, clientMessageId: string): boolean {
-    const refuse = (error: string) => (this.send(ws, { t: 'error', error, clientMessageId }), true);
+    const held = this.heldBack(seat, clientMessageId);
+    if (held) this.send(ws, 'error' in held ? { t: 'error', error: held.error, clientMessageId } : { t: 'chat', message: held.message });
+    return held !== null;
+  }
+
+  private heldBack(seat: SeatId, id: string): { message: ChatMessage } | { error: string; again?: true } | null {
     const sql = this.ctx.storage.sql;
-    const existing = sql.exec('SELECT n, id, seat, text, ts, hidden, team FROM chat WHERE id = ?', clientMessageId).toArray()[0] as any;
+    const existing = sql.exec(`SELECT n, hidden, ${MESSAGE} FROM chat WHERE id = ?`, id).toArray()[0] as any;
     if (existing) {
-      if (existing.seat !== seat || (existing.team !== null && existing.n <= this.heardFrom(seat))) return refuse('Chat messages need a valid message id.'); // somebody else's, perhaps for their team alone
-      if (existing.hidden !== null) return refuse('That message was removed.');
-      this.send(ws, { t: 'chat', message: chatMessage(existing) });
-      return true;
+      if (existing.seat !== seat || (existing.team !== null && existing.n <= this.heardFrom(seat))) return { error: 'Chat messages need a valid message id.' }; // somebody else's, perhaps for their team alone
+      return existing.hidden !== null ? { error: 'That message was removed.' } : { message: chatMessage(existing) };
     }
-    if (this.meta!.chatClosed) return refuse('Chat at this table has closed.');
-    if (this.chat.reactionsOnly) return refuse('The host has set this table to reactions only.');
+    if (this.meta!.chatClosed) return { error: 'Chat at this table has closed.' };
+    if (this.chat.reactionsOnly) return { error: 'The host has set this table to reactions only.' };
     const recent = sql.exec('SELECT COUNT(*) AS count FROM chat WHERE seat = ? AND ts >= ?', seat, Date.now() - CHAT_RATE_WINDOW_MS).toArray()[0] as any;
-    return Number(recent?.count ?? 0) >= CHAT_RATE_LIMIT && refuse(CHAT_TOO_FAST);
+    return Number(recent?.count ?? 0) >= CHAT_RATE_LIMIT ? { error: CHAT_TOO_FAST, again: true } : null;
+  }
+
+  /** A voice note from a seat. Writing it out takes seconds, so that is done outside the queue and only the start and the end wait for
+   * their turn. What isn't sent out is never saved. */
+  private async noteSent(sent: SentNote, request?: string): Promise<NoteAnswer> {
+    const { seat, note } = sent;
+    const known = this.notes.get(note.id);
+    if (known) return known.seat === seat ? known.answer : noteRefused('That voice note could not be read. Record it again.');
+    if ([...this.notes.values()].filter((n) => n.seat === seat).length >= NOTES_IN_HAND) return noteRefused('Your last voice notes are still being sent. Try again in a moment.', 429);
+    const answer = this.hearNote(sent, request).finally(() => this.notes.delete(note.id));
+    this.notes.set(note.id, { seat, answer });
+    return answer;
+  }
+
+  /** Whether a person plays this seat now. */
+  private playsHere(seat: SeatId): boolean {
+    const here = this.load() ?? this.lobby;
+    return !!here && here.seats.includes(seat) && !here.bots.includes(seat);
+  }
+
+  /** Who has this seat, for a job that ends later. It changes when the seat changes hands or its player is forgotten. */
+  private talker(seat: SeatId): string {
+    return `${this.woken}/${this.chatOwner.get(seat) ?? 0}`;
+  }
+
+  /** Why no voice note can come from this seat as things are now, or null. */
+  private noVoiceFrom(seat: SeatId): NoteAnswer | null {
+    const rec = this.load();
+    const lobby = this.lobby;
+    if (!rec && !lobby) return noteRefused('No such table.', 404);
+    if (this.meta!.revoked) return noteRefused(this.meta!.revoked, 410);
+    if (!this.transcriber) return noteRefused('This table has no voice notes.', 404);
+    if (!this.playsHere(seat)) return noteRefused('You are not seated at this table.', 403);
+    return lobby?.quick ? noteRefused('Chat opens when the match starts.') : null;
+  }
+
+  private async hearNote({ seat, talker, note, type, base64 }: SentNote, request?: string): Promise<NoteAnswer> {
+    const { sql } = this.ctx.storage;
+    const recording = Uint8Array.from(atob(base64), (c) => c.charCodeAt(0));
+    const hash = [...new Uint8Array(await crypto.subtle.digest('SHA-256', recording))].map((b) => b.toString(16).padStart(2, '0')).join('');
+    /** Why it can't be sent as things are now, or null. A note that arrived already is a yes. */
+    const stopped = (): NoteAnswer | null => {
+      const no = this.noVoiceFrom(seat);
+      if (no) return no;
+      if (this.talker(seat) !== talker) return noteRefused('Your voice note wasn’t sent.', talker.startsWith(this.woken) ? 409 : 503);
+      const held = this.heldBack(seat, note.id);
+      return !held ? null : 'message' in held ? SENT : noteRefused(held.error, held.again ? 429 : 409);
+    };
+    /** A refused recording gets the same answer from then on, because it might be misheard the next time. Only its hash is kept. */
+    const refuse = (answer: NoteAnswer) =>
+      this.run(async () => {
+        if (this.talker(seat) !== talker) return answer; // forgotten meanwhile, so nothing of theirs is kept
+        sql.exec('INSERT OR REPLACE INTO refused (hash, id, seat, ts, answer) VALUES (?, ?, ?, ?, ?)', hash, note.id, seat, Date.now(), JSON.stringify(answer));
+        sql.exec('DELETE FROM refused WHERE seat = ? AND rowid NOT IN (SELECT rowid FROM refused WHERE seat = ? ORDER BY ts DESC, rowid DESC LIMIT ?)', seat, seat, REFUSED_LIMIT);
+        return answer;
+      }, request);
+
+    let filter = true;
+    const early = await this.run(async () => {
+      const no = stopped();
+      if (no) return no;
+      filter = this.filterOn;
+      const before = filter && sql.exec('SELECT answer FROM refused WHERE hash = ? LIMIT 1', hash).toArray()[0];
+      if (before) return { before: JSON.parse(String(before.answer)) as NoteAnswer };
+      const now = Date.now();
+      const recent = (this.writeOuts.get(seat) ?? []).filter((t) => t > now - 60_000);
+      if (recent.length >= WRITE_OUTS_A_MINUTE) return noteRefused('You are sending voice notes too quickly. Wait a minute and try again.', 429);
+      this.writeOuts.set(seat, [...recent, now]);
+      return null;
+    }, request);
+    if (early) return 'before' in early ? refuse(early.before) : early; // kept under this id too, which counts what was cut
+    const asked = (sql.exec('SELECT answer FROM refused WHERE id = ? AND seat = ?', note.id, seat).toArray() as { answer: string }[])
+      .reduce((n, r) => n + ((JSON.parse(r.answer) as NoteAnswer).body.cut?.length ?? 0), 0);
+    let judged: ReturnType<typeof judge>;
+    try {
+      judged = judge(await this.transcriber!(recording, type), note, filter, asked);
+    } catch (e) {
+      this.count('unwrittenNotes');
+      this.log('voice-not-written', { request, ...(e instanceof VoiceError ? { reason: e.reason, status: e.status } : fault(e)) });
+      return noteRefused('Your voice note couldn’t be written out, so it wasn’t sent.', 503);
+    }
+    if (judged.is === 'too-long') return noteRefused('That voice note is too long. Keep it under 30 seconds.');
+    if (judged.is === 'cut') return refuse({ status: 200, body: { cut: judged.cut } });
+    if (judged.is === 'refused') return refuse(noteRefused(NOTE_REFUSED, 422));
+    const { said, text, voice } = judged;
+    // Nothing here can say what a sound without words is, so strangers don't get one.
+    if (!said && this.chat.strangers) return noteRefused('Not sent: no words could be heard in it.', 422);
+    if (filter && this.checker && said && (await this.checkRefuses(said, undefined, request))) return refuse(noteRefused(NOTE_REFUSED, 422));
+    return this.run(async () => {
+      // Things may have changed while it was read.
+      const late = stopped();
+      if (late) return late;
+      if (this.filterOn && !filter) return noteRefused('The word filter was just turned on. Send it again.', 503);
+      this.ctx.storage.transactionSync(() => {
+        sql.exec('INSERT INTO recordings (id, ts, type, base64) VALUES (?, ?, ?, ?)', note.id, Date.now(), type, base64);
+        this.publishChat(seat, note.id, text, undefined, voice, said);
+      });
+      return SENT;
+    }, request);
   }
 
   /** What the checker says of a message the word filter let through. If it can't answer, the message goes out: the word filter still held. */
-  private async checkRefuses(text: string, team?: TeamTalk): Promise<boolean> {
-    const { request } = this;
+  private async checkRefuses(text: string, team?: TeamTalk, request = this.request): Promise<boolean> {
     try {
       return (await this.checker!({ text, before: this.saidBefore(team) })).refused;
     } catch (e) {
@@ -1746,21 +1923,30 @@ export class MatchRoom extends DurableObject<Env> {
   /** The last few messages, for the checker: with a message for everyone, none that was for a team. It never gets one from while the filter was off, or from a seat's owner before this one. */
   private saidBefore(team?: TeamTalk): string[] {
     return this.ctx.storage.sql
-      .exec('SELECT n, seat, text FROM chat WHERE hidden IS NULL AND (heard IS NULL OR heard = ?) AND n > ? ORDER BY n DESC LIMIT ?', team ? JSON.stringify(team.seats) : null, this.meta!.unfilteredTo ?? 0, CHAT_CHECK_BEFORE)
+      .exec('SELECT n, seat, COALESCE(said, text) AS text FROM chat WHERE hidden IS NULL AND (heard IS NULL OR heard = ?) AND n > ? ORDER BY n DESC LIMIT ?', team ? JSON.stringify(team.seats) : null, this.meta!.unfilteredTo ?? 0, CHAT_CHECK_BEFORE)
       .toArray()
       .filter((m) => Number(m.n) > (this.meta!.passedOn?.[String(m.seat)] ?? 0))
       .map((m) => String(m.text))
       .reverse();
   }
 
-  private publishChat(seat: SeatId, id: string, text: string, to?: TeamTalk) {
+  private publishChat(seat: SeatId, id: string, text: string, to?: TeamTalk, voice?: ChatVoice, said = text) {
     const sql = this.ctx.storage.sql;
-    const message: ChatMessage = { id, seat, text, ts: Date.now(), ...(to ? { team: to.team } : {}) };
+    const message: ChatMessage = { id, seat, text, ts: Date.now(), ...(to ? { team: to.team } : {}), ...(voice ? { voice } : {}) };
     const heard = to ? JSON.stringify(to.seats) : null;
-    sql.exec('INSERT INTO chat (id, seat, text, ts, team, heard) VALUES (?, ?, ?, ?, ?, ?)', id, seat, text, message.ts, to?.team ?? null, heard);
+    sql.exec('INSERT INTO chat (id, seat, text, ts, team, heard, voice, said) VALUES (?, ?, ?, ?, ?, ?, ?, ?)', id, seat, text, message.ts, to?.team ?? null, heard, voice ? JSON.stringify(voice) : null, said === text ? null : said);
     // Counted for each audience, so that a busy team never pushes out what everyone was told.
     sql.exec('DELETE FROM chat WHERE hidden IS NULL AND heard IS ? AND n NOT IN (SELECT n FROM chat WHERE hidden IS NULL AND heard IS ? ORDER BY n DESC LIMIT ?)', heard, heard, CHAT_HISTORY_LIMIT);
     sql.exec('DELETE FROM chat WHERE hidden IS NOT NULL AND n NOT IN (SELECT n FROM chat WHERE hidden IS NOT NULL ORDER BY n DESC LIMIT ?)', HIDDEN_LIMIT);
+    if (voice) sql.exec(`DELETE FROM recordings WHERE id IN (${OVER_SHARE})`, MOST_KEPT / (this.load() ?? this.lobby)!.seats.length, Date.now() - SAFE_MS);
+    this.matchRecordings();
+    if (voice) {
+      for (const ws of this.openSockets()) {
+        const theirs = this.asSentTo(((ws as any).deserializeAttachment() as Attachment).seat, message);
+        if (theirs) this.send(ws, { t: 'chat', message: theirs });
+      }
+      return;
+    }
     if (!to) return this.broadcastMessage({ t: 'chat', message });
     for (const ws of this.openSockets()) if (to.seats.includes(((ws as any).deserializeAttachment() as Attachment).seat!)) this.send(ws, { t: 'chat', message });
   }

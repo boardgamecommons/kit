@@ -93,7 +93,11 @@ test('a room gives itself up only if nothing has changed since it was asked, and
     await say('taken back');
     assert.equal((await ask('talk', 'forget', { seat: 's0' })).body.messages, 1);
     await say('kept');
-    const purge = async (hiddenBefore: number) => (await ask('talk', 'clear', { chat: false, names: false, hiddenBefore })).body;
+    const purge = async (hiddenBefore: number) => {
+      const { recordings, recordingsFrom, ...chat } = (await ask('talk', 'clear', { chat: false, names: false, hiddenBefore })).body;
+      assert.deepEqual([recordings, recordingsFrom], [0, null], 'nobody has talked');
+      return chat;
+    };
     const { messages, hiddenFrom } = await purge(0);
     assert.equal(messages, 0);
     assert.deepEqual(await purge(hiddenFrom - 1), { messages: 0, hiddenFrom });

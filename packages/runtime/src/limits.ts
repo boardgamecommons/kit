@@ -14,6 +14,8 @@ const DEFAULTS = {
   joins: { browser: 120, address: 600, link: 2000, seconds: HOUR },
   chat: { browser: 40, address: 400, link: 2000, seconds: 60 },
   reactions: { browser: 40, address: 400, link: 2000, seconds: 60 },
+  /** Recordings sent. One with refused words is sent again, up to four times. */
+  voice: { browser: 40, address: 400, link: 2000, seconds: 300 },
   reports: { browser: 10, address: 100, link: 300, seconds: 600 },
   blocks: { browser: 60, address: 600, link: 2000, seconds: HOUR },
   feedback: { browser: 30, address: 300, link: 1000, seconds: HOUR },
@@ -29,6 +31,7 @@ const TOO_MANY: Record<RateAction, string> = {
   joins: 'Too many seats were taken in a short time.',
   chat: 'Too many messages were sent in a short time.',
   reactions: 'Too many reactions were sent in a short time.',
+  voice: 'Too many voice notes were sent in a short time.',
   reports: 'Too many reports were sent in a short time.',
   blocks: 'Too many players were blocked in a short time.',
   feedback: 'Too many ratings were sent in a short time.',

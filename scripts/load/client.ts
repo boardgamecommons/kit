@@ -72,6 +72,16 @@ export class Host {
     this.call('POST', 'tables', { linkToken, seats, bots, testerId: 'bgc-load', ...more });
   join = (tableId: string, nickname: string): Promise<{ seat: string; token: string }> =>
     this.call('POST', `tables/${tableId}/join`, { nickname, testerId: 'bgc-load' });
+  /** Sends a voice note, or fetches one, and throws unless the host took it. */
+  async voice(tableId: string, token: string, id: string, recording?: Uint8Array<ArrayBuffer>): Promise<Uint8Array> {
+    const form = new FormData();
+    form.set('note', JSON.stringify({ id, levels: Array(32).fill(0.5), screams: [] }));
+    if (recording) form.set('file', new Blob([recording]));
+    const res = await fetch(`${this.url}/api/v1/tables/${tableId}/voice${recording ? '' : `/${id}`}`, { method: recording ? 'POST' : 'GET', headers: { connection: 'close', authorization: `Bearer ${token}` }, ...(recording && { body: form }) });
+    const answer = new Uint8Array(await res.arrayBuffer());
+    if (!res.ok) throw new HostError(res.status, `a voice note: ${res.status} ${new TextDecoder().decode(answer.slice(0, 200))}`);
+    return answer;
+  }
   log = async (tableId: string): Promise<LogEntry[]> => (await this.call('GET', `tables/${tableId}/log`)).log;
 
   socket(tableId: string, token?: string): WebSocket {

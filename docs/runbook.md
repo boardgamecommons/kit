@@ -27,6 +27,7 @@ a name that isn't there means none.
 | `refusedMoves` | Moves the rules said no to, such as one sent just after the turn passed | It jumps after a new version of a game |
 | `slowMoves` | Moves that took over 2 seconds, with the wait for earlier moves and the bots' answers | It grows from one day to the next. Look for `slow-move` |
 | `reconnects` | A seat's socket opened again: a reload, a new device or a lost connection | It jumps with no more players than usual |
+| `unwrittenNotes` | Voice notes that could not be written out, and so were not sent | It jumps. Look for `voice-not-written` in the log |
 | `refusedJoins` | A full table, a wrong seat link, a visitor over a limit | It jumps. Look at the `status` of the `join` requests |
 
 A room sends its counts at most every 10 seconds and can lose a few when it goes to sleep, so read them as "about". The log has every one.
@@ -52,6 +53,7 @@ the API and in the table's room. A socket keeps the id of the request that opene
 | `frames-not-sent` | warn | A change was saved but not everyone saw it. A reload shows it |
 | `report-failed` | warn | The room could not tell the catalogue something. A move's report is sent again |
 | `chat-not-checked` | warn | The chat checker failed (`reason`), so a message went out on the word filter's answer. Many in a row: the service is down, or `CHAT_CHECK_KEY` is wrong (`status` 401) |
+| `voice-not-written` | warn | A voice note could not be written out (`reason`), so it wasn't sent, and its sender was told. Many in a row: the service behind `TRANSCRIBE` is down. Take the binding away to take the talk button off every table |
 | `push-failed`, `rematch-not-announced`, `sweep-left-table` | warn | That one thing was missed. Play goes on |
 | `browser-not-closed`, `player-not-forgotten` | warn | A signed-out browser is still connected to a table, or a deleted player still has a name at one. Their tokens are ended already. The platform is told that it is not finished, and asks again |
 | `request-failed` | error | An answer of 500 or more. The line with the same `request` before it says why |
@@ -114,15 +116,17 @@ host it is the catalogue's alarm.
 | ---- | ------------------ | -------- |
 | Chat | `chat` | 30 days after the game ends |
 | Chat a player took back | `removedChat` | 7 days, and never past the chat's own period. Nobody sees it, but it can still be reported |
+| Recordings of voice notes | `recordings` | 1 day after the game ends. The words are chat and stay as long as chat does. A refused recording is never kept, only its SHA-256 hash and the answer it got, for as long as this |
+| Recordings at a game still in play | `recordingsInPlay` | 30 days after they were sent |
 | Nicknames and browser ids at a table | `names` | 30 days after the game ends. The seats are called Seat 1, Seat 2 and so on afterwards |
-| A whole unfinished table: seats, chat, moves and issue reports | `unfinishedTables` | 180 days after its last move or its last new player. At least 31 |
+| A whole unfinished table: seats, chat, recordings, moves and issue reports | `unfinishedTables` | 180 days after its last move or its last new player. At least 31 |
 | Push subscriptions | none | Until the game ends, or the push service says the address is gone |
 | A signed-in player's id on a seat, the hash of each browser's seat token, and which browser id each of their browsers uses | none | Until the platform says the browser signed out or the player was deleted, or the player takes the seat out of their account. The ids are random and name nobody here |
 | Ids of browsers, players and passkeys that were ended | `endedIds` | 35 days, and at least that, so that a backup can't bring them back |
 | Seat recovery links and codes | `recoveryCodes` | 1 day after use or expiry |
 | The words of a rating | `comments` | 365 days. The stars stay |
 | Issue reports | `issueReports` | 365 days |
-| Reported messages, with the chat before them | `messageReports` | 90 days |
+| Reported messages, with the chat before them, and the recording of a reported voice note | `messageReports` | 90 days |
 | Blocks, with the nickname the player was blocked under | `blocks` | 730 days |
 | Waitlist addresses | `waitlist` | 365 days |
 | Counts behind the visitor limits | none | Until their window closes, at most a day |
@@ -135,7 +139,10 @@ many unfinished tables each version lost.
 - `GET /api/v1/status` shows the periods and what the last sweep removed. `failed` counts tables whose room did not answer; the
   next sweep tries them again. An unfinished table is also kept, and counted here, while its rules fail, because nobody can say
   whether its game is over. If it stays above 0, look for `sweep-left-table` in the log.
-- `POST /api/v1/tables/:id/forget` takes one player's name, chat and alerts off one table at once.
+- `POST /api/v1/tables/:id/forget` takes one player's name, chat and alerts off one table at once, and deletes the
+  recordings of their voice notes. The words can still be reported for 7 days, as chat can. A report made before that keeps its recording
+  for the report's own 90 days.
+- `GET /api/v1/message-reports/:id/recording`, with the admin secret, plays the recording of a reported voice note. It is a player's own voice: don't save it anywhere else.
 - **Copies outlive the original.** A backup still holds what was deleted after it was made, and Cloudflare can restore a Durable
   Object to any point in the last 30 days. After a restore the next sweep deletes again what is past its period, but not what a
   player asked to have removed.

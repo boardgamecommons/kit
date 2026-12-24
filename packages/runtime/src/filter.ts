@@ -134,3 +134,24 @@ export function isRefused(text: string, kind: 'chat' | 'name' = 'chat'): boolean
   return false;
 }
 
+/** Longer than any phrase, or word said letter by letter, that the list holds. */
+const SPAN = 12;
+/** Which of these words are refused, as [first, after the last] and in order. Each is as few words as can be. */
+export function refusedIn(words: string[]): [number, number][] {
+  const holds = (from: number, to: number) => isRefused(words.slice(from, to).join(' '));
+  const found: [number, number][] = [];
+  for (let at = 0; at < words.length; ) {
+    let to = Math.min(at + SPAN, words.length);
+    if (!holds(at, to)) {
+      if (to === words.length) break;
+      at += SPAN / 2;
+      continue;
+    }
+    while (to - at > 1 && holds(at, to - 1)) to--; // now it ends with the first one
+    let from = at;
+    while (to - from > 1 && holds(from + 1, to)) from++;
+    found.push([from, to]);
+    at = to;
+  }
+  return found;
+}

@@ -247,7 +247,7 @@ test('forgetting a player takes their alerts, and a host that stops halfway stil
   mock.method(console, 'error', () => {});
   assert.equal((await forget()).status, 503);
   mock.restoreAll();
-  assert.ok(f.catalog.dueParts('t', { chat: 0, names: 0, unfinishedTables: 0, removedChat: T0 })!.hidden);
+  assert.ok(f.catalog.dueParts('t', { chat: 0, names: 0, unfinishedTables: 0, removedChat: T0, recordings: 0, recordingsInPlay: 0 })!.hidden);
   up = true;
   assert.deepEqual((await forget()).body, { seat: 's0', name: 'Seat 1', messages: 1, subscriptions: 1 });
   assert.deepEqual(['s0', 's1'].map((seat) => f.catalog.pushSubscriptionsForSeat('t', seat).length), [0, 1]);

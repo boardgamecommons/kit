@@ -13,6 +13,10 @@ const DEFAULTS = {
   chat: 30,
   /** Chat a player took back, from when they did. Nobody sees it, but it can still be reported. */
   removedChat: 7,
+  /** The recording of a voice note, from the end of the game. Its words are chat. */
+  recordings: 1,
+  /** A recording at a game still in play, from when it was sent. */
+  recordingsInPlay: 30,
   /** Nicknames and browser ids at a table, from the end of the game. Seats are called Seat 1, Seat 2 and so on afterwards. */
   names: 30,
   /** A whole unfinished table, from its last move or its last new player. */
@@ -124,10 +128,11 @@ export async function sweepBatch({ catalog, room }: SweepCtx, now = Date.now()):
           parts = null;
         }
       }
-      if (parts && (parts.chat || parts.names || parts.hidden)) {
-        const cleared = await ask(id, 'clear', { chat: parts.chat, names: parts.names, hiddenBefore: before.removedChat });
+      if (parts && (parts.chat || parts.names || parts.hidden || parts.recordings !== null)) {
+        const cleared = await ask(id, 'clear', { chat: parts.chat, names: parts.names, hiddenBefore: before.removedChat, recordingsBefore: parts.recordings });
         count('chat', cleared?.messages ?? 0);
-        count('names', catalog.markCleared(id, parts, cleared?.hiddenFrom ?? null, now));
+        count('recordings', cleared?.recordings ?? 0);
+        count('names', catalog.markCleared(id, parts, { hidden: cleared?.hiddenFrom ?? null, recordings: cleared?.recordingsFrom ?? null }, now));
       }
     } catch (e) {
       progress.failed++;
