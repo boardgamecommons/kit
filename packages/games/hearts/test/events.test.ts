@@ -1,6 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { describeEvent, sayEvent } from '../ui/events.ts';
+import { join } from 'node:path';
+import { loadUi } from '../../hex/test/load-model.ts';
+import type * as Events from '../ui/events.ts';
+
+const { describeEvent, sayEvent } = (await loadUi(join(import.meta.dirname, '../ui/events.ts'))) as typeof Events;
 
 const seatNames = { s0: 'You', s1: 'Maya', s2: 'Bot 2', s3: 'Leo' };
 
