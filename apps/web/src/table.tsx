@@ -3,9 +3,11 @@
 // The table fills the viewport and never scrolls (ADR 0005 (b)5); seats, moves and invite live in a drawer.
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { withNames, CHAT_HISTORY_LIMIT, CHAT_MAX_LENGTH, HOST_PROTOCOL_VERSIONS, INIT, SEAT_SHAPES, agreeProtocol, figureOf, legalIndex, type ChangedOption, type ChatMessage, type ChatSettings, type ClientMessage, type Frame, type GameEvent, type HudInfo, type HudTool, type Init, type Json, type LobbyState, type Platform, type ReactionEvent, type ReactionId, type ServerMessage, type ToFrame, type ToGame, type ToShell } from '@boardgamecommons/core';
+import { withNames, CHAT_HISTORY_LIMIT, CHAT_MAX_LENGTH, HOST_PROTOCOL_VERSIONS, INIT, SEAT_SHAPES, agreeProtocol, figureOf, legalIndex, type ChangedOption, type ChatMessage, type ChatSettings, type ClientMessage, type Frame, type GameEvent, type HandMoment, type HudInfo, type HudTool, type Init, type Json, type LobbyState, type Platform, type ReactionEvent, type ReactionId, type ServerMessage, type ToFrame, type ToGame, type ToHands, type ToShell } from '@boardgamecommons/core';
+import { readHand } from '@boardgamecommons/core/room';
 import { isLesson, isLocal, serveGame, shortId, type TableSocket } from './local/room.ts';
 import { SEAT_LOST, api, apiUrl, asTester, hangUp, isStorageFailed, joinTable, openSocket, removeSeat, saveSettings, seatLost, settings, updateSeatMeta, type ApiError } from './store.ts';
+import { ABSENCE_WORDS, useAbsence, type Absent } from './absence.ts';
 import { arrivalTitle } from './arrival.tsx';
 import { LessonPanel } from './lesson.tsx';
 import { isCapError, RecoveryPanel } from './recovery.tsx';
@@ -32,6 +34,8 @@ const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).sli
 const REACTION_TOAST_MS = 3000;
 /** A game's own words beside the rules' reason stay a sentence. */
 const ABOUT_MAX = 160;
+/** The room drops a seat's presence past 6 changes in 5 seconds. */
+const BACK_EVERY_MS = 2000;
 const CHAT_MUTE_STORAGE_KEY = 'bgc:chat-muted';
 
 const QUICK_REACTIONS: readonly { id: ReactionId; label: string; phrase: string; tone?: 'warn' }[] = [
@@ -71,7 +75,7 @@ const USUAL_CHAT: ChatSettings = { filter: true, filterLocked: false, reactionsO
 function useSeat(
   tableId: string,
   token: string | null,
-  handlers?: { onChat?: (msg: ChatMessage) => void; onReaction?: (event: ReactionEvent) => void; onChatRefused?: (id: string) => void; onLost?: () => Promise<boolean> },
+  handlers?: { onChat?: (msg: ChatMessage) => void; onReaction?: (event: ReactionEvent) => void; onHand?: (seat: string, hand: HandMoment) => void; onChatRefused?: (id: string) => void; onLost?: () => Promise<boolean> },
 ) {
   const [frame, setFrame] = useState<Frame | null>(null);
   const [moreToCome, setMoreToCome] = useState(false);
@@ -85,6 +89,7 @@ function useSeat(
   const [revokedKind, setRevokedKind] = useState<'withdrawn' | 'bot_takeover' | 'closed' | null>(null);
   const [rematch, setRematch] = useState<{ tableId: string; initiatedBy: string } | null>(null);
   const [online, setOnline] = useState(true);
+  const [absent, setAbsent] = useState<Absent>({});
   const [busy, setBusy] = useState(false);
   const handlersRef = useRef(handlers);
   handlersRef.current = handlers;
@@ -113,12 +118,33 @@ function useSeat(
     s.current.canCatchUp = can;
     if (!can) pace.current!.catchUp();
   }, []);
+  /** For what is only true now, such as where a finger is. It is never kept to send later, and it leaves the notice on screen alone. */
+  const tell = useCallback((msg: ClientMessage) => {
+    if (token !== null && !isLocal(tableId) && s.current.ws?.readyState === WebSocket.OPEN) s.current.ws.send(JSON.stringify(msg));
+  }, [tableId, token]);
+  const said = useRef({ status: 'here' as 'here' | 'away', back: 0, timer: undefined as ReturnType<typeof setTimeout> | undefined });
+  /** Away is said at once, because a phone may stop a hidden page. Being back waits its turn, so flicking between pages never floods the room. */
+  const sayPresence = useCallback(() => {
+    const last = said.current;
+    clearTimeout(last.timer);
+    const status = document.hidden ? 'away' : 'here';
+    if (status === last.status) return;
+    const wait = status === 'here' ? last.back + BACK_EVERY_MS - Date.now() : 0;
+    if (wait > 0) return void (last.timer = setTimeout(sayPresence, wait));
+    last.status = status;
+    if (status === 'here') last.back = Date.now();
+    tell({ t: 'presence', status });
+  }, [tell]);
+  useEffect(() => () => clearTimeout(said.current.timer), []);
   const isBehind = (on: Frame | null) => on !== null && on.seq !== s.current.frame?.seq;
   useEffect(() => {
-    const hidden = () => document.hidden && pace.current!.catchUp();
+    const hidden = () => {
+      if (document.hidden) pace.current!.catchUp();
+      sayPresence();
+    };
     document.addEventListener('visibilitychange', hidden);
     return () => document.removeEventListener('visibilitychange', hidden);
-  }, []);
+  }, [sayPresence]);
 
   useEffect(() => {
     setRematch(null);
@@ -144,6 +170,9 @@ function useSeat(
         delay = 250;
         setOnline(true);
         setChatSettings(USUAL_CHAT); // the room says so next if they are not
+        setAbsent({}); // and who is absent, if anybody is
+        said.current.status = 'here'; // what the room takes a new connection to be
+        sayPresence();
         if (st.unacked) ws.send(JSON.stringify(st.unacked.msg));
       };
       ws.onmessage = (e) => {
@@ -174,6 +203,10 @@ function useSeat(
           handlersRef.current?.onChat?.(m.message);
         } else if (m.t === 'reaction') {
           handlersRef.current?.onReaction?.(m.event);
+        } else if (m.t === 'hand') {
+          handlersRef.current?.onHand?.(m.seat, m.hand);
+        } else if (m.t === 'presence') {
+          setAbsent(m.absent);
         } else if (m.t === 'error') {
           if (st.unacked && st.unacked.msg.clientMoveId === m.clientMoveId) ack();
           if (m.clientMessageId) {
@@ -239,7 +272,7 @@ function useSeat(
     }
     if (st.ws?.readyState === WebSocket.OPEN) st.ws.send(JSON.stringify(msg));
   }, [token]);
-  return { frame, lobby, skewMs, message, setMessage, chatMessages, chatSettings, chatError, setChatError, revoked, revokedKind, rematch, online, busy, send, catchUp, setCanCatchUp, isBehind, moreToCome, tried };
+  return { frame, lobby, skewMs, message, setMessage, chatMessages, chatSettings, chatError, setChatError, revoked, revokedKind, rematch, online, absent, busy, send, tell, catchUp, setCanCatchUp, isBehind, moreToCome, tried };
 }
 
 /** What the host says about a table: `GET /api/v1/tables/:id`. */
@@ -389,6 +422,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
   const reactionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const chatFeedRef = useRef<HTMLDivElement>(null);
   const lastSent = useRef<{ id: string; text: string } | null>(null);
+  const handsOn = useRef(false);
   const chatViewStateRef = useRef({ isHidden: (_seat: string): boolean => false, drawerOpen: false, drawerTab: 'table' as 'table' | 'chat' | 'rules' | 'report', chatMuted: false, mySeat: null as string | null, canReadChat: token !== null });
 
   const handleIncomingChat = useCallback((msg: ChatMessage) => {
@@ -413,14 +447,16 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
     if (reactionTimerRef.current) clearTimeout(reactionTimerRef.current);
   }, []);
 
-  const { frame, lobby, skewMs, message, setMessage, chatMessages, chatSettings, chatError, setChatError, revoked, revokedKind, rematch: rematchEvent, online, busy, send, catchUp, setCanCatchUp, isBehind, moreToCome, tried } = useSeat(tableId, token, {
+  const { frame, lobby, skewMs, message, setMessage, chatMessages, chatSettings, chatError, setChatError, revoked, revokedKind, rematch: rematchEvent, online, absent, busy, send, tell, catchUp, setCanCatchUp, isBehind, moreToCome, tried } = useSeat(tableId, token, {
     onChat: handleIncomingChat,
     onReaction: handleIncomingReaction,
+    onHand: (seat, hand) => handsOn.current && !people.isHidden(seat) && port.current?.postMessage({ t: 'hand', seat, hand } satisfies ToHands),
     onLost,
     onChatRefused: (id) => { // back in the box, to change and send again
       if (lastSent.current?.id === id) setChatDraft((now) => now || lastSent.current!.text);
     },
   });
+  const away = useAbsence(absent);
   const known = useContext(KnownTable);
   const [info, setInfo] = useState<TableInfo | null>(known?.tableId === tableId ? known : null);
   const rawGame = (info?.versionId ?? frame?.version ?? lobby?.version)?.split('@')[0]?.trim();
@@ -707,20 +743,53 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
   const activePending = replayMode ? null : pending;
   const activeLapsed = replayMode ? undefined : lapsed;
   // The frame outlives a guest's move from watching to a seat, so its handler reads these as they are now, not as they were when it loaded.
-  const latest = useRef({ frame: activeFrame, pending: activePending, lapsed: activeLapsed, busy, shellPanelOpen, replayMode, waiting, token, send });
-  latest.current = { frame: activeFrame, pending: activePending, lapsed: activeLapsed, busy, shellPanelOpen, replayMode, waiting, token, send };
+  // Hands belong to a table of several devices, and to the board as it is now.
+  const [shareTouch, setShareTouch] = useState(() => settings().shareTouch !== false);
+  const hiddenSeats = (frame?.seats ?? []).filter(people.isHidden).join(' ');
+  // No hands until the host has said whom this seat blocks.
+  handsOn.current = !local && !shared && !replayMode && (token === null || info?.blocked !== undefined);
+  const touchShared = handsOn.current && token !== null && shareTouch;
+  const now = { frame: activeFrame, pending: activePending, lapsed: activeLapsed, busy, shellPanelOpen, replayMode, waiting, token, send, tell, hiddenSeats, touchShared };
+  const latest = useRef(now);
+  latest.current = now;
   const post = () => latest.current.frame && port.current?.postMessage({ t: 'frame', frame: latest.current.frame, pending: latest.current.pending, lapsed: latest.current.lapsed } satisfies ToGame);
   useEffect(() => void post(), [activeFrame, activePending, activeLapsed]);
   // The frame applies the player's settings and platform tokens itself (sdk.ts connectToShell); changes reach an open table live.
   const postSettings = () => {
     const s = settings();
     setTextPct(s.text);
+    setShareTouch(s.shareTouch !== false);
     port.current?.postMessage({ t: 'settings', settings: s } satisfies ToFrame);
   };
   const postPlatform = () => port.current?.postMessage({ t: 'platform', platform: (document.documentElement.dataset.platform as Platform) ?? 'other' } satisfies ToFrame);
   const postPanelOpen = (open: boolean) => port.current?.postMessage({ t: 'panel-open', open } satisfies ToFrame);
   const pointed = useRef<string[]>([]);
   const postPoint = (focus?: boolean) => port.current?.postMessage({ t: 'point', ids: pointed.current, ...(focus ? { focus } : {}) } satisfies ToFrame);
+  const postHands = () => {
+    if (!local && !shared) port.current?.postMessage({ t: 'hands', hidden: latest.current.hiddenSeats ? latest.current.hiddenSeats.split(' ') : [], share: latest.current.touchShared } satisfies ToHands);
+  };
+  const handUp = useRef(false);
+  /** A game's page may say anything, and the same socket carries moves and chat, so only a hand built again here goes out. */
+  const shareHand = (said: unknown) => {
+    if (!latest.current.touchShared) return;
+    if (settings().shareTouch === false) return setShareTouch(false); // turned off in another tab
+    const hand = readHand(said);
+    if (!hand) return;
+    if (hand.t === 'touch') handUp.current = hand.at !== null;
+    latest.current.tell(hand);
+  };
+  useEffect(() => {
+    if (!touchShared && handUp.current) {
+      handUp.current = false;
+      tell({ t: 'touch', at: null });
+    }
+    postHands();
+  }, [hiddenSeats, touchShared]);
+  useEffect(() => {
+    const elsewhere = () => setShareTouch(settings().shareTouch !== false);
+    addEventListener('storage', elsewhere);
+    return () => removeEventListener('storage', elsewhere);
+  }, []);
   const askedEarly = useRef(false); // `Show me`, pressed before the board could take the keyboard
   const pointAt = (ids: string[], focus = false) => {
     pointed.current = ids;
@@ -762,10 +831,11 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
         const speaks = agreeProtocol(HOST_PROTOCOL_VERSIONS, [msg.v ?? 1]) !== null;
         setOutdated(!speaks);
         setCanCatchUp(msg.catchUp === true);
-        return speaks && (postPlatform(), postSettings(), postPanelOpen(latest.current.shellPanelOpen), post(), postPoint());
+        return speaks && (postPlatform(), postSettings(), postPanelOpen(latest.current.shellPanelOpen), post(), postPoint(), postHands());
       }
       if (msg?.t === 'shown') return setShownSeq(msg.seq);
       if (msg?.t === 'catch-up') return void catchUp();
+      if (msg?.t === 'hand') return shareHand(msg.hand);
       if (msg?.t === 'hud') return setHudInfo(msg.hud ?? null);
       if (msg?.t === 'tool-closed') {
         const btn = inlineToolRefs.current[msg.id];
@@ -940,6 +1010,9 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
     return names.join(', ');
   };
   const spectating = token === null && !shared;
+  // Everyone the table waits for has gone, so say so beside their name.
+  const waitedFor = frame && !frame.outcome && !yourTurn && !replayMode ? frame.activeSeats.filter((seat) => !frame.bots.includes(seat)) : [];
+  const waitedAbsence = waitedFor.length === 1 && waitedFor.length === frame!.activeSeats.length ? away[waitedFor[0]] : undefined;
   const canTakeSeat = spectating && openSeats > 0 && !!onTakeSeat && !revokedReason && !frame?.outcome;
   const lobbyTurnDuration = lobby?.turnSeconds ? formatTurnDuration(lobby.turnSeconds) : '';
   const banner = replayMode ? `Move ${replayIndex} of ${replayTotal}`
@@ -1602,6 +1675,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
         )}
         <span className="banner-text">
           {banner}
+          {waitedAbsence && online && !revokedReason && <span className="sub" data-testid="waiting-absent"> · {ABSENCE_WORDS[waitedAbsence]}</span>}
           {!online && !revokedReason && !(loadError && !info) && <span className="sub"> Reconnecting…</span>}
         </span>
       </h1>
@@ -1937,6 +2011,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
                             </span>
                           ) : <span className="who">{seatLabel}</span>}
                           {isOther && people.isHidden(seat) && <span className="tag tag-quiet" data-testid={`hidden-${seat}`}>{people.isBlocked(seat) ? 'Blocked' : 'Muted'}</span>}
+                          {away[seat] && !bot && seat !== activeSeatId && <span className="tag tag-quiet" data-testid={`absent-${seat}`}>{ABSENCE_WORDS[away[seat]]}</span>}
                           {isTimedOut ? (
                             <span className="tag tag-afk" data-testid={`afk-${seat}`}>Timed out</span>
                           ) : frame && frame.activeSeats.includes(seat) && !frame.outcome ? (

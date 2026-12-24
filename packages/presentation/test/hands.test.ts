@@ -50,6 +50,14 @@ test('a touch on the bare table is in front of the same player on every screen',
   near(spotOf(round(3), 's0', at), 50, 100); // on their left
 });
 
+test('bare table that is private or open to choose in another view leaves the hand by its player', () => {
+  const at = touchAt(round(0), 's0', 100, 150)!;
+  for (const box of [{ x: 90, y: 40, w: 20, h: 20 }, { x: 90, y: 40, w: 20, h: 20, name: 'cell', choice: true }]) {
+    assert.deepEqual(spotOf(round(2, [box]), 's0', at), { x: 100, y: 8 });
+    assert.deepEqual(spotOf(round(2, [{ ...box, y: 52 }]), 's0', at), { x: 100, y: 8 }, 'just outside it reads as on it');
+  }
+});
+
 test('a thing keeps its name wherever each player sees it, and one that is missing shows nothing', () => {
   const card = (x: number) => [{ x, y: 90, w: 20, h: 20, name: 'trick:s1' }];
   assert.deepEqual(touchAt(round(0, card(40)), 's0', 50, 100), { on: 'trick:s1' });

@@ -1446,6 +1446,7 @@ function Settings() {
       cur.contrast !== s.contrast ||
       Boolean(cur.muted) !== Boolean(s.muted) ||
       cur.turnSound !== s.turnSound ||
+      cur.shareTouch !== s.shareTouch ||
       cur.notifications !== s.notifications ||
       cur.graphics !== s.graphics ||
       cur.vibration !== s.vibration
@@ -1457,6 +1458,7 @@ function Settings() {
         contrast: s.contrast,
         muted: Boolean(s.muted),
         turnSound: s.turnSound,
+        shareTouch: s.shareTouch,
         notifications: s.notifications,
         graphics: s.graphics,
         vibration: s.vibration,
@@ -1491,6 +1493,7 @@ function Settings() {
     window.dispatchEvent(new Event('bgc:panel'));
   };
   const turnSoundOn = s.turnSound !== false;
+  const shareTouchOn = s.shareTouch !== false;
   const toggleNotifications = async () => {
     setNotifHint('');
     setTestAlertStatus('');
@@ -1625,6 +1628,24 @@ function Settings() {
             className="toggle-switch"
             data-testid="setting-turn-sound"
             onClick={() => setS((cur) => ({ ...cur, turnSound: !(cur.turnSound !== false) }))}
+          >
+            <span className="toggle-track" aria-hidden="true">
+              <span className="toggle-thumb" />
+            </span>
+          </button>
+        </div>
+        <div className="settings-toggle">
+          <div className="settings-toggle-copy">
+            <span className="settings-toggle-label" id="setting-share-touch-label">Show my hand to others</span>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={shareTouchOn}
+            aria-labelledby="setting-share-touch-label"
+            className="toggle-switch"
+            data-testid="setting-share-touch"
+            onClick={() => setS((cur) => ({ ...cur, shareTouch: cur.shareTouch === false }))}
           >
             <span className="toggle-track" aria-hidden="true">
               <span className="toggle-thumb" />
