@@ -51,10 +51,11 @@ function PaintedCompat<S extends Scene>({ art, scene, drag, contrast, pointer, t
     };
     const beat = (t: number) => {
       timer = 0;
-      motion.tick(Math.min(50, t - last) * motionSpeed());
+      motion.tick(Math.max(0, Math.min(50, t - last)) * motionSpeed());
       last = t;
       frame();
-      wake();
+      // From one frame to the next, so the time painting takes counts too. Otherwise a slow device would play everything in slow motion.
+      if (motion.busy) timer = requestAnimationFrame(beat);
     };
     const wake = () => {
       if (!motion.busy || timer) return;
