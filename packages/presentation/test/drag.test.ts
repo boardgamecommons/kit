@@ -17,7 +17,11 @@ async function table(stack: Stack, page: Page, name: GameName, seats: number): P
     window.MessageChannel = class extends Channel {
       constructor() {
         super();
-        this.port1.addEventListener('message', (e) => (window as any).deaf && e.stopImmediatePropagation());
+        this.port1.addEventListener('message', (e) => {
+          if (!(window as any).deaf) return;
+          e.stopImmediatePropagation();
+          if (e.data?.t === 'propose') (window as any).missed = true;
+        });
       }
     };
   });
@@ -99,8 +103,8 @@ const hex: Play = async (stack, page, f, small) => {
   // A drop the shell never took is not a confirmation of the tap that comes after it.
   await page.evaluate(() => ((window as any).deaf = true));
   await drag(page, f, await spot(game, heap), await below('5,5'));
-  // The browser answers for a finger before the frame has seen it lift.
-  await page.waitForTimeout(300);
+  // The browser answers for a finger before the frame has seen it lift, and a slow one takes longer than any fixed wait.
+  await page.waitForFunction(() => (window as any).missed);
   await page.evaluate(() => ((window as any).deaf = false));
   await game.locator('[data-cell="5,5"]').click();
   await page.locator('[data-testid=confirm-move]:not([disabled])').waitFor();
