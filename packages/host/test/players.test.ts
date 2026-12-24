@@ -146,26 +146,30 @@ test('when both move at once the first counts, and the other gets the new board 
   assert.equal(phone.frame.rev, rev);
   laptop.move('l1', rev);
   phone.move('p1', rev);
-  await phone.until('its dropped move', () => phone.messages.some((m) => m.dropped));
-  const [dropped] = phone.messages.filter((m) => m.dropped);
-  assert.equal(dropped.dropped, 'p1');
+  // Two sockets promise no order, so either move may be the first.
+  const wasLate = (p: Page) => p.messages.some((m) => m.dropped);
+  await kit.until('a dropped move', () => wasLate(laptop) || wasLate(phone));
+  const [first, late, lateId] = wasLate(phone) ? [laptop, phone, 'p1'] : [phone, laptop, 'l1'];
+  const [dropped] = late.messages.filter((m) => m.dropped);
+  assert.equal(dropped.dropped, lateId);
   assert.deepEqual([dropped.frame.seq, dropped.frame.log.length], [1, 1]);
-  assert.ok(!phone.messages.some((m) => m.t === 'error'));
+  assert.ok(!late.messages.some((m) => m.t === 'error'));
+  await first.until('its own move', () => first.frame.seq === 1);
   // An undo lowers seq and never rev, so a move from before it is still seen as late.
-  laptop.send({ t: 'undo', rev: laptop.frame.rev });
-  await laptop.until('the undo', () => laptop.frame.seq === 0);
-  phone.move('p2', dropped.frame.rev);
-  await phone.until('its second dropped move', () => phone.messages.some((m) => m.dropped === 'p2'));
+  first.send({ t: 'undo', rev: first.frame.rev });
+  await first.until('the undo', () => first.frame.seq === 0);
+  late.move('late2', dropped.frame.rev);
+  await late.until('its second dropped move', () => late.messages.some((m) => m.dropped === 'late2'));
   // Other seats' moves do not matter, a repeat of a move that counted is no late one, and an old tab names no board.
-  const before = laptop.frame.rev;
+  const before = first.frame.rev;
   kit.move('k1', kit.frame.rev);
-  await laptop.until('Kit\'s move', () => laptop.frame.seq === 1);
-  laptop.move('l2', before);
-  await laptop.until('its move after Kit\'s', () => laptop.frame.seq === 2);
-  laptop.move('l2', before);
-  phone.move('p3');
-  await phone.until('the old tab\'s move', () => phone.frame.seq === 3);
-  assert.ok(!laptop.messages.some((m) => m.dropped || m.t === 'error'));
+  await first.until('Kit\'s move', () => first.frame.seq === 1);
+  first.move('f2', before);
+  await first.until('its move after Kit\'s', () => first.frame.seq === 2);
+  first.move('f2', before);
+  late.move('late3');
+  await late.until('the old tab\'s move', () => late.frame.seq === 3);
+  assert.ok(!first.messages.some((m) => m.dropped || m.t === 'error'));
 });
 
 test('ending one browser closes it alone, and a deleted player leaves a bot and no name', async () => {
