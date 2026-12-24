@@ -90,17 +90,17 @@ export function model({ frame: f, pending: sent }: ToGame, narrow: boolean, loca
     const [shape, tone] = [SEAT_SHAPES[v.seats.indexOf(seat) % SEAT_SHAPES.length], tones[sides.indexOf(side)]];
     const total = `${v.house.pairs ? `${side} ` : ''}${score}`;
     const more = left !== null && !k ? `${total} · ${plural(left, 'pip')}` : passed ? `${total} · Pass` : total;
-    if (k === 0 && narrow) labels.push({ id: `name:${seat}`, x, y, text: `${shape} ${name}  ${more}`, short: `${shape} ${more}`, size: 17, fit, look: 'strong', tone });
+    if (k === 0 && narrow) labels.push({ id: `name:${seat}`, x, y, text: `${shape} ${name}  ${more}`, short: `${shape} ${score}`, size: 17, fit, look: 'strong', tone });
     // The name and the score share a line beside a rack with room to spare, and stand one over the other on a phone.
     else if (k && !narrow) {
       labels.push(
         { id: `name:${seat}`, x, y, text: `${shape} ${name}`, short: shape, size: 21, align, fit: fit - 134, look: 'plain', tone },
-        { id: `score:${seat}`, x: x + fit, y, text: more, size: 26, align: 'end', fit: 130, look: 'strong', tone },
+        { id: `score:${seat}`, x: x + fit, y, text: more, short: String(score), size: 26, align: 'end', fit: 130, look: 'strong', tone },
       );
     } else {
       labels.push(
         { id: `name:${seat}`, x, y, text: `${shape} ${name}`, short: shape, size: narrow ? 14 : 21, align, fit, look: 'plain', tone },
-        { id: `score:${seat}`, x, y: y + (narrow ? 20 : 34), text: more, size: narrow ? 17 : 28, align, fit, look: 'strong', tone },
+        { id: `score:${seat}`, x, y: y + (narrow ? 20 : 34), text: more, short: String(score), size: narrow ? 17 : 28, align, fit, look: 'strong', tone },
       );
     }
     if (!k || !v.shown) return;
@@ -144,7 +144,7 @@ export function model({ frame: f, pending: sent }: ToGame, narrow: boolean, loca
   });
   const total = tiles.length > 1 ? [tiles[0], tiles.at(-1)!].map((t, i) => (t.left === t.right ? 2 : 1) * (i ? t.right : t.left)) : tiles.length ? [tiles[0].left, tiles[0].right] : [0, 0];
   const passing = playing && indexOf(f.legalMoves, { kind: 'pass' }) !== undefined;
-  if (v.house.rules === 'fives' && tiles.length && !passing) labels.push({ id: 'total', ...at.total, text: `Ends ${total[0] + total[1]}`, size: narrow ? 16 : 26, look: 'strong' });
+  if (v.house.rules === 'fives' && tiles.length && !passing) labels.push({ id: 'total', ...at.total, text: `Ends ${total[0] + total[1]}`, short: String(total[0] + total[1]), fit: narrow ? 74 : 172, size: narrow ? 16 : 26, look: 'strong' });
 
   /** What joining `tile` to `end` would score in Fives. */
   const worth = (tile: string, end: End): number => {
