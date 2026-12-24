@@ -1393,8 +1393,9 @@ html.immersive .side .invite .url, html.immersive .side .invite .invite-status {
 }
 .summary-backdrop {
   position: absolute; inset: 0; z-index: 3;
-  display: flex; align-items: center; justify-content: center;
-  padding: var(--bgc-space-4); overflow-y: auto;
+  /* From the top, not centred: the dialog grows when the story comes, and its buttons must not move. */
+  display: flex; align-items: flex-start; justify-content: center;
+  padding: max(var(--bgc-space-4), 8dvh - 1.5rem) var(--bgc-space-4) var(--bgc-space-4); overflow-y: auto;
   background: rgb(0 0 0 / 0.56);
   backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px);
 }
@@ -1484,10 +1485,11 @@ html.immersive .side .invite .url, html.immersive .side .invite .invite-status {
   .summary-share-image { grid-row: 1 / span 2; height: 46dvh; }
 }
 @media (max-width: 479px) {
-  .summary-backdrop { padding: var(--bgc-space-2); align-items: flex-start; }
+  .summary-backdrop { padding: var(--bgc-space-2); }
   .summary-dialog { padding: var(--bgc-space-4); gap: var(--bgc-space-3); }
   .summary-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .summary-actions > .primary:first-child:nth-last-child(odd) { grid-column: 1 / -1; }
+  /* Share board can go when there is no picture to share. Rematch keeps its width, so no other button takes its place. */
+  .summary-actions > .primary:is(:only-child, :has(+ a)), .summary-actions > a:last-child { grid-column: 1 / -1; }
   .view-summary-btn { padding: 0 8px !important; }
 }
 @media (prefers-reduced-transparency: reduce) {
