@@ -88,7 +88,12 @@ async function playOne(page: Page) {
   const before = await seq(page);
   const moves = page.frameLocator('iframe[data-testid=game-frame]').locator('[data-move-index]');
   const confirm = page.locator('[data-testid=confirm-move]');
-  for (let k = 0; k < 3 && (k === 0 || (await confirm.isDisabled())); k++) await moves.first().dispatchEvent('click');
+  for (let k = 0; k < 3 && (k === 0 || (await confirm.isDisabled())); k++) {
+    const left = await moves.count();
+    await moves.first().dispatchEvent('click');
+    // Until the page has taken the click, the same card is still first, and a second click on a card plays it.
+    for (let ms = 0; ms < 10_000 && (await confirm.isDisabled()) && (await moves.count()) === left; ms += 50) await page.waitForTimeout(50);
+  }
   await confirmMove(page);
   await waitSeq(page, before + 1, Infinity);
 }
