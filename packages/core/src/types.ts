@@ -156,6 +156,8 @@ export interface Frame {
   outcome: Outcome | null;
   turnDeadlineMs?: number;
   serverNowMs?: number;
+  /** The number of the room's last action, on a player's frame. A move sent with it is dropped if the seat has acted since. */
+  rev?: number;
 }
 
 export type Action = { kind: 'move'; move: Json; clientMoveId?: string } | { kind: 'undo' } | { kind: 'abandon' };
@@ -203,8 +205,8 @@ export type Absence = 'away' | 'offline';
 
 // Wire protocol, JSON over one WebSocket per seat.
 export type ClientMessage =
-  | { t: 'move'; move: Json; clientMoveId: string }
-  | { t: 'undo' }
+  | { t: 'move'; move: Json; clientMoveId: string; rev?: number }
+  | { t: 'undo'; rev?: number }
   | { t: 'sync' }
   | { t: 'abandon' }
   | { t: 'chat'; text: string; clientMessageId: string }
@@ -225,7 +227,8 @@ export interface LobbyState {
 }
 
 export type ServerMessage =
-  | { t: 'frame'; frame: Frame; logFromSeq?: number }
+  /** `dropped`: this move came too late, because the same seat had acted in another browser. */
+  | { t: 'frame'; frame: Frame; logFromSeq?: number; dropped?: string }
   | { t: 'lobby'; lobby: LobbyState }
   | { t: 'error'; error: string; clientMoveId?: string; clientMessageId?: string }
   | { t: 'revoked'; reason: string; kind?: 'withdrawn' | 'bot_takeover' }

@@ -1,9 +1,9 @@
 // The Board Game Commons platform shell (PRD §9): join, game landing, Your-turn queue, settings. Pages are full loads;
 // the only client state worth keeping across them is the seat tokens in store.ts. Published as
 // @boardgamecommons/shell (ticket 62): a host mounts <Shell />; the Reference host's own page is main.tsx.
-import { Suspense, lazy, useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import { Suspense, lazy, useCallback, useContext, useEffect, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { BOT_DIFFICULTIES, SEAT_SHAPES, applySettings, type BotDifficulty, type Frame, type GameOption, type OptionValues, type Platform, type ServerMessage, type Settings } from '@boardgamecommons/core';
-import { SEAT_LOST, api, asTester, clearHotSeats, lastNickname, loadHotSeats, openSocket, playsLocally, pushWarnLowTime, removeSeat, request, saveHotSeats, saveSeat, saveSettings, seats, setApiBase, setLocalPlay, setPushWarnLowTime, settings, startTable, testerId, updateSeatMeta, type ApiError, type LocalSeat, type OpenTableListing, type TableVisibility } from './store.ts';
+import { SEAT_LOST, api, asTester, clearHotSeats, lastNickname, loadHotSeats, openSocket, playsLocally, pushWarnLowTime, removeSeat, request, saveHotSeats, saveSeat, saveSettings, seats, setApiBase, setLocalPlay, setPushWarnLowTime, settings, startTable, testerId, updateSeatMeta, type ApiError, type LocalSeat, type OpenTableListing, type SeatEntry, type TableVisibility } from './store.ts';
 import { TURN_TIMER_PRESETS, computeSkewMs, formatCountdown, isLowTime, remainingTurnMs } from './turn-clock.ts';
 import { disablePushSubscriptions, ensurePushSubscription, getExistingPushSubscription, getPushSupport, pushSupportMessage, removeSeatPushSubscription, sendTestPushAlert, syncAllSeatPushSubscriptions, syncSeatPushSubscription } from './push.ts';
 import { goToTable } from './local/games.ts';
@@ -15,6 +15,7 @@ import { clampBotCount, formatBotDifficulty, landingSeatSummary, normalizeBotSea
 import { computeMatchResult, formatCompletionDate, outcomeLabel, type MatchOutcomeResult } from './match-summary.ts';
 import { ModalShell } from './modal-shell.tsx';
 import { SharedBallot } from './shared-ballot.tsx';
+import { AccountContext, useSeating, type ShellAccount } from './account.tsx';
 import { Arrival } from './arrival.tsx';
 import { LearnPage } from './lesson.tsx';
 import { OptionsFold, optionsText, optionsToSend } from './options.tsx';
@@ -268,7 +269,7 @@ function TablePage({ tableId }: { tableId: string }) {
     }
     return t;
   });
-  const [seat, setSeat] = useState(() => (reclaimToken ? undefined : isLesson(tableId) ? { token: LOCAL_TOKEN, nickname: '' } : seats()[tableId]));
+  const [seat, setSeat] = useState<(LocalSeat & Pick<SeatEntry, 'guest'>) | undefined>(() => (reclaimToken ? undefined : isLesson(tableId) ? { token: LOCAL_TOKEN, nickname: '' } : seats()[tableId]));
   const [watching, setWatching] = useState(() => {
     const p = new URLSearchParams(location.search).get('watch');
     return p === '1' || p === 'true';
@@ -277,6 +278,27 @@ function TablePage({ tableId }: { tableId: string }) {
   const [reclaimError, setReclaimError] = useState('');
   const [gameName, setGameName] = useState<string | null>(null);
   const shortId = shortTableId(tableId);
+  const account = useContext(AccountContext);
+  const signedIn = useRef(false);
+  signedIn.current = account !== null; // a recovered seat stays a guest's (arrival.tsx)
+  const [seatHere, setSeatHere] = useState<'unknown' | 'asking' | 'none' | 'failed'>('unknown'); // what the player's account says
+  const openMine = useCallback(async () => {
+    if (!account || account === 'checking') return false;
+    setSeatHere('asking');
+    try {
+      const mine = await account.openSeat(tableId);
+      if (mine) setSeat(saveSeat(tableId, mine.token, mine.nickname, mine.gameName, { remember: false, linked: true }));
+      setSeatHere('none');
+      return mine !== null;
+    } catch {
+      setSeatHere('failed');
+      return false;
+    }
+  }, [account, tableId]);
+  const looksForSeat = !seat && !watching && !reclaiming && !isLocal(tableId) && account !== null;
+  useEffect(() => {
+    if (looksForSeat && seatHere === 'unknown') void openMine();
+  }, [looksForSeat, seatHere, openMine]);
   const arriving = !seat && !watching && !reclaiming;
   useDocumentTitle(arriving ? null : formatShellTitle(gameName ? `${gameName} — Table ${shortId}` : `Table ${shortId}`));
 
@@ -290,7 +312,7 @@ function TablePage({ tableId }: { tableId: string }) {
         setReclaimError(r.error);
         setSeat(seats()[tableId]);
       } else {
-        setSeat(saveSeat(tableId, r.token, r.nickname));
+        setSeat(saveSeat(tableId, r.token, r.nickname, null, { guest: signedIn.current }));
       }
     });
     return () => {
@@ -312,10 +334,15 @@ function TablePage({ tableId }: { tableId: string }) {
       tableId={tableId}
       token={seat?.token ?? null}
       nickname={seat?.nickname ?? ''}
+      guest={seat?.guest}
+      onLost={isLocal(tableId) || seat?.guest ? undefined : openMine}
       onTakeSeat={() => setWatching(false)}
       onGameName={setGameName}
       arrival={!arriving || isLocal(tableId) ? undefined : (info) => (
-        <Arrival tableId={tableId} info={info} onSeated={setSeat} onWatch={() => setWatching(true)} initialError={reclaimError} />
+        <Arrival
+          tableId={tableId} info={info} onSeated={setSeat} onWatch={() => setWatching(true)} initialError={reclaimError}
+          looking={account === null || seatHere === 'none' ? null : { failed: seatHere === 'failed', again: () => void openMine(), asGuest: () => setSeatHere('none') }}
+        />
       )}
     />
   );
@@ -493,6 +520,7 @@ function SharedTablePage({ tableId }: { tableId: string }) {
 const EXTENDED_SHAPES = [...SEAT_SHAPES, '★', '✚', '⬟', '⬢'];
 
 function Landing({ linkToken }: { linkToken: string }) {
+  const seating = useSeating();
   const [nickname, setNickname] = useState(lastNickname);
   const [game, setGame] = useState<{ name: string; minSeats: number; maxSeats: number; botDifficulty?: boolean; options?: GameOption[]; publicListed?: boolean; openTables?: OpenTableListing[] } | null>(null);
   const [players, setPlayers] = useState(0);
@@ -535,7 +563,7 @@ function Landing({ linkToken }: { linkToken: string }) {
   const effectiveBotCount = effectiveBotSeats.length;
   const mode: 'friends' | 'bots' = effectiveBotCount > 0 ? 'bots' : 'friends';
   const activeDifficulty = effectiveBotCount > 0 && game?.botDifficulty ? botDifficulty : undefined;
-  const preview = game && players > 0 ? seatPreviewEntries(players, effectiveBotSeats, nickname, activeDifficulty) : [];
+  const preview = game && players > 0 ? seatPreviewEntries(players, effectiveBotSeats, seating.name ?? nickname, activeDifficulty) : [];
   const openTables = Array.isArray(game?.openTables) ? game.openTables : [];
 
   const selectPlayers = (nextPlayers: number) => {
@@ -602,7 +630,7 @@ function Landing({ linkToken }: { linkToken: string }) {
     setError(null);
     const turnSeconds = turnTimer ? Number(turnTimer) : undefined;
     const effectiveVisibility: TableVisibility = game?.publicListed ? visibility : 'private';
-    const r = await startTable(linkToken, players, effectiveBotSeats, nickname.trim(), turnSeconds, activeDifficulty, effectiveVisibility, optionsToSend(game?.options ?? [], options, players));
+    const r = await startTable(linkToken, players, effectiveBotSeats, seating.name ?? nickname.trim(), turnSeconds, activeDifficulty, effectiveVisibility, optionsToSend(game?.options ?? [], options, players), { remember: !seating.name, guest: seating.guest });
     if ('tableId' in r) return goToTable(r.tableId);
     setBusy(false);
     setError(r);
@@ -640,7 +668,8 @@ function Landing({ linkToken }: { linkToken: string }) {
           {game ? landingSeatSummary(players, effectiveBotCount) : error ? 'Choose a valid game link to start a table.' : 'Loading game details…'}
         </p>
         <form onSubmit={submit} className="form">
-          <NicknameField value={nickname} onChange={setNickname} />
+          {seating.field('Nickname', { value: nickname, onChange: setNickname })}
+          {seating.other}
           <label htmlFor="players">Players</label>
           <select id="players" value={players} onChange={(e) => selectPlayers(Number(e.target.value))}>
             {game && Array.from({ length: game.maxSeats - game.minSeats + 1 }, (_, i) => game.minSeats + i).map((n) => <option key={n} value={n}>{n}</option>)}
@@ -762,7 +791,7 @@ function Landing({ linkToken }: { linkToken: string }) {
                         <span>Seat {seat.seatNumber}</span>
                       </span>
                       {seat.kind === 'host' ? (
-                        <span className="seat-host-name">{nickname.trim() || 'Player'} (Host)</span>
+                        <span className="seat-host-name">{(seating.name ?? nickname).trim() || 'Player'} (Host)</span>
                       ) : (
                         <div className="seat-role-toggle" role="group" aria-label={`Seat ${seat.seatNumber} role`}>
                           <button
@@ -1663,7 +1692,9 @@ const noArt = () => null;
 
 /** The table shell. `apiBase` is where /api/v1 lives: this origin unless a host names another. data-bgc-shell marks
  * the root that High Contrast always reaches, whatever theme the host sets (ticket 70). */
-export function Shell({ apiBase = '', gameArt = noArt, table = null, localPlay = false, moreGames }: {
+export function Shell({ apiBase = '', gameArt = noArt, table = null, localPlay = false, moreGames, account = null }: {
+  /** Who is signed in, on a platform with accounts. `checking` until the page knows. */
+  account?: ShellAccount | 'checking' | null;
   apiBase?: string;
   /** Start a table for one person and bots on this device, where it plays with no connection. */
   localPlay?: boolean;
@@ -1681,7 +1712,7 @@ export function Shell({ apiBase = '', gameArt = noArt, table = null, localPlay =
     <GameArt value={gameArt}>
       <KnownTable value={table}>
         <div data-bgc-shell="" style={{ display: 'contents' }}>
-          <MoreGamesLink value={moreGames ?? null}><App /></MoreGamesLink>
+          <AccountContext value={account}><MoreGamesLink value={moreGames ?? null}><App /></MoreGamesLink></AccountContext>
         </div>
       </KnownTable>
     </GameArt>
