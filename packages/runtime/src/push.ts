@@ -10,7 +10,11 @@ export type PushSubscriptionInput = {
   };
 };
 
-export type PushAlertKind = 'turn' | 'low-time' | 'test';
+/** What a room may send. `seated`: somebody sat down at a table that waits. `started`: its match began, on somebody else's turn. */
+const ROOM_ALERTS = ['turn', 'low-time', 'seated', 'started'] as const;
+export type RoomAlertKind = (typeof ROOM_ALERTS)[number];
+export const isRoomAlert = (kind: unknown): kind is RoomAlertKind => ROOM_ALERTS.includes(kind as RoomAlertKind);
+export type PushAlertKind = RoomAlertKind | 'test';
 
 export type PushPayload = {
   kind: PushAlertKind;

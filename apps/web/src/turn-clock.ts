@@ -112,18 +112,23 @@ export function notifyTurn(tableId: string, gameName: string, s: Settings): bool
   if (!s.notifications) return false;
   if (typeof document === 'undefined' || !document.hidden) return false;
   if (typeof Notification === 'undefined' || Notification.permission !== 'granted') return false;
-  try {
-    const label = gameName ? `${gameName.charAt(0).toUpperCase()}${gameName.slice(1)}` : 'Board Game Commons';
-    const n = new Notification(`Your turn — ${label}`, {
-      body: `It is your turn at table ${shortId(tableId)}.`,
-      tag: `bgc-turn-${tableId}`,
-    });
-    n.onclick = () => {
-      window.focus();
-      n.close();
-    };
-    return true;
-  } catch {
-    return false;
-  }
+  const label = gameName ? `${gameName.charAt(0).toUpperCase()}${gameName.slice(1)}` : 'Board Game Commons';
+  const title = `Your turn — ${label}`;
+  // The tag a push for this table carries, so whichever comes second takes the first one's place.
+  const options = { body: `It is your turn at table ${shortId(tableId)}.`, tag: `bgc-table-${tableId}`, icon: '/icon.svg', data: { url: `/t/${tableId}` } };
+  const here = () => {
+    try {
+      const n = new Notification(title, options);
+      n.onclick = () => {
+        window.focus();
+        n.close();
+      };
+    } catch {
+      // Android refuses a page's own notification, and has nothing else without a service worker.
+    }
+  };
+  const worker = typeof navigator === 'undefined' ? undefined : navigator.serviceWorker;
+  if (!worker) here();
+  else void worker.getRegistration().then((reg) => (reg ? reg.showNotification(title, options) : here())).catch(here);
+  return true;
 }

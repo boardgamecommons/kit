@@ -107,12 +107,25 @@ export const hexMap = {
   vertexIds: (m: HexMap): string[] => Object.keys(m.vertices).sort(),
   edgeIds: (m: HexMap): string[] => Object.keys(m.edges).sort(),
 
-  /** Edges on the outer boundary of the board (touching only one hex). */
-  coastalEdges: (m: HexMap): string[] =>
-    Object.values(m.edges)
-      .filter((e) => e.hexes.length === 1)
-      .map((e) => e.id)
-      .sort(),
+  /** Outer edges in clockwise order, starting on the first boundary hex. */
+  coastalEdges(m: HexMap): string[] {
+    const outgoing = new Map<string, string>();
+    for (const { id } of m.hexes) {
+      m.hexEdges[id].forEach((edge, i) => {
+        if (m.edges[edge].hexes.length === 1) outgoing.set(m.hexVertices[id][i], edge);
+      });
+    }
+    const coast: string[] = [];
+    let vertex = outgoing.keys().next().value;
+    while (vertex !== undefined && outgoing.has(vertex)) {
+      const edge = outgoing.get(vertex)!;
+      outgoing.delete(vertex);
+      coast.push(edge);
+      const { a, b } = m.edges[edge];
+      vertex = vertex === a ? b : a;
+    }
+    return coast;
+  },
 
   /**
    * Length of the longest simple path (no repeated edges) through `ownedEdges`.

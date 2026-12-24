@@ -87,7 +87,7 @@ export function hexPoint(vx: number, vy: number, o: { radius: number; x: number;
   const halfRadius = o.radius / 2;
   return o.top === 'pointy'
     ? [o.x + vx * halfWide, o.y + vy * halfRadius]
-    : [o.x + vy * halfRadius, o.y + vx * halfWide];
+    : [o.x + (3 * vx - vy) * halfRadius / 2, o.y + (vx + vy) * halfWide / 2];
 }
 
 export interface GridFrame {

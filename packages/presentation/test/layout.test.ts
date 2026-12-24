@@ -65,3 +65,14 @@ test('fitBounds centres a dynamic grid inside the viewport and clamps to maxCell
   assert.equal(wide.at(-2, -1).x, 20);
   assert.equal(wide.at(3, 1).x + wide.cell, 620);
 });
+
+test('flat projection preserves the axial coordinates of every corner', () => {
+  const opts = { radius: 31, x: 47, y: 63, top: 'flat' as const };
+  for (let q = -2; q <= 2; q++) for (let r = -2; r <= 2; r++) {
+    const corners = hexLayout(opts).corners(q, r);
+    for (const [dx, dy] of [[0,-2],[1,-1],[1,1],[0,2],[-1,1],[-1,-1]]) {
+      const [x, y] = hexPoint(2*q + r + dx, 3*r + dy, opts);
+      assert.ok(corners.some(([cx, cy]) => Math.hypot(x-cx, y-cy) < 1e-6));
+    }
+  }
+});

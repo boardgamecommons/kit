@@ -46,3 +46,15 @@ test('longestPath measures continuous roads, rings, branches and opponent-blocke
   // Empty roads -> 0
   assert.equal(hexMap.longestPath(m, []), 0);
 });
+
+test('coastal edges form a continuous loop at every radius', () => {
+  for (const radius of [0, 1, 2, 5]) {
+    const map = hexMap.create(radius);
+    const coast = hexMap.coastalEdges(map);
+    assert.equal(new Set(coast).size, 6 + 12 * radius);
+    coast.forEach((id, i) => {
+      const a = map.edges[id], b = map.edges[coast[(i + 1) % coast.length]];
+      assert.ok([a.a, a.b].some(v => v === b.a || v === b.b));
+    });
+  }
+});

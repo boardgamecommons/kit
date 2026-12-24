@@ -23,17 +23,24 @@ export function actsBetween(prev: Told | null, next: Told): [SeatId, ActId][] {
 }
 
 type Actor = (act: ActId, towards?: Point) => void;
-const actors = new Map<SeatId, Actor>();
+type Talker = (level: number) => void;
+const actors = new Map<SeatId, { act: Actor; talk?: Talker }>();
 
 /** Puts a figure at a seat, and returns what takes it away. */
-export function takeSeat(seat: SeatId, actor: Actor): () => void {
-  actors.set(seat, actor);
+export function takeSeat(seat: SeatId, act: Actor, talk?: Talker): () => void {
+  const mine = { act, talk };
+  actors.set(seat, mine);
   return () => {
-    if (actors.get(seat) === actor) actors.delete(seat);
+    if (actors.get(seat) === mine) actors.delete(seat);
   };
 }
 
 /** Has the figure at a seat do something. `towards` is a point on the page. Nothing happens at a seat with no figure. */
 export function perform(seat: SeatId, act: ActId, { towards }: { towards?: Point } = {}): void {
-  actors.get(seat)?.(act, towards);
+  actors.get(seat)?.act(act, towards);
+}
+
+/** Moves the figure at a seat to its player's voice, 0 to 1. 0 when it ends. */
+export function talk(seat: SeatId, level: number): void {
+  actors.get(seat)?.talk?.(level);
 }

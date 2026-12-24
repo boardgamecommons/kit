@@ -10,6 +10,7 @@ import { HandsLayer, makeHandsFeed, type HandsFeed, type TouchTable } from './ha
 import { LiveAnnouncerProvider, useLiveAnnouncer } from './live-announcer.ts';
 import { feel } from './feel.ts';
 import { anyRolled } from './roll.ts';
+import { talk } from './figures/seats.ts';
 import { Hand, type Drag } from './hand.ts';
 import { Labels } from './labels.tsx';
 import { isDarkSurface, paintSurface, surfaceColour, type Surface } from './materials.ts';
@@ -166,6 +167,8 @@ function TableTop({ surface }: { surface: Surface }) {
 interface AtTable {
   hidden: ReadonlySet<SeatId>;
   feed: HandsFeed;
+  /** Tells the shell that this player has a piece in the hand. */
+  holding(on: boolean): void;
   send?: (m: HandMoment) => void;
 }
 
@@ -176,6 +179,7 @@ function Holding({ hand, children }: { hand: Hand; children: (drag: Drag) => Rea
 
 /** A dropped piece goes home if the rules have not answered by then, such as when the connection is lost. */
 const ANSWER_MS = 4000;
+const STEADY_MS = 1000;
 
 type Stage<S extends Scene> = ComponentType<Omit<StageProps<S>, 'draw'>>;
 
@@ -237,6 +241,20 @@ function Table<S extends Scene>({
     h.onMoment = (m, i) => feel(m, stuffOf(i));
     return h;
   }, []);
+  /** Until when a shake leaves this player alone: always with a piece in the hand, and for a second after. */
+  const steady = useRef(0);
+  useEffect(() => {
+    if (!hands) return;
+    const held = () => hand.now() !== null && !hand.now()!.down;
+    let was = held();
+    return hand.listen(() => {
+      const on = held();
+      if (on === was) return;
+      was = on;
+      steady.current = on ? Infinity : performance.now() + STEADY_MS;
+      hands.holding(on);
+    });
+  }, [hand, hands]);
   useLayoutEffect(() => {
     if (drop && !lying) setDrop(null);
     if (!lying) hand.clear();
@@ -393,7 +411,7 @@ function Table<S extends Scene>({
             {scene.labels && <Labels scene={scene} labels={scene.labels} pointer={pointer} textScale={textScale} />}
             <Mirror scene={scene} label={ui.board} onPick={pick} onConfirm={msg.pending === null ? undefined : confirm} hand={hand} onDrop={dropOn} onAim={setAim} pointer={pointer} />
             {hands && touch && (
-              <HandsLayer table={touch} width={scene.width} height={scene.height} seats={msg.frame.seats} me={msg.frame.seat} hidden={hands.hidden} feed={hands.feed} send={hands.send} nameOf={(seat) => names[seat] ?? seat} contrast={contrast} />
+              <HandsLayer table={touch} width={scene.width} height={scene.height} seats={msg.frame.seats} me={msg.frame.seat} hidden={hands.hidden} feed={hands.feed} send={hands.send} nameOf={(seat) => names[seat] ?? seat} contrast={contrast} held={() => performance.now() < steady.current} />
             )}
             {point.ids.length > 0 && <Pointed scene={scene} ids={point.ids} place={place} />}
             {aim && ui.Lens && <ui.Lens scene={scene} aim={aim} contrast={contrast} textScale={textScale} />}
@@ -470,7 +488,8 @@ export function mount<S extends Scene>(ui: GameUi<S>): void {
     });
     s.onHands((m) => {
       if (m.t === 'hand') return feed.hear(m.seat, m.hand);
-      hands = { hidden: new Set(m.hidden), feed, send: m.share ? s.sendHand : undefined };
+      if (m.t === 'talk') return talk(m.seat, m.level);
+      hands = { hidden: new Set(m.hidden), feed, holding: s.holding, send: m.share ? s.sendHand : undefined };
       render();
     });
     s.onTool((id) => {

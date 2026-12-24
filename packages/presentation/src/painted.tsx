@@ -9,6 +9,7 @@ import { explained, litKey, makePaint, Paintings, SPILL, type Lit, type TableArt
 import { motionOff, motionSpeed } from './motion-setting.ts';
 import type { Pointer } from './pointer.ts';
 import type { Scene } from './scene.ts';
+import { QUAKE, type Quake } from './shake.ts';
 import { drawPath, drawPiece } from './still.ts';
 import type { GameUi } from './table.tsx';
 import { readTextScale } from './text-scale.ts';
@@ -50,10 +51,11 @@ function PaintedCompat<S extends Scene>({ art, scene, drag, contrast, pointer, t
     };
     const beat = (t: number) => {
       timer = 0;
-      motion.tick(Math.min(50, t - last) * motionSpeed());
+      motion.tick(Math.max(0, Math.min(50, t - last)) * motionSpeed());
       last = t;
       frame();
-      wake();
+      // From one frame to the next, so the time painting takes counts too. Otherwise a slow device would play everything in slow motion.
+      if (motion.busy) timer = requestAnimationFrame(beat);
     };
     const wake = () => {
       if (!motion.busy || timer) return;
@@ -102,11 +104,17 @@ function PaintedCompat<S extends Scene>({ art, scene, drag, contrast, pointer, t
     const scheme = matchMedia('(prefers-color-scheme: dark)');
     scheme.addEventListener('change', update);
     window.addEventListener('bgc:settings', update);
+    const shake = (e: Event) => {
+      motion.shake((e as CustomEvent<Quake>).detail);
+      wake();
+    };
+    window.addEventListener(QUAKE, shake);
     return () => {
       size.disconnect();
       off?.();
       scheme.removeEventListener('change', update);
       window.removeEventListener('bgc:settings', update);
+      window.removeEventListener(QUAKE, shake);
       cancelAnimationFrame(timer);
       cancelAnimationFrame(repainting);
     };

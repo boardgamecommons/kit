@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Page } from 'playwright-core';
-import { Seat, api, browser, createTable, join, push, root, withStack } from '../../../checks/lib.ts';
+import { Seat, api, browser, createTable, join, push, root, waitYourTurn, withStack } from '../../../checks/lib.ts';
 
 const SIZES = [{ width: 320, height: 640 }, { width: 390, height: 844 }, { width: 667, height: 375 }, { width: 844, height: 390 }, { width: 1440, height: 900 }];
 
@@ -92,6 +92,48 @@ test('a missing table, a withdrawn one and a finished one each leave the player 
       await page.goto(`${stack.shellUrl}/t/${'0'.repeat(32)}`);
       await page.locator('[data-testid=table-load-error]').getByText('No such table.').waitFor();
       assert.equal(await page.locator('[data-testid=arrival]').count(), 0, 'no seat is offered at a table that is not there');
+    } finally {
+      await b.close();
+    }
+  });
+});
+
+test('whose turn it is can be read on a phone held sideways and on an upright tablet', async () => {
+  await withStack(async (stack) => {
+    const b = await browser();
+    try {
+      for (const [game, seats] of [['hearts', 4], ['hex', 2]] as const) {
+        const { linkToken } = await push(stack, `${root}/packages/games/${game}`);
+        const { joinUrl } = await createTable(stack, linkToken, seats, Array.from({ length: seats - 1 }, (_, i) => i + 1));
+        const page = await (await b.newContext({ viewport: { width: 844, height: 390 } })).newPage();
+        await page.goto(joinUrl);
+        await page.locator('input[name=nickname]').fill('Sam');
+        await page.locator('[data-testid=join]').click();
+        await waitYourTurn(page);
+        // The site's link is its arrow alone at these widths, as the Kit's own controls are their icons.
+        await addBackLink(page, 320);
+        for (const [width, height] of [[844, 390], [740, 360], [768, 1024]]) {
+          await page.setViewportSize({ width, height });
+          await page.waitForTimeout(200);
+          if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/status-${game}-${width}.png` });
+          const status = await page.locator('[data-testid=seated]').evaluate((h) => {
+            const text = h.querySelector<HTMLElement>('.banner-text')!;
+            const words = [...text.textContent!.matchAll(/\S+/g)].map((w) => {
+              const range = document.createRange();
+              const node = document.createTreeWalker(text, NodeFilter.SHOW_TEXT).nextNode()!;
+              range.setStart(node, w.index);
+              range.setEnd(node, w.index + w[0].length);
+              return range.getClientRects().length;
+            });
+            const box = h.getBoundingClientRect();
+            const next = h.nextElementSibling!.getBoundingClientRect();
+            return { broken: words.filter((n) => n > 1).length, hidden: text.scrollHeight - text.clientHeight, over: Math.max(0, box.right - next.left, ...[...h.children].map((c) => c.getBoundingClientRect().right - box.right)) };
+          });
+          assert.deepEqual(status, { broken: 0, hidden: 0, over: 0 }, `${game}, ${width} wide`);
+          assert.deepEqual(await cutOff(page), [], `${game}, ${width} wide`);
+        }
+        await page.close();
+      }
     } finally {
       await b.close();
     }
