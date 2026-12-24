@@ -1,6 +1,7 @@
 // What a player can do about another one: mute them at this table, block them, or report a message (boardgamecommons#98).
 // Muting stays in this browser and nobody is told. A block is the host's to keep, because it decides who may join.
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
+import { Switch } from './switch.tsx';
 import { api, blockSeat, blocks, mutedSeats, reportMessage, saveMutedSeats, unblock, type Block } from './store.ts';
 
 export type People = {
@@ -117,17 +118,6 @@ export function ReportButton({ tableId, token, messageId }: { tableId: string; t
       </button>
       {error && <p className="msg" role="alert">{error}</p>}
     </>
-  );
-}
-
-export function Switch({ id, label, on, busy, onChange }: { id: string; label: string; on: boolean; busy?: boolean; onChange(on: boolean): void }) {
-  return (
-    <div className="settings-toggle">
-      <span className="settings-toggle-label" id={`${id}-label`}>{label}</span>
-      <button type="button" role="switch" aria-checked={on} aria-labelledby={`${id}-label`} disabled={busy} className="toggle-switch" data-testid={id} onClick={() => onChange(!on)}>
-        <span className="toggle-track" aria-hidden="true"><span className="toggle-thumb" /></span>
-      </button>
-    </div>
   );
 }
 

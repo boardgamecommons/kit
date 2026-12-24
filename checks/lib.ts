@@ -16,8 +16,8 @@ import type { ClientMessage, Frame, Game, ServerMessage } from '../packages/core
 export const root = resolve(import.meta.dirname, '..');
 export const GAMES = ['hearts', 'hex', 'terraces', 'reversi'] as const;
 /** The rest too, for the rows that need no push or share one: their options take the Reference host up to a minute to admit. Their tables in
- * a browser are in apps/web/test/go.test.ts and cards.test.ts. */
-export const EVERY_GAME = [...GAMES, 'go', 'spades', 'cribbage'] as const;
+ * a browser are in apps/web/test/go.test.ts and backgammon.test.ts, and packages/presentation/test/drag.test.ts. */
+export const EVERY_GAME = [...GAMES, 'go', 'backgammon', 'spades', 'cribbage'] as const;
 export type GameName = (typeof EVERY_GAME)[number];
 
 export const core = () => import('../packages/core/src/index.ts');
@@ -63,7 +63,7 @@ let webBuilt = false;
 
 export async function withStack<T>(
   fn: (stack: Stack) => Promise<T>,
-  opts: { budget?: { maxRooms?: number; maxBundleBytes?: number }; analyticsStaleMs?: number; chatCheck?: { key: string; url?: string } } = {},
+  opts: { budget?: { maxRooms?: number; maxBundleBytes?: number }; analyticsStaleMs?: number; chatCheck?: { key: string; url?: string }; paces?: object } = {},
 ): Promise<T> {
   // Build the shell from source once per test process, so a check never runs against a stale apps/web/dist.
   if (!webBuilt) {
