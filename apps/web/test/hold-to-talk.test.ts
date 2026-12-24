@@ -13,7 +13,7 @@ import { TOKENS_CSS } from '@boardgamecommons/core';
 const src = join(import.meta.dirname, '../src');
 /** What the page heard back, newest last. */
 type Said = { note?: { seconds: number; bytes: number }; problem?: string };
-declare global { interface Window { said: Said[]; asked: number; mic: 'yes' | 'blocked' | 'quiet'; allowed: boolean; tracks: MediaStreamTrack[] } }
+declare global { interface Window { said: Said[]; asked: number; mic: 'yes' | 'blocked' | 'quiet'; allowed: boolean; tracks: MediaStreamTrack[]; skip: number } }
 
 let server: Server, url = '';
 before(async () => {
@@ -24,7 +24,9 @@ before(async () => {
         import { createRoot } from 'react-dom/client';
         import { HoldToTalk } from './voice/hold.tsx';
         import { wavFile } from './voice/note-file.ts';
-        Object.assign(window, { said: [], asked: 0, mic: 'yes', allowed: true, tracks: [] });
+        Object.assign(window, { said: [], asked: 0, mic: 'yes', allowed: true, tracks: [], skip: 0 });
+        const time = performance.now.bind(performance);
+        performance.now = () => time() + window.skip; // to reach the end of a long note
         // On the prototypes: an engine may throw away what is hung on navigator's own objects.
         Permissions.prototype.query = async () => ({ state: window.allowed ? 'granted' : 'prompt' });
         MediaDevices.prototype.getUserMedia = async () => {
@@ -185,3 +187,106 @@ for (const type of [chromium, firefox, webkit])
         await b.close();
       }
     });
+
+for (const type of [chromium, firefox, webkit])
+  test(`${type.name()}: nothing goes out that the player didn’t send, and no microphone is left open`, { timeout: 60_000, skip: type !== chromium && !process.env.CI && !existsSync(type.executablePath()) && `${type.name()} is not installed` }, async () => {
+    const b: Browser = await type.launch(type === chromium ? { args: ['--autoplay-policy=no-user-gesture-required'] } : {});
+    try {
+      const page = await (await b.newContext({ viewport: { width: 390, height: 844 } })).newPage();
+      page.setDefaultTimeout(10_000);
+      await page.goto(url);
+      const button = page.getByTestId('talk-button');
+      const box = (await button.boundingBox())!;
+      const press = async () => {
+        await page.mouse.move(box.x + 28, box.y + 28);
+        await page.mouse.down();
+      };
+      const nothing = async (why: string) => {
+        await phase(page, 'idle');
+        await page.waitForTimeout(400);
+        assert.deepEqual(await page.evaluate(() => window.said), [], why);
+      };
+
+      // Space held, then another window takes the keyboard: it never comes up here.
+      await button.focus();
+      await page.keyboard.down('Space');
+      await phase(page, 'held');
+      await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+      await nothing('another window');
+      await page.keyboard.up('Space');
+      await nothing('the key came up later');
+
+      await press();
+      await phase(page, 'held');
+      await page.evaluate(() => window.dispatchEvent(new PageTransitionEvent('pagehide')));
+      await nothing('the page went');
+      await page.mouse.up();
+      assert.equal(await live(page), 0);
+
+      // Hands-free, a game's page may take the keyboard; another window may not.
+      await button.focus();
+      await page.keyboard.press('Enter');
+      await phase(page, 'free');
+      await page.evaluate(() => window.dispatchEvent(new Event('blur')));
+      await page.waitForTimeout(100);
+      await phase(page, 'free');
+      await page.evaluate(() => { document.hasFocus = () => false; window.dispatchEvent(new Event('blur')); });
+      await nothing('another window, hands-free');
+      await page.evaluate(() => { delete (document as { hasFocus?: unknown }).hasFocus; });
+
+      // Thirty seconds: it stops, with the microphone closed, and waits to be sent or deleted.
+      await press();
+      await phase(page, 'held');
+      await page.waitForTimeout(500);
+      await page.evaluate(() => (window.skip += 30_000));
+      await phase(page, 'free');
+      await page.mouse.up();
+      await page.waitForTimeout(500);
+      assert.deepEqual(await page.evaluate(() => window.said), [], 'full, and not sent');
+      assert.equal(await live(page), 0, 'full, and not listening');
+      await page.getByTestId('talk-send').click();
+      assert.ok((await heard(page, 1))[0].note, 'then sent by the player');
+      await phase(page, 'idle');
+      await page.evaluate(() => (window.said.length = 0));
+
+      // The microphone is pulled out.
+      await press();
+      await phase(page, 'held');
+      await page.evaluate(() => window.tracks.at(-1)!.stop());
+      assert.deepEqual((await heard(page, 1)).map((s) => s.problem), ['The microphone stopped. Nothing was sent.']);
+      await page.mouse.up();
+      await page.evaluate(() => (window.said.length = 0));
+
+      // A hold straight after another waits for the first to finish, and is then as good as any.
+      await press();
+      await phase(page, 'held');
+      await page.waitForTimeout(400);
+      await page.mouse.up();
+      await page.mouse.down();
+      await page.mouse.up();
+      await heard(page, 1);
+      await phase(page, 'idle');
+      await press();
+      await phase(page, 'held');
+      await page.waitForTimeout(400);
+      await page.mouse.up();
+      assert.equal((await heard(page, 2)).filter((s) => s.note).length, 2);
+
+      // Let go while the browser asks, then hold again: one question, one microphone, closed at the end.
+      await page.evaluate(() => { window.dispatchEvent(new PageTransitionEvent('pagehide')); window.said.length = 0; window.asked = 0; window.tracks.length = 0; window.allowed = false; });
+      await button.focus();
+      await page.keyboard.press('Enter');
+      await phase(page, 'arming');
+      await page.keyboard.press('Escape');
+      await phase(page, 'idle');
+      await page.keyboard.press('Enter');
+      await phase(page, 'free');
+      assert.equal(await page.evaluate(() => window.asked), 1);
+      await page.waitForTimeout(500);
+      await page.getByTestId('talk-send').click();
+      assert.ok((await heard(page, 1))[0].note);
+      assert.equal(await live(page), 0);
+    } finally {
+      await b.close();
+    }
+  });

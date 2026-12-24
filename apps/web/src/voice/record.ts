@@ -40,6 +40,10 @@ export function audioContext(): AudioContext {
 }
 
 let mic: MediaStream | null = null;
+/** One question at a time: a player can let go while the browser asks, and hold again. */
+let opening: Promise<MediaStream> | null = null;
+/** Recordings that hold the microphone now. The last one to let go closes it. */
+let users = 0;
 let closing: ReturnType<typeof setTimeout> | undefined;
 export function closeMic() {
   clearTimeout(closing);
@@ -54,9 +58,11 @@ async function openMic(): Promise<MediaStream> {
     return mic;
   }
   if (!navigator.mediaDevices) throw new DOMException('No microphone here', 'NotFoundError');
-  return (mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } }));
+  opening ??= navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } }).then((s) => (mic = s)).finally(() => (opening = null));
+  return opening;
 }
 function restMic() {
+  if (--users > 0) return;
   if (!FIREFOX.test(navigator.userAgent)) return closeMic();
   for (const t of mic?.getTracks() ?? []) t.enabled = false;
   closing = setTimeout(closeMic, KEEP_MS);
@@ -86,10 +92,18 @@ export function loudest(pcm: Float32Array): number {
   return Math.sqrt(best);
 }
 
-/** Starts recording, asking for the microphone if need be. `onLevel` hears how loud it is, 0 to 1, about 16 times a second. */
-export async function record({ onLevel, onLimit }: { onLevel: (level: number, seconds: number) => void; onLimit: () => void }): Promise<Recording> {
+/** Starts recording, asking for the microphone if need be. `onLevel` hears how loud it is, 0 to 1, about 16 times a second. `onLimit` says it
+ * is full: the microphone is closed, and what was said waits for stop() or drop(). `onLost` says the microphone went away. */
+export async function record({ onLevel, onLimit, onLost }: { onLevel: (level: number, seconds: number) => void; onLimit: () => void; onLost: () => void }): Promise<Recording> {
   const ctx = audioContext();
-  const stream = await openMic();
+  users++;
+  let stream: MediaStream;
+  try {
+    stream = await openMic();
+  } catch (e) {
+    users--;
+    throw e;
+  }
   let recorder: MediaRecorder;
   const parts: Blob[] = [];
   try {
@@ -102,47 +116,50 @@ export async function record({ onLevel, onLimit }: { onLevel: (level: number, se
       recorder.start();
     });
   } catch (e) {
-    closeMic();
+    restMic();
     throw e;
   }
   const source = ctx.createMediaStreamSource(stream), meter = ctx.createAnalyser(), wave = new Float32Array(1024);
   meter.fftSize = wave.length;
   source.connect(meter);
   const began = performance.now();
+  const track = stream.getAudioTracks()[0];
   const timer = setInterval(() => {
+    if (track.readyState === 'ended') return onLost();
     meter.getFloatTimeDomainData(wave);
     const seconds = (performance.now() - began) / 1000;
     onLevel(Math.min(1, Math.sqrt(wave.reduce((n, x) => n + x * x, 0) / wave.length) * 7), seconds);
     if (seconds >= NOTE_SECONDS) {
-      clearInterval(timer);
+      void halt();
       onLimit();
     }
   }, 60);
   let over = false;
-  const end = () => {
-    over = true;
+  let halted: Promise<void> | null = null;
+  /** Closes the microphone. Resolves once all of the sound has arrived. */
+  const halt = () => (halted ??= (async () => {
     clearInterval(timer);
     source.disconnect();
-  };
+    if (recorder.state !== 'inactive') await new Promise<void>((done) => { recorder.onstop = () => done(); recorder.stop(); });
+    restMic();
+  })());
   return {
     async stop() {
       if (over) return null;
-      clearInterval(timer);
-      await new Promise((done) => setTimeout(done, TAIL_MS));
+      if (!halted) await new Promise((done) => setTimeout(done, TAIL_MS));
       if (over) return null; // dropped in that moment
-      end();
-      if (recorder.state !== 'inactive') await new Promise<void>((done) => { recorder.onstop = () => done(); recorder.stop(); });
-      restMic();
+      over = true;
+      await halt();
       const file = new Blob(parts, { type: recorder.mimeType });
       const pcm = await samplesOf(file).catch(() => null);
       return pcm && { file, pcm, seconds: pcm.length / VOICE_RATE, silent: loudest(pcm) < 0.006 };
     },
     drop() {
       if (over) return;
-      end();
+      over = true;
       recorder.ondataavailable = null;
-      if (recorder.state !== 'inactive') recorder.stop();
-      restMic();
+      parts.length = 0;
+      void halt();
     },
   };
 }

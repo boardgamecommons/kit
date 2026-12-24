@@ -73,7 +73,7 @@ test('every Reference game plays by keyboard alone, keeps the keyboard on the bo
           assert.deepEqual(await game.evaluate(() => [...document.querySelectorAll<HTMLElement>('.mirror button')].filter((el) => !el.textContent?.includes(el.ariaLabel!)).map((el) => el.ariaLabel)), [], `${name}: a button with no words in it`);
           await game.evaluate(() => {
             const heard: string[] = ((window as any).heard = []);
-            const region = document.querySelector('[data-live-announcer]')!;
+            const region = document.querySelector('[data-live-announcer=polite]')!;
             new MutationObserver(() => region.textContent && heard.push(region.textContent)).observe(region, { childList: true, characterData: true, subtree: true });
           });
           const on = () => game.evaluate(() => (document.activeElement as HTMLElement).dataset.item);
@@ -81,6 +81,8 @@ test('every Reference game plays by keyboard alone, keeps the keyboard on the bo
           const played = async () => (await api(stack, 'GET', `/api/v1/tables/${tableId}/log`)).body.log.filter((e: { seat: string }) => e.seat === 's0').length;
           for (let n = 1; n <= moves; n++) {
             await waitYourTurn(page);
+            // A trick just won stays on show for a moment, and no card can be played until it has gone.
+            await game.locator('.mirror [data-move-index]').first().waitFor();
             const seq = Number(await page.locator('[data-testid=seat-view]').getAttribute('data-seq'));
             const tried: string[] = [];
             // Hearts asks for three cards first.

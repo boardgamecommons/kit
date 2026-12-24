@@ -10,16 +10,18 @@ const LOCK_AT = 72;
 /** A press shorter than this is a tap. */
 const TAP_MS = 380;
 
-type Phase = 'idle' | 'arming' | 'held' | 'free';
+/** `ending`: let go, and the last of the sound is still coming in. */
+type Phase = 'idle' | 'arming' | 'held' | 'free' | 'ending';
 type Press = { id: number | 'key'; x: number; y: number; at: number };
 
-export type TalkProblem = MicProblem | 'silent' | 'unreadable';
+export type TalkProblem = MicProblem | 'silent' | 'unreadable' | 'lost';
 const SAYS: Record<TalkProblem, string> = {
   blocked: 'The microphone is blocked. Allow it for this site, then hold again.',
   none: 'No microphone found.',
   failed: 'The microphone didn’t open. Try again.',
   silent: 'Nothing was heard. Check the microphone.',
   unreadable: 'That recording didn’t work. Try again.',
+  lost: 'The microphone stopped. Nothing was sent.',
 };
 
 /** A vibration, then blips of [frequency, start, length] in seconds. */
@@ -71,17 +73,21 @@ const CSS = `
 const allowed = () => navigator.permissions?.query({ name: 'microphone' as PermissionName }).then((p) => p.state === 'granted', () => false) ?? Promise.resolve(false);
 const clock = (s: number) => `0:${String(Math.floor(s)).padStart(2, '0')}`;
 
-export function HoldToTalk({ onNote, onTalking, onProblem, muted = false, disabled = false }: {
+export function HoldToTalk({ onNote, onTalking, onActive, onProblem, muted = false, disabled = false }: {
   onNote(note: Recorded): void;
   /** The player's own voice, 0 to 1, while they record, and null when they stop. */
   onTalking?(level: number | null): void;
+  /** True from the first touch until the recording has been handed over or thrown away. */
+  onActive?(active: boolean): void;
   onProblem(text: string): void;
   /** The table's sound is off. */
   muted?: boolean;
+  /** Throws away what is being recorded, too. */
   disabled?: boolean;
 }) {
   const [phase, setPhase] = useState<Phase>('idle');
   const [seconds, setSeconds] = useState(0);
+  const [full, setFull] = useState(false);
   const [slide, setSlide] = useState({ x: 0, y: 0 });
   const root = useRef<HTMLDivElement>(null);
   const wave = useRef<HTMLDivElement>(null);
@@ -89,19 +95,20 @@ export function HoldToTalk({ onNote, onTalking, onProblem, muted = false, disabl
   const send = useRef<HTMLButtonElement>(null);
   const press = useRef<Press | null>(null);
   const live = useRef<{ phase: Phase; take: number; rec: Recording | null; deleting: boolean }>({ phase: 'idle', take: 0, rec: null, deleting: false });
-  const props = useRef({ onNote, onTalking, onProblem, muted });
-  props.current = { onNote, onTalking, onProblem, muted };
+  const props = useRef({ onNote, onTalking, onActive, onProblem, muted });
+  props.current = { onNote, onTalking, onActive, onProblem, muted };
 
   const go = useCallback((next: Phase) => {
     live.current.phase = next;
     setPhase(next);
     setSlide({ x: 0, y: 0 });
     live.current.deleting = false;
-    if (next === 'idle') props.current.onTalking?.(null);
+    if (next === 'idle' || next === 'ending') props.current.onTalking?.(null);
+    if (next === 'idle' || next === 'arming') props.current.onActive?.(next === 'arming');
   }, []);
   const drop = useCallback((quiet = false) => {
     const { rec, phase } = live.current;
-    if (phase === 'idle') return;
+    if (phase === 'idle' || phase === 'ending') return;
     live.current.take++; // a microphone still opening is let go when it arrives
     live.current.rec = null;
     rec?.drop();
@@ -113,8 +120,10 @@ export function HoldToTalk({ onNote, onTalking, onProblem, muted = false, disabl
     if (!rec) return;
     live.current.rec = null;
     live.current.take++;
+    // Not idle yet: the next hold would share a microphone that this one is about to close.
+    go('ending');
+    const note = await rec.stop().catch(() => null);
     go('idle');
-    const note = await rec.stop();
     if (!note || note.silent) return props.current.onProblem(SAYS[note ? 'silent' : 'unreadable']);
     cue('send', props.current.muted);
     props.current.onNote(note);
@@ -124,6 +133,7 @@ export function HoldToTalk({ onNote, onTalking, onProblem, muted = false, disabl
     if (live.current.phase !== 'idle') return;
     const take = ++live.current.take;
     setSeconds(0);
+    setFull(false);
     go('arming');
     audioContext();
     const known = await allowed(), from = performance.now();
@@ -143,7 +153,20 @@ export function HoldToTalk({ onNote, onTalking, onProblem, muted = false, disabl
           }
           props.current.onTalking?.(level);
         },
-        onLimit: () => void finish(),
+        // Nothing goes out that nobody let go of. It stops there, and the player sends or deletes it.
+        onLimit() {
+          if (take !== live.current.take) return;
+          press.current = null;
+          setFull(true);
+          props.current.onTalking?.(null);
+          go('free');
+        },
+        onLost() {
+          if (take !== live.current.take) return;
+          press.current = null;
+          drop();
+          props.current.onProblem(SAYS.lost);
+        },
       });
     } catch (e) {
       if (take !== live.current.take) return;
@@ -204,7 +227,20 @@ export function HoldToTalk({ onNote, onTalking, onProblem, muted = false, disabl
     };
     // A call, another app or another tab: nothing goes out that the player can't see going.
     const onHide = () => {
-      if (!document.hidden) return;
+      if (document.hidden) onLeave();
+    };
+    // Another window has the keyboard now, so the key coming up will never be heard here. A game's page taking it is still this window, and
+    // hands-free recording goes on while they play. While the browser asks for the microphone, only the press is over.
+    const onBlur = () => {
+      const key = press.current?.id === 'key';
+      setTimeout(() => {
+        if (!key && document.hasFocus()) return;
+        if (live.current.phase === 'free' && document.hasFocus()) return;
+        press.current = null;
+        if (live.current.phase !== 'arming') drop();
+      });
+    };
+    const onLeave = () => {
       press.current = null;
       drop(true);
       closeMic();
@@ -218,6 +254,8 @@ export function HoldToTalk({ onNote, onTalking, onProblem, muted = false, disabl
     addEventListener('contextmenu', still);
     addEventListener('touchmove', still, { passive: false });
     document.addEventListener('visibilitychange', onHide);
+    addEventListener('blur', onBlur);
+    addEventListener('pagehide', onLeave);
     return () => {
       removeEventListener('pointermove', onMove);
       removeEventListener('pointerup', onUp);
@@ -227,18 +265,20 @@ export function HoldToTalk({ onNote, onTalking, onProblem, muted = false, disabl
       removeEventListener('contextmenu', still);
       removeEventListener('touchmove', still);
       document.removeEventListener('visibilitychange', onHide);
+      removeEventListener('blur', onBlur);
+      removeEventListener('pagehide', onLeave);
     };
   }, [drop, lift, move]);
   useEffect(() => () => {
     drop(true);
     closeMic();
   }, [drop]);
-  useEffect(() => { if (disabled) drop(true); }, [disabled, drop]);
+  useEffect(() => { if (disabled) drop(); }, [disabled, drop]);
   // The button that had the keyboard goes away as recording starts and ends, so its place is handed on.
   const was = useRef<Phase>('idle');
   useLayoutEffect(() => {
     if (phase === 'free') send.current?.focus({ preventScroll: true });
-    else if (phase === 'idle' && was.current === 'free' && document.activeElement === document.body) button.current?.focus({ preventScroll: true });
+    else if (was.current === 'free' && document.activeElement === document.body) button.current?.focus({ preventScroll: true });
     was.current = phase;
   }, [phase]);
 
@@ -268,7 +308,7 @@ export function HoldToTalk({ onNote, onTalking, onProblem, muted = false, disabl
       )}
       {recording && (
         <>
-          <span className="talk-time" data-testid="talk-time">{left < 6 ? `${Math.max(1, Math.ceil(left))} left` : clock(seconds)}</span>
+          <span className="talk-time" data-testid="talk-time">{full ? clock(NOTE_SECONDS) : left < 6 ? `${Math.max(1, Math.ceil(left))} left` : clock(seconds)}</span>
           {/* Left of the wave, so the button never slides over it. */}
           {phase === 'held' && <span className="talk-slide" aria-hidden="true">{deleting ? 'Let go to delete' : 'Slide to delete'}</span>}
           <div ref={wave} className="talk-wave" aria-hidden="true">{Array.from({ length: 24 }, (_, i) => <i key={i} />)}</div>
@@ -289,7 +329,7 @@ export function HoldToTalk({ onNote, onTalking, onProblem, muted = false, disabl
             className="talk-button"
             data-testid="talk-button"
             aria-label="Hold to talk"
-            aria-busy={phase === 'arming' || undefined}
+            aria-busy={phase === 'arming' || phase === 'ending' || undefined}
             disabled={disabled}
             style={{ translate: `${slide.x}px ${slide.y}px` }}
             onPointerDown={onPointerDown}
@@ -301,7 +341,7 @@ export function HoldToTalk({ onNote, onTalking, onProblem, muted = false, disabl
           </button>
         </>
       )}
-      <span className="sr-only" role="status">{recording ? 'Recording' : ''}</span>
+      <span className="sr-only" role="status">{full && recording ? 'Recording is full' : recording ? 'Recording' : ''}</span>
     </div>
   );
 }
