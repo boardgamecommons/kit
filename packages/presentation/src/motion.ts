@@ -1,8 +1,9 @@
 // The motion engine: compares one Scene with the next and moves the pieces between them. One actor stands for one physical
 // piece (Item.piece, or its id). A piece whose place changed travels; a new one is dealt in from Item.from, or set down; one
-// that left goes to Item.to, or is lifted away; one whose Item.side changed turns over. Pure logic with no drawing, so the
+// that left goes to Item.to, or is lifted away; one whose Item.side changed turns over; a die whose Item.rolled changed tumbles. Pure logic with no drawing, so the
 // PixiJS stage and the Compatibility renderer show the same motion and node can test it.
 import type { Drag } from './hand.ts';
+import { hop, rollOf, SPIN, tumbling, type Roll } from './roll.ts';
 import { LIFT, type Item, type Scene } from './scene.ts';
 
 /** What a renderer draws for one piece, now. Positions are piece centres, in scene units. */
@@ -23,6 +24,13 @@ export interface Pose {
   z: number;
   /** The pointer or keyboard focus is on it, and it may be played. */
   pointed: boolean;
+  /** On a tumbling die, which shows two sides at once. */
+  edge?: {
+    /** How much of the lamp this side has turned away from, 0 to 1. */
+    shade: number;
+    /** The shadow of the whole die, thrown by one of its sides: how wide it is beside the piece, and how far its middle is from this side's. */
+    shadow: { wide: number; off: number } | null;
+  };
 }
 
 interface Journey { x: number; y: number; tilt: number; scale: number; alpha: number; age: number; wait: number; ms: number; arc: number }
@@ -35,6 +43,7 @@ interface Actor extends Pose {
   liftTo: number;
   journey: Journey | null;
   turning: number | null;
+  rolling: Roll | null;
   leaving: boolean;
   /** How far up the pile being chosen puts it. */
   top: number;
@@ -62,6 +71,22 @@ const clamp = (t: number) => Math.max(0, Math.min(1, t));
 export const pieceId = (i: Item): string => i.piece ?? i.id;
 const centre = (i: Item) => ({ x: i.x + i.w / 2, y: i.y + i.h / 2 });
 
+/** A tumbling die shows two sides at once: the one going under and the one coming up, each as wide as it looks from above. */
+function rolled(a: Actor, r: Roll): Pose[] {
+  const t = tumbling(r);
+  const [tilt, up] = [a.tilt + t.spin * SPIN, a.up + hop(t.p)];
+  const [cos, sin] = [Math.cos(t.turn), Math.sin(t.turn)];
+  const [dx, dy] = [Math.cos((tilt * Math.PI) / 180), Math.sin((tilt * Math.PI) / 180)];
+  const half = (a.next.w * a.scale * (1 + up / 420)) / 2;
+  // A piece is drawn lifted along its own upright. This one is turning, so its middle moves to keep it straight above its place.
+  const [x, y] = [a.x - dy * up, a.y - up + dx * up];
+  const side = (id: string, face: number, wide: number, off: number, shade: number, shadow: NonNullable<Pose['edge']>['shadow']): Pose => ({
+    id, item: { ...a.next, face }, x: x + dx * off * half, y: y + dy * off * half, scale: a.scale, tilt, turn: wide, up, alpha: a.alpha, z: a.z, pointed: false, edge: { shade, shadow },
+  });
+  // The first is drawn first, so the shadow lies under both.
+  return [side(`${a.id}~`, t.next, sin, -cos, cos * 0.4, { wide: cos + sin, off: cos * half }), side(a.id, t.face, cos, sin, sin * 0.4, null)];
+}
+
 export class Motion {
   private actors = new Map<string, Actor>();
   private size = '';
@@ -75,7 +100,7 @@ export class Motion {
 
   /** Every piece on the table, lowest first. */
   poses(): Pose[] {
-    return [...this.actors.values()].filter((a) => !(a.next.unseen && a.z < 5e3)).sort((a, b) => a.z - b.z);
+    return [...this.actors.values()].filter((a) => !(a.next.unseen && a.z < 5e3)).sort((a, b) => a.z - b.z).flatMap((a) => (a.rolling ? rolled(a, a.rolling) : [a]));
   }
 
   sync(scene: Scene, prev: Scene | null, o: SyncOptions): void {
@@ -112,7 +137,7 @@ export class Motion {
         [this.put, this.laid] = [{ id, kind: item.kind, x, y }, mine];
       }
       if (!a || a.leaving) {
-        a = { id, item, next: item, x, y, toX: x, toY: y, tilt, toTilt: tilt, scale: 1, turn: 1, up: 0, lift: 0, liftTo: 0, alpha: 1, z: order, pointed: false, journey: null, turning: null, leaving: false, top: 0 };
+        a = { id, item, next: item, x, y, toX: x, toY: y, tilt, toTilt: tilt, scale: 1, turn: 1, up: 0, lift: 0, liftTo: 0, alpha: 1, z: order, pointed: false, journey: null, turning: null, rolling: null, leaving: false, top: 0 };
         this.actors.set(id, a);
         const from = at(item.from);
         if (id === this.next) this.next = '';
@@ -124,9 +149,11 @@ export class Motion {
           a.journey = { x, y, tilt, scale: 1.3, alpha: 0, age: 0, wait: 0, ms: 280, arc: 16 };
           a.alpha = 0;
         }
+        if (o.move && !first && item.rolled) a.rolling = rollOf(item, 0);
       } else {
         const turned = o.move && item.side !== undefined && a.next.side !== undefined && item.side !== a.next.side;
         const grew = a.next.w / item.w;
+        if (o.move && item.rolled && item.rolled !== a.next.rolled) a.rolling = rollOf(item, a.next.face ?? 0);
         a.next = item;
         if (turned) a.turning = 0;
         else if (a.turning === null) a.item = item;
@@ -159,7 +186,7 @@ export class Motion {
       if (held?.up !== undefined) a.lift = a.liftTo;
       if (!o.move) {
         a.lift = a.liftTo;
-        a.turning = null;
+        a.turning = a.rolling = null;
         a.turn = 1;
         a.item = item;
       }
@@ -232,6 +259,11 @@ export class Motion {
         a.turn = Math.abs(Math.cos(p * Math.PI));
         if (p >= 0.5) a.item = a.next;
         if (p >= 1) [a.turning, a.turn] = [null, 1];
+        else this.busy = true;
+      }
+      if (a.rolling) {
+        a.rolling.age += ms;
+        if (a.rolling.age >= a.rolling.ms) a.rolling = null;
         else this.busy = true;
       }
       a.lift += (a.liftTo - a.lift) * Math.min(1, ms / 70);
