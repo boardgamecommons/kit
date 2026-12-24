@@ -7,7 +7,7 @@ description: Write a Board Game Commons game's computeBotMove and run headless b
 
 ## Write the bot
 
-`computeBotMove(state, seat, rng)` in `src/index.ts` returns one of `getLegalMoves(state, seat)`. Start simple: a
+`computeBotMove(state, seat, rng)` in `src/index.ts` returns one of `getLegalMoves(state, seat)`, or a move that `allowsMove` takes. Start simple: a
 greedy move (the template plays its highest-scoring card). It must be pure and deterministic for the same `state` and
 `rng` (never use `Math.random`).
 

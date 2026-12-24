@@ -37,7 +37,7 @@ const FINGER = 22;
 /** A screen reader hears about one player's knocks and waves no more often than this. */
 const SAY_MS = 4000;
 /** Things over the stage that take a press themselves. The mirror's own targets are in the table's boxes. */
-const CONTROLS = 'button:not(.mirror-target), a, input, select, textarea, [role=dialog], [data-drag]';
+const CONTROLS = 'button:not(.mirror-target), a, input, select, textarea, [role=dialog], [data-drag], [data-play]';
 
 /** From here to the edge of the bare table a finger can take hold of it: drawn outwards this far, in CSS px, it is a shake. */
 const RIM = 0.8;

@@ -11,8 +11,8 @@ and in the checks in the same commit, and say why in the commit message.
 | ---- | ------- |
 | `packages/core/src/types.ts` | `Game`, `MatchRecord`, `Frame`, `LogEntry`, `Action`, wire messages. Package subpath `./room` (`src/room.ts`): replay frames and what is run before a game's rules, for any code that holds a table |
 | `packages/core/src/index.ts` | the types, plus `createRng(seed)`, `stateHash(json)` (SHA-256 of canonical JSON), `hostOf(game)`, `startMatch(host, {version, seats, bots, seed})`, `act(host, rec, seat, action)` → `{ok: true, rec}` or `{ok: false, error}`, `frameFor(host, rec, seat \| null)`, `playBots(host, rec)` (bot seats move until a human must act or the game ends), `replay(host, {version, seats, bots, seed}, log)` → `{state, hash}` (a move that no longer applies throws, with its `seq`), `admit(host, seats, {matches, moves, first})` → `{problems}`, each `{kind, message, seed, seq}`, and `describeProblem(p)`. A game made by `bgc init` has `test/game.test.ts`, an example `node:test` file using these |
-| `packages/tabletop/src/index.ts` | `deck`, `hand`, `zones`, `counters`, `dice`, `teams`, `search`, `squareGrid`, `hexGrid`, `graphMap`, `importComponents({csv, images})` → `{components: [{id, image, fields}]}`; tests in `packages/tabletop/test/` |
-| `packages/games/<hearts\|hex\|terraces\|go\|reversi\|chess>/src/index.ts` | default export: a `Game` |
+| `packages/tabletop/src/index.ts` | `deck`, `hand`, `zones`, `counters`, `dice`, `teams`, `search`, `playingCards`, `tricks`, `trumps`, `auction`, `bidding`, `kitty`, `squareGrid`, `hexGrid`, `graphMap`, `importComponents({csv, images})` → `{components: [{id, image, fields}]}`; tests in `packages/tabletop/test/` |
+| `packages/games/<hearts\|hex\|terraces\|go\|reversi\|chess\|backgammon\|spades\|cribbage\|euchre\|crokinole>/src/index.ts` | default export: a `Game` |
 | `packages/sandbox/src/index.ts` | `@boardgamecommons/sandbox`: QuickJS-Wasm worker pool that runs a game's rules with no I/O. Subpath `./realm` (`src/realm.ts`) is the same engine inside one thread, for hosts without worker threads |
 | `packages/presentation/src/index.ts` | `@boardgamecommons/presentation`: shared table UI (`mount`, mirror, PixiJS stage, Adaptive Quality, sound). Subpath `./figures` (`src/figures/index.ts`): the figures alone, for a page around the game. `./recorded/*` (cards, wood, tiles, chips, dice): recorded sounds for `recorded()`. `./woods`: real woods for `veneer()`. `./men/*` (chess, draughts): pictures of men for `chessman()` and `draughtsman()`. `./faces/mahjong`: tile faces for `mahjongTile()` |
 | `packages/runtime/src/stack.ts` | `@boardgamecommons/runtime`: `startStack({dataDir, budget?: {maxRooms, maxBundleBytes}, keepDays?, logLevel?})` → `{apiUrl, shellUrl, sandboxUrl, dataDir, sweep(), restart(), stop()}`; `restart()` keeps ports and storage, and a folder takes one host at a time. `exportHost(dataDir, file)` and `importHost(file, dataDir)` are `bgc host` (below). Subpaths `./api`, `./catalog`, `./health`, `./limits`, `./log`, `./players`, `./push`, `./quick-match`, `./retention`, `./room`, `./security` ship source for Worker bundlers; `./local`: what `local.json` holds |
@@ -29,6 +29,20 @@ that made that entry, never on an `abandon` entry, and only when the entry's `se
 That number rises with each move that sets `reveal: true`, and with each one whose `applyMove` used `rng` (its log entry has `drew`), so no
 undo crosses a roll or a draw. A version built with an older Kit never says `drew`, so its rolls can still be undone unless they set
 `reveal: true`: publish it again with this Kit.
+
+**Moves too many to list.** `allowsMove(view, seat, move)` is optional. A game without it behaves as it always has.
+
+- A move is legal if `getLegalMoves` lists it, or if `allowsMove` returns `true`. It is asked only about a move that isn't listed, by a seat that is active.
+- It gets a copy of the seat's view, never the state, so the same view always gives the same answer. A refused player still reads `applyMove`'s
+  `error`, so that must say only what the seat can see. If `applyMove` refuses or throws on a move that was allowed, the player gets a fixed message.
+- The kernel asks only about plain JSON of at most 64 values, with no text over 200 characters. A throw is a refusal. The move goes into the log as
+  it was sent, so the game must refuse a field it doesn't know.
+- `getLegalMoves` still returns at least one move for an active seat. The plain UI and random play use that list. Admission also plays some of the bots' own
+  moves, and refuses a game that allows a listed move with an extra field.
+- In a lesson, an unlisted move counts if it matches the step and the next step can still be played after it.
+- The shell offers Confirm only for a listed move. It sends any other straight to the room, so the game's own UI must make sure the player means it.
+- Each published version carries its own kernel (`callGame` is bundled into `rules.js`), so a host or page built before this runs such a game too,
+  and `hostProtocol` stays 1. A game that uses it must be published with a `bgc` that has it.
 
 **Teams and shared wins.** Each is optional, and a game without them has the frames, log and state hash it always had.
 
@@ -278,7 +292,8 @@ Playtest analytics (R-6, ADR 0003):
   - `metric-abandonment` (with `data-rate`)
   - `metric-length` (with `data-avg-moves`, `data-median-moves`, `data-avg-seconds`, `data-median-seconds`)
   - `seat-win-rate`, `feedback-summary`, `feedback-entry`
-- When the match is over, the table page shows `feedback-form`, `feedback-rating`, `feedback-comment` and `feedback-submit`, then `feedback-sent`.
+- When the match is over, the table page shows `feedback-form`, `feedback-rating`, `feedback-comment` and `feedback-submit`, then `feedback-sent`. The
+  rating starts unset, and `feedback-submit` is disabled until one is chosen.
 
 ## Shell (under `shellUrl`) and game frame (under `sandboxUrl`)
 

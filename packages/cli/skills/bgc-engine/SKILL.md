@@ -24,7 +24,12 @@ Use once `bgc rules check <game folder>` passes. `src/index.ts` must default-exp
 - Map rules.json to the Game:
   - each `action` is a move `{ kind, ...params }`; `getLegalMoves` lists them only in their phases, and
     `applyMove(state, seat, move, rng)` returns `{ ok: false, error: <illegalReason> }` for anything illegal;
-  - set `reveal: true` on a move result when the action has `revealsHidden: true`;
+  - `allowsMove?(view, seat, move)` is only for moves too many to list, such as a flick `{ kind: 'flick', from, angle, power }`: it returns `true`
+    for one that `getLegalMoves` left out. `getLegalMoves` then returns a small sample, never empty for an active seat. It gets the seat's
+    view, not the state. `applyMove` still words the refusal, so its `error` must say only what the seat can see, and it must play every move
+    that `allowsMove` took. A player can
+    send anything, so check that each field is a whole number in range and that there are no others: the move is kept in the log as sent;
+  - set `reveal: true` on a move result when the action has `revealsHidden: true`, drawing a card or a tile included;
   - undo never crosses a move that used `rng`, so a roll needs no `reveal`. Log the values as numbers, `{ type: 'rolled', dice: [3, 5] }`,
     and let the table's `describeEvent` put them into words: `fuzz` reads a `summary` that names a roll as a leak;
   - `owner` state goes only to its seat in `projectView`; `secret` state goes to nobody;
@@ -52,9 +57,25 @@ Use once `bgc rules check <game folder>` passes. `src/index.ts` must default-exp
   - end with `teams.outcome(t, ['Red'], { Red: 12, Blue: 9 })`: every seat of the team wins.
 - A game the whole table plays against ends with `{ winners: seats, together: { won: true, level: 3, levels: 5 } }`, or with `winners: []` and
   `won: false`. Leave the levels out if it has none.
-- Use `@boardgamecommons/tabletop` (`deck`, `hand`, `zones`, `counters`, `dice`, `teams`, `squareGrid`, `hexGrid`, `graphMap`) before writing your own helpers.
+- Use `@boardgamecommons/tabletop` (`deck`, `hand`, `zones`, `counters`, `dice`, `teams`, `playingCards`, `tricks`, `trumps`, `auction`, `bidding`, `kitty`, `squareGrid`, `hexGrid`, `graphMap`) before writing your own helpers. `tricks` holds the rules
+  of trick-taking: who must follow suit, who wins with or without trumps, and whose turn is next.
 - For two players who see everything, `search(duel, position, { budget, rng })` from `@boardgamecommons/tabletop` is the bot: you give it the moves, the
   next position and a score. `budget` counts positions, never time, so a replay plays the same move. Measure the busiest position before you set it.
+- For a card game with more than 52 plain cards:
+  - `playingCards.pack({ from: '9', copies: 2, jokers: 1 })` makes the pack. In a doubled pack both copies have one name, so nothing can say which
+    was which: move one with `zones.move(z, card, to, from)`, and list each legal card once;
+  - `trumps({ suit: 'H', top: ['X', ...playingCards.bowers('H')] })` reads the cards once trumps are known. Give it to `tricks`, and use its `suit`
+    and never the printed one: the left bower follows trumps;
+  - `bidding` says whose turn it is to call, what they may say and which bid stands. Name bids unlike cards, `4-H` and not `4H`, or `fuzz` reads a
+    bid as a hidden card;
+  - `auction` sells one thing at a time: open, once around, sealed or at a fixed price. While a sealed one runs, `projectView` must leave out every
+    other seat's `sealedBids`, and you test that yourself: `fuzz` doesn't notice a bid that shows;
+  - `kitty.seen(cards, owner, viewer)` is what `projectView` may show of a kitty. Set `reveal: true` on every call and every card played: others
+    have seen it, so it can't be taken back;
+  - in a doubled pack a card you hold may also be hidden in another hand. Return `hand.audiences(hands, stock, open)` from `secretAudiences` in
+    place of `secretsFor`, and deal the next hand in a move of its own.
+    `fuzz` does not cover a card that lies open while its twin is still hidden, because `open` drops the name. Test that yourself: at every
+    position swap the hidden cards between their places, and check that every view stays the same.
 
 ## Check as you go
 

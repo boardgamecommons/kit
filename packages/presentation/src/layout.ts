@@ -80,3 +80,41 @@ export function hexLayout(o: { radius: number; x: number; y: number; top: 'point
     },
   };
 }
+
+/** Maps a `hexMap` vertex's integer sub-grid coordinates `(vx, vy)` to scene coordinates matching `hexLayout(o)`. */
+export function hexPoint(vx: number, vy: number, o: { radius: number; x: number; y: number; top: 'pointy' | 'flat' }): [number, number] {
+  const halfWide = (Math.sqrt(3) / 2) * o.radius;
+  const halfRadius = o.radius / 2;
+  return o.top === 'pointy'
+    ? [o.x + vx * halfWide, o.y + vy * halfRadius]
+    : [o.x + (3 * vx - vy) * halfRadius / 2, o.y + (vx + vy) * halfWide / 2];
+}
+
+export interface GridFrame {
+  cell: number;
+  ox: number;
+  oy: number;
+  at(gx: number, gy: number): { x: number; y: number; w: number; h: number };
+}
+
+/** Fits an integer tile grid `[minX..maxX] x [minY..maxY]` inside a scene viewport box, centred and clamped to `maxCell`. */
+export function fitBounds(
+  bounds: { minX: number; maxX: number; minY: number; maxY: number },
+  viewport: { x: number; y: number; w: number; h: number; pad?: number; maxCell?: number },
+): GridFrame {
+  const pad = viewport.pad ?? 12;
+  const cols = Math.max(1, bounds.maxX - bounds.minX + 1);
+  const rows = Math.max(1, bounds.maxY - bounds.minY + 1);
+  const availW = Math.max(1, viewport.w - pad * 2);
+  const availH = Math.max(1, viewport.h - pad * 2);
+  const raw = Math.min(availW / cols, availH / rows);
+  const cell = viewport.maxCell !== undefined ? Math.min(raw, viewport.maxCell) : raw;
+  const ox = viewport.x + (viewport.w - cols * cell) / 2 - bounds.minX * cell;
+  const oy = viewport.y + (viewport.h - rows * cell) / 2 - bounds.minY * cell;
+  return {
+    cell,
+    ox,
+    oy,
+    at: (gx, gy) => ({ x: ox + gx * cell, y: oy + gy * cell, w: cell, h: cell }),
+  };
+}

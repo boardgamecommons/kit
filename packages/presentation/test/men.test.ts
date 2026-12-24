@@ -14,11 +14,15 @@ const middle = async (game: Page_, name: string): Promise<At> => {
   return { x: b.x + b.width / 2, y: b.y + b.height / 2 };
 };
 
-/** Presses, slides and lets go, with a mouse or with a real touch. */
-async function drag(page: Page, touch: boolean, from: At, to: At) {
+/** Presses, slides and lets go, with a mouse or with a real touch. `midway` happens while the piece is in the air, and says where to go instead. */
+async function drag(page: Page, touch: boolean, from: At, to: At, midway?: () => Promise<At>) {
   if (!touch) {
     await page.mouse.move(from.x, from.y);
     await page.mouse.down();
+    if (midway) {
+      await page.mouse.move(from.x + 30, from.y - 30, { steps: 6 });
+      to = await midway();
+    }
     await page.mouse.move(to.x, to.y, { steps: 12 });
     await page.waitForTimeout(250);
     return page.mouse.up();
@@ -26,6 +30,10 @@ async function drag(page: Page, touch: boolean, from: At, to: At) {
   const cdp = await page.context().newCDPSession(page);
   const send = (type: 'touchStart' | 'touchMove' | 'touchEnd', p?: At) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: p ? [p] : [] });
   await send('touchStart', from);
+  if (midway) {
+    for (let i = 1; i <= 6; i++) await send('touchMove', { x: from.x + i * 5, y: from.y - i * 5 });
+    to = await midway();
+  }
   for (let i = 1; i <= 12; i++) await send('touchMove', { x: from.x + ((to.x - from.x) * i) / 12, y: from.y + ((to.y - from.y) * i) / 12 });
   await page.waitForTimeout(250);
   await send('touchEnd');
@@ -86,12 +94,22 @@ test('men move, take, jump and are promoted by finger, mouse and keyboard', { ti
           for (let i = 0; i < 5; i++) await page.keyboard.press('ArrowUp');
           assert.equal(await game.evaluate(() => (document.activeElement as HTMLElement).dataset.square), 'a6');
           await page.keyboard.press('Enter');
-          await page.locator('[data-testid=confirm-move]:not([disabled])').waitFor();
+          // Enter plays it once the game's own frame shows it as chosen, which can be a moment after the shell offers Confirm.
+          await game.locator('[data-square="a6"][aria-pressed="true"]').waitFor();
           await page.keyboard.press('Enter');
         } else {
           const home = await middle(game, 'a1');
-          // On the phone the status takes a second line as the rook is picked up, so the board moves under the finger and the drag goes on.
-          await drag(page, by === 'finger', home, { x: home.x, y: home.y - cell * 5 + below });
+          // The window gets shorter while the rook is in the air, as when a phone's address bar comes back. The drag goes on.
+          const { width, height } = page.viewportSize()!;
+          await drag(page, by === 'finger', home, home, async () => {
+            const before = await game.evaluate(() => innerHeight);
+            await page.setViewportSize({ width, height: height - 40 });
+            await game.waitForFunction((h) => innerHeight < h, before);
+            await page.waitForTimeout(100);
+            assert.equal(await game.locator('.mirror[data-holding]').count(), 1, `${by}: still in the hand`);
+            const to = await middle(game, 'a6');
+            return { x: to.x, y: to.y + below };
+          });
         }
         await waitSeq(page, 1);
         await waitYourTurn(page);

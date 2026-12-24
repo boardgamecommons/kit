@@ -161,12 +161,16 @@ export function Mirror({ scene, label, hand, onPick, onConfirm, onDrop, onAim, p
     if (done?.refused) latest.current.onPick(done.item);
     else if (done?.target) latest.current.onDrop(done.item, done.target, done.brought);
   };
+  /** A tile is chosen as it is picked up, and its square holds the move. A card for a pile is chosen by laying it there. */
+  const take = (item: Item) => {
+    const pile = item.onto !== undefined && !targetsOf(scene, item).some(pressable);
+    if (item.lifts !== undefined) onPick({ ...item, select: item.lifts, move: undefined });
+    else if (onlyChoice(item) && !item.selected && !pile) onPick(item);
+  };
   const start = (e: DragStartEvent) => {
     const item = scene.items.find((i) => i.id === e.active.id);
     if (!item) return;
-    // A tile is chosen as it is picked up, and its square holds the move. A card for a pile is chosen by laying it there.
-    const pile = item.onto !== undefined && !targetsOf(scene, item).some(pressable);
-    if (onlyChoice(item) && !item.selected && !pile) onPick(item);
+    take(item);
     follow(item, e.activatorEvent as globalThis.PointerEvent);
   };
   const end = () => release(performance.now());
@@ -194,8 +198,7 @@ export function Mirror({ scene, label, hand, onPick, onConfirm, onDrop, onAim, p
     if (a.from?.brings !== undefined) {
       if (Math.hypot(e.clientX - a.x, e.clientY - a.y) < 8) return pointer?.set(item?.id ?? null);
       a.held = true;
-      // A man is chosen as it is picked up, as in `start`: only then does the table know where it may go.
-      if (onlyChoice(a.from) && !a.from.selected) onPick(a.from);
+      take(a.from);
       return follow(a.from, { pointerId: e.pointerId, pointerType: e.pointerType, clientX: a.x, clientY: a.y });
     }
     pointer?.set(item?.id ?? null);

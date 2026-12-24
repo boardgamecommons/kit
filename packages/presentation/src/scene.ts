@@ -17,6 +17,25 @@ export interface Preview {
 /** The lift of a chosen piece, unless its item says otherwise. */
 export const LIFT = 14;
 
+/** A path worked out beforehand, such as a disc's across a board. */
+export interface Track {
+  /** Another key is another path, to be followed from its start. */
+  key: string;
+  /** Points on the way, by the piece's middle: the time in milliseconds from the start, then x and y. In order of time, and at least one. */
+  at: [ms: number, x: number, y: number][];
+}
+
+/** Where a track has got to after `ms`. */
+export function along({ at }: Track, ms: number): { x: number; y: number } {
+  let i = at.findIndex((p) => p[0] >= ms);
+  if (i < 0) i = at.length - 1;
+  const [t, x, y] = at[i];
+  if (i === 0 || t <= ms) return { x, y };
+  const [t0, x0, y0] = at[i - 1];
+  const p = (ms - t0) / (t - t0);
+  return { x: x0 + (x - x0) * p, y: y0 + (y - y0) * p };
+}
+
 export interface Item {
   id: string;
   /** Kind of thing, for the renderers: 'card', 'cell', 'zone'... */
@@ -45,7 +64,8 @@ export interface Item {
   /** Extra data-* attributes on the mirror button (test hooks such as data-cell). */
   data?: Record<string, string>;
   /** Takes a dragged item. Dropping one here plays the move at once, the dragged item's own or this one's: a deliberate drag is both the
-   * choice and the confirmation. Where the item with the move also has a `select`, the drop only chooses, as a tap does. */
+   * choice and the confirmation. Where the item with the move also has a `select`, the drop only chooses, as a tap does. So does
+   * dropping on a place that has only a `select`, such as the next stop of a chain. */
   dropTarget?: boolean;
   /** May be dragged onto a drop target (tap still works: drag never replaces tap). Dragging an item with only a `select`
    * chooses it, and dropping it does what tapping the target does, so one model serves tap, drag and keyboard. */
@@ -57,6 +77,9 @@ export interface Item {
   /** Dragging this picks up that item instead: a space that brings a stone from your supply, a bag that hands over a tile. If neither that
    * item nor the place it is dropped on has a move, this one's is played. */
   brings?: string;
+  /** The `select` that picking it up chooses, where a tap does something else: a point that takes the checker you chose, and holds others you
+   * may drag. Default: its own `select`. */
+  lifts?: string;
   /** Not drawn unless a hand holds it, and not there for others to see touched: the next tile in a bag, or an area that only takes a drop. */
   unseen?: boolean;
   /** A light piece, such as a card: it hangs from the finger and swings, and a flick towards a drop target throws it there. */
@@ -70,6 +93,9 @@ export interface Item {
   from?: string;
   /** Id of the item this piece goes to when it leaves the Scene. */
   to?: string;
+  /** The exact way it goes to where it lies, for a thing that slides or is knocked about. It is followed once for each `key`, then the piece
+   * is at rest where the item is. */
+  track?: Track;
   /** Which way up it is, such as 'back' or 'face'. The piece turns over when this changes. */
   side?: string;
   /** The side of a die that is up, from 1. */
@@ -103,9 +129,14 @@ export interface Label {
   fit?: number;
   /** Said instead of `text` where that does not fit, such as a seat's shape alone for `● Greta`. */
   short?: string;
+  /** For words printed on a piece, such as a bid on its tile: the room they have. Enlarged text grows only as far as this and stays where it is,
+   * instead of moving aside for its neighbours. */
+  within?: { w: number; h: number };
   /** `strong` for the number or name that matters, `badge` for text on a pill. */
   look?: 'plain' | 'strong' | 'badge';
   colour?: string;
+  /** The colour of words on the bare table, such as a pair's own. High contrast takes the table's cloth away, so there they use the page's ink. */
+  tone?: string;
 }
 
 /** Where a player's figure stands, over the table and under the words. */
@@ -132,6 +163,9 @@ export interface Scene<I extends Item = Item> {
   /** Optional override for the narrowest the stage may draw on a fine pointer, in CSS px, so every target stays
    * at least 24 px without overlapping; when omitted, Table computes it from interactive items. */
   minWidthFine?: number;
+  /** For a table that takes its time to show a move, with `useShown`: the `seq` of the newest move it has shown to the end. The shell keeps the
+   * result back until the last one is. */
+  shownTo?: number;
   /** One line that answers "whose turn, and what can I do". */
   status: string;
   /** Action-specific label for the shell confirm button (e.g. "Pass 3 cards left", "Play Q♠"). */
