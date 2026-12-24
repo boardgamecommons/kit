@@ -58,7 +58,7 @@ animation code and no PixiJS code.
 - **Give every player a figure.** The Scene's `figures` says where each seat's character stands: its feet at `x, y`, and a `size`. The Kit draws
   it on the seat's shape and colour, puts a key on a bot, turns its front to the table, and has it wait for its turn, play, win and lose from the frame. Keep it
   clear of every face-up card, space, score and name. `perform(seat, 'laugh')` asks for something more. A game whose seats have
-  portraits of their own leaves `figures` out.
+  portraits of their own leaves `figures` out. A figure's `tone` is that seat's colour in this game, and the panels around the table take it too.
 - Lay hands out with `handLayout`, boards with `hexLayout`.
 - **A card game for three or four** starts from `cardTable(narrow, { players, auction, open })` with `trickItems` and `cardArt`. `bidBox` lays out an
   auction, up to seven bids across and five down, `wonBid` keeps the winning bid by its bidder, `kittyItem` is the kitty face down, and `openHand` a
@@ -134,7 +134,8 @@ finished board reads well with no seat of its own.
   - `onto` limits a piece to some places. `rest` on a large area says where a piece dropped anywhere in it lies, such as
     the next place in a trick.
   - `swing: true` for a card: it hangs from the finger, and a flick throws it.
-  - `brings` on a space or a bag names the piece a finger there picks up. An `unseen` piece shows only in the hand.
+  - `brings` on a space or a bag names the piece a finger there picks up. An `unseen` piece shows only in the hand. An empty
+    space that brings a piece from elsewhere only aims it: letting go chooses, and Confirm plays.
   - For a move made in steps, such as several pieces and one Confirm, each place's `select` holds the steps so far and only
     the last place has the `move` too. Where a tap and a drag on the same place mean different things, `lifts` is the
     `select` that picking up from it chooses.

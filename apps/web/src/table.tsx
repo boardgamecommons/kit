@@ -19,6 +19,7 @@ import { createPace, type Pace } from './pace.ts';
 import { useGestures } from './gestures.ts';
 import { mergeFrameMessage, mergeSpectatorFrame, shouldAckMove } from './frame-sync.ts';
 import { describe } from './log.ts';
+import { useSeatColours } from './seat-colours.ts';
 import { FigureChoice, SeatFigure } from './seat-figure.tsx';
 import { TurningPoints, useStory } from './end-story.tsx';
 import { GameFrame } from './game-frame.tsx';
@@ -738,6 +739,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
     document.documentElement.classList.toggle('immersive', fits);
     return () => document.documentElement.classList.remove('immersive');
   }, [fits]);
+  const seatStyle = useSeatColours(frame?.seats, hudInfo?.seatColours, fits);
   // The card with the button a guest pressed is gone once they sit, so focus moves to what the table now says.
   const bannerRef = useRef<HTMLHeadingElement>(null);
   const wasArriving = useRef(arriving);
@@ -1987,7 +1989,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
   );
 
   return (
-    <div className={`table${fits ? '' : ' flow'}`} data-testid={arriving ? 'arrival-view' : 'seat-view'} data-seq={shown?.seq} data-your-turn={String(yourTurn)}>
+    <div className={`table${fits ? '' : ' flow'}`} style={seatStyle} data-testid={arriving ? 'arrival-view' : 'seat-view'} data-seq={shown?.seq} data-your-turn={String(yourTurn)}>
       {slot && !arriving && createPortal(bar, slot)}
       <div className="stagebox">
         {frame?.outcome && rematchTableId && !rematchDismissed && !revoked && (

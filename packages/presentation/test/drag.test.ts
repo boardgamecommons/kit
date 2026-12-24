@@ -81,13 +81,21 @@ async function drag(page: Page, f: Finger, from: At, to: At, hold = 250) {
   await f.up();
 }
 
+/** A stone brought to the finger by an empty space was never picked up, so it is chosen where it lands and asks for Confirm. */
+async function aimed(page: Page, at: number) {
+  await page.locator('[data-testid=confirm-move]:not([disabled])').waitFor();
+  await page.waitForTimeout(400);
+  assert.equal(await seq(page), at, 'a slide over empty spaces plays nothing by itself');
+  await confirmMove(page);
+}
+
 type Play = (stack: Stack, page: Page, f: Finger, small: boolean) => Promise<void>;
 
 /** How far below a place a finger must be for a piece it holds to be over it. A mouse holds a piece where it is. */
 const under = (small: boolean, w: number) => (!small ? 0 : w < 76 ? 34 + w * 0.725 : w * 0.28);
 const shot = (page: Page, name: string) => process.env.SHOTS && page.screenshot({ path: `${process.env.SHOTS}/${name}.png` });
 
-/** A stone from the heap, one brought to an empty space, and two drags that are called off. */
+/** A stone from the heap, one brought to the finger by an empty space, and two drags that are called off. */
 const hex: Play = async (stack, page, f, small) => {
   const game = await table(stack, page, 'hex', 2);
   // Any of the three stones in the heap can be picked up.
@@ -134,6 +142,7 @@ const hex: Play = async (stack, page, f, small) => {
   await page.waitForTimeout(250);
   await shot(page, `hex-${small ? 'finger' : 'mouse'}`);
   await f.up();
+  await aimed(page, then);
   await waitSeq(page, then + 1, then + 2);
   assert.match((await label(to))!, /occupied by/);
 };
@@ -199,7 +208,7 @@ const reversi: Play = async (stack, page, f, small) => {
     return { x: p.x, y: p.y + clear };
   };
   const label = (id: string) => game.locator(`[data-item="${id}"]`).getAttribute('aria-label');
-  // From the heap, then brought to the pointer by an empty square. Letting go plays each.
+  // From the heap, where letting go plays it, then brought to the pointer by an empty square, where it only chooses.
   let at = await seq(page);
   await drag(page, f, await spot(game, heap), await over('square:2,3'));
   await waitSeq(page, at + 1, at + 2);
@@ -209,6 +218,7 @@ const reversi: Play = async (stack, page, f, small) => {
   const open = (await game.locator('[data-item][data-legal=true]').first().getAttribute('data-item'))!;
   const p = await spot(game, `[data-item="${open}"]`);
   await drag(page, f, { x: p.x, y: p.y + 12 }, await over(open));
+  await aimed(page, at);
   await waitSeq(page, at + 1, at + 2);
   assert.notEqual(await label(open), null);
   await waitYourTurn(page);

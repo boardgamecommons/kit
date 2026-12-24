@@ -24,7 +24,8 @@ Only chrome uses the shared button system.
   It never says just "Confirm".
 - **A drag is both.** Carrying a piece to its place and letting go is the choice and the confirmation, so a drop plays the
   move. A tap still stages it. Where a drop only fills in part of a move, such as the second of three cards to pass, it
-  stages too.
+  stages too. So does a slide that starts on an empty space, though a piece comes to the finger: nobody took hold of
+  one, and a stray slide must not cost a turn. A piece is only carried from where it lies, such as a heap, a bag or its square.
 - **In-world objects are still real controls.** Every legal target is a focusable control through the mirror
   (`move`/`moveIndex`, `data-move-index`) or a DOM overlay. Each has a role, an accessible name ("Nominate Greta"),
   selected and disabled states, a visible focus ring, keyboard access and a target of at least 44 × 44 px.

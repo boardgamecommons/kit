@@ -2,7 +2,7 @@
 // (apps/web/src/local). Both must treat a game's rules the same way, or the same moves could end differently.
 import { frameFromView, playBotsWithStatus } from './index.ts';
 import type { GameHost, Status } from './index.ts';
-import type { FigureId } from './figures.ts';
+import { figureOf, type FigureId } from './figures.ts';
 import type { Frame, HandMoment, Json, MatchRecord, SeatId, Touch } from './types.ts';
 
 /** Runs once in a new realm before a game's rules. It takes away the clock and unseeded chance, and freezes the built-in
@@ -197,6 +197,13 @@ export function countGame(before: Session | null | undefined, winners: SeatId[])
 /** Each seat of a rematch, with the seat its player had. `swap` moves everyone round one, bots too. */
 export const rematchSeats = (seats: SeatId[], swap: boolean): Record<SeatId, SeatId> =>
   Object.fromEntries(seats.map((seat, i) => [seat, swap ? seats[(i + seats.length - 1) % seats.length] : seat]));
+
+/** The figure each player showed at the finished table, by their seat in the rematch, so that nobody's changes with their place. Only those
+ * that are not the new seat's own. */
+export function moveFigures(chosen: Readonly<Record<SeatId, string>> | undefined, from: Record<SeatId, SeatId>): Record<SeatId, FigureId> {
+  const seats = Object.keys(from);
+  return Object.fromEntries(seats.map((seat) => [seat, figureOf(seats, from[seat], chosen)] as const).filter(([seat, figure]) => figure !== figureOf(seats, seat)));
+}
 
 /** The score as a rematch's seats begin with it. */
 export const moveSession = (score: Session, from: Record<SeatId, SeatId>): Session => ({

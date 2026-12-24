@@ -39,6 +39,12 @@ const middle = (b: { x: number; y: number; w: number; h: number }) => ({ x: b.x 
 /** The places an item may be dropped on. */
 export const targetsOf = (scene: Scene, item: Item): Item[] => scene.items.filter((t) => t.dropTarget && t.id !== item.id && (!item.onto || item.onto.includes(t.id)));
 
+/** A drag from an empty place brought `item` there from somewhere else: nobody took hold of a piece, so it aims, as a tap does. */
+export const onlyAims = (item: Item, brought?: Item): boolean => {
+  const { x, y } = middle(item);
+  return !!brought?.dropTarget && !inside(brought, x, y);
+};
+
 /** A piece the rules would refuse now: it lifts, but no place takes it. */
 export const refusedNow = (item: Item): boolean => item.move !== undefined && item.moveIndex === undefined && item.select === undefined;
 

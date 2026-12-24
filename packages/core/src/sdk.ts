@@ -27,6 +27,8 @@ export type HudInfo = {
   tools?: HudTool[];
   /** Optional in-world display names per seat id for the shell's table drawer and move log. */
   seatNames?: Record<string, string>;
+  /** Each player's colour on this table, as #rrggbb, so that the panels around it show them the same. Default: the Kit's colour for the seat. */
+  seatColours?: Record<string, string>;
   /** Optional game-formatted plain-text log summaries per log entry `seq` (one entry per visible event). */
   logSummaries?: Record<number, (string | null)[]>;
   /** For a game that takes its time to show a move: the `seq` of the newest one it has shown to the end. The result waits for the last. */
