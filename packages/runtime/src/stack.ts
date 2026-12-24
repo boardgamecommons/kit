@@ -21,6 +21,7 @@ import { COMPATIBILITY_DATE, bundleStorage, bundleWorker, catalogFile, loadLocal
 import { dispatchPushForTable, isRoomAlert, type PushRuntime } from './push.ts';
 import { isReleased, type PaceRules } from './quick-match.ts';
 import { keepDaysProblem, setKeepDays, sweepBatch, type KeepDays } from './retention.ts';
+import type { Transcriber } from './voice.ts';
 import { shellSecurityHeaders, voiceWorkerHeaders } from './security.ts';
 
 export { exportHost, importHost, type HostBackup } from './backup.ts';
@@ -76,6 +77,8 @@ export interface StackOptions {
   analyticsStaleMs?: number;
   /** Reads chat in context, through a service outside this host (chat-check.ts). Off unless given: it sends messages there. */
   chatCheck?: { key: string; url?: string };
+  /** Writes out what is said in a voice note (voice.ts). Off unless given, and then this host's tables offer no voice notes. */
+  transcribe?: Transcriber;
   /** Optional Web Push VAPID config or test transport. */
   push?: PushRuntime;
   /** Minimum turnSeconds before scheduling a 25% pre-timeout warning alarm (default 3600 s). */
@@ -150,6 +153,15 @@ export async function startStack(opts: StackOptions) {
         ...(opts.pushWarningMinSeconds !== undefined ? { PUSH_WARNING_MIN_SECONDS: String(opts.pushWarningMinSeconds) } : {}),
       },
       serviceBindings: {
+        ...(opts.transcribe && {
+          async TRANSCRIBE(req: any) {
+            try {
+              return new MfResponse(JSON.stringify(await opts.transcribe!(new Uint8Array(await req.arrayBuffer()), req.headers.get('content-type'))));
+            } catch {
+              return new MfResponse(null, { status: 502 }); // the room logs that it failed
+            }
+          },
+        }),
         // The room's GameHost lands here: run one kernel operation on the version's rules in the sandbox.
         async SANDBOX(req: any) {
           const { version, op, args, cpuMs } = await req.json();

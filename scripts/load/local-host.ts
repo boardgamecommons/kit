@@ -7,6 +7,12 @@ import { Miniflare, Response as MfResponse } from 'miniflare';
 import { workerModules } from '../../packages/host/test/worker.ts';
 import { Host, type Access } from './client.ts';
 
+/** Stands in for the service that writes voice notes out. A real one takes a second or two. */
+const writeOut = async () => {
+  await new Promise((done) => setTimeout(done, 1500));
+  return new MfResponse(JSON.stringify({ seconds: 5, words: ['that', 'was', 'a', 'lovely', 'trick'].map((text, i) => ({ text, from: i, to: i + 0.6 })) }));
+};
+
 export async function localHost() {
   const dir = mkdtempSync(join(tmpdir(), 'bgc-load-'));
   const adminSecret = 'local-load';
@@ -22,7 +28,7 @@ export async function localHost() {
     r2Buckets: ['BUNDLES'],
     r2Persist: join(dir, 'r2'),
     bindings: { SHELL_URL: 'https://play.test', FRAMES_URL: 'https://frames.test', ADMIN_SECRET: adminSecret },
-    serviceBindings: { TELEMETRY: { name: 'bgc-host-api', entrypoint: 'TelemetryEntrypoint' }, ASSETS: async () => new MfResponse('shell') },
+    serviceBindings: { TELEMETRY: { name: 'bgc-host-api', entrypoint: 'TelemetryEntrypoint' }, ASSETS: async () => new MfResponse('shell'), TRANSCRIBE: writeOut },
   });
   const clear = () => rmSync(dir, { recursive: true, force: true, maxRetries: 5 });
   // Miniflare stops workerd when this process is told to stop, and exits before any `finally`.
