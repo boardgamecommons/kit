@@ -1,7 +1,7 @@
 // Hearts' semantic presentation model: three opponents holding fans of cards, the trick or the pass in the middle, and your
 // hand. Both renderers (through art.ts) and the mirror read it. A card is one piece wherever it lies, so it travels.
 import { SEAT_SHAPES, type Frame, type Json, type ToGame } from '@boardgamecommons/core';
-import { formatSeat, handLayout, indexOf, type Item, type Label, type Scene, type Suit } from '@boardgamecommons/presentation';
+import { formatSeat, handLayout, indexOf, type FigureSpot, type Item, type Label, type Scene, type Suit } from '@boardgamecommons/presentation';
 
 export interface LastTrick {
   cards: { seat: string; card: string }[];
@@ -49,6 +49,8 @@ export type Thing =
   | (Item & { kind: 'seat'; cards: number; active: boolean; you: boolean })
   /** The tricks a player has taken this hand, face down. */
   | (Item & { kind: 'taken'; tricks: number })
+  /** Where a dragged card may be let go: the cloth, or your hand for taking one back. */
+  | (Item & { kind: 'zone' })
   | (Item & { kind: 'sheet' });
 export interface HeartsScene extends Scene<Thing> {
   holding: boolean;
@@ -141,10 +143,11 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean, local: str
 
   // The other players hold their cards along the top on a phone, and round the table on a wide screen.
   const fan = narrow ? { w: 128, h: 66 } : { w: 236, h: 104 };
-  const fans = narrow ? [null, { x: 8, y: 30 }, { x: 146, y: 8 }, { x: 284, y: 30 }] : [null, { x: 52, y: 214 }, { x: 482, y: 6 }, { x: 912, y: 214 }];
+  const fans = narrow ? [null, { x: 8, y: 66 }, { x: 146, y: 46 }, { x: 284, y: 66 }] : [null, { x: 52, y: 214 }, { x: 482, y: 34 }, { x: 912, y: 214 }];
   const plate = narrow ? { x: 135, y: 430, w: 150, h: 36 } : { x: 28, y: 580, w: 150, h: 88 };
   const won = tricks(f, holding);
   const heap = narrow ? { w: 24, h: 34 } : { w: 50, h: 71 };
+  const figures: FigureSpot[] = [];
   around.forEach((seat, k) => {
     const name = formatSeat(f, seat);
     const score = v.scores[seat] ?? 0;
@@ -155,11 +158,13 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean, local: str
     const at = fans[k] ? { ...fans[k], ...fan } : plate;
     const chosen = k === 0 && batchPass ? staged.length : (v.picked[seat] ?? 0);
     items.push({ id: `seat:${seat}`, kind: 'seat', ...at, cards: k === 0 ? 0 : cards, you: k === 0, active, label: `${name}: ${score} points${v.phase === 'over' ? '' : v.phase === 'pass' ? `, ${chosen}/3 chosen` : `, ${cards} cards, +${taken} this hand`}` });
+    // The others stand in front of their fans, and you beside your plate.
+    figures.push(k === 0 ? (narrow ? { seat, x: 96, y: 470, size: 88 } : { seat, x: 68, y: 572, size: 128 }) : { seat, x: at.x + at.w / 2, y: at.y + at.h - (narrow ? 10 : 14), size: narrow ? 84 : 128 });
     // North's words sit beside the fan on a wide table, where there is room; everyone else's go under it.
     const beside = !narrow && k === 2;
     const [x, y] = k === 0 ? (narrow ? [W / 2, plate.y + plate.h / 2] : [plate.x + plate.w / 2, plate.y + 30]) : beside ? [at.x + at.w + 22, at.y + 38] : [at.x + at.w / 2, at.y + at.h + (narrow ? 12 : 22)];
     // Beside the name, clear of the hand and of a score as wide as "102 +26".
-    const pile = k === 0 ? (narrow ? { x: plate.x + plate.w + 12, y: plate.y + 1 } : { x: plate.x + 50, y: plate.y - heap.h - 14 }) : beside ? { x: x + 142, y: at.y + 14 } : { x: at.x + (narrow ? 6 : -14), y: at.y + at.h + (narrow ? 2 : 6) };
+    const pile = k === 0 ? (narrow ? { x: plate.x + plate.w + 12, y: plate.y + 1 } : { x: plate.x + 100, y: plate.y - heap.h - 14 }) : beside ? { x: x + 142, y: at.y + 14 } : { x: at.x + (narrow ? 6 : -14), y: at.y + at.h + (narrow ? 2 : 6) };
     items.push({ id: `taken:${seat}`, kind: 'taken', ...pile, ...heap, tricks: won[seat] ?? 0, label: won[seat] ? `${name} took ${won[seat]} trick${won[seat] === 1 ? '' : 's'}` : '' });
     const shape = SEAT_SHAPES[v.seats.indexOf(seat) % SEAT_SHAPES.length];
     const points = `${score}${taken ? `\u2002+${taken}` : ''}`;
@@ -223,6 +228,13 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean, local: str
   const lay = handLayout(kept.length, narrow ? { x: W / 2, bottom: H - 6, width: W - 6, card, perRow: 7, peek: 66, step: 56 } : { x: W / 2 + 74, bottom: H - 6, width: 900, card, step: 70, arc: 16, spread: 7 });
   const came = received(f, v.seats);
   const north = `seat:${around[2]}`;
+  // Anywhere above your hand counts as the table, so a card needs only a short pull.
+  const top = Math.min(...lay.map((l) => l.y), H - card.h);
+  const cloth = top - card.h * 0.1;
+  const next = v.phase === 'pass' ? slots[staged.length] : spots[0];
+  const handing = mine && !holding;
+  if (handing && v.phase !== 'over' && next) items.push({ id: 'table', kind: 'zone', unseen: true, x: 0, y: 0, w: W, h: cloth, label: '', dropTarget: true, rest: { ...next, ...card } });
+  if (staged.length) items.push({ id: 'hand', kind: 'zone', unseen: true, x: 0, y: top - card.h * 0.3, w: W, h: H - top + card.h * 0.3, label: '', dropTarget: true });
   const chosenCard = (pending as { card?: string } | null)?.card;
   for (const c of v.hand) {
     const slot = passing.indexOf(c);
@@ -263,6 +275,9 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean, local: str
       move,
       about: cardPoints(c) ? `Whoever takes this card scores ${pts(cardPoints(c))}.` : 'No points. The highest card of the suit led takes the trick.',
       moveIndex,
+      draggable: handing && (move !== undefined || select !== undefined) && !isPicked,
+      onto: [isStaged ? 'hand' : 'table'],
+      swing: true,
       selected: isStaged || (v.phase === 'play' && chosenCard === c),
       pressed: isPicked || undefined,
       raise: slot >= 0 ? 5 : narrow ? 18 : 26,
@@ -280,6 +295,7 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean, local: str
     holding,
     items,
     labels,
+    figures,
     places: v.phase === 'pass' ? slots : v.phase === 'play' ? spots : [],
     card,
     taken: holding ? { by: `trick:${v.lastTrick!.winner}`, points: v.lastTrick!.points, queen: v.lastTrick!.cards.some((c) => c.card === 'QS') } : null,

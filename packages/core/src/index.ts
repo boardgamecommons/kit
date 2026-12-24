@@ -13,6 +13,7 @@ export * from './sdk.ts';
 export * from './tutorial.ts';
 export * from './story.ts';
 export * from './frame-kit.ts';
+export * from './figures.ts';
 export { admit, describeProblem, type Problem } from './admission.ts';
 export { manifestProblem, licenceProblem, licenceAllowed, AI_KINDS, AI_LEVELS } from './manifest.ts';
 
