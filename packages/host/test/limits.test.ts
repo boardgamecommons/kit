@@ -18,7 +18,11 @@ test('tables, chat and reactions are limited per visitor across tables, by the a
     durableObjects: { CATALOG: { className: 'Catalog', useSQLite: true }, ROOMS: { className: 'MatchRoom', useSQLite: true } },
     r2Buckets: ['BUNDLES'],
     bindings: { SHELL_URL: 'https://play.test', FRAMES_URL: 'https://frames.test', ADMIN_SECRET: 'admin-secret' },
-    serviceBindings: { TELEMETRY: { name: 'bgc-host-api', entrypoint: 'TelemetryEntrypoint' }, ASSETS: async () => new MfResponse('shell') },
+    serviceBindings: {
+      TELEMETRY: { name: 'bgc-host-api', entrypoint: 'TelemetryEntrypoint' },
+      ASSETS: async () => new MfResponse('shell'),
+      TRANSCRIBE: async () => new MfResponse(JSON.stringify({ seconds: 1, words: [{ text: 'Hello', from: 0, to: 0.5 }] })),
+    },
   });
   try {
     const call = async (address: string, path: string, body: unknown, bearer?: string) => {
@@ -99,6 +103,36 @@ test('tables, chat and reactions are limited per visitor across tables, by the a
     assert.equal(reports.length, 1);
     assert.deepEqual([reports[0].tableId, reports[0].by, reports[0].reported, reports[0].messages.at(-1).id], [tableId, 's0', 's1', 'l2']);
     assert.deepEqual(reports[0].seatNames, { s0: 'maya', s1: 'leo' });
+
+    // A voice note (boardgamecommons#178) is counted before its recording is read, and a report keeps the recording.
+    assert.equal((await call('192.0.2.9', 'limits', { rates: { voice: { browser: 1 } } }, 'admin-secret')).status, 200);
+    const sound = Buffer.concat([Buffer.from('OggS'), Buffer.alloc(90_000, 7)]);
+    const talk = async (who: { token: string }, id: string) => {
+      const form = new FormData();
+      form.set('note', JSON.stringify({ id, levels: [1], screams: [] }));
+      form.set('file', new Blob([sound]));
+      const packed = new Response(form);
+      const res = await mf.dispatchFetch(`https://play.test/api/v1/tables/${tableId}/voice`, { method: 'POST', headers: { authorization: `Bearer ${who.token}`, 'content-type': packed.headers.get('content-type')!, 'cf-connecting-ip': '192.0.2.77' }, body: Buffer.from(await packed.arrayBuffer()) });
+      return { status: res.status, body: (await res.json()) as any };
+    };
+    const said = await talk(one.leo, 'v1');
+    assert.deepEqual(said, { status: 200, body: {} });
+    const more = await talk(one.leo, 'v2');
+    assert.equal(more.status, 429);
+    assert.match(more.body.error, /^Too many voice notes/);
+    assert.equal((await call('192.0.2.1', `tables/${tableId}/message-reports`, { token: reporter, messageId: 'v1' })).status, 201);
+    assert.equal((await call('192.0.2.2', `tables/${tableId}/forget`, { token: one.leo.token })).status, 200);
+    const [report2, report1] = (await read('admin-secret')).body.reports;
+    assert.deepEqual([report2.recorded, report1.recorded, report2.messages.at(-1).text], [true, false, 'Hello']);
+    const listen = (id: number, bearer: string) => mf.dispatchFetch(`https://play.test/api/v1/message-reports/${id}/recording`, { headers: { authorization: `Bearer ${bearer}` } });
+    const kept = await listen(report2.id, 'admin-secret');
+    assert.deepEqual([kept.status, kept.headers.get('content-type'), kept.headers.get('x-content-type-options')], [200, 'audio/ogg', 'nosniff']);
+    assert.ok(Buffer.from(await kept.arrayBuffer()).equals(sound));
+    for (const [id, bearer, status] of [[report1.id, 'admin-secret', 404], [report2.id, ada.token, 403], [report2.id, reporter, 403]] as const) {
+      const res = await listen(id, bearer);
+      await res.text();
+      assert.equal(res.status, status);
+    }
   } finally {
     await mf.dispose();
   }

@@ -55,7 +55,7 @@ export class Host {
         return route.fulfill(file ? { status: 200, contentType: 'audio/wav', body: file } : { status: 404, body: '{}' });
       }
       const form = await new Response(new Uint8Array(req.postDataBuffer()!), { headers: { 'content-type': req.headers()['content-type'] } }).formData();
-      const s: Sent = { token: String(form.get('token')), note: JSON.parse(String(form.get('note'))), file: form.get('file') as Blob };
+      const s: Sent = { token: (req.headers().authorization ?? '').replace('Bearer ', ''), note: JSON.parse(String(form.get('note'))), file: form.get('file') as Blob };
       this.sent.push(s);
       const answer = (await this.answers.shift()?.(s)) ?? { body: {} };
       await route.fulfill({ status: answer.status ?? 200, json: answer.body });

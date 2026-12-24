@@ -12,6 +12,7 @@ import { tmpdir } from 'node:os';
 import { join as pathJoin, resolve } from 'node:path';
 import type { Page } from 'playwright-core';
 import type { ClientMessage, Frame, Game, ServerMessage } from '../packages/core/src/types.ts';
+import type { Transcriber } from '../packages/runtime/src/voice.ts';
 
 export const root = resolve(import.meta.dirname, '..');
 export const GAMES = ['hearts', 'hex', 'terraces', 'reversi'] as const;
@@ -63,7 +64,7 @@ let webBuilt = false;
 
 export async function withStack<T>(
   fn: (stack: Stack) => Promise<T>,
-  opts: { budget?: { maxRooms?: number; maxBundleBytes?: number }; analyticsStaleMs?: number; chatCheck?: { key: string; url?: string }; paces?: object } = {},
+  opts: { budget?: { maxRooms?: number; maxBundleBytes?: number }; analyticsStaleMs?: number; chatCheck?: { key: string; url?: string }; transcribe?: Transcriber; logLevel?: 'info'; paces?: object } = {},
 ): Promise<T> {
   // Build the shell from source once per test process, so a check never runs against a stale apps/web/dist.
   if (!webBuilt) {

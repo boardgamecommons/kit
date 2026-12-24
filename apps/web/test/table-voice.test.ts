@@ -242,3 +242,38 @@ for (const engine of ['firefox', 'webkit'] as const) {
     });
   });
 }
+
+test('two players and a real host: a note goes from one to the other, and a refused word goes to nobody', { timeout: 120_000 }, async () => {
+  const written = [
+    { seconds: 1.2, words: [{ text: 'lovely', from: 0.1, to: 0.5 }, { text: 'move', from: 0.6, to: 1 }] },
+    { seconds: 1.2, words: [{ text: 'what', from: 0, to: 0.2 }, { text: 'a', from: 0.2, to: 0.3 }, { text: 'shit', from: 0.4, to: 0.6 }, { text: 'move', from: 0.7, to: 1 }] },
+    { seconds: 1.4, words: [{ text: 'what', from: 0, to: 0.2 }, { text: 'a', from: 0.2, to: 0.3 }, { text: 'move', from: 1.1, to: 1.3 }] },
+  ];
+  const kinds: string[] = [];
+  await withStack(async (stack) => {
+    const { linkToken } = await push(stack, `${root}/packages/games/hex`);
+    const b = await launch.chromium();
+    try {
+      const { open, tableId } = await table(stack, linkToken);
+      const [from, to] = [await open(b, 'Ana', { voice: false }), await open(b, 'Ben', { voice: false })];
+      const heard: string[] = [];
+      to.on('websocket', () => assert.fail('the page connected again'));
+      to.on('response', (r) => void (/\/voice\//.test(r.url()) && r.url().includes(tableId) && heard.push(`${r.status()} ${r.headers()['content-type']}`)));
+      await to.mouse.click(5, 5);
+      for (const [n, words] of [[1, /lovely move/], [2, /what a[\s\S]*move/]] as const) {
+        await hold(from, 1200);
+        const arrival = to.getByTestId('voice-arrival');
+        await arrival.waitFor();
+        assert.match(await arrival.innerText(), words);
+        assert.equal(await arrival.getByTestId('note-scream').count(), n - 1);
+        await arrival.locator('[data-playing]').waitFor(); // it could be decoded
+        await arrival.waitFor({ state: 'detached' });
+      }
+      assert.deepEqual(heard, ['200 audio/webm', '200 audio/ogg']);
+      assert.deepEqual(kinds, ['audio/webm', 'audio/webm', 'audio/ogg']);
+      assert.equal((await to.content()).includes('shit'), false);
+    } finally {
+      await b.close();
+    }
+  }, { transcribe: async (_, type) => (kinds.push(type), written.shift()!) });
+});
