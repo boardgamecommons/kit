@@ -248,6 +248,39 @@ export const SHELL_RULEBOOKS: Record<string, GameRulebook> = {
       { id: 'win-conditions', label: 'Win Conditions', badge: 'Core', summary: 'The game ends when neither player can move. Most discs wins, and equal discs is a draw.' },
     ],
   },
+  backgammon: {
+    gameId: 'backgammon',
+    title: 'Backgammon',
+    seats: '2 players',
+    listed: false,
+    sections: [
+      { id: 'overview', label: 'Overview', badge: '2P', summary: 'Race all 15 of your checkers home by the dice, and take them off first.' },
+      {
+        id: 'roles-setup',
+        label: 'Roles & Setup',
+        summary: 'Each player starts with two checkers on their 24 point, five on 13, three on 8 and five on 6. The higher of one die each goes first.',
+        bullets: [
+          { term: 'Match', text: 'One game, or games until somebody has 3, 5 or 7 points.' },
+          { term: 'Doubling cube', text: 'Before you roll, offer to double what the game is worth. The other player takes it, or drops and loses the game.' },
+        ],
+      },
+      {
+        id: 'turn-phases',
+        label: 'Turn Phases',
+        summary: 'Your dice are rolled as your turn starts. Move one checker for each number, or one for both.',
+        steps: ['A checker on the bar comes in first.', 'Land on any point the other player doesn’t hold with two or more. A checker alone there is hit and goes to the bar.', 'Once all 15 are on points 1 to 6, your dice take them off.'],
+        footnote: 'A double is played four times. Play as many numbers as you can, and the larger if you can play either but not both.',
+      },
+      { id: 'actions', label: 'Actions', summary: 'Move your checkers, then confirm the turn once. Drag one back, or choose a die you have played, to take a step back.' },
+      {
+        id: 'win-conditions',
+        label: 'Win Conditions',
+        badge: 'Core',
+        summary: 'The first to take off all 15 wins. It counts double, a gammon, if the other has taken off none, and three times if they also have a checker on the bar or in your home.',
+        bullets: [{ term: 'First to a number of points', text: 'The first game after somebody comes within a point of winning has no cube.' }],
+      },
+    ],
+  },
   terraces: {
     gameId: 'terraces',
     title: 'Terraces',
