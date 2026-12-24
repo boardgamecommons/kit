@@ -6,6 +6,7 @@ import { explained, HAZE, litKey, makePaint, Paintings, SHADOW, softShadow, SPIL
 import type { Draw, DrawContext } from './pixi-stage.tsx';
 import type { Item, Scene } from './scene.ts';
 import { QUAKE, type Quake } from './shake.ts';
+import { fall } from './still.ts';
 import { scaleFontSize } from './text-scale.ts';
 
 interface Node { root: Container; shadow: NineSliceSprite | Sprite | null; art: Sprite; look: string; w: number; h: number; cast: 'none' | 'box' | 'cut' }
@@ -227,22 +228,25 @@ class Table<S extends Scene> {
       if (n.root.zIndex !== p.z) n.root.zIndex = p.z;
       n.art.position.y = -p.up;
       n.art.setSize((n.w + SPILL * 2) * p.scale * near * Math.max(0.02, p.turn), (n.h + SPILL * 2) * p.scale * near);
+      if (n.shadow) n.shadow.visible = p.edge?.shadow !== null;
+      n.art.tint = p.edge && !this.ctx.contrast ? Math.round(255 * (1 - p.edge.shade)) * 0x010101 : 0xffffff;
       if (n.shadow) {
         // The lamp is up and to the left: a higher piece throws a wider, fainter shadow further away.
         const height = this.art.height?.(p.item as S['items'][number]) ?? 1;
         const cut = n.shadow instanceof Sprite;
         const k = Math.max(0.22, Math.min(0.6, Math.min(n.w, n.h) / 130));
         const spread = cut ? HAZE + p.up * 0.35 : 5 + height * 3 + p.up * 0.35;
-        const [w, h] = [(n.w + spread * 2) * p.scale * Math.max(0.1, p.turn), (n.h + spread * 2) * p.scale];
+        const [w, h] = [(n.w + spread * 2) * p.scale * (p.edge?.shadow?.wide ?? Math.max(0.1, p.turn)), (n.h + spread * 2) * p.scale];
         if (n.shadow instanceof Sprite) n.shadow.setSize(w, h);
         else {
           n.shadow.scale.set(k);
           n.shadow.width = w / k;
           n.shadow.height = h / k;
         }
-        n.shadow.position.set(-w / 2 + height * 0.8 + p.up * 0.22, -h / 2 + 1.5 + height * 1.6 + p.up * 0.5);
+        const [fx, fy] = fall(p, height);
+        n.shadow.position.set(fx - w / 2, fy - h / 2);
         n.shadow.alpha = 0.62 / (1 + p.up / 44);
-        const under = height >= 2 && p.up < 1 && p.tilt === 0;
+        const under = height >= 2 && p.up < 1 && p.tilt === 0 && !p.edge;
         if (under) {
           if (n.shadow.parent !== this.low) this.low.addChild(n.shadow);
           n.shadow.position.set(n.shadow.x + p.x, n.shadow.y + p.y);
