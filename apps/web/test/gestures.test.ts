@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Page } from 'playwright-core';
-import { GAMES, api, browser, createTable, openDrawer, push, root, withStack } from '../../../checks/lib.ts';
+import { GAMES, api, browser, createTable, join, openDrawer, push, root, withStack } from '../../../checks/lib.ts';
 
 const game = (page: Page) => page.frameLocator('iframe[data-testid=game-frame], iframe').first();
 const canvas = (page: Page) => game(page).locator('canvas.hands');
@@ -169,9 +169,85 @@ test('a shake is felt at the other player’s table, and leaves every piece wher
           return (await ana.locator('[data-testid=shake-table]').getAttribute('aria-disabled')) === null;
         }).catch(() => ana.waitForTimeout(15_000));
         await forget(ben);
+        const sharing = (shareTouch: boolean) => ana.evaluate((on) => {
+          localStorage.setItem('bgc:settings', JSON.stringify({ ...JSON.parse(localStorage.getItem('bgc:settings')!), shareTouch: on }));
+          dispatchEvent(new Event('bgc:settings'));
+        }, shareTouch);
+        await sharing(false);
+        sent.length = 0;
+        await swing();
+        assert.deepEqual(sent.filter((m) => m.t === 'shake'), [], 'a player who shares no hand shakes nothing by moving');
+        await sharing(true);
         await swing();
         await until(ben, 'shaken by the phone', async () => (await shook(ben)) === 's0:moved');
       }
+    } finally {
+      await b.close();
+    }
+  });
+});
+
+test('a game built before shakes and high fives is offered none, and never takes one for a wave', async () => {
+  await withStack(async (stack) => {
+    const files = {
+      'rules.js': `globalThis.__bgc = (op, json) => {
+        const a = JSON.parse(json);
+        const status = (s) => ({ activeSeats: s.over ? [] : ['s0'], outcome: s.over ? { winners: ['s0'] } : null });
+        return JSON.stringify(
+          op === 'setup' ? { over: false } : op === 'status' ? status(a.state) : op === 'apply' ? { ok: true, legal: true, state: { over: true }, events: [] }
+          : op === 'view' ? { ...status(a.state), view: {}, legalMoves: a.state.over || a.seat !== 's0' ? [] : [{ go: 1 }] } : op === 'secrets' ? [] : {});
+      };`,
+      'ui/index.html': '<!doctype html><html><head><script src="main.js" defer></script></head><body><p>Old</p></body></html>',
+      'ui/main.js': `heard = [];
+        addEventListener('message', (e) => {
+          if (e.data?.t !== 'bgc-init') return;
+          port = e.ports[0];
+          port.onmessage = ({ data }) => {
+            if (data.t === 'frame') port.postMessage({ t: 'shown', seq: data.frame.seq });
+            if (data.t === 'hand') heard.push(data.hand.t);
+          };
+          port.postMessage({ t: 'ready', v: 1, catchUp: true });
+        });`,
+    };
+    const { status, body } = await api(stack, 'POST', '/api/v1/publish', {
+      manifest: { id: 'old', name: 'Old', version: '1.0.0', licence: 'MIT', assetLicences: ['CC0-1.0'], ai: { art: 'none', audio: 'none', text: 'none', code: 'none' }, minSeats: 2, maxSeats: 2, ui: 'ui/index.html' },
+      files: Object.fromEntries(Object.entries(files).map(([path, text]) => [path, Buffer.from(text).toString('base64')])),
+    });
+    assert.equal(status, 200, body.error);
+    const { tableId, joinUrl } = await createTable(stack, body.linkToken, 2);
+    const { token } = await join(stack, tableId, 'Ana');
+    await join(stack, tableId, 'Ben');
+    const b = await browser();
+    try {
+      const page = await b.newPage();
+      await page.addInitScript(([id, token]) => {
+        if (window !== top) return;
+        localStorage.setItem('bgc:seats', JSON.stringify({ [id]: { token, nickname: 'Ana', game: 'old' } }));
+        const Real = WebSocket;
+        const sockets: WebSocket[] = ((window as any).sockets = []);
+        (window as any).WebSocket = class extends Real {
+          constructor(url: string) {
+            super(url);
+            sockets.push(this);
+          }
+        };
+      }, [tableId, token]);
+      await page.goto(joinUrl);
+      await page.locator('[data-testid=seat-view][data-seq="0"]').waitFor();
+      const frame = page.frames().find((f) => f !== page.mainFrame())!;
+      const heard = () => frame.evaluate(() => (globalThis as any).heard as string[]);
+      const all = async () => {
+        for (const hand of [{ t: 'shake', power: 1, seed: 1 }, { t: 'raise' }, { t: 'five', with: 's0' }, { t: 'nudge', to: 's0' }, { t: 'wave' }]) await told(page, 's1', hand);
+        await until(page, 'waved at', async () => (await heard()).includes('wave'));
+        return heard();
+      };
+      await openDrawer(page);
+      assert.deepEqual(await all(), ['wave']);
+      assert.equal(await page.locator('.table-gestures').count(), 0);
+      // Once a game says it shows them, it has them all.
+      await frame.evaluate(() => ((globalThis as any).heard.length = 0, (globalThis as any).port.postMessage({ t: 'gestures' })));
+      await page.locator('.table-gestures').waitFor();
+      assert.deepEqual(await all(), ['shake', 'raise', 'five', 'nudge', 'wave']);
     } finally {
       await b.close();
     }

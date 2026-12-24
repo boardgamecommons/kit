@@ -3,6 +3,7 @@
 import { RAISE_MS, type ClientMessage, type Frame, type HandShown, type SeatId, type ServerMessage } from '@boardgamecommons/core';
 import { NUDGE_AFTER_MS, SHAKE_REST_MS, TABLE_REST_MS } from '@boardgamecommons/core/room';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { settings } from './store.ts';
 
 type Force = { x: number | null; y: number | null; z: number | null };
 /** Metres a second squared, with gravity taken off: past what a pocket or a walk gives. */
@@ -46,8 +47,12 @@ type AsksFirst = { requestPermission?: () => Promise<string> };
 /** Which turn of a seat this is, so a new one can be told from the last. */
 const turnOf = (f: Frame, seat: SeatId) => `${seat}:${f.log.findLast((e) => e.seat === seat)?.seq ?? 0}`;
 
-/** `on` while this player sits at a table of several devices that has begun. */
-export function useGestures({ on, frame, tell }: { on: boolean; frame: Frame | null; tell(m: ClientMessage): void }) {
+/** Whether moving this phone may shake the table. The button is a choice each time; a phone also moves by accident. */
+const sharesMovement = () => settings().shareTouch !== false;
+
+/** `on` while this player sits at a table of several devices that has begun, in a game that can show these. `hiddenSeats` are the players they
+ * have muted or blocked. */
+export function useGestures({ on, frame, hiddenSeats, tell }: { on: boolean; frame: Frame | null; hiddenSeats: string; tell(m: ClientMessage): void }) {
   const [, look] = useState(0);
   const timers = useRef(new Set<ReturnType<typeof setTimeout>>());
   const rest = useRef({ raise: 0, shake: 0 });
@@ -70,8 +75,8 @@ export function useGestures({ on, frame, tell }: { on: boolean; frame: Frame | n
     if (due.some((k) => !was.has(k))) again(NUDGE_AFTER_MS);
   }, [due.join(' ')]);
 
-  const latest = useRef({ on, frame, tell });
-  latest.current = { on, frame, tell };
+  const latest = useRef({ on, frame, hiddenSeats, tell });
+  latest.current = { on, frame, hiddenSeats, tell };
   const act = useMemo(() => {
     const restFor = (what: 'raise' | 'shake', ms: number) => {
       rest.current[what] = Math.max(rest.current[what], Date.now() + ms);
@@ -89,14 +94,17 @@ export function useGestures({ on, frame, tell }: { on: boolean; frame: Frame | n
       shake() {
         shake(PRESSED);
         // An iPhone shares its movement only once it has been asked for with a press.
-        void (globalThis.DeviceMotionEvent as AsksFirst | undefined)?.requestPermission?.().catch(() => {});
+        if (sharesMovement()) void (globalThis.DeviceMotionEvent as AsksFirst | undefined)?.requestPermission?.().catch(() => {});
       },
-      raise: () => latest.current.on && latest.current.tell({ t: 'raise' }),
+      raise() {
+        const { on, hiddenSeats, tell } = latest.current;
+        if (on) tell({ t: 'raise', ...(hiddenSeats ? { hides: hiddenSeats.split(' ') } : {}) });
+      },
       nudge: (to: SeatId) => latest.current.on && latest.current.tell({ t: 'nudge', to }),
       /** The table's own frame says when a piece is in the hand. */
       holding: (now: boolean) => void (steady.current = now ? Infinity : Date.now() + STEADY_MS),
       /** The phone moved. */
-      swung: (power: number) => !document.hidden && Date.now() >= steady.current && shake(power),
+      swung: (power: number) => !document.hidden && Date.now() >= steady.current && sharesMovement() && shake(power),
       heard(seat: SeatId, hand: HandShown) {
         const mine = seat === latest.current.frame?.seat;
         if (hand.t === 'shake') restFor('shake', mine ? SHAKE_REST_MS : TABLE_REST_MS);

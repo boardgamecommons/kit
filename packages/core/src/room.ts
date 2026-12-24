@@ -27,14 +27,20 @@ function readTouch(at: unknown): Touch | null {
 export const isHand = (msg: unknown): msg is { t: HandMoment['t'] } =>
   typeof msg === 'object' && msg !== null && ['touch', 'knock', 'wave', 'raise', 'shake', 'nudge'].includes((msg as { t?: unknown }).t as string);
 
-/** What a room passes on of a hand message, built again field by field so that nothing else a client put in it reaches anyone. Null when
+const isSeat = (s: unknown): s is SeatId => typeof s === 'string' && /^s\d{1,2}$/.test(s);
+
+/** What a room takes from a hand message, built again field by field so that nothing else a client put in it reaches anyone. Null when
  * it isn't well made. */
 export function readHand(msg: unknown): HandMoment | null {
   if (!isHand(msg)) return null;
-  const { at, power, to } = msg as { at?: unknown; power?: unknown; to?: unknown };
-  if (msg.t === 'wave' || msg.t === 'raise') return { t: msg.t };
+  const { at, power, to, hides } = msg as { at?: unknown; power?: unknown; to?: unknown; hides?: unknown };
+  if (msg.t === 'wave') return { t: 'wave' };
+  if (msg.t === 'raise') {
+    if (hides === undefined) return { t: 'raise' };
+    return Array.isArray(hides) && hides.every(isSeat) ? { t: 'raise', hides: [...new Set(hides)] } : null;
+  }
   if (msg.t === 'shake') return typeof power === 'number' && power >= 0 ? { t: 'shake', power: Math.round(Math.min(1, Math.max(0.35, power)) * 100) / 100 } : null;
-  if (msg.t === 'nudge') return typeof to === 'string' && /^s\d{1,2}$/.test(to) ? { t: 'nudge', to } : null;
+  if (msg.t === 'nudge') return isSeat(to) ? { t: 'nudge', to } : null;
   if (msg.t === 'touch' && at === null) return { t: 'touch', at };
   const touch = readTouch(at);
   return touch && { t: msg.t, at: touch };

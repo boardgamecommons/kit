@@ -189,6 +189,18 @@ test('a high five with a muted player shows neither hand, and neither does their
   assert.equal(h.busy, false);
 });
 
+test('a hand held up comes down when its high five is with a muted player', () => {
+  for (const [from, met] of [['s1', 's2'], ['s2', 's1']]) {
+    const h = new Hands();
+    h.hide(new Set(['s1']));
+    h.hear('s2', { t: 'raise' }, 0);
+    assert.equal(h.busy, true);
+    assert.equal(h.hear(from, { t: 'five', with: met }, 100), false);
+    look(h, 200);
+    assert.equal(h.busy, false);
+  }
+});
+
 test('a nudge taps in front of the player whose turn it is', () => {
   const h = new Hands();
   h.hear('s2', { t: 'nudge', to: 's0' }, 0);

@@ -174,14 +174,16 @@ passes a hand on without waiting for the moves in its queue, and never stores or
 the rest are dropped without an answer, except the `null` that takes a hand away. Send a moving finger about every 150 ms. A game must send only what everyone can see: the room can't tell a private card's name from
 another. A screen ignores a name that isn't on its own table, and forgets a hand it hasn't heard from for a few seconds.
 
-**Shake, high five, nudge.** A seat sends `{t: 'shake', power}` (0.35 to 1), `{t: 'raise'}` or `{t: 'nudge', to: seat}`. Every socket hears what came of it as a
+**Shake, high five, nudge.** A seat sends `{t: 'shake', power}` (0.35 to 1), `{t: 'raise', hides?: seats}` or `{t: 'nudge', to: seat}`. Every socket hears what came of it as a
 `hand`, the sender's too: `{t: 'shake', power, seed}`, where every screen makes the same rattle from `seed`; `{t: 'raise'}`; `{t: 'five', with: seat}` when another hand
-went up in the last 6 seconds; or `{t: 'nudge', to}`. A shake is a picture only: it changes no state, and every piece ends where it was. The room says no with
+went up in the last 6 seconds and neither player `hides` the other (muted or blocked, never passed on); or `{t: 'nudge', to}`. A shake is a picture only: it changes no state, and every piece ends where it was. The room says no with
 `{t: 'rest', what, ms}`, to the sender alone: the table rests 8 seconds after any shake and a player 20 after their own, two hands up in 10 seconds are
 enough, and a nudge goes only to a player who has been due for 8 seconds, once a turn whoever sends it (`ms: 0` when there is none to be had this turn). They
 also count with knocks and waves, 5 in 4 seconds. The room saves when the table was last shaken and by which seats, and which turns had a nudge, but not who
 sent it, so that a room that sleeps doesn't forget. That goes with the table's other data. A screen drops these from a muted or blocked player, and
-others' shakes with `shakes: false`.
+others' shakes with `shakes: false`. With `shareTouch: false` moving the phone shakes nothing, but the buttons still work, since a press is a choice. A game says
+`{t: 'gestures'}` to the shell when it calls `onHands`. Without that the shell shows no buttons and passes none of these on, because a game built with an
+older Kit would take each for a wave.
 
 **Presence.** `{t: 'presence', absent: {seat: 'away' | 'offline'}}` names each player who came to the table and isn't looking: `away` when all their pages
 are hidden, `offline` when none is connected. Everyone else is here, but for someone who joined a moment ago and has yet to open the table. It goes to all on a change, and on connect only when there is somebody to

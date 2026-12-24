@@ -372,3 +372,71 @@ test('a flood of shakes, raised hands and nudges gets few answers', async () => 
   assert.ok(a.inbox.filter((m) => m.t === 'rest' || m.t === 'hand').length <= 10);
   assert.ok(b.inbox.filter((m) => m.t === 'hand').length <= 3);
 });
+
+test('nobody meets the hand of a player they hide, or who hides them, and somebody else can', async () => {
+  const { body } = await call('POST', '/tables', { linkToken: three, seats: 3 });
+  const [a, b, c] = await Promise.all((await Promise.all(['A', 'B', 'C'].map((n) => sit(body.tableId, n)))).sort((x, y) => (x.seat < y.seat ? -1 : 1)).map(async ({ token }) => page(body.tableId, token)));
+  for (const p of [a, b, c]) await p.next('frame');
+  const heard = async (hand: object, seat: string) => {
+    for (const p of [a, b, c]) assert.deepEqual(await p.next('hand'), { t: 'hand', seat, hand });
+  };
+  a.say({ t: 'raise' });
+  await heard({ t: 'raise' }, 's0');
+  b.say({ t: 'raise', hides: ['s0'] }); // B has muted A
+  await heard({ t: 'raise' }, 's1'); // and nobody hears whom B hides
+  c.say({ t: 'raise', hides: ['s1'] });
+  await heard({ t: 'five', with: 's0' }, 's2');
+  a.say({ t: 'raise' }); // B's hand is still up, and B hides A
+  await heard({ t: 'raise' }, 's0');
+  c.say({ t: 'raise' });
+  await heard({ t: 'five', with: 's1' }, 's2');
+});
+
+test('a spectator, a bot’s seat, a table that has not begun and a finished game', async () => {
+  const none = { t: 'rest', what: 'nudge', ms: 0 };
+  const { body: waiting } = await call('POST', '/tables', { linkToken: three, seats: 3 });
+  const early = page(waiting.tableId, (await sit(waiting.tableId, 'A')).token);
+  await early.next('lobby');
+  early.say({ t: 'nudge', to: 's1' });
+  assert.deepEqual(await early.next('rest'), none, 'nobody is due before the game begins');
+
+  const { body: withBot } = await call('POST', '/tables', { linkToken, seats: 2, bots: [1] });
+  const alone = page(withBot.tableId, (await sit(withBot.tableId, 'A')).token);
+  await alone.next('frame');
+  alone.say({ t: 'nudge', to: 's1' });
+  assert.deepEqual(await alone.next('rest'), none, 'a bot is not nudged');
+  alone.say({ t: 'raise' });
+  assert.deepEqual((await alone.next('hand')).hand, { t: 'raise' }, 'or met by a hand');
+
+  const { tableId, b } = await seated();
+  const watcher = page(tableId);
+  await watcher.next('frame');
+  for (const m of [{ t: 'shake', power: 1 }, { t: 'raise' }, { t: 'nudge', to: 's0' }]) {
+    watcher.say(m);
+    assert.match((await watcher.next('error')).error, /Spectators/);
+  }
+  await b.settled();
+  assert.deepEqual(b.inbox.filter((m) => m.t === 'hand'), []);
+
+  const rules = `globalThis.__bgc = (op, json) => {
+    const a = JSON.parse(json);
+    const status = (s) => ({ activeSeats: s.over ? [] : ['s0'], outcome: s.over ? { winners: ['s0'] } : null });
+    return JSON.stringify(
+      op === 'setup' ? { over: false } : op === 'status' ? status(a.state) : op === 'apply' ? { ok: true, legal: true, state: { over: true }, events: [] }
+      : op === 'view' ? { ...status(a.state), view: {}, legalMoves: a.state.over || a.seat !== 's0' ? [] : [{ go: 1 }] } : op === 'secrets' ? [] : {});
+  };`;
+  const short = await call('POST', '/publish', {
+    manifest: { id: 'short', name: 'Short', version: '1.0.0', licence: 'MIT', assetLicences: ['CC0-1.0'], ai: { art: 'none', audio: 'none', text: 'none', code: 'none' }, minSeats: 2, maxSeats: 2 },
+    files: { 'rules.js': Buffer.from(rules).toString('base64') },
+  });
+  assert.equal(short.status, 200, JSON.stringify(short.body));
+  const { body: over } = await call('POST', '/tables', { linkToken: short.body.linkToken, seats: 2 });
+  const [one, two] = [await sit(over.tableId, 'A'), await sit(over.tableId, 'B')].map(({ token }) => page(over.tableId, token));
+  await two.next('frame');
+  one.say({ t: 'move', move: { go: 1 }, clientMoveId: 'a' });
+  await two.next('frame', (m) => !!m.frame.outcome);
+  two.say({ t: 'nudge', to: 's0' });
+  assert.deepEqual(await two.next('rest'), none, 'nobody is due once it is over');
+  two.say({ t: 'raise' });
+  assert.deepEqual((await one.next('hand')).hand, { t: 'raise' }, 'a finished game still ends in a high five');
+});

@@ -81,7 +81,12 @@ export class Hands {
 
   /** Takes in what a player did. False when it is not shown: from a hidden player, or right after the same thing. */
   hear(seat: SeatId, m: Exclude<HandShown, { t: 'shake' }>, now: number): boolean {
-    if (this.hidden.has(seat) || (m.t === 'five' && this.hidden.has(m.with))) return false;
+    if (m.t === 'five' && (this.hidden.has(seat) || this.hidden.has(m.with))) {
+      // The one this screen shows has had their high five, so their hand comes down.
+      for (const s of [seat, m.with]) if (this.hands.get(s)?.act?.t === 'raise') this.hands.get(s)!.act = null;
+      return false;
+    }
+    if (this.hidden.has(seat)) return false;
     const h = this.of(seat, now);
     if (m.t === 'raise') h.act = { t: 'raise', born: now };
     else if (m.t === 'nudge') h.act = { t: 'nudge', born: now, to: m.to };

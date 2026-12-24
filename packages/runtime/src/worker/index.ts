@@ -141,8 +141,8 @@ export class MatchRoom extends DurableObject<Env> {
   reactionTimes = new Map<SeatId, number>();
   private recentTimes = new Map<string, number[]>();
   private handsUp = new Set<SeatId>();
-  /** Until when each hand is up for a high five. */
-  private raised = new Map<SeatId, number>();
+  /** Until when each hand is up for a high five, and whose hands that player doesn't want to meet. */
+  private raised = new Map<SeatId, { until: number; hides: SeatId[] }>();
   /** The seat whose last change the table has not been told. */
   private presenceOwed: SeatId | null = null;
   private checker = chatCheckerFrom(this.env as Env);
@@ -380,7 +380,7 @@ export class MatchRoom extends DurableObject<Env> {
     if (hand.t === 'touch' && hand.at) this.handsUp.add(seat);
     let shown: HandShown;
     if (hand.t === 'raise' || hand.t === 'shake' || hand.t === 'nudge') {
-      const does = hand.t === 'raise' ? this.raise(seat) : hand.t === 'shake' ? this.shake(seat, hand.power) : this.nudge(seat, hand.to);
+      const does = hand.t === 'raise' ? this.raise(seat, hand.hides ?? []) : hand.t === 'shake' ? this.shake(seat, hand.power) : this.nudge(seat, hand.to);
       if (typeof does === 'number') return this.send(ws, { t: 'rest', what: hand.t, ms: does });
       shown = does;
     } else shown = hand;
@@ -396,13 +396,14 @@ export class MatchRoom extends DurableObject<Env> {
 
   // Each of these gives what the table sees, or how long until this player may try again.
 
-  private raise(seat: SeatId): HandShown | number {
+  private raise(seat: SeatId, hides: SeatId[]): HandShown | number {
     const now = Date.now();
     if (!this.within('raise', seat, RAISE_LIMIT)) return this.recentTimes.get(`raise:${seat}`)![0] + RAISE_LIMIT.ms - now;
     const bots = (this.rec ?? this.lobby)!.bots;
-    const other = [...this.raised].find(([s, until]) => s !== seat && until > now && !bots.includes(s))?.[0];
+    // Two players of whom one hides the other don't meet. Neither is told, and both hands stay up for somebody else.
+    const other = [...this.raised].find(([s, up]) => s !== seat && up.until > now && !bots.includes(s) && !hides.includes(s) && !up.hides.includes(seat))?.[0];
     if (other === undefined) {
-      this.raised.set(seat, now + RAISE_MS);
+      this.raised.set(seat, { until: now + RAISE_MS, hides });
       return { t: 'raise' };
     }
     this.raised.delete(other);

@@ -94,6 +94,9 @@ export type ToShell =
   | ({ t: 'story' } & StoryAnswer)
   /** What this player's finger does on the bare table. */
   | { t: 'hand'; hand: HandMoment }
+  /** This game shows hands, shakes, high fives and nudges. The shell offers those last three, and passes them on, only to a game that says so:
+   * one built with an older Kit would take each for a wave. */
+  | { t: 'gestures' }
   /** This player has a piece in the hand, or has let go of it: a phone that moves meanwhile isn't being shaken. */
   | { t: 'holding'; on: boolean }
   | { t: 'shown'; seq: number }
@@ -204,7 +207,10 @@ export function connectToShell(onFrame: (msg: ToGame) => void): Promise<ShellBri
           return () => pointListeners.delete(handler);
         },
         onStory: (handler) => void (tell = handler),
-        onHands: (handler) => void (hands = handler),
+        onHands: (handler) => {
+          hands = handler;
+          send({ t: 'gestures' });
+        },
         sendHand: (hand) => send({ t: 'hand', hand }),
         holding: (on) => send({ t: 'holding', on }),
         setContrast: (contrast) => send({ t: 'contrast', contrast }),

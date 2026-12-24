@@ -501,7 +501,8 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
     onHand: (seat, hand) => {
       // Whoever shook it, and whatever this player lets reach them, the table now rests.
       gestures.current?.heard(seat, hand);
-      if (!handsOn.current || people.isHidden(seat) || (hand.t === 'five' && people.isHidden(hand.with))) return;
+      if (!handsOn.current || (people.isHidden(seat) && (hand.t !== 'five' || people.isHidden(hand.with)))) return;
+      if (!latest.current.showsGestures && (hand.t === 'shake' || hand.t === 'raise' || hand.t === 'five' || hand.t === 'nudge')) return;
       if (hand.t === 'shake' && seat !== latest.current.frame?.seat && settings().shakes === false) return;
       port.current?.postMessage({ t: 'hand', seat, hand } satisfies ToHands);
     },
@@ -538,6 +539,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
   const [picked, setPicked] = useState<Picked>(null);
   const [shownSeq, setShownSeq] = useState<number | null>(null); // the seq the game frame last drew
   const ready = shownSeq !== null; // the frame has a board to show: its code loading is not enough, and until then it is a blank page
+  const [showsGestures, setShowsGestures] = useState(false);
   const [outdated, setOutdated] = useState(false); // the game speaks no Host protocol version this shell does
   const [drawer, setDrawer] = useState<boolean | null>(null); // null: open while seats are empty
   const [summaryDismissed, setSummaryDismissed] = useState(false);
@@ -826,14 +828,14 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
   // No hands until the host has said whom this seat blocks.
   handsOn.current = !local && !shared && !replayMode && (token === null || info?.blocked !== undefined);
   const touchShared = handsOn.current && token !== null && shareTouch;
-  const gesture = useGestures({ on: handsOn.current && token !== null && online && !!frame && frame.seats.some((s) => s !== frame.seat && !frame.bots.includes(s)), frame, tell });
+  const gesture = useGestures({ on: showsGestures && handsOn.current && token !== null && online && !!frame && frame.seats.some((s) => s !== frame.seat && !frame.bots.includes(s)), frame, hiddenSeats, tell });
   gestures.current = gesture;
   /** Does it, and on a phone makes room to see it. */
   const atTable = (act: () => void) => () => {
     act();
     if (overlayDrawer) setDrawer(false);
   };
-  const now = { frame: activeFrame, pending: activePending, lapsed: activeLapsed, busy, shellPanelOpen, replayMode, waiting, token, send, tell, hiddenSeats, touchShared };
+  const now = { frame: activeFrame, pending: activePending, lapsed: activeLapsed, busy, shellPanelOpen, replayMode, waiting, token, send, tell, hiddenSeats, touchShared, showsGestures };
   const latest = useRef(now);
   latest.current = now;
   const post = () => latest.current.frame && port.current?.postMessage({ t: 'frame', frame: latest.current.frame, pending: latest.current.pending, lapsed: latest.current.lapsed } satisfies ToGame);
@@ -897,6 +899,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
     port.current?.close();
     setShownSeq(null);
     setHudInfo(null);
+    setShowsGestures(false);
     const ch = new MessageChannel();
     port.current = ch.port1;
     ch.port1.onmessage = (m: MessageEvent<ToShell>) => {
@@ -921,6 +924,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
       if (msg?.t === 'shown') return setShownSeq(msg.seq);
       if (msg?.t === 'catch-up') return void catchUp();
       if (msg?.t === 'hand') return shareHand(msg.hand);
+      if (msg?.t === 'gestures') return setShowsGestures(true);
       if (msg?.t === 'holding') return gestures.current?.holding(msg.on === true);
       if (msg?.t === 'hud') return setHudInfo(msg.hud ?? null);
       if (msg?.t === 'tool-closed') {
