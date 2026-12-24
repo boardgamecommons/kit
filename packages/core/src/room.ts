@@ -1,7 +1,7 @@
 // What every room needs besides the kernel, wherever it runs: a host's MatchRoom, or a table on the player's own device
 // (apps/web/src/local). Both must treat a game's rules the same way, or the same moves could end differently.
-import { frameFromView } from './index.ts';
-import type { GameHost } from './index.ts';
+import { frameFromView, playBotsWithStatus } from './index.ts';
+import type { GameHost, Status } from './index.ts';
 import type { Frame, Json, MatchRecord, SeatId } from './types.ts';
 
 /** Runs once in a new realm before a game's rules. It takes away the clock and unseeded chance, and freezes the built-in
@@ -9,6 +9,25 @@ import type { Frame, Json, MatchRecord, SeatId } from './types.ts';
 export const RULES_PRELUDE = `delete globalThis.Date;
 Math.random = function random() { throw new Error('Math.random is not available to game rules; use the seeded rng from @boardgamecommons/core.'); };
 for (const o of [Object.prototype, Array.prototype, String.prototype, Number.prototype, Boolean.prototype, RegExp.prototype, Map.prototype, Set.prototype, Math, JSON]) Object.freeze(o);`;
+
+/** A long run of bot moves, such as a table everyone has left, is not worth watching move by move. */
+const MAX_STEPS = 12;
+
+/** Moves bot seats as playBotsWithStatus does, and also returns the match as it stood before them and after each of their
+ * moves, so a room can send one frame for each. A long run keeps the start and its last moves. */
+export async function playBotsInSteps(host: GameHost, rec: MatchRecord, maxMoves: number, status?: Status): Promise<{ rec: MatchRecord; status: Status; steps: MatchRecord[] }> {
+  const steps = [rec];
+  const settled = await playBotsWithStatus(host, rec, maxMoves, status, (next) => {
+    steps.push(next);
+    if (steps.length > MAX_STEPS) steps.splice(1, 1);
+  });
+  return { ...settled, steps };
+}
+
+/** The frame of a step the match has already moved past: there is nothing to play or take back, and the clock is a later turn's. */
+export function passedFrame({ turnDeadlineMs, serverNowMs, ...frame }: Frame): Frame {
+  return { ...frame, legalMoves: [], canUndo: false };
+}
 
 // Replay: frames of a finished match, rebuilt move by move with checkpoints. Every rules call goes through the room's
 // GameHost, so a game's rules never leave their sandbox.

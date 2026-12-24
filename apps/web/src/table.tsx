@@ -12,6 +12,7 @@ import { isCapError, RecoveryPanel } from './recovery.tsx';
 import { computeSkewMs, formatCountdown, formatTurnDuration, isLowTime, notifyTurn, playTurnChime, remainingTurnMs } from './turn-clock.ts';
 import { inviteAvailability, type TableSeatInfo } from './seats.ts';
 import { onFrame, onKeep, posted, type Picked } from './pick.ts';
+import { createPace, type Pace } from './pace.ts';
 import { mergeFrameMessage, mergeSpectatorFrame, shouldAckMove } from './frame-sync.ts';
 import { describe } from './log.ts';
 import { ShareBoard, TurningPoints, useStory } from './end-story.tsx';
@@ -72,6 +73,7 @@ function useSeat(
   handlers?: { onChat?: (msg: ChatMessage) => void; onReaction?: (event: ReactionEvent) => void; onChatRefused?: (id: string) => void },
 ) {
   const [frame, setFrame] = useState<Frame | null>(null);
+  const [moreToCome, setMoreToCome] = useState(false);
   const [lobby, setLobby] = useState<LobbyState | null>(null);
   const [skewMs, setSkewMs] = useState(0);
   const [message, setMessage] = useState('');
@@ -87,7 +89,34 @@ function useSeat(
   handlersRef.current = handlers;
   /** What the game says about the thing a player last tried. It follows the rules' reason when they refuse it. */
   const tried = useRef<{ id: string; about: string } | null>(null);
-  const s = useRef({ ws: null as TableSocket | null, unacked: null as null | { msg: ClientMessage & { t: 'move' }; seq: number }, frame: null as Frame | null });
+  // `frame` here is the newest the room has sent. The one on show may be a few bot moves behind it.
+  const s = useRef({ ws: null as TableSocket | null, unacked: null as null | { msg: ClientMessage & { t: 'move' }; seq: number }, frame: null as Frame | null, skewMs: 0, canCatchUp: false });
+  const pace = useRef<Pace>(null);
+  pace.current ??= createPace({
+    show: (next, more) => {
+      setFrame(next);
+      setMoreToCome(more);
+    },
+    watching: () => s.current.canCatchUp && !document.hidden,
+    speed: () => settings().motion,
+    skewMs: () => s.current.skewMs,
+  });
+  /** Shows the newest frame now, and returns it. */
+  const catchUp = useCallback(() => {
+    pace.current!.catchUp();
+    return s.current.frame;
+  }, []);
+  /** A game from an older Kit can't say that the player wants to act, so its moves never wait. */
+  const setCanCatchUp = useCallback((can: boolean) => {
+    s.current.canCatchUp = can;
+    if (!can) pace.current!.catchUp();
+  }, []);
+  const isBehind = (on: Frame | null) => on !== null && on.seq !== s.current.frame?.seq;
+  useEffect(() => {
+    const hidden = () => document.hidden && pace.current!.catchUp();
+    document.addEventListener('visibilitychange', hidden);
+    return () => document.removeEventListener('visibilitychange', hidden);
+  }, []);
 
   useEffect(() => {
     setRematch(null);
@@ -119,19 +148,20 @@ function useSeat(
         const m = JSON.parse(e.data) as ServerMessage;
         if (m.t === 'lobby') {
           st.frame = null;
-          setFrame(null);
+          pace.current!.replace(null);
           setLobby(m.lobby);
         } else if (m.t === 'frame') {
           setLobby(null);
           if (shouldAckMove(st.unacked, m.frame)) ack();
-          if (typeof m.frame.serverNowMs === 'number') setSkewMs(computeSkewMs(m.frame.serverNowMs));
+          if (typeof m.frame.serverNowMs === 'number') setSkewMs((st.skewMs = computeSkewMs(m.frame.serverNowMs)));
           const merged = mergeFrameMessage(st.frame, m);
           if (merged.resync) {
             if (ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: 'sync' }));
             return;
           }
           st.frame = merged.frame;
-          setFrame(merged.frame);
+          if (m.logFromSeq === undefined || !merged.frame) pace.current!.replace(merged.frame);
+          else pace.current!.add(merged.frame);
         } else if (m.t === 'chat-history') {
           setChatMessages(m.messages.slice(-CHAT_HISTORY_LIMIT));
         } else if (m.t === 'chat-settings') {
@@ -182,6 +212,7 @@ function useSeat(
     return () => {
       stopped = true;
       clearTimeout(timer);
+      pace.current!.stop();
       st.ws?.close();
     };
   }, [tableId, token]);
@@ -191,13 +222,14 @@ function useSeat(
     const st = s.current;
     if (msg.t === 'chat') setChatError('');
     else setMessage('');
+    if (msg.t === 'move' || msg.t === 'undo') pace.current!.catchUp();
     if (msg.t === 'move') {
       st.unacked = { msg, seq: st.frame?.seq ?? 0 };
       setBusy(true);
     }
     if (st.ws?.readyState === WebSocket.OPEN) st.ws.send(JSON.stringify(msg));
   }, [token]);
-  return { frame, lobby, skewMs, message, setMessage, chatMessages, chatSettings, chatError, setChatError, revoked, revokedKind, rematch, online, busy, send, tried };
+  return { frame, lobby, skewMs, message, setMessage, chatMessages, chatSettings, chatError, setChatError, revoked, revokedKind, rematch, online, busy, send, catchUp, setCanCatchUp, isBehind, moreToCome, tried };
 }
 
 /** What the host says about a table: `GET /api/v1/tables/:id`. */
@@ -365,7 +397,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
     if (reactionTimerRef.current) clearTimeout(reactionTimerRef.current);
   }, []);
 
-  const { frame, lobby, skewMs, message, setMessage, chatMessages, chatSettings, chatError, setChatError, revoked, revokedKind, rematch: rematchEvent, online, busy, send, tried } = useSeat(tableId, token, {
+  const { frame, lobby, skewMs, message, setMessage, chatMessages, chatSettings, chatError, setChatError, revoked, revokedKind, rematch: rematchEvent, online, busy, send, catchUp, setCanCatchUp, isBehind, moreToCome, tried } = useSeat(tableId, token, {
     onChat: handleIncomingChat,
     onReaction: handleIncomingReaction,
     onChatRefused: (id) => { // back in the box, to change and send again
@@ -526,6 +558,9 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
     return () => window.removeEventListener('bgc:open-help', onOpenHelp);
   }, [invitedGame]);
 
+  // While moves are still being shown one at a time, the details wait for the last of them.
+  const settledSeq = useRef(frame?.seq);
+  if (!isBehind(frame)) settledSeq.current = frame?.seq;
   useEffect(() => {
     // Refetched on each move AND polled while open seats exist so nicknames & open-seat badges stay live before Move 1.
     let stopped = false;
@@ -552,7 +587,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
       stopped = true;
       if (timer) clearTimeout(timer);
     };
-  }, [tableId, token, rematchToken, frame?.seq, loadAttempt, setMessage]);
+  }, [tableId, token, rematchToken, settledSeq.current, loadAttempt, setMessage]);
 
   // Full viewport (ADR 0005 (b)5): the game frame fills the play area and the page never scrolls. A game whose
   // document is taller than that area (one not yet laid out for the viewport) gets the old flow instead: the frame
@@ -601,7 +636,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
   const drawerOpen = drawer ?? (!shared && Boolean(frame) && !arriving && openSeats > 0);
   const overlayDrawer = drawerOpen && !wideDrawer;
   const revokedReason = revoked || info?.revoked || '';
-  const summaryOpen = Boolean(frame?.outcome && !revokedReason && !summaryDismissed && !drawerOpen && !replayMode && !arriving && !lesson);
+  const summaryOpen = Boolean(frame?.outcome && !moreToCome && !revokedReason && !summaryDismissed && !drawerOpen && !replayMode && !arriving && !lesson);
   chatViewStateRef.current = { isHidden: people.isHidden, drawerOpen, drawerTab, chatMuted, mySeat: frame?.seat ?? lobby?.seat ?? null, canReadChat: token !== null };
   useEffect(() => {
     if (token === null || (drawerOpen && drawerTab === 'chat')) setUnreadCount(0);
@@ -707,9 +742,11 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
         // A ready with no v is a v1 game (Harbour Watch on 0.1.0). With no version in common the banner asks for an update.
         const speaks = agreeProtocol(HOST_PROTOCOL_VERSIONS, [msg.v ?? 1]) !== null;
         setOutdated(!speaks);
+        setCanCatchUp(msg.catchUp === true);
         return speaks && (postPlatform(), postSettings(), postPanelOpen(latest.current.shellPanelOpen), post(), postPoint());
       }
       if (msg?.t === 'shown') return setShownSeq(msg.seq);
+      if (msg?.t === 'catch-up') return void catchUp();
       if (msg?.t === 'hud') return setHudInfo(msg.hud ?? null);
       if (msg?.t === 'tool-closed') {
         const btn = inlineToolRefs.current[msg.id];
@@ -749,13 +786,17 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
         return send({ t: 'move', move: p, clientMoveId: newId() });
       }
       if (msg?.t === 'undo') {
-        if (!f?.canUndo || b || token === null) return;
+        if (!(isBehind(f) ? catchUp() : f)?.canUndo || b || token === null) return;
         return send({ t: 'undo' });
       }
       if (msg?.t !== 'propose' || !f || token === null) return;
       setMessage('');
+      // A screen reader or a switch clicks with no press before it, so the table may still be behind: the move is judged on the newest.
+      const now = (isBehind(f) && catchUp()) || f;
+      // While a bot thinks, a move sent to the room would wait for it and then be played, with no confirm.
+      if (!lesson && !now.outcome && !now.legalMoves.length && now.activeSeats.some((seat) => now.bots.includes(seat))) return setMessage('It is not your turn yet.');
       // A legal move waits for the player's confirm; anything else goes to the server, whose refusal explains it.
-      if (legalIndex(f, msg.move) >= 0) setPicked({ seq: f.seq, move: msg.move, lapsed: false });
+      if (legalIndex(now, msg.move) >= 0) setPicked({ seq: now.seq, move: msg.move, lapsed: false });
       else {
         const id = newId();
         tried.current = typeof msg.about === 'string' && msg.about ? { id, about: msg.about.slice(0, ABOUT_MAX) } : null;
@@ -1641,7 +1682,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
         </div>
       ))}
       {actionsUp && turnButtons && <div className="actionbar" data-compact-actions={headerActions || undefined} role="toolbar" aria-label="Turn actions">{turnButtons}</div>}
-      {frame?.outcome && !revokedReason && !lesson && !summaryOpen && (
+      {frame?.outcome && !moreToCome && !revokedReason && !lesson && !summaryOpen && (
         <button
           ref={viewSummaryRef}
           type="button"
