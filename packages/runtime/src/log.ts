@@ -28,6 +28,7 @@ const EVENTS = {
   'report-failed': 'warn',
   'push-failed': 'warn',
   'chat-not-checked': 'warn',
+  'voice-not-written': 'warn',
   'rematch-not-announced': 'warn',
   'admission-failed': 'error',
   'sweep-left-table': 'warn',
@@ -96,7 +97,7 @@ export function requestId(headers: { get(name: string): string | null }): string
 }
 
 /** What a host counts by the day, for `GET status`. */
-export const COUNTERS = ['failedMoves', 'refusedMoves', 'slowMoves', 'reconnects', 'refusedJoins'] as const;
+export const COUNTERS = ['failedMoves', 'refusedMoves', 'slowMoves', 'reconnects', 'refusedJoins', 'unwrittenNotes'] as const;
 export type Counter = (typeof COUNTERS)[number];
 export type Counts = Partial<Record<Counter, number>>;
 

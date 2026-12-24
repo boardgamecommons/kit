@@ -32,6 +32,9 @@ const THINK_MS = [1000, 3000];
 const DROPS = 0.06;
 const AWAY_MS = [200, 1500];
 const ANSWER_MS = 20_000;
+/** Voice notes: how often somebody on the host sends one, and how big it is. Five seconds of talk is about 15 KB, and thirty about 90. */
+const NOTE_EVERY_MS = 250;
+const NOTE_BYTES = 60_000;
 /** How often a page sends a moving finger. One process passes on about 4,000 hands a second here before moves start to wait. */
 const POINT_MS = 150;
 /** Once everybody is seated. A four-core cloud machine takes about 50 ms; past this, moves are queueing. */
@@ -61,12 +64,13 @@ const watch = setInterval(() => {
   if (Math.max(freemem(), process.availableMemory()) < MIN_MEMORY) abort('under 1 GB of memory is left');
 }, 1000);
 
-type Table = { tableId: string; players: Player[]; audit: HandAudit; spectator?: Player };
+type Table = { tableId: string; tokens: Map<string, string>; players: Player[]; audit: HandAudit; spectator?: Player };
 const errors: string[] = [];
 let report;
 try {
   const { linkToken } = await host.publish(resolve(import.meta.dirname, '../../packages/games/hearts'), { minSeats: 4, maxSeats: 4 });
-  await host.call('POST', 'limits', { monthlyTables: TABLES + 1 }, host.access.adminSecret);
+  // One browser id plays everyone here, so it may talk as much as they all would.
+  await host.call('POST', 'limits', { monthlyTables: TABLES + 1, rates: { voice: { browser: 1000, address: 1000 } } }, host.access.adminSecret);
   // One bot table first, so the engine and the code are counted before any room is.
   await host.table(linkToken, 4, [0, 1, 2]);
   await wait(500);
@@ -118,7 +122,7 @@ try {
       players.push(player.connect());
     }
     const spectator = i % 10 === 0 ? new Player(host, tableId, null, { heard: (text, msg) => audit.heard(null, text, msg.t === 'frame' ? msg.frame : undefined) }).connect() : undefined;
-    return { tableId, players, audit, spectator };
+    return { tableId, tokens, players, audit, spectator };
   });
   const people = tables.flatMap((t) => t.players);
   await Promise.all(people.map((p) => p.until('the first frame', () => true)));
@@ -135,16 +139,35 @@ try {
     const a = performance.now() / 700 + i;
     p.point(Math.cos(a) / 2, Math.sin(a) / 2);
   }, POINT_MS));
+  // A note from somebody every NOTE_EVERY_MS, fetched by everyone else at that table.
+  const recording = new Uint8Array(NOTE_BYTES).fill(7);
+  recording.set(new TextEncoder().encode('OggS'));
+  const notes: Promise<void>[] = [];
+  const noteMs: number[] = [];
+  const talking = setInterval(() => {
+    const n = notes.length;
+    const { tableId, tokens } = tables[n % TABLES];
+    const [speaker, ...others] = tokens.values();
+    notes.push((async () => {
+      const t = performance.now();
+      await host.voice(tableId, speaker, `note-${n}`, recording);
+      for (const token of others) if ((await host.voice(tableId, token, `note-${n}`)).length !== NOTE_BYTES) throw new Error('a recording came back changed');
+      noteMs.push(performance.now() - t);
+    })().catch((e: Error) => void errors.push(`table ${n % TABLES}: ${e.message}`)));
+  }, NOTE_EVERY_MS);
   while (performance.now() - playedFrom < PLAY_MS) {
     await wait(1000);
     memoryPeak = Math.max(memoryPeak, local.memory());
   }
   playing = false;
   pointing.forEach(clearInterval);
+  clearInterval(talking);
   lag.disable();
   const perSecond = (people.reduce((n, p) => n + p.moves.length, 0) - movesBefore) / ((performance.now() - playedFrom) / 1000);
   say('play stopped, waiting for the last answers');
   for (const end = performance.now() + ANSWER_MS; people.some((p) => p.pending) && performance.now() < end; ) await wait(50);
+
+  await Promise.all(notes);
 
   const lost: string[] = [];
   const leaks: string[] = [];
@@ -188,6 +211,7 @@ try {
     slowPhoneMoveMs: stat(answered(true, true)),
     moveWhileArrivingMs: stat(answered(false, false)),
     backAndAnsweredMs: stat(moves.filter((m) => m.dropped && m.ms !== undefined).map((m) => m.ms!)),
+    voiceNoteMs: stat(noteMs),
     startTableMs: stat(times.start),
     joinMs: stat(times.join),
     playersLagMs: { p50: Math.round(lag.percentile(50) / 1e6), p95: Math.round(lag.percentile(95) / 1e6) },
@@ -212,6 +236,7 @@ const failed = [
   ...(report.leaks.length ? [`${report.leaks.length} leaks`] : []),
   ...(report.errors.length ? [`${report.errors.length} errors`] : []),
   ...(report.dropped && report.handsCompared ? [] : ['nobody lost a connection, or no hand was compared, so the run proves nothing']),
+  ...(report.voiceNoteMs.count ? [] : ['no voice note arrived']),
   ...(report.handsPerSecond ? [] : ['nobody saw a hand move']),
   ...(!(report.moveMs.p95 <= MOVE_P95_MS) ? [`a move took ${report.moveMs.p95} ms at p95, over ${MOVE_P95_MS} ms`] : []),
 ];
@@ -226,6 +251,7 @@ ${report.tables} tables, ${report.people} people, ${report.moves} moves, ${repor
   a move, slow phone   ${ms(report.slowPhoneMoveMs)}
   a move, mid-arrival  ${ms(report.moveWhileArrivingMs)}, while the tables were still filling
   a move cut off       ${ms(report.backAndAnsweredMs)}, time away included
+  a voice note         ${ms(report.voiceNoteMs)}, 1500 ms of it being written out
   start a table        ${ms(report.startTableMs)}
   take a seat          ${ms(report.joinMs)}
   memory               ${report.memoryPerRoomKB} KB a room at most; host ${report.hostMemoryMB.before} MB before, ${report.hostMemoryMB.peak} MB at its peak

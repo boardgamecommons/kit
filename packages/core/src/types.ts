@@ -201,11 +201,26 @@ export const CHAT_MAX_LENGTH = 280;
 export const CHAT_HISTORY_LIMIT = 100;
 
 /** One out-of-band table chat message. Stored outside MatchRecord so it never affects replay hashes. */
+/** What a message says of its voice note. The recording is fetched apart from it, by the message's id. */
+export interface ChatVoice {
+  seconds: number;
+  /** How loud it is along the way, 0 to 1: at most VOICE_LEVELS_LIMIT of them. */
+  levels: readonly number[];
+  /** What was said, in order. Null is a word that was refused: the note has a scream there, and nothing here says what the word was. */
+  words: readonly (string | null)[];
+  /** When each scream starts and ends, in seconds. */
+  screams: readonly (readonly [number, number])[];
+}
+export const VOICE_LEVELS_LIMIT = 64;
+
 export interface ChatMessage {
   id: string;
   seat: SeatId;
+  /** Of a voice note, the words alone. */
   text: string;
   ts: number;
+  /** Set on a voice note while the host still has its recording. */
+  voice?: ChatVoice;
   /** Set on a message only this team was sent. */
   team?: string;
 }
@@ -225,6 +240,8 @@ export interface ChatSettings {
   filterLocked: boolean;
   /** Only quick reactions, no messages. */
   reactionsOnly: boolean;
+  /** This host takes voice notes. Left out by one that doesn't. */
+  voice?: true;
 }
 
 /** Where a player's finger is. Seats see the table from their own sides, so it is on a thing by the name that thing has on every screen, or
