@@ -238,7 +238,7 @@ export type ServerMessage =
   | { t: 'frame'; frame: Frame; logFromSeq?: number; dropped?: string }
   | { t: 'lobby'; lobby: LobbyState }
   | { t: 'error'; error: string; clientMoveId?: string; clientMessageId?: string }
-  | { t: 'revoked'; reason: string; kind?: 'withdrawn' | 'bot_takeover' }
+  | { t: 'revoked'; reason: string; kind?: 'withdrawn' | 'bot_takeover' | /** Somebody else may have the seat: the match had not started. */ 'released' }
   | { t: 'chat'; message: ChatMessage }
   | { t: 'chat-history'; messages: ChatMessage[] }
   | { t: 'chat-settings'; settings: ChatSettings }

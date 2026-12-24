@@ -1527,6 +1527,17 @@ html.immersive .side .invite .url, html.immersive .side .invite .invite-status {
   .summary-backdrop { backdrop-filter: none; -webkit-backdrop-filter: none; }
 }
 
+/* The table this tab waits at, while it shows another page */
+.waiting-bar {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--bgc-space-3); min-height: var(--bgc-target);
+  padding: 0 max(var(--bgc-space-3), env(safe-area-inset-right)) 0 max(var(--bgc-space-3), env(safe-area-inset-left));
+  background: var(--shell-surface, var(--bgc-surface)); color: var(--shell-ink, var(--bgc-ink)); border-bottom: 1px solid var(--shell-line, var(--bgc-line));
+  font-size: var(--bgc-text-sm);
+}
+.waiting-bar[data-state="started"] { border-bottom-color: var(--shell-legal, var(--bgc-legal)); }
+.waiting-bar-text { min-width: 0; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.waiting-bar :is(button, .btn) { flex: none; font-size: var(--bgc-text-sm); }
+
 /* The waiting table, before its match starts */
 .lobby-timer-pill {
   display: inline-flex; align-items: center; gap: 6px; flex: none;
@@ -1547,6 +1558,7 @@ html.immersive .side .invite .url, html.immersive .side .invite .invite-status {
 .lobby-badge { flex: none; color: var(--bgc-legal); font-size: var(--bgc-text-sm); font-weight: 600; }
 .lobby-actions { display: flex; align-items: center; flex-wrap: wrap; gap: var(--bgc-space-2); margin-top: var(--bgc-space-3); }
 .lobby-leave { margin-left: auto; }
+.lobby-invite summary { justify-content: flex-start; padding-inline: var(--bgc-space-4); }
 
 .landing-stack, .home-stack { display: grid; gap: var(--bgc-space-4); }
 .landing-stack .landing-card { width: 100%; margin: 0 auto; }

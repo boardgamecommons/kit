@@ -518,7 +518,7 @@ export class MatchRoom extends DurableObject<Env> {
     this.put('opened', ((this.get('opened') ?? []) as SeatId[]).filter((s) => !seats.includes(s)));
     for (const ws of this.openSockets()) {
       if (!seats.includes(((ws as any).deserializeAttachment() as Attachment).seat!)) continue;
-      this.send(ws, { t: 'revoked', reason });
+      this.send(ws, { t: 'revoked', reason, kind: 'released' });
       this.letGo(ws, 4410, 'released');
     }
     this.tellPresence();
@@ -1185,7 +1185,7 @@ export class MatchRoom extends DurableObject<Env> {
             return this.letGo(server, 4410, 'abandoned');
           }
           if (this.lobby!.quick && !this.meta!.seatNames?.[seat]) {
-            this.send(server, { t: 'revoked', reason: 'Your seat was given up.' });
+            this.send(server, { t: 'revoked', reason: 'Your seat was given up.', kind: 'released' });
             return this.letGo(server, 4410, 'released');
           }
           return this.sendLobby(server, seat);
@@ -1372,7 +1372,7 @@ export class MatchRoom extends DurableObject<Env> {
           const { quick } = this.lobby!;
           if (quick) {
             const gone = this.goneSeats((s) => (alerts?.includes(s) ? quick.goneWithAlertsMs : quick.goneMs));
-            if (gone.length) this.releaseSeats(gone, 'You were away, so your seat was given up.');
+            if (gone.length) this.releaseSeats(gone, 'You were away for a while.');
           } else if (company && this.goneSeats(() => ON_THEIR_WAY_MS).length === Object.keys(this.meta!.came ?? {}).length)
             return Response.json({ error: 'Nobody is at this table now.', code: 'NOBODY_HERE' }, { status: 409 });
           const before = this.meta;
@@ -1873,7 +1873,8 @@ export class MatchRoom extends DurableObject<Env> {
     }
   }
 
-  /** The short clock ran out. Whoever never came loses the seat to a bot; if they are all here by now, they get the ordinary clock. */
+  /** A clock ran out before everyone due had made a first move. Whoever isn't here loses the seat to a bot. If the clock was the short one
+   * and they are all here by now, they get the ordinary one. */
   private async firstMovesDue(host: GameHost, rec: MatchRecord, status: Status) {
     const absent = this.notArrived(status, rec.bots);
     for (const seat of absent) {
@@ -1923,7 +1924,7 @@ export class MatchRoom extends DurableObject<Env> {
           }
           return;
         }
-        if (this.meta!.firstMoves?.running) return await this.firstMovesDue(host, rec, initialStatus);
+        if (this.meta!.firstMoves?.running || this.notArrived(initialStatus, rec.bots).length) return await this.firstMovesDue(host, rec, initialStatus);
         let status: Status | undefined = initialStatus;
         const recordedTimeouts: SeatId[] = [];
         for (const seat of initialStatus.activeSeats.filter((s) => !rec.bots.includes(s))) {

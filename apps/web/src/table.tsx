@@ -24,6 +24,7 @@ import { buildStandings, computeMatchResult, formatDuration, outcomeLabel } from
 import { liveTurnPhaseBadge, rulebookFor, type RuleSectionId } from './rules.ts';
 import { useModalIsolation } from './modal-shell.tsx';
 import { Tablist, TabPanel, type TabItem } from './tablist.tsx';
+import { WaitingActions, stopWaiting, useWaitingHere } from './waiting.tsx';
 import { inlineToolAriaLabel } from './tool-label.ts';
 import { ChangedOptions, optionsText } from './options.tsx';
 import { ChatSwitches, PersonActions, PersonName, ReportButton, usePeople } from './people.tsx';
@@ -89,7 +90,7 @@ function useSeat(
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [chatSettings, setChatSettings] = useState(USUAL_CHAT);
   const [revoked, setRevoked] = useState('');
-  const [revokedKind, setRevokedKind] = useState<'withdrawn' | 'bot_takeover' | 'closed' | null>(null);
+  const [revokedKind, setRevokedKind] = useState<'withdrawn' | 'bot_takeover' | 'released' | 'closed' | null>(null);
   const [rematch, setRematch] = useState<{ tableId: string; initiatedBy: string; swapped?: boolean } | null>(null);
   const [online, setOnline] = useState(true);
   const [absent, setAbsent] = useState<Absent>({});
@@ -710,6 +711,12 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
     const figure = myFigure();
     if (missing && figure) send({ t: 'figure', figure });
   }, [ownSeat, missing, send]);
+  useWaitingHere(tableId, token === null ? null : lobby, frame);
+  useEffect(() => {
+    if (revokedKind !== 'released') return;
+    removeSeat(tableId);
+    stopWaiting(tableId);
+  }, [revokedKind, tableId]);
   const lobbyOpenSeats = lobby ? lobby.seats.filter((s) => !lobby.bots.includes(s) && !lobby.seatNames[s]).length : 0;
   // The frame is newer than the table's details, which are fetched again after it: it already names whoever just joined.
   const openSeats = lobby ? lobbyOpenSeats
@@ -941,7 +948,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
   const timedOutSeats = frame?.timedOutSeats ?? [];
   const activeSeatId = frame?.seat ?? lobby?.seat ?? null;
   const seatList = frame?.seats ?? lobby?.seats ?? [];
-  const isChatHost = token !== null && !shared && activeSeatId !== null && activeSeatId === seatList.find((s) => !effectiveBots.includes(s));
+  const isChatHost = token !== null && !shared && activeSeatId !== null && (lobby ? isLobbyHost(lobby) : activeSeatId === seatList.find((s) => !effectiveBots.includes(s)));
   const canLeave = token !== null && !shared && !lesson && !leftTable && !revoked && (frame ? !frame.outcome : !!lobby) && activeSeatId !== null && !effectiveBots.includes(activeSeatId);
   const botNumber = (seat: string) => {
     const idx = effectiveBots.indexOf(seat);
@@ -1046,7 +1053,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
   const lobbyTurnDuration = lobby?.turnSeconds ? formatTurnDuration(lobby.turnSeconds) : '';
   const banner = replayMode ? `Move ${replayIndex} of ${replayTotal}`
     : leftTable ? (local ? 'You left this table' : 'You left this table · Bot took over')
-    : revokedReason ? (revokedKind === 'bot_takeover' || revokedKind === 'closed' ? revokedReason : `Withdrawn: ${revokedReason}`)
+    : revokedReason ? (revokedKind === 'bot_takeover' || revokedKind === 'released' || revokedKind === 'closed' ? revokedReason : `Withdrawn: ${revokedReason}`)
     : outdated ? 'This game needs an update to play on this table.'
     : loadError && !info ? 'Could not load table'
     : lobby && !frame ? (lobbyOpenSeats > 0 ? `Waiting for ${lobbyOpenSeats} more ${lobbyOpenSeats === 1 ? 'player' : 'players'}` : 'Starting match…')
@@ -1276,6 +1283,8 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
       return;
     }
     removeSeat(tableId);
+    stopWaiting(tableId);
+    if (r.released) return location.assign('/queue'); // nothing of theirs is left here to look at
     setLeftTable(true);
     setLeaveConfirm(false);
     if (Array.isArray(r.bots)) setLeftBots(r.bots);
@@ -2397,7 +2406,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
                     </button>
                   ))}
                 </div>
-                {chatSettings.reactionsOnly ? <p className="chat-reactions-only" data-testid="chat-reactions-only-label">Reactions only</p> : <form id="chat-form" className="chat-form" data-testid="chat-form" onSubmit={submitChat}>
+                {lobby?.pace ? <p className="chat-reactions-only" data-testid="chat-waits">Chat opens at the start</p> : chatSettings.reactionsOnly ? <p className="chat-reactions-only" data-testid="chat-reactions-only-label">Reactions only</p> : <form id="chat-form" className="chat-form" data-testid="chat-form" onSubmit={submitChat}>
                   <input
                     id="chat-input"
                     data-testid="chat-input"
@@ -2634,7 +2643,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
             actions={leftTable || revokedReason ? <a className="btn secondary" href="/queue">Back to your queue</a>
               : leaveConfirm ? (
                 <>
-                  <p className="leave-confirm-title">Leave this table? A bot will take over your seat.</p>
+                  <p className="leave-confirm-title">{lobby.pace ? 'Leave this table?' : 'Leave this table? A bot will take over your seat.'}</p>
                   <button type="button" className="danger" data-testid="lobby-confirm-leave" aria-busy={leaving || undefined} disabled={leaving} onClick={confirmLeave}>
                     {leaving ? 'Leaving…' : 'Confirm leave'}
                   </button>
@@ -2644,7 +2653,9 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
                 </>
               ) : (
                 <>
-                  {token !== null && isLobbyHost(lobby) && (
+                  {token !== null && lobby.pace ? (
+                    <WaitingActions tableId={tableId} lobby={lobby} nickname={nickname} filling={startingMatch} onFill={isLobbyHost(lobby) ? startWithBots : undefined} onProblem={setMessage} />
+                  ) : token !== null && isLobbyHost(lobby) && (
                     <button type="button" className="secondary" data-testid="start-with-bots" aria-busy={startingMatch || undefined} disabled={startingMatch} onClick={startWithBots}>
                       {startingMatch ? 'Starting…' : lobbyOpenSeats > 0 ? 'Start with bots' : 'Start match'}
                     </button>
@@ -2689,7 +2700,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
         {closed && (
           <div className="load-error-wrap" inert={overlayDrawer}>
             <section className="card load-error" data-testid="table-closed" aria-labelledby="closed-title">
-              <h2 id="closed-title">{revokedKind === 'closed' ? 'This table is closed' : 'This game was withdrawn'}</h2>
+              <h2 id="closed-title">{revokedKind === 'released' ? 'Your seat was given up' : revokedKind === 'closed' ? 'This table is closed' : 'This game was withdrawn'}</h2>
               <p>{revokedReason}</p>
               <div className="load-error-actions">
                 <a className="btn secondary" href="/queue">Your turn queue</a>
@@ -2777,7 +2788,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
 }
 
 /** The table's host: whoever holds its first seat that isn't a bot's. */
-const isLobbyHost = (lobby: LobbyState, seat = lobby.seat) => seat !== null && seat === lobby.seats.find((s) => !lobby.bots.includes(s));
+const isLobbyHost = (lobby: LobbyState, seat = lobby.seat) => seat !== null && seat === (lobby.host ?? lobby.seats.find((s) => !lobby.bots.includes(s)));
 
 /** The table before its match: who has joined, and the invite for the rest. The match starts when every seat is filled. */
 function WaitingLobby({ tableId, gameTitle, changed, lobby, nickname, token, onFigure, actions, inert }: {
@@ -2796,7 +2807,7 @@ function WaitingLobby({ tableId, gameTitle, changed, lobby, nickname, token, onF
   return (
     <section className="dock" data-testid="waiting-lobby" aria-labelledby="lobby-title" inert={inert}>
       <h2 id="lobby-title" className="dock-title">{gameTitle ?? 'Waiting for players'}</h2>
-      <p className="dock-status">{filled} of {seats.length} seats taken</p>
+      <p className="dock-status" role="status">{lobby.pace && filled < 2 ? 'Nobody else yet' : `${filled} of ${seats.length} seats taken`}</p>
       <ChangedOptions changed={changed} />
       <ul className="lobby-seats" aria-label="Seats">
         {seats.map(({ seat, bot, nickname: joined }, i) => {
@@ -2820,9 +2831,13 @@ function WaitingLobby({ tableId, gameTitle, changed, lobby, nickname, token, onF
           );
         })}
       </ul>
-      <Invite tableId={tableId} info={{ seats }} gameTitle={gameTitle} />
+      {/* Whoever waits for strangers needs what to do meanwhile first; friends can still come. */}
+      {lobby.pace && <div className="lobby-actions">{actions}</div>}
+      {lobby.pace
+        ? <details className="dock-recover lobby-invite"><summary>Invite a friend</summary><Invite tableId={tableId} info={{ seats }} gameTitle={gameTitle} /></details>
+        : <Invite tableId={tableId} info={{ seats }} gameTitle={gameTitle} />}
       {token !== null && lobby.seat && <FigureChoice id={figureOf(lobby.seats, lobby.seat, lobby.figures)} place={lobby.seats.indexOf(lobby.seat)} onChoose={onFigure} />}
-      <div className="lobby-actions">{actions}</div>
+      {!lobby.pace && <div className="lobby-actions">{actions}</div>}
     </section>
   );
 }
