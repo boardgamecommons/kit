@@ -8,6 +8,8 @@ type Phone = Window & {
   sockets: WebSocket[];
   /** The network is gone: new connections fail. */
   down?: boolean;
+  /** Called as each connection is tried. */
+  onTry?: () => void;
   /** The newest connection has died without closing: nothing arrives on it. */
   deaf?: WebSocket;
   /** The game draws nothing, as on a hidden page. */
@@ -34,6 +36,7 @@ async function table(stack: Stack, linkToken: string) {
       constructor(url: string | URL) {
         super(w.down ? 'ws://127.0.0.1:9/' : url);
         w.sockets.push(this);
+        w.onTry?.();
         this.addEventListener('message', (e) => w.deaf === this && e.stopImmediatePropagation());
       }
     };
@@ -113,24 +116,36 @@ test('a phone back from sleep or out of signal catches up at once, and says so w
       await waitSeq(page, 1);
       assert.equal(await page.evaluate(() => (window as unknown as Phone).sockets.length), 2);
 
-      // No signal: the banner says it whole, and the return of the network does not wait out the pause between tries.
+      // No signal: the banner says it whole, and the return of the network does not wait out the pause between tries,
+      // whether it comes in that pause or in the middle of a try.
       const banner = page.locator('[data-testid=seated] .banner-text');
-      await page.evaluate(() => {
-        const w = window as unknown as Phone;
-        w.down = true;
-        w.sockets.at(-1)!.close();
-      });
-      await page.getByText('Reconnecting…', { exact: true }).waitFor();
-      assert.ok(await banner.evaluate((el) => el.scrollWidth <= el.clientWidth), 'the word is not cut off');
-      await page.waitForFunction(() => (window as unknown as Phone).sockets.length >= 6); // tries are now 4 s apart
-      const tried = await page.evaluate(() => {
-        const w = window as unknown as Phone;
-        w.down = false;
-        window.dispatchEvent(new Event('online'));
-        return w.sockets.length;
-      });
-      await page.waitForFunction(() => !document.querySelector('[data-testid=seated]')!.textContent!.includes('Reconnecting'), undefined, { timeout: 3500 });
-      assert.ok(tried >= 7, 'the page tried as soon as the network came back');
+      for (const midTry of [false, true]) {
+        const before = await page.evaluate(() => {
+          const w = window as unknown as Phone;
+          w.down = true;
+          w.sockets.at(-1)!.close();
+          return w.sockets.length;
+        });
+        await page.getByText('Reconnecting…', { exact: true }).waitFor();
+        assert.ok(await banner.evaluate((el) => el.scrollWidth <= el.clientWidth), 'the word is not cut off');
+        // After the fourth try they are 4 s apart.
+        await page.evaluate(([tries, midTry]) => new Promise<void>((done) => {
+          const w = window as unknown as Phone;
+          const back = () => {
+            w.down = false;
+            window.dispatchEvent(new Event('online'));
+            done();
+          };
+          w.onTry = () => {
+            if (w.sockets.length < tries) return;
+            w.onTry = undefined;
+            // The page holds the socket once its constructor has returned.
+            if (midTry) queueMicrotask(back);
+            else w.sockets.at(-1)!.addEventListener('close', () => setTimeout(back, 1000));
+          };
+        }), [before + 4, midTry] as const);
+        await page.waitForFunction(() => !document.querySelector('[data-testid=seated]')!.textContent!.includes('Reconnecting'), undefined, { timeout: 3500 });
+      }
     } finally {
       me.close();
       rival.close();

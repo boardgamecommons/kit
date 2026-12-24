@@ -273,7 +273,8 @@ function useSeat(
       if (stopped || document.hidden || isLocal(tableId)) return;
       if (timer !== undefined) return openNow();
       const ws = st.ws!;
-      if (ws.readyState !== WebSocket.OPEN) return;
+      // A try is under way, perhaps on the network that has just gone. If it fails, the next one must not wait out the long pause.
+      if (ws.readyState !== WebSocket.OPEN) return void (delay = 250);
       const asked = Date.now();
       ws.send(JSON.stringify({ t: 'sync' }));
       clearTimeout(check);
@@ -1859,7 +1860,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
             <svg className="icon" viewBox="0 0 20 20" width="18" height="18" fill="currentColor" aria-hidden="true">
               <circle cx="4" cy="10" r="1.6" /><circle cx="10" cy="10" r="1.6" /><circle cx="16" cy="10" r="1.6" />
             </svg>
-            <span className="sr-only">Table tools</span>
+            <span className="btn-word">Table tools</span>
           </button>
           {toolsOpen && (
             <div id="game-tools-menu" ref={toolsMenuRef} className="tools-menu" role="group" aria-label="Table tools">
