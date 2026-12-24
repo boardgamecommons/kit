@@ -110,10 +110,11 @@ test('six people at one address start a table and play an evening of rematches',
     const made = await h.post('192.0.2.1', 'tables', { linkToken: 'link1', seats: 6, testerId: `${group}-Ana` });
     assert.equal(made.status, 200);
     let tableId = made.body.tableId;
+    let last: string[] = [];
     for (let game = 0; game < 12; game++) {
       const tokens: string[] = [];
-      for (const p of people) {
-        const joined = await h.post('192.0.2.1', `tables/${tableId}/join`, { nickname: p, testerId: `${group}-${p}` });
+      for (const [i, p] of people.entries()) {
+        const joined = await h.post('192.0.2.1', `tables/${tableId}/join`, { nickname: p, testerId: `${group}-${p}`, from: last[i] });
         assert.equal(joined.status, 200, `group ${group}, game ${game}, ${p}: ${joined.body.error}`);
         tokens.push(joined.body.token);
       }
@@ -121,6 +122,7 @@ test('six people at one address start a table and play an evening of rematches',
       const next = await Promise.all(tokens.map((token) => h.post('192.0.2.1', `tables/${tableId}/rematch`, { token })));
       for (const r of next) assert.equal(r.status, 200, r.body.error);
       tableId = next[0].body.tableId;
+      last = tokens;
     }
   }
 });

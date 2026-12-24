@@ -88,7 +88,12 @@ async function playOne(page: Page) {
   const before = await seq(page);
   const moves = page.frameLocator('iframe[data-testid=game-frame]').locator('[data-move-index]');
   const confirm = page.locator('[data-testid=confirm-move]');
-  for (let k = 0; k < 3 && (k === 0 || (await confirm.isDisabled())); k++) await moves.first().dispatchEvent('click');
+  for (let k = 0; k < 3 && (k === 0 || (await confirm.isDisabled())); k++) {
+    const left = await moves.count();
+    await moves.first().dispatchEvent('click');
+    // Until the page has taken the click, the same card is still first, and a second click on a card plays it.
+    for (let ms = 0; ms < 10_000 && (await confirm.isDisabled()) && (await moves.count()) === left; ms += 50) await page.waitForTimeout(50);
+  }
   await confirmMove(page);
   await waitSeq(page, before + 1, Infinity);
 }
@@ -570,8 +575,28 @@ test('a table on the device plays with the options it was given, as a host does,
       assert.equal(raw.finalHash, stateHash(rec.state));
       const last = await kit(page, 'localApi', 'GET', `/tables/${tableId}/replay/frame?move=${rec.log.length}`);
       assert.equal(last.moveIndex, rec.log.length, 'the replay sets up the same board');
-      const rematch = await kit(page, 'localApi', 'POST', `/tables/${tableId}/rematch`);
-      assert.deepEqual((await stored(page, rematch.tableId)).rec.options, { size: 7 });
+
+      // Swap seats: the bot goes first this time, on the same board. Then the summary counts both games.
+      assert.deepEqual(rec.bots, ['s1']);
+      await page.goto(`${stack.shellUrl}/t/${tableId}`);
+      assert.equal(await page.locator('[data-testid^=standing-wins]').count(), 0, 'one game has no score to keep');
+      await page.getByTestId('summary-swap').click();
+      await page.waitForURL((url) => /\/t\/local-/.test(url.pathname) && !url.pathname.endsWith(tableId));
+      const swapped = page.url().split('/').at(-1)!;
+      while (true) {
+        await page.locator('[data-testid=seat-view][data-your-turn=true], [data-testid=post-game-summary]').first().waitFor();
+        if (await over(page)) break;
+        await playOne(page);
+      }
+      const second = await stored(page, swapped);
+      assert.deepEqual([second.rec.bots, second.rec.options], [['s0'], { size: 7 }]);
+      const won = { s0: 0, s1: 0 } as Record<string, number>;
+      won[{ s0: 's1', s1: 's0' }[(await stored(page, tableId)).outcome.winners[0] as 's0' | 's1']]++;
+      won[second.outcome.winners[0]]++;
+      for (const seat of ['s0', 's1']) assert.equal(await page.getByTestId(`standing-wins-${seat}`).textContent(), String(won[seat]), seat);
+      if (process.env.BGC_END_SHOTS) await page.screenshot({ path: join(process.env.BGC_END_SHOTS, 'wins.png') });
+      assert.equal(await page.getByTestId('summary-swap').count(), 1);
+      await withKit(page);
 
       // As an earlier version of the shell stored them.
       const { tableId: old } = await kit(page, 'startLocalTable', { linkToken, seats: 2, nickname: 'Ada' });
@@ -602,6 +627,32 @@ test("a view that fails after the player's move leaves the bots to move, and the
       await waitSeq(page, 2);
       await waitYourTurn(page);
       assert.equal(((await stored(page, tableId)).rec as MatchRecord).seq, 2);
+    } finally {
+      await b.close();
+    }
+  });
+});
+
+test("a player's figure is theirs at a table on the device, and changes there too", async () => {
+  await withStack(async (stack) => {
+    const { linkToken } = await push(stack, `${root}/packages/games/hex`);
+    const b = await browser();
+    try {
+      const page = await (await b.newContext({ reducedMotion: 'reduce' })).newPage();
+      const errors = watch(page);
+      await page.goto(stack.shellUrl);
+      await page.evaluate(() => localStorage.setItem('bgc:figure', 'vigil'));
+      await withKit(page);
+      const { tableId } = await kit(page, 'startLocalTable', { linkToken, seats: 2, nickname: 'Ada' });
+      await page.goto(`${stack.shellUrl}/t/${tableId}`);
+      const board = page.frameLocator('iframe[data-testid=game-frame]');
+      await board.locator('.figure[data-figure=vigil]').waitFor();
+      await page.locator('[aria-controls=table-drawer]').click();
+      await page.getByTestId('change-figure').click();
+      await page.getByTestId('figure-ante').click();
+      await board.locator('.figure[data-figure=ante]').waitFor();
+      assert.equal(await board.locator('.figure[data-figure=vigil]').count(), 0);
+      assert.deepEqual(errors, []);
     } finally {
       await b.close();
     }

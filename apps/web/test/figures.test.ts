@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { browser, createTable, join as sit, push, root, withStack } from '../../../checks/lib.ts';
 
 const SIZES = [['a phone', 390, 844], ['a phone on its side', 844, 390], ['a wide screen', 1440, 900]] as const;
-const TABLES = [['hearts', 4], ['hex', 2], ['terraces', 2], ['terraces', 4]] as const;
+const TABLES = [['hearts', 4], ['hex', 2], ['terraces', 2], ['terraces', 4], ['reversi', 2]] as const;
 const LONG = 'Wilhelmina Featherston';
 
 test('every seat has its figure, and none covers what a player reads', { timeout: 180_000 }, async () => {
@@ -92,6 +92,58 @@ test('the lobby and the seat list show the same figures as the game, and none at
       await seats.nth(3).locator('svg').waitFor();
       const ids = (e: Element[]) => e.map((x) => (x as HTMLElement).dataset.figure).sort();
       assert.deepEqual(await seats.evaluateAll(ids), await board.evaluateAll(ids));
+    } finally {
+      await b.close();
+    }
+  });
+});
+
+test('a player changes their own figure, everyone at the table sees it, and the browser keeps it for the next table', { timeout: 110_000 }, async () => {
+  await withStack(async (stack) => {
+    const { linkToken } = await push(stack, join(root, 'packages/games/hearts'));
+    const first = await createTable(stack, linkToken, 4, [2, 3]);
+    const next = await createTable(stack, linkToken, 4, [2, 3]);
+    const b = await browser();
+    try {
+      const mine = await b.newContext({ viewport: { width: 390, height: 844 } });
+      const theirs = await b.newContext({ viewport: { width: 390, height: 844 } });
+      const join = async (context: typeof mine, url: string, name: string) => {
+        const page = await context.newPage();
+        await page.goto(url);
+        await page.locator('input[name=nickname]').fill(name);
+        await page.keyboard.press('Enter');
+        return page;
+      };
+      const page = await join(mine, first.joinUrl, 'Priya');
+      const lobby = page.locator('[data-testid=waiting-lobby]');
+      await lobby.locator('[data-testid=change-figure]').click();
+      assert.equal(await lobby.locator('.figure-choice [aria-pressed]').count(), 12);
+      await lobby.locator('[data-testid=figure-inky]').click();
+      await lobby.locator('.lobby-seat .seat-figure[data-figure=inky]').waitFor();
+
+      const other = await join(theirs, first.joinUrl, 'Sam');
+      await other.frameLocator('iframe').locator('.figure[data-figure=inky]').waitFor();
+      await page.locator('[aria-controls=table-drawer]').click();
+      assert.equal(await page.locator('[data-testid=change-figure]').count(), 1, 'only your own seat can be changed');
+      await page.locator('[data-testid=change-figure]').click();
+      // Trying them all is more changes than a table takes at once: the last is the one that counts.
+      for (const id of ['penny', 'deuce', 'dogear', 'sleeper', 'sidestep', 'vigil', 'dash', 'latch', 'mica']) await page.locator(`[data-testid=figure-${id}]`).click();
+      assert.equal(await page.locator('.figure-choice [aria-pressed=true]').getAttribute('data-testid'), 'figure-mica');
+      await other.frameLocator('iframe').locator('.figure[data-figure=mica]').waitFor();
+      assert.equal(await other.frameLocator('iframe').locator('.figure[data-figure=inky]').count(), 0);
+
+      const again = await join(mine, next.joinUrl, 'Priya');
+      await again.locator('[data-testid=waiting-lobby] .lobby-seat .seat-figure[data-figure=mica]').waitFor();
+
+      // A rematch hands over a seat without asking for a figure, so the page tells the table on arrival.
+      const rematch = await createTable(stack, linkToken, 4, [2, 3]);
+      const { token } = await sit(stack, rematch.tableId, 'Priya');
+      await again.evaluate(([id, t]) => {
+        const seats = JSON.parse(localStorage.getItem('bgc:seats')!);
+        localStorage.setItem('bgc:seats', JSON.stringify({ ...seats, [id]: { token: t, nickname: 'Priya', gameName: 'Hearts' } }));
+      }, [rematch.tableId, token]);
+      await again.goto(rematch.joinUrl);
+      await again.locator('[data-testid=waiting-lobby] .lobby-seat .seat-figure[data-figure=mica]').waitFor();
     } finally {
       await b.close();
     }

@@ -51,6 +51,12 @@ async function playOut(stack: Stack, tableId: string, tokens: string[]) {
   return frames[0];
 }
 
+/** Colours ease from one setting to the next, for longer than any fixed wait on a busy machine. */
+const eased = (page: Page) => page.evaluate(async () => {
+  const easing = () => document.getAnimations().filter((a) => a instanceof CSSTransition);
+  while (easing().length) await Promise.allSettled(easing().map((a) => a.finished));
+});
+
 async function audit(page: Page, where: string) {
   await page.evaluate(axeSource);
   const bad = await page.evaluate(async () => (await (window as any).axe.run(document.querySelector('[data-testid=post-game-summary]'), { resultTypes: ['violations'], iframes: false })).violations.map((v: any) => `${v.id}: ${v.nodes.map((n: any) => n.target).join(' ')}`));
@@ -138,12 +144,12 @@ test('Hearts and Terraces show the same screen on a phone, on its side and on a 
           await page.setViewportSize({ width, height });
           for (const contrast of ['standard', 'more']) {
             await page.evaluate((c) => (document.documentElement.dataset.contrast = c), contrast);
-            await page.waitForTimeout(400); // colours ease from one setting to the next
+            await eased(page);
             await audit(page, `${game} ${where} ${contrast}`);
             if (shots) mkdirSync(shots, { recursive: true }), await page.screenshot({ path: join(shots, `${game}-${where}-${contrast}.png`) });
           }
           await page.evaluate(() => (document.documentElement.dataset.contrast = 'standard'));
-          await page.waitForTimeout(400);
+          await eased(page);
           await id(page, 'summary-share').click();
           await id(page, 'share-image').waitFor();
           await audit(page, `${game} share ${where}`);

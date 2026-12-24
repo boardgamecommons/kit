@@ -57,6 +57,8 @@ function hear(m: Moment, of: Stuff, hard: number): void {
     return;
   }
   if (m === 'their-wave') return brush(a, t, 150, 1300, 0.7, 0.07), brush(a, t + 0.2, 150, 1700, 0.7, 0.07);
+  // Bone on wood: quick taps that slow down as the dice do.
+  if (m === 'roll') return [0, 0.07, 0.16, 0.3, 0.45, 0.56].forEach((d, i) => (knock(a, t + d, 30, 1500 - (i % 3) * 230, 0.12 - i * 0.012), knock(a, t + d, 50, 210, 0.16 - i * 0.018)));
   if (of === 'card') {
     if (m === 'lift') brush(a, t, 60, 3200, 0.9, 0.1);
     else if (m === 'tick') brush(a, t, 16, 2600, 1.4, 0.09);

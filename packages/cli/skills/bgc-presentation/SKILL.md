@@ -41,8 +41,10 @@ animation code and no PixiJS code.
   where it comes `from` (a deck, a seat) and where it goes `to`; when only the new frame knows, such as who won it, use the
   Scene's `gone`. Change `side` to turn it over, `tilt` to lay it askew.
 - **Never leak through motion.** A face-down card's `piece` and `id` must not name the card. `bluff` uses the seat and round.
-- **Paint from the pieces the Kit has** before drawing your own: `cardStock`, `playingCard`, `cardBack`, `cardFan`, `stone`,
+- **Paint from the pieces the Kit has** before drawing your own: `cardStock`, `playingCard`, `cardBack`, `cardFan`, `die`, `stone`,
   `socket`, `frame`, `outline`, and `p.material('felt' | 'walnut' | 'slate' | ...)`.
+- **Dice** roll themselves. Give the item `face: d.value` and `rolled: d.rolls` from tabletop's `dice`, a `height` of 3, and paint it with `die`. When
+  `rolled` changes the die tumbles, sounds, and comes to rest on `face`. With motion off it is simply there. Say the value in the `label`.
 - `height` says how thick a piece is (0 printed on the table, 1 a card, 3 a chunky stone). `cut` gives a figure or a round
   piece a shadow of its own shape.
 - **Give every player a figure.** The Scene's `figures` says where each seat's character stands: its feet at `x, y`, and a `size`. The Kit draws
@@ -67,6 +69,18 @@ animation code and no PixiJS code.
   cut-off name.
 - **`aim: true`** on a board of many small cells opens a lens under a finger, so the whole board fits a phone. Give each cell
   a `short` name.
+
+## Let players see each other's hands
+
+Give `mount()` a `touch(scene, frame)` and a finger on the bare table shows as a hand on every other screen: a tap knocks, a hold points and a
+wiggle waves. Make it with `sceneTouch`, which needs each player's place, the bare table as an ellipse, and `name(item)`.
+
+- **`name` is what keeps secrets.** Name only an item that everyone at the table sees, the same on every screen: a kind, then a number, a
+  place or a seat, such as `trick:s1`. Return `undefined` for the rest, such as a card in the hand. What a player can choose now is
+  never sent, named or not.
+- Leave out an empty place where a finger would show what the player is thinking of.
+- `fixed: true` says the board lies the same way up for everyone. Without it, a place is turned to each player's own side.
+- Test it: press every private item and every legal choice in a match from a fixed seed, and check that `touchAt` gives null.
 
 ## Tell the story when it ends
 

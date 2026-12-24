@@ -1,5 +1,5 @@
 // The shell's only persistent state, in localStorage: this browser's seat tokens, one per table, and its settings.
-import type { BotDifficulty, ChangedOption, OptionValues, Settings } from '@boardgamecommons/core';
+import { isFigureId, type BotDifficulty, type ChangedOption, type FigureId, type OptionValues, type Settings } from '@boardgamecommons/core';
 import { LocalSocket, isLocal, localApi, startLocalTable, type TableSocket } from './local/room.ts';
 import type { MatchOutcomeResult } from './match-summary.ts';
 
@@ -114,6 +114,35 @@ export function saveHotSeats(tableId: string, list: LocalSeat[], persist: boolea
   return false;
 }
 
+/** Seats a shared device's players in the rematch, each in the seat kept for them. Whoever can't be is asked to join there. */
+export async function moveHotSeats(tableId: string, nextTableId: string): Promise<void> {
+  const { seats: last, persisted } = loadHotSeats(tableId);
+  if (!last.length || loadHotSeats(nextTableId).seats.length) return;
+  const next: LocalSeat[] = [];
+  for (const { token, nickname } of last) {
+    const j = await api('POST', `/tables/${nextTableId}/join`, { nickname, testerId: testerId(), from: token });
+    if (!j.error) next.push({ token: j.token, nickname, id: j.seat });
+  }
+  if (next.length) saveHotSeats(nextTableId, next, persisted);
+}
+
+/** This browser's seat token at the table `tableId` is the rematch of, if it has one: the seat there is kept for its player.
+ * `rematchOf` is the start of that table's id, as the host tells anyone; asked for when the page doesn't know it. A shared
+ * device has a seat for each player, so there `nickname` says who is back. */
+export async function lastSeatToken(tableId: string, rematchOf?: string | null, nickname?: string): Promise<string | undefined> {
+  const last = rematchOf === undefined ? ((await api('GET', `/tables/${tableId}`)).rematchOf as string | null | undefined) : rematchOf;
+  if (!last) return undefined;
+  if (nickname === undefined) return Object.entries(seats()).find(([id]) => id.startsWith(last))?.[1].token;
+  const same = (name: string) => name.trim().toLowerCase() === nickname.trim().toLowerCase();
+  for (const store of [localStorage, sessionStorage])
+    try {
+      const key = Object.keys(store).find((k) => k.startsWith(`bgc:shared:${last}`));
+      const seat = key && loadHotSeats(key.slice('bgc:shared:'.length)).seats.find((s) => same(s.nickname));
+      if (seat) return seat.token;
+    } catch {}
+  return undefined;
+}
+
 const mutesKey = (tableId: string) => `bgc:mutes:${tableId}`;
 
 /** Seats this browser has muted at a table. */
@@ -186,6 +215,21 @@ export const lastNickname = () => {
     return '';
   }
 };
+
+/** The figure this browser's player chose, or undefined while the seat's own will do. */
+export function myFigure(): FigureId | undefined {
+  try {
+    const kept = localStorage.getItem('bgc:figure');
+    return isFigureId(kept) ? kept : undefined;
+  } catch {
+    return undefined;
+  }
+}
+export function rememberFigure(figure: FigureId) {
+  try {
+    localStorage.setItem('bgc:figure', figure);
+  } catch {}
+}
 
 let cachedTesterId: string | null = null;
 
@@ -267,11 +311,18 @@ export function setPushWarnLowTime(enabled: boolean) {
 
 /** Asks whoever holds a table: the host, or this device for a table that lives here. */
 export function request(path: string, init: RequestInit = {}): Promise<Response> {
-  return isLocal(path.split('/')[2] ?? '') ? localApi(init.method ?? 'GET', path) : fetch(apiUrl(path), init);
+  return isLocal(path.split('/')[2] ?? '') ? localApi(init.method ?? 'GET', path, init.body as string | undefined) : fetch(apiUrl(path), init);
 }
 
 export const openSocket = (tableId: string, token: string | null): TableSocket =>
   isLocal(tableId) ? new LocalSocket(tableId) : (new WebSocket(wsUrl(tableId, token)) as TableSocket);
+
+/** Closes a socket nobody listens to any more. One still connecting closes once it has opened: Firefox reports the other way as a failed connection. */
+export function hangUp(ws: TableSocket) {
+  ws.onmessage = ws.onclose = null;
+  if (ws.readyState === 0 && !(ws instanceof LocalSocket)) ws.onopen = () => ws.close();
+  else ws.close();
+}
 
 /** JSON from the runtime API, or `{error, status, code?, resetsAt?, openTableId?}` with a sentence a player can read. */
 export async function api(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<any> {
@@ -329,11 +380,12 @@ export const wsUrl = (tableId: string, token: string | null = null) => {
   return at.href;
 };
 
-/** Joins an existing table with `nickname`, saves the seat token, and returns `{ token }` or `{ error }`. */
-export async function joinTable(tableId: string, nickname: string, kind?: SeatKind) {
+/** Joins an existing table with `nickname`, saves the seat token, and returns `{ token }` or `{ error }`.
+ * `from` is this player's token at the table this one is the rematch of: their seat is kept for them. */
+export async function joinTable(tableId: string, nickname: string, kind?: SeatKind, from?: string | null) {
   const existing = seats()[tableId];
   if (existing) return { token: existing.token };
-  const j = await api('POST', `/tables/${tableId}/join`, { nickname, testerId: testerId() });
+  const j = await api('POST', `/tables/${tableId}/join`, { nickname, testerId: testerId(), figure: myFigure(), ...(from ? { from } : {}) });
   if (j.error) return j as ApiError;
   saveSeat(tableId, j.token, nickname, j.gameName, kind);
   return { token: j.token as string };

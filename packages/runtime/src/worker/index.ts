@@ -33,6 +33,7 @@ type Meta = {
   timeouts?: Record<SeatId, number>;
   rematchTableId?: string;
   rematchInitiatedBy?: string;
+  rematchSwapped?: boolean;
   /** The rematch is not for spectators: anyone could be watching a table that was public. */
   rematchPlayersOnly?: boolean;
   seatNames?: Record<SeatId, string>;
@@ -608,13 +609,13 @@ export class MatchRoom extends DurableObject<Env> {
     if (!over) {
       const activeHumans = status.activeSeats.filter((s) => !next.bots.includes(s));
       if (activeHumans.length) {
-        const connected = this.connectedSeats();
-        const disconnected = activeHumans.filter((s) => !connected.has(s));
-        if (disconnected.length) {
+        const looking = this.seatsLooking();
+        const notLooking = activeHumans.filter((s) => !looking.has(s));
+        if (notLooking.length) {
           try {
             const prior = await getPriorStatus();
             const priorActive = prior?.activeSeats ?? [];
-            const newlyActive = disconnected.filter((s) => !priorActive.includes(s));
+            const newlyActive = notLooking.filter((s) => !priorActive.includes(s));
             if (newlyActive.length) {
               this.notifyPush('turn', newlyActive);
             }
@@ -648,13 +649,15 @@ export class MatchRoom extends DurableObject<Env> {
     if (this.meta!.unreported) await this.report(this.meta!.unreported);
   }
 
-  connectedSeats(): Set<SeatId> {
-    const connected = new Set<SeatId>();
-    for (const ws of this.ctx.getWebSockets() as WebSocket[]) {
-      const att = (ws as any).deserializeAttachment() as { seat?: SeatId | null } | null;
-      if (att?.seat) connected.add(att.seat);
+  /** Seats with a page on show, which tells its player when it is their turn. A phone keeps the connection of a page it has put away, so an
+   * open socket alone is not enough: its player needs the alert. */
+  seatsLooking(): Set<SeatId> {
+    const looking = new Set<SeatId>();
+    for (const ws of this.openSockets()) {
+      const { seat, away } = (ws as any).deserializeAttachment() as Attachment;
+      if (seat !== null && !away) looking.add(seat);
     }
-    return connected;
+    return looking;
   }
 
   notifyPush(kind: 'turn' | 'low-time', seats: SeatId[], remainingMs?: number): void {
@@ -979,7 +982,7 @@ export class MatchRoom extends DurableObject<Env> {
   rematchMessage(seat: SeatId | null): ServerMessage | null {
     if (seat === null && this.meta?.rematchPlayersOnly) return null;
     return this.meta?.rematchTableId
-      ? { t: 'rematch', tableId: this.meta.rematchTableId, initiatedBy: this.meta.rematchInitiatedBy ?? 'A player' }
+      ? { t: 'rematch', tableId: this.meta.rematchTableId, initiatedBy: this.meta.rematchInitiatedBy ?? 'A player', ...(this.meta.rematchSwapped ? { swapped: true } : {}) }
       : null;
   }
 
@@ -1192,7 +1195,7 @@ export class MatchRoom extends DurableObject<Env> {
       if (op === 'unrematch') {
         const { tableId } = (await req.json()) as { tableId: string };
         if (this.meta!.rematchTableId === tableId) {
-          this.meta = { ...this.meta, rematchTableId: undefined, rematchInitiatedBy: undefined, rematchPlayersOnly: undefined };
+          this.meta = { ...this.meta, rematchTableId: undefined, rematchInitiatedBy: undefined, rematchSwapped: undefined, rematchPlayersOnly: undefined };
           this.put('meta', this.meta);
         }
         return Response.json({ ok: true });
@@ -1414,8 +1417,8 @@ export class MatchRoom extends DurableObject<Env> {
         }
       }
       if (op === 'rematch') {
-        const { tableId, initiatedBy, playersOnly } = (await req.json()) as { tableId: string; initiatedBy: string; playersOnly?: boolean };
-        this.meta = { ...this.meta, rematchTableId: tableId, rematchInitiatedBy: initiatedBy, ...(playersOnly ? { rematchPlayersOnly: true } : {}) };
+        const { tableId, initiatedBy, swapped, playersOnly } = (await req.json()) as { tableId: string; initiatedBy: string; swapped?: boolean; playersOnly?: boolean };
+        this.meta = { ...this.meta, rematchTableId: tableId, rematchInitiatedBy: initiatedBy, rematchSwapped: swapped || undefined, ...(playersOnly ? { rematchPlayersOnly: true } : {}) };
         this.put('meta', this.meta);
         this.invalidatePublicFrame();
         for (const ws of this.ctx.getWebSockets() as WebSocket[]) {
@@ -1783,10 +1786,10 @@ export class MatchRoom extends DurableObject<Env> {
           this.put('meta', this.meta);
           await this.ctx.storage.setAlarm(deadline);
           if (!alreadySent && activeHumans.length) {
-            const connected = this.connectedSeats();
-            const disconnected = activeHumans.filter((s) => !connected.has(s));
-            if (disconnected.length) {
-              this.notifyPush('low-time', disconnected, Math.max(0, deadline - nowMs));
+            const looking = this.seatsLooking();
+            const notLooking = activeHumans.filter((s) => !looking.has(s));
+            if (notLooking.length) {
+              this.notifyPush('low-time', notLooking, Math.max(0, deadline - nowMs));
             }
           }
           return;

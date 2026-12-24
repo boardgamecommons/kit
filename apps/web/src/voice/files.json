@@ -1,0 +1,6 @@
+{
+  "content.onnx": { "bytes": 24559463, "sha256": "9ec01dc237afae8ebb1a9d8a910d014990493cdcc6f7e7fcdb3c64f624178313", "from": "https://huggingface.co/djihuiyong/lavmic-meanvc2-onnx/resolve/8344ff8ef7aeb75bf255f242ca2aa143b607001a/conversion/content.int8.onnx" },
+  "dit.onnx": { "bytes": 18410812, "sha256": "1d2bb292220ac718efba40cf4fdf8175d330efd6273970774038b46a35682dea", "from": "https://huggingface.co/moonbox-dev/MeanVC2-ONNX/resolve/efb0d9bcca3c96511e7a120d2f0f10d73d479610/int8/dit_120ms.onnx" },
+  "vocoder.onnx": { "bytes": 8498430, "sha256": "8f1153cee321abc3e684744390f0f1c41848c9fa0038af34fc9be2ef0f4fc0f2", "from": "https://huggingface.co/moonbox-dev/MeanVC2-ONNX/resolve/efb0d9bcca3c96511e7a120d2f0f10d73d479610/int8/vocoder.onnx" },
+  "engine.wasm": { "bytes": 14848852, "sha256": "4b884c203b0fa48d057be3332c65513ff85aa3c5bddd6946acc0fab7ecda001d", "from": "https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort-wasm-simd-threaded.wasm" }
+}

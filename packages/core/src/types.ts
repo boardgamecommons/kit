@@ -240,4 +240,4 @@ export type ServerMessage =
   | { t: 'presence'; absent: Record<SeatId, Absence> }
   /** Another player's hand. Passed on and never kept. */
   | { t: 'hand'; seat: SeatId; hand: HandMoment }
-  | { t: 'rematch'; tableId: string; initiatedBy: string };
+  | { t: 'rematch'; tableId: string; initiatedBy: string; /** Everyone was moved round one seat. */ swapped?: boolean };

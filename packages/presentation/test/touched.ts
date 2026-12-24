@@ -29,18 +29,19 @@ export async function touched(o: TouchedGame): Promise<{ told: string[]; looked:
     const move = status.outcome ? null : await botMove(host, rec, seat);
     const frames = new Map<SeatId | null, Frame>();
     for (const s of [...seats, null]) frames.set(s, await frameFor(host, rec, s));
-    for (const narrow of [false, true]) {
-      const views = new Map([...frames].map(([s, frame]) => {
-        // The player about to move has chosen a move and not confirmed it, which nobody else may know either.
-        const scenes = [null, ...(s === seat ? [move] : [])].map((pending: Json) => o.model({ t: 'frame', frame, pending } as ToGame, narrow, null));
-        return [s, scenes.map((scene) => ({ scene, table: o.touch(scene, frame) }))] as const;
-      }));
+    const viewsOn = (narrow: boolean) => new Map([...frames].map(([s, frame]) => {
+      // The player about to move has chosen a move and not confirmed it, which nobody else may know either.
+      const scenes = [null, ...(s === seat ? [move] : [])].map((pending: Json) => o.model({ t: 'frame', frame, pending } as ToGame, narrow, null));
+      return [s, scenes.map((scene) => ({ scene, table: o.touch(scene, frame) }))] as const;
+    }));
+    const layouts = [viewsOn(false), viewsOn(true)];
+    const isChoice = (i: any) => i.moveIndex !== undefined || i.select !== undefined || i.selected;
+    for (const [k, views] of layouts.entries())
       for (const s of seats)
         for (const { scene, table } of views.get(s)!) {
-          const where = `${o.seed} seq ${rec.seq} ${s}${narrow ? ' phone' : ''}`;
+          const where = `${o.seed} seq ${rec.seq} ${s}${k ? ' phone' : ''}`;
           for (const i of scene.items) {
-            const choice = i.moveIndex !== undefined || i.select !== undefined || i.selected;
-            if (!choice && !o.secret(i)) continue;
+            if (!isChoice(i) && !o.secret(i)) continue;
             looked++;
             for (const [u, v] of [[0.5, 0.5], [0.02, 0.02], [0.98, 0.02], [0.02, 0.98], [0.98, 0.98]]) {
               const at = touchAt(table, s, i.x + i.w * u, i.y + i.h * v);
@@ -53,11 +54,22 @@ export async function touched(o: TouchedGame): Promise<{ told: string[]; looked:
               if (startsAt(table, s, x, y) && !at) told.push(`${where}: a gesture starts at ${x},${y}, which is private`);
               if (!at) continue;
               if ('on' in at) shared.add(at.on.split(':')[0]);
-              // Whatever is shared, everyone else can already see.
-              for (const other of [...seats, null]) if (other !== s && !spotOf(views.get(other)![0].table, s, at)) told.push(`${where}: ${JSON.stringify(at)} is not on the table of ${other ?? 'a spectator'}`);
+              // Whatever is shared, everyone else can already see, on a screen of either shape. Bare table never lands on something private
+              // or open to choose there, which would look like pointing at a move.
+              for (const [j, theirs] of layouts.entries())
+                for (const other of [...seats, null]) {
+                  if (other === s) continue;
+                  const view = theirs.get(other)![0];
+                  const spot = spotOf(view.table, s, at);
+                  const who = `${other ?? 'a spectator'}${j ? ' on a phone' : ''}`;
+                  if (!spot) told.push(`${where}: ${JSON.stringify(at)} is not on the table of ${who}`);
+                  else if (!('on' in at)) {
+                    const hit = view.scene.items.find((i: any) => (isChoice(i) || o.secret(i)) && spot.x > i.x && spot.y > i.y && spot.x < i.x + i.w && spot.y < i.y + i.h);
+                    if (hit) told.push(`${where}: bare table lands on ${hit.id} for ${who}`);
+                  }
+                }
             }
         }
-    }
     if (move === null) break;
     const res = await act(host, rec, seat, { kind: 'move', move });
     if (!res.ok) throw new Error(res.error);

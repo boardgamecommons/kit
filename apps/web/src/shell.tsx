@@ -3,7 +3,7 @@
 // @boardgamecommons/shell (ticket 62): a host mounts <Shell />; the Reference host's own page is main.tsx.
 import { Suspense, lazy, useCallback, useContext, useEffect, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { BOT_DIFFICULTIES, SEAT_SHAPES, applySettings, type BotDifficulty, type Frame, type GameOption, type OptionValues, type Platform, type ServerMessage, type Settings } from '@boardgamecommons/core';
-import { SEAT_LOST, api, asTester, clearHotSeats, lastNickname, loadHotSeats, openSocket, playsLocally, pushWarnLowTime, removeSeat, request, saveHotSeats, saveSeat, saveSettings, seats, setApiBase, setLocalPlay, setPushWarnLowTime, settings, startTable, testerId, updateSeatMeta, type ApiError, type LocalSeat, type OpenTableListing, type SeatEntry, type TableVisibility } from './store.ts';
+import { SEAT_LOST, api, asTester, clearHotSeats, lastNickname, lastSeatToken, loadHotSeats, openSocket, playsLocally, pushWarnLowTime, removeSeat, request, saveHotSeats, saveSeat, saveSettings, seats, setApiBase, setLocalPlay, setPushWarnLowTime, settings, startTable, testerId, updateSeatMeta, type ApiError, type LocalSeat, type OpenTableListing, type SeatEntry, type TableVisibility } from './store.ts';
 import { TURN_TIMER_PRESETS, computeSkewMs, formatCountdown, isLowTime, remainingTurnMs } from './turn-clock.ts';
 import { disablePushSubscriptions, ensurePushSubscription, getExistingPushSubscription, getPushSupport, pushSupportMessage, removeSeatPushSubscription, sendTestPushAlert, syncAllSeatPushSubscriptions, syncSeatPushSubscription } from './push.ts';
 import { goToTable } from './local/games.ts';
@@ -129,7 +129,7 @@ function HelpDialog({ game = 'harbour-watch', open, onClose }: { game?: string; 
             setSection('overview');
           }}
         >
-          {Object.values(SHELL_RULEBOOKS).map((rb) => (
+          {Object.values(SHELL_RULEBOOKS).filter((rb) => rb.listed !== false || rb.gameId === gameId).map((rb) => (
             <option key={rb.gameId} value={rb.gameId}>{rb.title} ({rb.seats})</option>
           ))}
         </select>
@@ -366,7 +366,8 @@ function SharedJoin({ tableId, onSeated }: { tableId: string; onSeated(s: LocalS
     e.preventDefault();
     setBusy(true);
     setError(null);
-    const r = await api('POST', `/tables/${tableId}/join`, { nickname: nickname.trim(), testerId: testerId() });
+    const from = await lastSeatToken(tableId, undefined, nickname);
+    const r = await api('POST', `/tables/${tableId}/join`, { nickname: nickname.trim(), testerId: testerId(), ...(from ? { from } : {}) });
     setBusy(false);
     if (r.error) setError(r);
     else onSeated({ token: r.token, nickname: nickname.trim(), id: r.seat });
@@ -1446,6 +1447,7 @@ function Settings() {
       cur.contrast !== s.contrast ||
       Boolean(cur.muted) !== Boolean(s.muted) ||
       cur.turnSound !== s.turnSound ||
+      cur.shareTouch !== s.shareTouch ||
       cur.notifications !== s.notifications ||
       cur.graphics !== s.graphics ||
       cur.vibration !== s.vibration
@@ -1457,6 +1459,7 @@ function Settings() {
         contrast: s.contrast,
         muted: Boolean(s.muted),
         turnSound: s.turnSound,
+        shareTouch: s.shareTouch,
         notifications: s.notifications,
         graphics: s.graphics,
         vibration: s.vibration,
@@ -1491,6 +1494,7 @@ function Settings() {
     window.dispatchEvent(new Event('bgc:panel'));
   };
   const turnSoundOn = s.turnSound !== false;
+  const shareTouchOn = s.shareTouch !== false;
   const toggleNotifications = async () => {
     setNotifHint('');
     setTestAlertStatus('');
@@ -1625,6 +1629,24 @@ function Settings() {
             className="toggle-switch"
             data-testid="setting-turn-sound"
             onClick={() => setS((cur) => ({ ...cur, turnSound: !(cur.turnSound !== false) }))}
+          >
+            <span className="toggle-track" aria-hidden="true">
+              <span className="toggle-thumb" />
+            </span>
+          </button>
+        </div>
+        <div className="settings-toggle">
+          <div className="settings-toggle-copy">
+            <span className="settings-toggle-label" id="setting-share-touch-label">Show my hand to others</span>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={shareTouchOn}
+            aria-labelledby="setting-share-touch-label"
+            className="toggle-switch"
+            data-testid="setting-share-touch"
+            onClick={() => setS((cur) => ({ ...cur, shareTouch: cur.shareTouch === false }))}
           >
             <span className="toggle-track" aria-hidden="true">
               <span className="toggle-thumb" />

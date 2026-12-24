@@ -182,3 +182,18 @@ test('updateSeatMeta persists outcome result, zero score, and endedAt in localSt
   }
 });
 
+
+test('a socket hung up while it connects closes once it opens, and is not listened to', async () => {
+  const { hangUp } = await import('../src/store.ts');
+  const socket = (readyState: number) => ({ readyState, closed: 0, onopen: null as (() => void) | null, onmessage: () => {}, onclose: () => {}, send() {}, close() { this.closed++; } });
+  const connecting = socket(0);
+  hangUp(connecting);
+  assert.equal(connecting.closed, 0, 'Firefox reports closing now as a failed connection');
+  assert.equal(connecting.onmessage, null);
+  assert.equal(connecting.onclose, null);
+  connecting.onopen!();
+  assert.equal(connecting.closed, 1);
+  const open = socket(1);
+  hangUp(open);
+  assert.equal(open.closed, 1);
+});
