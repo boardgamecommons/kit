@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Frame, GameEvent } from '@boardgamecommons/core';
-import { api, browser, createTable, push, root, waitYourTurn, withStack } from '../../../checks/lib.ts';
+import { api, browser, createTable, push, root, waitSeq, waitYourTurn, withStack } from '../../../checks/lib.ts';
 import { nearestTo, towards } from '../src/keys.ts';
 import type { Item } from '../src/scene.ts';
 import { newMoves } from '../src/speak.ts';
@@ -77,6 +77,7 @@ test('every Reference game plays by keyboard alone, keeps the keyboard on the bo
           const played = async () => (await api(stack, 'GET', `/api/v1/tables/${tableId}/log`)).body.log.filter((e: { seat: string }) => e.seat === 's0').length;
           for (let n = 1; n <= moves; n++) {
             await waitYourTurn(page);
+            const seq = Number(await page.locator('[data-testid=seat-view]').getAttribute('data-seq'));
             // Hearts asks for three cards first.
             for (let i = 0; (await played()) < n; i++) {
               assert.ok(i < 60, `${name}, move ${n}: the arrow keys never reached a legal move`);
@@ -103,6 +104,8 @@ test('every Reference game plays by keyboard alone, keeps the keyboard on the bo
               if (keys[0] === 'Enter') await game.waitForFunction(() => document.activeElement?.ariaPressed === 'true');
               else if ((await on()) === was) await page.keyboard.press(keys[1]);
             }
+            // The host has the move before the page shows it: until then the table still offers the turn just taken.
+            await waitSeq(page, seq + 1, Infinity);
           }
           await waitYourTurn(page);
           assert.ok(await on(), `${name}: the keyboard is still on the board`);

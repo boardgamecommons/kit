@@ -69,3 +69,31 @@ test('every seat has its figure, and none covers what a player reads', { timeout
     }
   });
 });
+
+test('the lobby and the seat list show the same figures as the game, and none at an open seat', { timeout: 90_000 }, async () => {
+  await withStack(async (stack) => {
+    const { linkToken } = await push(stack, join(root, 'packages/games/hearts'));
+    const { tableId, joinUrl } = await createTable(stack, linkToken, 4, [2, 3]);
+    const b = await browser();
+    try {
+      const page = await b.newPage({ viewport: { width: 390, height: 844 } });
+      await page.goto(joinUrl);
+      await page.locator('input[name=nickname]').fill('Priya');
+      await page.keyboard.press('Enter');
+      const lobby = page.locator('[data-testid=waiting-lobby]');
+      await lobby.locator('.seat-figure svg').nth(2).waitFor();
+      assert.equal(await lobby.locator('.lobby-seat.open .seat-figure').count(), 0, 'nobody sits at the open seat');
+      assert.equal(await lobby.locator('.seat-figure .key').count(), 2, 'only the bots have a key');
+      await sit(stack, tableId, LONG);
+      const board = page.frameLocator('iframe').locator('.figure');
+      await board.nth(3).waitFor();
+      await page.locator('[aria-controls=table-drawer]').click();
+      const seats = page.locator('[data-testid=seat] .seat-figure');
+      await seats.nth(3).locator('svg').waitFor();
+      const ids = (e: Element[]) => e.map((x) => (x as HTMLElement).dataset.figure).sort();
+      assert.deepEqual(await seats.evaluateAll(ids), await board.evaluateAll(ids));
+    } finally {
+      await b.close();
+    }
+  });
+});

@@ -13,7 +13,7 @@ import { Labels } from './labels.tsx';
 import { isDarkSurface, paintSurface, surfaceColour, type Surface } from './materials.ts';
 import { Mirror, place, type Aim } from './mirror.tsx';
 import { TRAVEL } from './motion.ts';
-import { motionOff, motionSpeed } from './paint.ts';
+import { motionOff, motionSpeed } from './motion-setting.ts';
 import type { Draw, StageProps } from './pixi-stage.tsx';
 import { pointFocus, type Point } from './point.ts';
 import { Pointed } from './pointed.tsx';
