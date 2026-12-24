@@ -13,6 +13,7 @@ import { LessonPanel } from './lesson.tsx';
 import { isCapError, RecoveryPanel } from './recovery.tsx';
 import { computeSkewMs, formatCountdown, formatTurnDuration, isLowTime, notifyTurn, playTurnChime, remainingTurnMs } from './turn-clock.ts';
 import { inviteAvailability, type TableSeatInfo } from './seats.ts';
+import { useBackCloses } from './back.ts';
 import { onFrame, onKeep, posted, type Picked } from './pick.ts';
 import { createPace, type Pace } from './pace.ts';
 import { mergeFrameMessage, mergeSpectatorFrame, shouldAckMove } from './frame-sync.ts';
@@ -72,6 +73,9 @@ function formatChatTime(ts: number): string {
 
 /** What a room means when it sends no chat settings. */
 const USUAL_CHAT: ChatSettings = { filter: true, filterLocked: false, reactionsOnly: false };
+
+/** How long a connection may say nothing after the page asks, before another is opened. */
+const SILENT_MS = 2500;
 
 /** The seat's live frame. A move stays unacknowledged until the log shows it or the server refuses it,
  * and is resent with the same clientMoveId on every reconnect; the room applies an id once (T-5). */
@@ -159,12 +163,15 @@ function useSeat(
     setChatError('');
     const st = s.current;
     let delay = 250;
-    let timer: ReturnType<typeof setTimeout>;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let check: ReturnType<typeof setTimeout> | undefined;
+    let heard = 0;
     const ack = () => {
       st.unacked = null;
       setBusy(false);
     };
     const open = () => {
+      timer = undefined;
       const ws = openSocket(tableId, token);
       st.ws = ws;
       let opened = false;
@@ -179,6 +186,7 @@ function useSeat(
         if (st.unacked) ws.send(JSON.stringify(st.unacked.msg));
       };
       ws.onmessage = (e) => {
+        heard = Date.now();
         const m = JSON.parse(e.data) as ServerMessage;
         if (m.t === 'lobby') {
           st.frame = null;
@@ -251,9 +259,37 @@ function useSeat(
       };
     };
     open();
+    const openNow = () => {
+      clearTimeout(timer);
+      delay = 250;
+      open();
+    };
+    /** The page is looked at again, or the network is back. A phone that slept can hold a connection that died without a word, so ask on it, and
+     * open another if nothing answers. */
+    const wake = () => {
+      if (stopped || document.hidden || isLocal(tableId)) return;
+      if (timer !== undefined) return openNow();
+      const ws = st.ws!;
+      if (ws.readyState !== WebSocket.OPEN) return;
+      const asked = Date.now();
+      ws.send(JSON.stringify({ t: 'sync' }));
+      clearTimeout(check);
+      check = setTimeout(() => {
+        if (stopped || heard >= asked || st.ws !== ws || ws.readyState !== WebSocket.OPEN) return;
+        ws.onclose = ws.onmessage = null;
+        ws.close();
+        setOnline(false);
+        openNow();
+      }, SILENT_MS);
+    };
+    document.addEventListener('visibilitychange', wake);
+    window.addEventListener('online', wake);
     return () => {
       stopped = true;
+      document.removeEventListener('visibilitychange', wake);
+      window.removeEventListener('online', wake);
       clearTimeout(timer);
+      clearTimeout(check);
       pace.current!.stop();
       if (st.ws) hangUp(st.ws);
     };
@@ -958,6 +994,13 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
   };
   const shown = frame && shownSeq === frame.seq ? frame : null; // seq and turn show once the game frame has drawn this frame (T-5)
   const yourTurn = !!shown && !shown.outcome && !leftTable && shown.seat !== null && shown.activeSeats.includes(shown.seat);
+  // A drop that mends at once is not worth saying.
+  const [cutOff, setCutOff] = useState(false);
+  useEffect(() => {
+    if (online) return setCutOff(false);
+    const say = setTimeout(() => setCutOff(true), 1000);
+    return () => clearTimeout(say);
+  }, [online]);
   const hasTimer = Boolean(frame && !frame.outcome && !revoked && typeof frame.turnDeadlineMs === 'number');
   const remainingMs = hasTimer ? remainingTurnMs(frame!.turnDeadlineMs!, nowMs, skewMs) : null;
   const lowTime = remainingMs !== null && isLowTime(remainingMs, info?.turnSeconds);
@@ -991,15 +1034,18 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
   }, [yourTurn, frame?.outcome, revoked, gameTitle, tableId, invitedTo]);
 
   useEffect(() => {
-    if (!shown || revoked) return;
-    if (prevYourTurnRef.current === false && yourTurn) {
+    // A hidden page draws nothing, so there the newest frame counts before the game has shown it.
+    const now = shown ?? (document.hidden ? frame : null);
+    if (!now || revoked) return;
+    const mine = !now.outcome && !leftTable && now.seat !== null && now.activeSeats.includes(now.seat);
+    if (prevYourTurnRef.current === false && mine) {
       const s = settings();
       playTurnChime(s, 'turn');
-      // The room sends a push only to a seat with no open connection, so this tab must still speak for itself.
-      notifyTurn(tableId, shown.version.split('@')[0] ?? '', s);
+      // A player who takes no pushes still hears from this tab. One who does gets a single alert, because the two share a tag.
+      notifyTurn(tableId, now.version.split('@')[0] ?? '', s);
     }
-    prevYourTurnRef.current = yourTurn;
-  }, [shown, yourTurn, revoked, tableId]);
+    prevYourTurnRef.current = mine;
+  }, [shown, frame, leftTable, revoked, tableId]);
 
   useEffect(() => {
     if (!yourTurn || !lowTime || !hasTimer || frame?.turnDeadlineMs === undefined) return;
@@ -1033,8 +1079,12 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
     }
   }, [frame]);
   const waitingLabel = () => {
-    if (!frame || !frame.activeSeats.length) return 'the table';
-    const names = frame.activeSeats.map(name);
+    const on = shown ?? frame;
+    if (!on || !on.activeSeats.length) return 'the table';
+    // Your own turn is told once the table shows it.
+    const others = on.activeSeats.filter((seat) => seat !== on.seat);
+    if (!others.length) return 'the table';
+    const names = others.map(name);
     if (names.every((n) => n === 'Open seat')) return names.length === 1 ? 'an open seat' : `${names.length} open seats`;
     return names.join(', ');
   };
@@ -1450,6 +1500,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
     return () => window.removeEventListener('keydown', onKey);
   }, [message, drawerOpen, toolsOpen, settingsOpen, setMessage]);
 
+  useBackCloses(overlayDrawer, () => setDrawer(false));
   useModalIsolation({
     id: 'table-drawer',
     active: overlayDrawer,
@@ -1690,7 +1741,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
       <h1
         ref={bannerRef}
         tabIndex={-1}
-        className={`banner${yourTurn ? ' mine' : ''}${confirmReady ? ' ready' : ''}${spectating ? ' spectating' : ''}`}
+        className={`banner${yourTurn && !cutOff ? ' mine' : ''}${confirmReady && !cutOff ? ' ready' : ''}${spectating ? ' spectating' : ''}`}
         data-testid="seated"
         data-spectating={spectating || undefined}
         data-replay={replayMode || undefined}
@@ -1710,12 +1761,11 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
           </span>
         )}
         {hudInfo?.badge && !revokedReason && frame && !frame.outcome && (
-          <span className="banner-badge">{hudInfo.badge}</span>
+          <><span className="banner-badge">{hudInfo.badge}</span> </>
         )}
         <span className="banner-text">
-          {banner}
-          {waitedAbsence && online && !revokedReason && <span className="sub" data-testid="waiting-absent"> · {ABSENCE_WORDS[waitedAbsence]}</span>}
-          {!online && !revokedReason && !(loadError && !info) && <span className="sub"> Reconnecting…</span>}
+          {cutOff && !revokedReason && !(loadError && !info) ? 'Reconnecting…' : banner}
+          {waitedAbsence && online && !cutOff && !revokedReason && <span className="sub" data-testid="waiting-absent"> · {ABSENCE_WORDS[waitedAbsence]}</span>}
         </span>
       </h1>
       {lobby && !frame && lobbyTurnDuration && !revokedReason && (
@@ -1789,6 +1839,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
             <svg className="icon" viewBox="0 0 20 20" width="18" height="18" fill="currentColor" aria-hidden="true">
               <circle cx="4" cy="10" r="1.6" /><circle cx="10" cy="10" r="1.6" /><circle cx="16" cy="10" r="1.6" />
             </svg>
+            <span className="sr-only">Table tools</span>
           </button>
           {toolsOpen && (
             <div id="game-tools-menu" ref={toolsMenuRef} className="tools-menu" role="group" aria-label="Table tools">
