@@ -1,6 +1,8 @@
 // The Board Game Commons rules contract (PRD C-1) and the wire protocol between client and room.
 // Game code is pure: no I/O, no clocks, no Math.random. The kernel owns seats, seeds and views.
 
+import type { FigureId } from './figures.ts';
+
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 export type SeatId = string;
 
@@ -141,6 +143,8 @@ export interface Frame {
   botDifficulty?: BotDifficulty;
   /** Optional display names per seat (nicknames from the room). Never passed to game rules. */
   seatNames?: Record<SeatId, string>;
+  /** The figures players chose (figureOf gives every other seat's). Left out when nobody has chosen. Never passed to game rules. */
+  figures?: Record<SeatId, FigureId>;
   activeSeats: SeatId[];
   /** Human seats that have missed a turn clock and may be expelled into a bot. */
   timedOutSeats?: SeatId[];
@@ -152,6 +156,8 @@ export interface Frame {
   outcome: Outcome | null;
   turnDeadlineMs?: number;
   serverNowMs?: number;
+  /** The number of the room's last action, on a player's frame. A move sent with it is dropped if the seat has acted since. */
+  rev?: number;
 }
 
 export type Action = { kind: 'move'; move: Json; clientMoveId?: string } | { kind: 'undo' } | { kind: 'abandon' };
@@ -187,14 +193,28 @@ export interface ChatSettings {
   reactionsOnly: boolean;
 }
 
+/** Where a player's finger is. Seats see the table from their own sides, so it is on a thing by the name that thing has on every screen, or
+ * a place on the bare table measured from the player's own side, where 1 is the edge. */
+export type Touch = { on: string } | { x: number; y: number };
+
+/** What a player does with a hand on the table. A touch of null takes the hand away. */
+export type HandMoment = { t: 'touch'; at: Touch | null } | { t: 'knock'; at: Touch } | { t: 'wave' };
+
+/** A seated player who isn't looking: their page is hidden, or no page of theirs is connected. */
+export type Absence = 'away' | 'offline';
+
 // Wire protocol, JSON over one WebSocket per seat.
 export type ClientMessage =
-  | { t: 'move'; move: Json; clientMoveId: string }
-  | { t: 'undo' }
+  | { t: 'move'; move: Json; clientMoveId: string; rev?: number }
+  | { t: 'undo'; rev?: number }
   | { t: 'sync' }
   | { t: 'abandon' }
   | { t: 'chat'; text: string; clientMessageId: string }
-  | { t: 'reaction'; reaction: ReactionId };
+  | { t: 'reaction'; reaction: ReactionId }
+  | { t: 'figure'; figure: FigureId }
+  /** Whether this page is on show. A connection that never says so is. */
+  | { t: 'presence'; status: 'here' | 'away' }
+  | HandMoment;
 
 export interface LobbyState {
   version: string;
@@ -202,11 +222,13 @@ export interface LobbyState {
   seats: SeatId[];
   bots: SeatId[];
   seatNames: Record<SeatId, string>;
+  figures?: Record<SeatId, FigureId>;
   turnSeconds?: number;
 }
 
 export type ServerMessage =
-  | { t: 'frame'; frame: Frame; logFromSeq?: number }
+  /** `dropped`: this move came too late, because the same seat had acted in another browser. */
+  | { t: 'frame'; frame: Frame; logFromSeq?: number; dropped?: string }
   | { t: 'lobby'; lobby: LobbyState }
   | { t: 'error'; error: string; clientMoveId?: string; clientMessageId?: string }
   | { t: 'revoked'; reason: string; kind?: 'withdrawn' | 'bot_takeover' }
@@ -214,4 +236,8 @@ export type ServerMessage =
   | { t: 'chat-history'; messages: ChatMessage[] }
   | { t: 'chat-settings'; settings: ChatSettings }
   | { t: 'reaction'; event: ReactionEvent }
+  /** Everyone who came to the table and isn't looking at it now. A connection that hears nothing has nobody to name. */
+  | { t: 'presence'; absent: Record<SeatId, Absence> }
+  /** Another player's hand. Passed on and never kept. */
+  | { t: 'hand'; seat: SeatId; hand: HandMoment }
   | { t: 'rematch'; tableId: string; initiatedBy: string };

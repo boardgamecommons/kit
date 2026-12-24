@@ -11,6 +11,7 @@ import { isRefused } from './filter.ts';
 import { checkHealth } from './health.ts';
 import { REQUEST_HEADER, fault, log, requestId, type Counts } from './log.ts';
 import { keepDays, keepDaysProblem, lastSweep, setKeepDays } from './retention.ts';
+import { playerCalls, readTesterId } from './players.ts';
 import { MAX_PUSH_SUBSCRIPTIONS_PER_SEAT, dispatchPushForTable, ensureVapidKeys, validatePushSubscription, type PushRuntime } from './push.ts';
 
 /** An admission problem; the seed and move are missing when the sandbox itself failed. */
@@ -85,11 +86,6 @@ const makeRecoveryCode = () => {
 const MONTHLY_TABLES = 500;
 const monthStart = (now = new Date()) => Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), 1);
 const nextMonthStart = (now = new Date()) => new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + 1, 1)).toISOString();
-const parseTesterId = (raw: unknown): string | null => {
-  if (typeof raw !== 'string') return null;
-  const trimmed = raw.trim().slice(0, 128);
-  return trimmed ? trimmed : null;
-};
 /** Who is asking, on a request with no body. Kept out of the address, which may be logged. */
 export const TESTER_HEADER = 'x-bgc-tester';
 const WAITLIST_TIERS = new Set(['creator_pro', 'host_pass']);
@@ -269,7 +265,7 @@ async function answer(req: Request, ctx: ApiCtx, request: string, seen: Seen): P
         throw new HttpError(503, 'The table could not be reached. Please try again shortly.');
       }
     };
-    const asking = parseTesterId(req.headers.get(TESTER_HEADER));
+    const asking = readTesterId(req.headers.get(TESTER_HEADER));
     const bearer = /^Bearer (\S+)$/.exec(req.headers.get('authorization') ?? '')?.[1];
     const hosted = ctx.hosted;
     const isAdmin = !!hosted?.adminSecret && !!bearer && timingSafeEqual(sha256(bearer), sha256(hosted.adminSecret));
@@ -461,7 +457,7 @@ async function answer(req: Request, ctx: ApiCtx, request: string, seen: Seen): P
         const options = declared.length ? chosen.values : undefined;
         // The seat is taken by a second call. A name that call would refuse must not leave an empty table behind.
         if (typeof nickname === 'string' && isRefused(nickname.trim().slice(0, 40), 'name')) throw new HttpError(400, 'That name has a word this table doesn’t allow. Choose another.', { code: 'NAME_REFUSED' });
-        const testerId = parseTesterId(rawTesterId);
+        const testerId = readTesterId(rawTesterId);
         // Validate tester-cap eligibility before creating a table so a 403 never leaves an orphaned table or consumes monthly quota.
         if (catalog.testers(linkToken) >= testerLimit() && (!testerId || !catalog.hasTester(linkToken, testerId))) {
           throw new HttpError(403, `This private link has reached its ${testerLimit()}-tester invite limit.`, {
@@ -533,7 +529,8 @@ async function answer(req: Request, ctx: ApiCtx, request: string, seen: Seen): P
             }
           : {};
         // A caller who sends a seat token also learns which seat it still holds, if any.
-        const held = bearer ? { seat: catalog.seatFor(t.table_id, bearer) ?? null } : {};
+        const holder = bearer ? catalog.players.holder(t.table_id, bearer) : undefined;
+        const held: { seat?: string | null; linked?: true } = bearer ? { seat: holder?.seat ?? null, ...(holder?.playerId ? { linked: true } : {}) } : {};
         // Only from a seat here, or a blocker could look for somebody under a new name at tables they are not at.
         const blocked = asking && held.seat ? { blocked: Object.fromEntries(catalog.blockedSeats(asking, t.table_id).map((b) => [b.seat, b.block_id])) } : {};
         // The link token also opens the creator's dashboard, so a table strangers can find, or its rematch, does not carry it.
@@ -606,10 +603,18 @@ async function answer(req: Request, ctx: ApiCtx, request: string, seen: Seen): P
       case 'POST tables/:id/join': {
         const t = table(parts[1]);
         const v = liveVersion(t.version_id);
-        const { nickname, testerId: rawTesterId, from } = await readJson(req, 10_000);
+        const { nickname, testerId: rawTesterId, figure, from } = await readJson(req, 10_000);
         const name = typeof nickname === 'string' ? nickname.trim().slice(0, 40) : '';
         if (!name) throw new HttpError(400, 'Choose a nickname to join.');
-        const testerId = parseTesterId(rawTesterId);
+        const testerId = readTesterId(rawTesterId);
+        // At a rematch, a player's token from the last table says which seat was theirs, and whose account it is in.
+        const last = typeof from === 'string' && t.held ? catalog.rematchOf(t.table_id) : undefined;
+        const was = last && catalog.players.holder(last, from);
+        const { playerId, deviceId } = was || {};
+        /** For a player with an account who is already here on another device: this browser's own way in to that seat. */
+        const seatHere = async () => (playerId && deviceId ? playerCalls(ctx).openSeat(playerId, deviceId, t.table_id, testerId) : null);
+        const already = await seatHere();
+        if (already) return send(200, { seat: already.seat, token: already.token, gameName: v.name });
         if (catalog.testers(t.link_token) >= testerLimit() && (!testerId || !catalog.hasTester(t.link_token, testerId))) {
           throw new HttpError(403, `This private link has reached its ${testerLimit()}-tester invite limit.`, {
             code: 'TESTER_CAP_REACHED',
@@ -623,12 +628,13 @@ async function answer(req: Request, ctx: ApiCtx, request: string, seen: Seen): P
         const bots = new Set<number>(JSON.parse(table(t.table_id).bots)); // read again: it may have changed while the body arrived
         const taken = new Set(catalog.seatsAt(t.table_id).map((s) => s.seat));
         const open = Array.from({ length: t.seats }, (_, i) => i).filter((i) => !bots.has(i) && !taken.has(`s${i}`));
-        // A rematch keeps each player's seat. Their token from the last table says which was theirs.
         const held: Record<string, string> = JSON.parse(table(t.table_id).held ?? '{}');
-        const last = typeof from === 'string' && t.held ? catalog.rematchOf(t.table_id) : undefined;
-        const was = last && catalog.seatFor(last, from);
-        const mine = was && Object.keys(held).find((s) => held[s] === was);
-        if (mine && taken.has(mine)) throw new HttpError(409, 'You already have a seat in this rematch.', { code: 'ALREADY_SEATED' });
+        const mine = was && Object.keys(held).find((s) => held[s] === was.seat);
+        if (mine && taken.has(mine)) {
+          const now = await seatHere(); // their other device may have sat down a moment ago
+          if (now) return send(200, { seat: now.seat, token: now.token, gameName: v.name });
+          throw new HttpError(409, 'You already have a seat in this rematch.', { code: 'ALREADY_SEATED' });
+        }
         const free = mine ? Number(mine.slice(1)) : open.find((i) => !held[`s${i}`]) ?? (Date.now() - t.created > KEEP_SEATS_MS ? open[0] : undefined);
         if (free === undefined && open.length)
           throw new HttpError(409, 'The open seats are kept for players from the last game.', { code: 'SEATS_KEPT', openTableId: openTableLike(t, testerId) });
@@ -641,7 +647,8 @@ async function answer(req: Request, ctx: ApiCtx, request: string, seen: Seen): P
         limit('joins', { browser: testerId, link: t.link_token });
         const seatToken = token();
         catalog.addSeat({ token: seatToken, table_id: t.table_id, seat: `s${free}`, nickname: name, link_token: t.link_token, tester_id: testerId });
-        const roomRes = await roomOrUndo(t.table_id, 'seatname', { seat: `s${free}`, nickname: name }, () => catalog.dropSeat(t.table_id, `s${free}`));
+        if (playerId && deviceId) catalog.players.claim(playerId, { deviceId, testerId }, { tableId: t.table_id, token: seatToken }, Date.now());
+        const roomRes = await roomOrUndo(t.table_id, 'seatname', { seat: `s${free}`, nickname: name, figure }, () => catalog.dropSeat(t.table_id, `s${free}`));
         if (roomRes.status !== 200) {
           catalog.dropSeat(t.table_id, `s${free}`);
           throw new HttpError(roomRes.status, roomRes.body?.error ?? 'That seat could not be taken. Please try again.', { code: roomRes.body?.code });
@@ -677,15 +684,17 @@ async function answer(req: Request, ctx: ApiCtx, request: string, seen: Seen): P
         const t = table(parts[1]);
         const { token: seatToken, seat: target, testerId: rawTesterId } = await readJson(req, 10_000);
         const { seat } = activeHumanSeat(t, seatToken, 'Only a player seated at this table can block someone at it.');
-        const testerId = parseTesterId(rawTesterId);
+        const testerId = readTesterId(rawTesterId);
         if (!testerId) throw new HttpError(400, 'Send the testerId this browser joins tables with.');
         const info = typeof target === 'string' ? catalog.seatInfoBySeat(t.table_id, target) : undefined;
         if (!info) throw new HttpError(404, 'No player has that seat.');
-        const blocked = catalog.testerAt(t.table_id, target);
-        if (target === seat || blocked === testerId) throw new HttpError(400, 'That seat is yours.');
+        const blocked = catalog.players.blockIdentity(t.table_id, target);
+        const mine = catalog.players.identities(testerId);
+        if (target === seat || (blocked && (mine.includes(blocked.id) || blocked.browser === testerId))) throw new HttpError(400, 'That seat is yours.');
         if (!blocked) throw new HttpError(409, 'This player can’t be blocked. You can still mute them.');
         limit('blocks', { browser: testerId, link: t.link_token });
-        return send(200, { id: catalog.block(testerId, blocked, info.nickname, token()), seat: target });
+        const by = catalog.players.isLinked(t.table_id, seat) ? catalog.players.blockIdentity(t.table_id, seat)!.id : testerId;
+        return send(200, { id: catalog.block(by, blocked.id, info.nickname, token(), blocked.browser), seat: target });
       }
       case 'GET blocks': {
         if (!asking) throw new HttpError(400, `Send ${TESTER_HEADER}, the id this browser joins tables with.`);
@@ -750,6 +759,7 @@ async function answer(req: Request, ctx: ApiCtx, request: string, seen: Seen): P
         limit('recovery', seatVisitor(catalog, t.table_id, activeHumanSeat(t, seatToken, denied).seat));
         await settleSeats(t.table_id);
         const { seat } = activeHumanSeat(table(t.table_id), seatToken, denied);
+        if (catalog.players.isLinked(t.table_id, seat)) throw new HttpError(409, 'This seat is in your account. Sign in on the other device to open it there.', { code: 'SEAT_LINKED' });
         const now = Date.now();
         const expiresAt = now + RECLAIM_TTL_MS;
         const reclaimToken = token();
@@ -777,7 +787,7 @@ async function answer(req: Request, ctx: ApiCtx, request: string, seen: Seen): P
         // Only a short code can be guessed; a link's token can't, so nobody's guesses may block it.
         if (!rawToken && catalog.reclaimAttemptCount(t.table_id, now - RECLAIM_WINDOW_MS) >= RECLAIM_RATE_LIMIT)
           throw new HttpError(429, 'Too many failed seat recovery attempts for this table. Please wait before trying again.', { retryAfter: RECLAIM_WINDOW_MS / 1000 });
-        const visitor = { browser: parseTesterId(body.testerId), link: t.link_token };
+        const visitor = { browser: readTesterId(body.testerId), link: t.link_token };
         if (!rawToken) limit('recovery', visitor);
         const hash = sha256(rawToken || rawCode).toString('hex');
         const kind = rawToken ? 'token' : 'code';
@@ -804,6 +814,8 @@ async function answer(req: Request, ctx: ApiCtx, request: string, seen: Seen): P
           if (isBotSeat(now, targetSeat)) throw new HttpError(400, 'Bot seats do not have a player recovery link.');
           const info = catalog.seatInfoBySeat(t.table_id, targetSeat);
           if (!info) throw new HttpError(404, 'That seat is not occupied.');
+          // Or the host of a table could take a signed-in player's hand.
+          if (catalog.players.isLinked(t.table_id, targetSeat)) throw new HttpError(409, 'This player gets their seat back by signing in.', { code: 'SEAT_LINKED' });
           return info;
         };
         check();
@@ -875,7 +887,7 @@ async function answer(req: Request, ctx: ApiCtx, request: string, seen: Seen): P
         liveVersion(t.version_id);
         const body = await readJson(req, 10_000);
         const seatToken = typeof body.token === 'string' ? body.token : bearer;
-        const seat = typeof seatToken === 'string' ? catalog.seatFor(t.table_id, seatToken) : undefined;
+        const { seat, deviceId } = (typeof seatToken === 'string' && catalog.players.holder(t.table_id, seatToken)) || {};
         if (!seat) throw new HttpError(403, 'Only a player seated at this table can subscribe to push alerts.');
         const validated = validatePushSubscription(body.subscription);
         if (!validated.ok) throw new HttpError(400, validated.error);
@@ -887,6 +899,7 @@ async function answer(req: Request, ctx: ApiCtx, request: string, seen: Seen): P
           p256dh: validated.value.keys.p256dh,
           auth: validated.value.keys.auth,
           warn_low_time: warnLowTime,
+          device_id: deviceId,
         }, MAX_PUSH_SUBSCRIPTIONS_PER_SEAT);
         if (!saved) {
           throw new HttpError(429, `Each seat can have at most ${MAX_PUSH_SUBSCRIPTIONS_PER_SEAT} push subscriptions at a table. Remove an older device before adding another.`);
@@ -897,10 +910,10 @@ async function answer(req: Request, ctx: ApiCtx, request: string, seen: Seen): P
         const t = table(parts[1]);
         const body = await readJson(req, 10_000);
         const seatToken = typeof body.token === 'string' ? body.token : bearer;
-        const seat = typeof seatToken === 'string' ? catalog.seatFor(t.table_id, seatToken) : undefined;
+        const { seat, deviceId } = (typeof seatToken === 'string' && catalog.players.holder(t.table_id, seatToken)) || {};
         if (!seat) throw new HttpError(403, 'Only a player seated at this table can remove push alerts.');
         const endpoint = typeof body.endpoint === 'string' && body.endpoint.trim() ? body.endpoint.trim() : undefined;
-        const deleted = catalog.deletePushSubscription(t.table_id, seat, endpoint);
+        const deleted = catalog.deletePushSubscription(t.table_id, seat, endpoint, deviceId);
         return send(200, { ok: true, deleted });
       }
       case 'POST tables/:id/push-test': {
@@ -1043,7 +1056,7 @@ async function answer(req: Request, ctx: ApiCtx, request: string, seen: Seen): P
           throw new HttpError(400, 'Enter a valid email address to join the waitlist.');
         if (typeof tier !== 'string' || !WAITLIST_TIERS.has(tier))
           throw new HttpError(400, 'Choose Creator Pro or Host Pass.');
-        limit('waitlist', { browser: parseTesterId(testerId) });
+        limit('waitlist', { browser: readTesterId(testerId) });
         const outcome = catalog.addWaitlist(
           { contact, tier: tier as 'creator_pro' | 'host_pass' },
           { maxRows: WAITLIST_MAX_ROWS, rateLimit: hosted ? Infinity : WAITLIST_RATE_LIMIT, windowMs: WAITLIST_WINDOW_MS },

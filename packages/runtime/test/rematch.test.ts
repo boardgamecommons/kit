@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { join as pathJoin } from 'node:path';
 import { test } from 'node:test';
 import { api, browser, createTable, join, push, root, Seat, withStack } from '../../../checks/lib.ts';
+import { openCatalog } from '../src/catalog-node.ts';
 
 async function finishHexMatch(stack: Parameters<typeof createTable>[0], tableId: string, t0: string, t1: string) {
   const s0 = new Seat(stack, tableId, t0);
@@ -174,6 +177,43 @@ test("a rematch keeps each player's seat for them, moves everyone round when ask
     assert.equal((await sit(third, { nickname: 'Maya', from: p0.token })).body.code, 'SEATS_KEPT', 'a token from two tables ago');
     assert.equal((await sit(third, { nickname: 'Maya', from: maya.token })).body.seat, 's1');
     assert.doesNotMatch(JSON.stringify((await info(third)).session), /Maya|Alex/);
+  });
+});
+
+test('a signed-in player keeps their seat in the rematch on each of their devices, and it stays in their account', async () => {
+  await withStack(async (stack) => {
+    const { linkToken } = await push(stack, `${root}/packages/games/hex`);
+    const { tableId } = await createTable(stack, linkToken, 2);
+    const p0 = await join(stack, tableId, 'Maya');
+    const p1 = await join(stack, tableId, 'Alex');
+    await finishHexMatch(stack, tableId, p0.token, p1.token);
+    const catalog = openCatalog(pathJoin(stack.dataDir, 'catalog.sqlite'));
+    try {
+      const [player, laptop, phone, tablet, now] = [randomUUID(), randomUUID(), randomUUID(), 'tablet'.repeat(4), Date.now()];
+      const onPhone = randomUUID().replaceAll('-', '');
+      const onTablet = randomUUID().replaceAll('-', '');
+      assert.equal(catalog.players.claim(player, { deviceId: laptop }, { tableId, token: p0.token }, now), 'linked');
+      for (const [deviceId, token] of [[phone, onPhone], [tablet, onTablet]]) assert.equal(catalog.players.open(player, { deviceId }, tableId, token, now)?.seat, 's0');
+
+      const next = (await api(stack, 'POST', `/api/v1/tables/${tableId}/rematch`, { token: onPhone, swap: true })).body.tableId as string;
+      const sit = (from: string, nickname = 'Maya') => api(stack, 'POST', `/api/v1/tables/${next}/join`, { nickname, from });
+      // Both devices press at once: one seat, and a token each.
+      const both = await Promise.all([sit(p0.token), sit(onPhone)]);
+      assert.deepEqual(both.map((r) => [r.status, r.body.seat]), [[200, 's1'], [200, 's1']], JSON.stringify(both.map((r) => r.body.error)));
+      assert.notEqual(both[0].body.token, both[1].body.token);
+      assert.deepEqual(both.map((r) => catalog.players.holder(next, r.body.token)).map((h) => [h?.seat, h?.playerId, h?.deviceId]), [['s1', player, laptop], ['s1', player, phone]]);
+
+      // A device that was signed out has no kept seat, and the guest across the table is still a guest.
+      catalog.players.endDevice(tablet, Date.now());
+      assert.equal((await sit(onTablet)).body.code, 'SEATS_KEPT');
+      const alex = (await sit(p1.token, 'Alex')).body;
+      assert.equal(alex.seat, 's0');
+      assert.equal(catalog.players.holder(next, alex.token)?.playerId, null);
+      // The table is full now, which is no reason to keep the player's own device out.
+      assert.equal((await sit(onPhone)).body.seat, 's1');
+    } finally {
+      catalog.close();
+    }
   });
 });
 

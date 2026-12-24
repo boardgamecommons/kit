@@ -222,7 +222,7 @@ export type TableSocket = {
   readonly readyState: number;
   onopen: (() => void) | null;
   onmessage: ((e: { data: string }) => void) | null;
-  onclose: ((e: { code: number }) => void) | null;
+  onclose: ((e: { code: number; reason?: string }) => void) | null;
   send(data: string): void;
   close(): void;
 };
@@ -232,7 +232,7 @@ export class LocalSocket implements TableSocket {
   readyState: number = WebSocket.CONNECTING;
   onopen: (() => void) | null = null;
   onmessage: ((e: { data: string }) => void) | null = null;
-  onclose: ((e: { code: number }) => void) | null = null;
+  onclose: ((e: { code: number; reason?: string }) => void) | null = null;
   private tableId: string;
 
   constructor(tableId: string) {
@@ -315,7 +315,7 @@ async function tidy() {
     if (t.lesson) continue; // a lesson is opened from its game, and is not listed with the player's tables
     if (savedSeats()[t.tableId]) continue;
     await job(t.tableId, async () => {
-      if (!savedSeats()[t.tableId] && (await mustRead('tables', t.tableId))) saveSeat(t.tableId, TOKEN, t.nickname, t.gameName, false);
+      if (!savedSeats()[t.tableId] && (await mustRead('tables', t.tableId))) saveSeat(t.tableId, TOKEN, t.nickname, t.gameName, { remember: false });
     });
   }
   await dropOldGames(inUse);
@@ -362,7 +362,7 @@ export async function startLocalTable({ linkToken, seats: count, bots: taken, ni
   if (!chosen.ok) return { error: chosen.error, status: 400 };
   try {
     const t = await create(game, linkToken, name, { seats, bots: botSeats, ...(game.botDifficulty && botDifficulty ? { botDifficulty } : {}), ...(declared.length ? { options: chosen.values } : {}) });
-    saveSeat(t.tableId, TOKEN, name, game.name, false);
+    saveSeat(t.tableId, TOKEN, name, game.name, { remember: false });
     return { tableId: t.tableId };
   } catch (e) {
     return { error: (e as Error).message, status: 422 };
@@ -483,7 +483,7 @@ export async function localApi(method: string, path: string, body?: string): Pro
         const next = await create(game, now.linkToken, now.nickname, {
           seats, bots: seats.filter((seat) => bots.includes(from[seat])), botDifficulty, options, session: moveSession(scoreAt(now)!, from),
         });
-        saveSeat(next.tableId, TOKEN, now.nickname, now.gameName, false);
+        saveSeat(next.tableId, TOKEN, now.nickname, now.gameName, { remember: false });
         await save({ ...now, rematchTableId: next.tableId });
         return Response.json({ tableId: next.tableId });
       });
