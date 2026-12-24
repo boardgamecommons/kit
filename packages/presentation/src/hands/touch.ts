@@ -97,14 +97,15 @@ export interface SceneTouch<I extends Item = Item> {
   printed?(item: I): boolean;
 }
 
-/** A Scene as others may be shown it being touched. Whatever `name` does not name is private. */
+/** A Scene as others may be shown it being touched. Whatever `name` does not name is private. An `unseen` item is not there to touch: what
+ * lies under it is. */
 export function sceneTouch<I extends Item>(scene: Scene<I>, o: SceneTouch<I>): TouchTable {
   return {
     seats: o.seats,
     top: o.top,
     fixed: o.fixed,
     aim: scene.aim ? Math.max(0, ...scene.items.filter(pressable).map((i) => Math.max(i.w, i.h) / 2)) : undefined,
-    boxes: scene.items.filter((i) => !o.printed?.(i)).map((i) => {
+    boxes: scene.items.filter((i) => !i.unseen && !o.printed?.(i)).map((i) => {
       // A chosen piece stands higher than it lay, and both places are it.
       const up = i.selected ? (i.raise ?? LIFT) : 0;
       return {

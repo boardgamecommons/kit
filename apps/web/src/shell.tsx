@@ -1335,6 +1335,11 @@ function Queue() {
   );
 }
 
+/** Whether this device can vibrate. Firefox says it can and never does, and a computer with only a mouse has nothing to shake. */
+const vibrates = () => typeof navigator.vibrate === 'function' && matchMedia('(any-pointer: coarse)').matches && !/Firefox\//.test(navigator.userAgent);
+/** One pulse of the chosen strength, felt as it is chosen. */
+const SAMPLE_MS = { off: 0, light: 20, strong: 36 };
+
 // AccessibilitySettingsHub, minimal (PRD §9, T-8): text size, animation speed, contrast and turn alerts, kept per device.
 function Settings() {
   const [s, setS] = useState(settings);
@@ -1414,7 +1419,8 @@ function Settings() {
       cur.turnSound !== s.turnSound ||
       cur.shareTouch !== s.shareTouch ||
       cur.notifications !== s.notifications ||
-      cur.graphics !== s.graphics
+      cur.graphics !== s.graphics ||
+      cur.vibration !== s.vibration
     ) {
       saveSettings({
         ...cur,
@@ -1426,6 +1432,7 @@ function Settings() {
         shareTouch: s.shareTouch,
         notifications: s.notifications,
         graphics: s.graphics,
+        vibration: s.vibration,
       });
     }
   }, [s]);
@@ -1564,6 +1571,20 @@ function Settings() {
             <option value="on">On</option><option value="muted">Muted</option>
           </select>
         </label>
+        {vibrates() && (
+          <label>Vibration
+            <select
+              value={s.vibration ?? 'light'}
+              onChange={(e) => {
+                const vibration = e.target.value as NonNullable<Settings['vibration']>;
+                navigator.vibrate(SAMPLE_MS[vibration]);
+                setS({ ...s, vibration });
+              }}
+            >
+              <option value="off">Off</option><option value="light">Light</option><option value="strong">Strong</option>
+            </select>
+          </label>
+        )}
         <BlockedPlayers open={open} />
         <hr className="settings-divider" />
         <div className="settings-toggle">

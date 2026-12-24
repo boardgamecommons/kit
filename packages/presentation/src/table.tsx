@@ -2,15 +2,19 @@
 // stage (PixiJS, or the Compatibility SVG renderer), the accessibility mirror and the HUD together. A game gives
 // it a model (frame to Scene), a PixiJS draw function and a Compatibility component, all reading the same Scene.
 // PixiJS and the draw function load only when a GPU tier first draws: a Compatibility device never downloads them.
-import { connectToShell, useTokens, type Frame, type GameEvent, type GameStory, type GraphicsTier, type HandMoment, type HudInfo, type HudTool, type Json, type SeatId, type Settings, type ShellBridge, type ToGame } from '@boardgamecommons/core';
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ComponentType, type CSSProperties, type ReactNode } from 'react';
+import { canonicalJson, connectToShell, useTokens, type Frame, type GameEvent, type GameStory, type GraphicsTier, type HandMoment, type HudInfo, type HudTool, type Json, type SeatId, type Settings, type ShellBridge, type ToGame } from '@boardgamecommons/core';
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type CSSProperties, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
-import { LiveAnnouncerProvider } from './live-announcer.ts';
 import { HandsLayer, makeHandsFeed, type HandsFeed, type TouchTable } from './hands/index.ts';
+import { LiveAnnouncerProvider } from './live-announcer.ts';
+import { feel } from './feel.ts';
+import { Hand, type Drag } from './hand.ts';
 import { Labels } from './labels.tsx';
 import { isDarkSurface, paintSurface, surfaceColour, type Surface } from './materials.ts';
-import { Mirror, place, type Aim, type Drag } from './mirror.tsx';
+import { Mirror, place, type Aim } from './mirror.tsx';
+import { TRAVEL } from './motion.ts';
+import { motionOff, motionSpeed } from './paint.ts';
 import type { Draw, StageProps } from './pixi-stage.tsx';
 import { pointFocus, type Point } from './point.ts';
 import { Pointed } from './pointed.tsx';
@@ -117,6 +121,14 @@ function DisplayDialog({ choice, tier, onChoice, onClose }: { choice: Tier | 'au
   );
 }
 
+/** Until the browser has nothing more urgent to do. Safari has no idle callback. */
+const idle = () => new Promise<void>((done) => ('requestIdleCallback' in window ? requestIdleCallback(() => done(), { timeout: 2000 }) : setTimeout(done, 300)));
+
+/** The figures load once the board is up, so they never hold it back; a table without them still plays. */
+const Figures = lazy((): Promise<{ default: ComponentType<{ scene: Scene; frame: Frame }> }> =>
+  idle().then(() => import('./figures/layer.tsx')).then((m) => ({ default: m.Figures }), () => ({ default: () => null })),
+);
+
 function Unavailable({ onSlower }: { onSlower: (t: Tier) => void }) {
   useEffect(() => onSlower('compatibility'), []);
   return null;
@@ -141,7 +153,17 @@ interface AtTable {
   send?: (m: HandMoment) => void;
 }
 
+/** Draws a renderer again as the piece in the hand moves, and nothing else on the table. */
+function Holding({ hand, children }: { hand: Hand; children: (drag: Drag) => ReactNode }) {
+  return children(useSyncExternalStore(hand.listen, hand.now));
+}
+
+/** A dropped piece goes home if the rules have not answered by then, such as when the connection is lost. */
+const ANSWER_MS = 4000;
+
 type Stage<S extends Scene> = ComponentType<Omit<StageProps<S>, 'draw'>>;
+
+const stuffOf = (i: Item) => i.stuff ?? (i.swing ? 'card' : 'tile');
 
 /** PixiJS and the game's draw function as one lazy component; a failed download falls back to Compatibility. */
 function lazyStage<S extends Scene>(ui: GameUi<S>): Stage<S> {
@@ -187,18 +209,42 @@ function Table<S extends Scene>({
   const decision = ui.decision?.(sent.frame);
   const was = useRef<Decision>(undefined);
   // Settled once for each message. A kept move shows at once, and the shell's answer has the last word.
-  const msg = useMemo(() => keeping(was.current, sent, decision), [sent]);
+  const kept = useMemo(() => keeping(was.current, sent, decision), [sent]);
+  // A dropped piece is a move already made: it waits as the chosen one until the shell offers it back, is confirmed then, and lies there until
+  // the rules answer. Confirming sooner would reach the shell before the choice does.
+  const [drop, setDrop] = useState<{ move: Json; seq: number; sent: boolean } | null>(null);
+  const same = (m: Json | null) => drop !== null && m !== null && canonicalJson(m) === canonicalJson(drop.move);
+  const lying = drop !== null && (drop.seq === sent.frame.seq || (!drop.sent && same(kept.pending)));
+  const msg = useMemo(() => (lying && kept.pending === null ? { ...kept, pending: drop.move } : kept), [kept, lying, drop?.move]);
+  const hand = useMemo(() => {
+    const h = new Hand();
+    h.onMoment = (m, i) => feel(m, stuffOf(i));
+    return h;
+  }, []);
+  useLayoutEffect(() => {
+    if (drop && !lying) setDrop(null);
+    if (!lying) hand.clear();
+  }, [sent, lying]);
   useEffect(() => {
-    was.current = answered(msg, decision);
-    if (msg !== sent) keep(sent.frame.seq);
-  }, [msg]);
+    if (!drop || drop.sent || !same(sent.pending)) return;
+    setDrop({ ...drop, sent: true, seq: sent.frame.seq });
+    confirm();
+  }, [drop, sent]);
+  useEffect(() => {
+    if (!drop) return;
+    const late = setTimeout(() => setDrop(null), ANSWER_MS);
+    return () => clearTimeout(late);
+  }, [drop?.move]);
+  useEffect(() => {
+    was.current = answered(kept, decision);
+    if (kept !== sent) keep(sent.frame.seq);
+  }, [kept]);
   const [detected, setDetected] = useState<Tier>(detectTier);
   const [choice, setChoice] = useState<Tier | 'auto'>(() => {
     const saved = document.documentElement.dataset.graphics;
     return isGraphicsTier(saved) ? saved : 'auto';
   });
   const [drawn, setDrawn] = useState(false);
-  const [drag, setDrag] = useState<Drag>(null);
   const [aim, setAim] = useState<Aim | null>(null);
   const [local, setLocal] = useState<string | null>(null);
   // High Contrast starts from the OS; the player's choice goes on the root, where the tokens and draw() read it.
@@ -268,6 +314,8 @@ function Table<S extends Scene>({
     [scene.status, scene.badge, scene.confirmLabel, logSummaries, hud],
   );
   const pick = (i: Item) => {
+    // A drop the shell never took must not confirm a later tap on the same move.
+    setDrop(null);
     if (i.select !== undefined) {
       setLocal(i.select);
       if (i.move !== undefined) propose(i.move, i.about);
@@ -275,6 +323,20 @@ function Table<S extends Scene>({
     } else if (i.move !== undefined) {
       propose(i.move, i.about);
     }
+  };
+  const landed = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const dropOn = (item: Item, target: Item, brought?: Item) => {
+    // A piece that is a choice was chosen when the drag began, so the place it lands on holds the move.
+    const moving = target.move !== undefined && (item.move === undefined || item.select !== undefined) ? target : item.move === undefined && item.select === undefined && brought ? brought : item;
+    pick(moving);
+    let far = 0;
+    if (moving.move !== undefined && moving.moveIndex !== undefined && moving.select === undefined) {
+      far = hand.lay(item, target);
+      setDrop({ move: moving.move, seq: msg.frame.seq, sent: false });
+    }
+    clearTimeout(landed.current);
+    // The sound comes as it touches down, not as it is let go.
+    landed.current = setTimeout(() => feel('land', stuffOf(item)), motionOff() ? 0 : (Math.min(520, TRAVEL * (0.55 + far / 700)) * 0.6) / motionSpeed());
   };
   useEffect(() => {
     const to = point.focus ? pointFocus(scene.items, point.ids) : undefined;
@@ -293,18 +355,19 @@ function Table<S extends Scene>({
         <div className="stage-area" ref={area} data-scroll-x>
           <div className="stage" data-renderer={tier === 'compatibility' ? 'compat' : 'pixi'} data-tier={tier} style={{ '--aspect': scene.width / scene.height, '--min-width': scene.minWidth && `${scene.minWidth}px`, '--min-width-fine': fineMinWidth !== undefined ? `${fineMinWidth}px` : undefined } as CSSProperties}>
             {tier === 'compatibility' ? (
-              <ui.Compat scene={scene} drag={drag} contrast={contrast} pointer={pointer} textScale={textScale} />
+              <Holding hand={hand}>{(drag) => <ui.Compat scene={scene} drag={drag} contrast={contrast} pointer={pointer} textScale={textScale} />}</Holding>
             ) : (
               // Until PixiJS has arrived, started and drawn, the same Scene shows as Compatibility, so the table is never blank.
               <>
-                {!drawn && <ui.Compat scene={scene} drag={drag} contrast={contrast} pointer={pointer} textScale={textScale} />}
+                {!drawn && <Holding hand={hand}>{(drag) => <ui.Compat scene={scene} drag={drag} contrast={contrast} pointer={pointer} textScale={textScale} />}</Holding>}
                 <Suspense fallback={null}>
-                  <Stage scene={scene} tier={tier} drag={drag} contrast={contrast} pointer={pointer} textScale={textScale} onSlower={slower} onDrawn={setDrawn} />
+                  <Holding hand={hand}>{(drag) => <Stage scene={scene} tier={tier} drag={drag} contrast={contrast} pointer={pointer} textScale={textScale} onSlower={slower} onDrawn={setDrawn} />}</Holding>
                 </Suspense>
               </>
             )}
+            {scene.figures && <Suspense fallback={null}><Figures scene={scene} frame={msg.frame} /></Suspense>}
             {scene.labels && <Labels scene={scene} labels={scene.labels} pointer={pointer} textScale={textScale} />}
-            <Mirror scene={scene} label={ui.board} onPick={pick} onConfirm={msg.pending === null ? undefined : confirm} onDrag={setDrag} onAim={setAim} pointer={pointer} />
+            <Mirror scene={scene} label={ui.board} onPick={pick} onConfirm={msg.pending === null ? undefined : confirm} hand={hand} onDrop={dropOn} onAim={setAim} pointer={pointer} />
             {hands && touch && (
               <HandsLayer table={touch} width={scene.width} height={scene.height} seats={msg.frame.seats} me={msg.frame.seat} hidden={hands.hidden} feed={hands.feed} send={hands.send} nameOf={(seat) => names[seat] ?? seat} contrast={contrast} />
             )}

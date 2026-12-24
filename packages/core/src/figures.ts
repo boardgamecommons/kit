@@ -2,7 +2,7 @@
 import type { SeatId } from './types.ts';
 
 /** Every figure a player can have. An id is never reused or removed: a seat, a browser or a finished table may have kept it. */
-export const FIGURE_IDS = ['peg', 'bit', 'jack', 'grumble', 'zip', 'dollop'] as const;
+export const FIGURE_IDS = ['penny', 'deuce', 'dogear', 'sleeper', 'sidestep', 'vigil', 'inky', 'dash', 'latch', 'mica', 'hinge', 'ante'] as const;
 export type FigureId = (typeof FIGURE_IDS)[number];
 
 export const isFigureId = (id: unknown): id is FigureId => (FIGURE_IDS as readonly unknown[]).includes(id);

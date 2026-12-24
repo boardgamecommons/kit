@@ -3,12 +3,12 @@
   "sizeHeadroomPct": 5,
   "perfHeadroomMultiplier": 4,
   "tarballs": {
-    "core": { "bytes": 30435, "budgetBytes": 31957 },
+    "core": { "bytes": 30263, "budgetBytes": 31777 },
     "tabletop": { "bytes": 3910, "budgetBytes": 4106 },
     "sandbox": { "bytes": 7396, "budgetBytes": 7766 },
     "runtime": { "bytes": 285429, "budgetBytes": 299701 },
     "cli": { "bytes": 371401, "budgetBytes": 389972 },
-    "presentation": { "bytes": 70082, "budgetBytes": 73587 },
+    "presentation": { "bytes": 93764, "budgetBytes": 97509 },
     "shell": { "bytes": 126678, "budgetBytes": 133012 },
     "host": { "bytes": 248327, "budgetBytes": 260744 }
   },
@@ -25,8 +25,8 @@
     "story-kit.js": { "rawBytes": 12824, "gzipBytes": 4698, "rawBudgetBytes": 13466, "gzipBudgetBytes": 4933 },
     "sw.js": { "rawBytes": 3167, "gzipBytes": 1124, "rawBudgetBytes": 3326, "gzipBudgetBytes": 1181 }
   },
-  "webDistTotal": { "rawBytes": 586349, "gzipBytes": 169332, "rawBudgetBytes": 615667, "gzipBudgetBytes": 177799 },
-  "a1": { "shellJsCssGzipBytes": 151510, "shellJsCssGzipBudgetBytes": 159086, "tableJsCssGzipBytes": 277691, "tableJsCssGzipBudgetBytes": 291576 },
+  "webDistTotal": { "rawBytes": 584341, "gzipBytes": 167113, "rawBudgetBytes": 613559, "gzipBudgetBytes": 175469 },
+  "a1": { "shellJsCssGzipBytes": 151510, "shellJsCssGzipBudgetBytes": 159086, "tableJsCssGzipBytes": 293225, "tableJsCssGzipBudgetBytes": 307886 },
   "perf": {
     "sandboxNormalCallMs": { "p50": 0.833, "p95": 1.039, "opsPerSec": 1200.5, "p95Budget": 10 },
     "sandboxLoopKillMs": { "p50": 26.603, "p95": 26.671, "opsPerSec": 37.6, "p95Budget": 150 },
