@@ -11,7 +11,7 @@ const { ids: ALL, name } = playingCards;
 export const TEAMS = ['Gold', 'Silver'] as const;
 
 const OPTIONS: GameOption[] = [
-  { id: 'target', label: 'Play to', kind: 'choice', choices: ['121', '61'].map((value) => ({ value, label: value })), default: '121' },
+  { id: 'target', label: 'Play to', kind: 'range', min: 61, max: 121, step: 60, default: 121 },
   { id: 'muggins', label: 'Muggins', kind: 'switch', default: false },
 ];
 

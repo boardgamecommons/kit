@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { admit, createRng, describeProblem, hostOf, optionRuns, type Game } from '@boardgamecommons/core';
+import { admit, createRng, describeProblem, hostOf, optionRuns, optionsProblem, type Game } from '@boardgamecommons/core';
 import cribbage, { type Move, type State, type View } from '../src/index.ts';
 
 const table = (n: number) => ['s0', 's1', 's2', 's3'].slice(0, n);
@@ -229,6 +229,8 @@ test('muggins: a partner has no say, and the crib opens only when it is claimed'
   }
   assert.equal(st.counts.length, 5);
 });
+
+test('a host accepts the options as declared', () => assert.equal(optionsProblem(cribbage.options, cribbage.minSeats, cribbage.maxSeats), null));
 
 test('every malformed move is refused with a reason and never throws', () => {
   for (const st of [fresh(2), claiming(), playing(['5H', '6H'])])

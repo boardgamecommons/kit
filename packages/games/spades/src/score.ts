@@ -1,4 +1,7 @@
-// What a pair scores for a hand. The rules and the bots share it.
+// The two pairs, and what a pair scores for a hand. The rules, the bots and the table share it.
+
+/** Seats take turns: the first and third are Gold. */
+export const TEAMS = ['Gold', 'Silver'] as const;
 
 export type SideResult = {
   /** The tricks the pair promised together. Nil adds none. */

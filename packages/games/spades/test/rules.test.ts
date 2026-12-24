@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { admit, createRng, describeProblem, hostOf, optionRuns, type Game } from '@boardgamecommons/core';
+import { admit, createRng, describeProblem, hostOf, optionRuns, optionsProblem, type Game } from '@boardgamecommons/core';
 import spades, { type State, type View } from '../src/index.ts';
 import { sideResult } from '../src/score.ts';
 
@@ -128,6 +128,8 @@ test('the game ends when a pair reaches the target or sinks as far below nothing
   assert.deepEqual(spades.activeSeats(sunk), []);
   assert.match(refused(sunk, 's0', card('2C')), /over/);
 });
+
+test('a host accepts the options as declared', () => assert.equal(optionsProblem(spades.options, spades.minSeats, spades.maxSeats), null));
 
 test('every malformed move is refused with a reason and never throws', () => {
   const st = fresh();

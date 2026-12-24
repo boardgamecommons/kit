@@ -4,18 +4,17 @@ import type { BotDifficulty, Game, GameEvent, GameOption, MoveResult, Outcome, R
 import { deck, hand, playingCards, teams, tricks, zones } from '@boardgamecommons/tabletop';
 import type { Play, Zones } from '@boardgamecommons/tabletop';
 import { chooseMove } from './bot.ts';
-import { sideResult, type SideResult } from './score.ts';
+import { TEAMS, sideResult, type SideResult } from './score.ts';
 
 const { ids: ALL, suit, name, compare } = playingCards;
 const CARDS = { ...playingCards, trump: 'S' };
 const SUIT_ONE: Record<string, string> = { C: 'club', D: 'diamond', S: 'spade', H: 'heart' };
-export const TEAMS = ['Gold', 'Silver'] as const;
 export type Team = (typeof TEAMS)[number];
 
 const OPTIONS: GameOption[] = [
   { id: 'nil', label: 'Nil bids', kind: 'switch', default: true },
   { id: 'bags', label: 'Bag penalty', kind: 'switch', default: true },
-  { id: 'target', label: 'Play to', kind: 'choice', choices: ['500', '300', '200'].map((value) => ({ value, label: value })), default: '500' },
+  { id: 'target', label: 'Play to', kind: 'range', min: 200, max: 500, step: 100, default: 500 },
 ];
 
 /** How this table plays, fixed at setup. */
