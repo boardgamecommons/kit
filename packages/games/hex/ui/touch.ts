@@ -1,0 +1,18 @@
+// What a Hex player may be seen touching: stones already down, the players and the table round the board. An empty hex is never shared, on
+// either player's turn, because a finger on one shows where its owner is thinking of playing.
+import type { Frame } from '@boardgamecommons/core';
+import { sceneTouch, type TouchTable } from '@boardgamecommons/presentation';
+import type { HexScene, HexView, Thing } from './model.ts';
+
+export function touch(scene: HexScene, f: Frame): TouchTable {
+  const { seats } = f.view as unknown as HexView;
+  const plates = scene.items.filter((i) => i.kind === 'seat');
+  return sceneTouch<Thing>(scene, {
+    seats: Object.fromEntries(plates.map((p) => [seats[p.owner], { x: p.x + p.w / 2, y: p.y + p.h / 2 }])),
+    // Both players see the board the same way up, and the table shows in its corners.
+    fixed: true,
+    top: { x: scene.width / 2, y: scene.height / 2, rx: scene.width * 0.71, ry: scene.height * 0.71 },
+    printed: (i) => i.kind === 'rail',
+    name: (i) => (i.kind === 'seat' ? i.id : i.kind === 'cell' && i.owner !== null ? `stone:${i.q},${i.r}` : i.kind === 'stone' && !i.selected ? i.id : undefined),
+  });
+}
