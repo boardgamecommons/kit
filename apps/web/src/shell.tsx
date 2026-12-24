@@ -1,7 +1,7 @@
 // The Board Game Commons platform shell (PRD §9): join, game landing, Your-turn queue, settings. Pages are full loads;
 // the only client state worth keeping across them is the seat tokens in store.ts. Published as
 // @boardgamecommons/shell (ticket 62): a host mounts <Shell />; the Reference host's own page is main.tsx.
-import { Suspense, lazy, useCallback, useContext, useEffect, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import { Suspense, createContext, lazy, useCallback, useContext, useEffect, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { useBackCloses } from './back.ts';
 import { BOT_DIFFICULTIES, SEAT_SHAPES, applySettings, type BotDifficulty, type Frame, type GameOption, type OptionValues, type Platform, type ServerMessage, type Settings } from '@boardgamecommons/core';
 import { SEAT_LOST, api, asTester, clearHotSeats, lastNickname, lastSeatToken, loadHotSeats, openSocket, playsLocally, pushWarnLowTime, removeSeat, request, saveHotSeats, saveSeat, saveSettings, seats, setApiBase, setLocalPlay, setPushWarnLowTime, settings, startTable, testerId, updateSeatMeta, type ApiError, type LocalSeat, type OpenTableListing, type SeatEntry, type TableVisibility } from './store.ts';
@@ -52,8 +52,12 @@ export function useDocumentTitle(title: string | null) {
   }, [title]);
 }
 
+/** The shell is the whole page, so its header is the page's own. A site around it has one already, except at a table. */
+export const OwnPage = createContext(false);
+
 function App() {
   const path = location.pathname;
+  const ownPage = useContext(OwnPage);
   const [helpOpen, setHelpOpen] = useState(false);
   const [helpGame, setHelpGame] = useState<string>();
   let m: RegExpMatchArray | null;
@@ -72,6 +76,7 @@ function App() {
   };
   return (
     <ModalShell
+      banner={ownPage || /^\/[tg]\//.test(path)}
       header={(
         <>
           <a className="brand" href="/queue">Board Game Commons</a>
@@ -1593,6 +1598,8 @@ function Settings() {
             </select>
           </label>
         )}
+        {/* A table puts its game's Display here when the header has no room for it. */}
+        <div id="settings-slot" className="slot" />
         <BlockedPlayers open={open} />
         <hr className="settings-divider" />
         <div className="settings-toggle">
