@@ -2,6 +2,8 @@
 // Build the shell first (node apps/web/build.ts).
 {
   "name": "bgc-host-api",
+  // Invocation logs stay off: they record each address, and a table socket's holds its seat token (docs/runbook.md).
+  "observability": { "enabled": true, "logs": { "enabled": true, "invocation_logs": false } },
   "main": "src/api.ts",
   "compatibility_date": "2026-07-01",
   "compatibility_flags": ["nodejs_compat"],

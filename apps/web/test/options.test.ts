@@ -46,7 +46,7 @@ test('options stay folded, are set by keyboard, and are said on the invite, at t
       await page.goto(`${stack.shellUrl}/t/${all.body.tableId}?watch=1`);
       await page.locator('[data-testid=post-game-summary]').waitFor();
       assert.match((await page.locator('[data-testid=post-game-summary]').textContent())!, /Board size 7/);
-      await page.locator('[data-testid=summary-inspect]').click();
+      await page.locator('[data-testid=summary-close]').click();
       await openDrawer(page);
       assert.equal(await page.locator('.side [data-testid=table-options]').first().textContent(), 'Board size 7');
       await page.locator('.side-close').click();

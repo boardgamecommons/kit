@@ -22,7 +22,7 @@ const panel = (page: Page) => page.getByTestId('lesson');
 const onStep = (page: Page, n: number) => page.locator(`[data-testid=lesson][data-step="${n}"]`).waitFor();
 const focused = (page: Page) => page.evaluate(() => document.activeElement?.getAttribute('data-testid') ?? '');
 /** The thing on the board that has the keyboard, if the board has it at all. */
-const held = async (page: Page) => ((await focused(page)) === 'game-frame' ? page.frameLocator('iframe[data-testid=game-frame]').locator('body').evaluate(() => document.activeElement?.getAttribute('data-item') ?? null) : null);
+const held = async (page: Page) => ((await focused(page)) === 'game-holder' ? page.frameLocator('iframe[data-testid=game-frame]').locator('body').evaluate(() => document.activeElement?.getAttribute('data-item') ?? null) : null);
 
 const onBoard = (page: Page) => page.frameLocator('iframe[data-testid=game-frame]').locator('[data-item]').evaluateAll((els) => els.map((el) => el.getAttribute('data-item')!));
 
@@ -38,7 +38,7 @@ async function learn(page: Page, stack: Stack, name: string, linkToken: string, 
   const { steps } = lessonOf(name);
   await page.goto(`${stack.shellUrl}/g/${linkToken}/learn`);
   await page.waitForURL(new RegExp(`/t/local-learn-${name}$`));
-  await page.locator('iframe[data-testid=game-frame]:not([data-loading])').waitFor();
+  await page.locator('[data-testid=game-holder]:not([data-loading])').waitFor();
   for (const [i, step] of steps.entries()) {
     await onStep(page, i + 1);
     assert.equal(await page.getByTestId('lesson-text').textContent(), step.text);
@@ -47,7 +47,7 @@ async function learn(page: Page, stack: Stack, name: string, linkToken: string, 
     if (i === steps.length - 1) return;
     await page.keyboard.press('Enter');
     if (!step.moves) continue;
-    await page.waitForFunction(() => document.activeElement?.getAttribute('data-testid') === 'game-frame');
+    await page.waitForFunction(() => document.activeElement?.getAttribute('data-testid') === 'game-holder');
     // `Show me` has put the keyboard on something the step names.
     for (let k = 0; !(step.show ?? step.point!).includes((await held(page)) ?? ''); k++) await (assert.ok(k < 100, `step ${i + 1}: the keyboard went nowhere`), page.waitForTimeout(50));
     // Where several moves count, a card or tile that an earlier step used is gone.
@@ -129,7 +129,7 @@ test('a lesson keeps its place, refuses other moves with a reason, and can be sk
       // `Show me` counts even when it is pressed before the board is there to take the keyboard.
       await page.waitForFunction(() => document.activeElement?.getAttribute('data-testid') === 'lesson-show');
       await page.keyboard.press('Enter');
-      await page.locator('iframe[data-testid=game-frame]:not([data-loading])').waitFor();
+      await page.locator('[data-testid=game-holder]:not([data-loading])').waitFor();
       for (let k = 0; (await held(page)) === null; k++) await (assert.ok(k < 100, 'the keyboard never reached the board'), page.waitForTimeout(50));
     } finally {
       await b.close();

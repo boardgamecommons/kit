@@ -24,7 +24,7 @@ async function docked(page: Page, wanted: string, where: string) {
 async function fitsOnScreen(page: Page, wanted: string, where: string) {
   const boxes = await page.evaluate((id) => {
     const box = (el: Element | null) => el?.getBoundingClientRect().toJSON() as DOMRect;
-    return { table: box(document.querySelector('[data-testid=game-frame]')), dock: box(document.querySelector('.dock')), wanted: box(document.querySelector(`[data-testid=${id}]`)), height: innerHeight, scroll: document.documentElement.scrollHeight - innerHeight };
+    return { table: box(document.querySelector('[data-testid=game-holder]')), dock: box(document.querySelector('.dock')), wanted: box(document.querySelector(`[data-testid=${id}]`)), height: innerHeight, scroll: document.documentElement.scrollHeight - innerHeight };
   }, wanted);
   assert.ok(boxes.wanted.bottom <= boxes.height && boxes.wanted.top >= 0, `${where}: ${wanted} is off screen at ${Math.round(boxes.wanted.bottom)} of ${boxes.height}`);
   assert.ok(boxes.scroll <= 1, `${where}: the page scrolls ${boxes.scroll} px`);
@@ -129,7 +129,7 @@ test('nobody sees the frame before the game has drawn its board', async () => {
       await page.getByRole('textbox', { name: 'Your name' }).fill('Sam');
       await page.getByTestId('join').click();
       await page.getByTestId('seated').waitFor();
-      const frame = page.getByTestId('game-frame');
+      const frame = page.getByTestId('game-holder');
       await page.frameLocator('[data-testid=game-frame]').getByText('Setting the table').waitFor({ state: 'attached' });
       await page.waitForTimeout(1000);
       assert.equal(await frame.evaluate((el) => getComputedStyle(el).opacity), '0', 'the blank frame stays out of sight');
