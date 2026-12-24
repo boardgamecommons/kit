@@ -5,7 +5,13 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
-    "./figures": "./src/figures/index.ts"
+    "./figures": "./src/figures/index.ts",
+    "./recorded/cards": "./src/recorded/cards.ts",
+    "./recorded/chips": "./src/recorded/chips.ts",
+    "./recorded/dice": "./src/recorded/dice.ts",
+    "./recorded/tiles": "./src/recorded/tiles.ts",
+    "./recorded/wood": "./src/recorded/wood.ts",
+    "./woods": "./src/woods/index.ts"
   },
   "dependencies": {
     "@boardgamecommons/core": "*"

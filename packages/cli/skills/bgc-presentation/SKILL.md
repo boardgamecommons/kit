@@ -42,7 +42,10 @@ animation code and no PixiJS code.
   Scene's `gone`. Change `side` to turn it over, `tilt` to lay it askew.
 - **Never leak through motion.** A face-down card's `piece` and `id` must not name the card. `bluff` uses the seat and round.
 - **Paint from the pieces the Kit has** before drawing your own: `cardStock`, `playingCard`, `cardBack`, `cardFan`, `die`, `stone`,
-  `socket`, `frame`, `outline`, and `p.material('felt' | 'walnut' | 'slate' | ...)`.
+  `socket`, `frame`, `outline`, and `p.material('felt' | 'walnut' | 'slate' | ...)`. For a board of real wood, fill with
+  `veneer(g, p, walnut, { material: 'walnut', tint: '#623b24' })`, where `walnut`, `maple` and `ebony` come from `@boardgamecommons/presentation/woods`.
+- **Say what a piece is made of** with `stuff`: `card`, `wood`, `stone`, `tile` or `chip`. `recorded('wood', () => import('@boardgamecommons/presentation/recorded/wood'))`
+  in `ui/main.ts` gives it recorded sounds. There are sets for `cards`, `wood`, `tiles`, `chips` and `dice`.
 - **Dice** roll themselves. Give the item `face: d.value` and `rolled: d.rolls` from tabletop's `dice`, a `height` of 3, and paint it with `die`. When
   `rolled` changes the die tumbles, sounds, and comes to rest on `face`. With motion off it is simply there. Say the value in the `label`.
 - `height` says how thick a piece is (0 printed on the table, 1 a card, 3 a chunky stone). `cut` gives a figure or a round
@@ -107,7 +110,7 @@ finished board reads well with no seat of its own.
   - `brings` on a space or a bag names the piece a finger there picks up. An `unseen` piece shows only in the hand.
 - The game frame's CSP has no `unsafe-eval`, no `connect-src` and no `media-src`:
   - never `fetch` a picture: `p.image('../assets/a.webp')` gives it, or null until it arrives, and the piece is painted
-    again then;
+    again then. A `.webp` imported from `ui/` works too: the import is its address;
   - import sounds (`import hit from './hit.wav'`): `bgc push` bundles them as `data:` URIs that Howler decodes with
     Web Audio. Never `html5: true`.
 - Colours come from `--bgc-*` tokens or the game's own palette (`bgc-art-direction`); pair every colour with a shape.

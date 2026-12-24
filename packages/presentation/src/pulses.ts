@@ -9,7 +9,7 @@ export type Moment = 'lift' | 'tick' | 'land' | 'refuse' | 'gather' | 'knock' | 
 export const RAP_MS = 310;
 
 /** What the piece is made of. */
-export type Stuff = 'card' | 'stone' | 'tile';
+export type Stuff = 'card' | 'stone' | 'tile' | 'wood' | 'chip';
 
 /** Milliseconds on, off, on... One crisp click is 10 to 20 ms; anything longer is a buzz. */
 export const PULSES: Record<Moment, number[]> = { lift: [12], tick: [8], land: [20], refuse: [14, 60, 14], gather: [8, 50, 8, 50, 12], knock: [18, RAP_MS - 18, 18], 'their-knock': [10, RAP_MS - 10, 10], 'their-wave': [8], roll: [8, 90, 8, 130, 12] };

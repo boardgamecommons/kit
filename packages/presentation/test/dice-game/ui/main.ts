@@ -1,6 +1,7 @@
 // The dice fixture's table: a tray of five dice, a cup that rolls them, and a line to put kept ones behind.
 import type { ToGame } from '@boardgamecommons/core';
-import { die, frame, indexOf, mount, outline, painted, type Item, type Scene, type TableArt } from '@boardgamecommons/presentation';
+import { die, frame, indexOf, mount, outline, painted, recorded, type Item, type Scene, type TableArt, veneer } from '@boardgamecommons/presentation';
+import { walnut } from '@boardgamecommons/presentation/woods';
 import type { State } from '../src/index.ts';
 
 type Thing = (Item & { kind: 'die' }) | (Item & { kind: 'button' });
@@ -35,7 +36,12 @@ function model({ frame: f, pending }: ToGame, narrow: boolean): DiceScene {
 
 const art: TableArt<DiceScene> = {
   surface: { material: 'felt', tint: '#17463a' },
-  board: (g, s, p) => frame(g, s.width * 0.04, s.height * 0.08, s.width * 0.92, s.height * 0.72, {}, p),
+  board(g, s, p) {
+    // Green until the picture arrives, so the test can tell them apart. A real game would match the wood.
+    g.fillStyle = veneer(g, p, walnut, { material: 'walnut', tint: '#17463a', size: 300 });
+    g.fillRect(s.width * 0.05, s.height * 0.09, s.width * 0.9, s.height * 0.7);
+    frame(g, s.width * 0.04, s.height * 0.08, s.width * 0.92, s.height * 0.72, {}, p);
+  },
   height: (i) => (i.kind === 'die' ? 3 : 1),
   piece(g, i, p) {
     if (i.moveIndex !== undefined || i.selected) outline(g, i.w, i.h, { radius: i.w * 0.2, state: i.selected ? 'chosen' : 'legal' }, p);
@@ -47,4 +53,5 @@ const art: TableArt<DiceScene> = {
   },
 };
 
+recorded('dice', () => import('@boardgamecommons/presentation/recorded/dice'));
 mount({ model, ...painted(art), board: 'Dice tray' });

@@ -68,6 +68,16 @@ const QUIET = new Set(['x', 'y', 'id', 'piece', 'rolled', 'from', 'to', 'raise',
 /** Everything about an item that can change its painting. Pieces that look alike share one, so 60 stones cost two textures. */
 export const lookOf = (i: Item): string => JSON.stringify(Object.entries(i).filter(([k]) => !QUIET.has(k)));
 
+/** A fill of a repeating picture, such as a wood from `@boardgamecommons/presentation/woods`. Until it arrives, and in High Contrast, it is
+ * the painted `material` in `tint`, so choose a tint close to the picture. `size` is how many units one repeat covers. */
+export function veneer(g: G, p: Paint, src: string, o: { material: Material; tint?: string; size?: number }): CanvasPattern | string {
+  const img = p.contrast ? null : p.image(src);
+  if (!img) return p.material(o.material, o.tint);
+  const fill = g.createPattern(img, 'repeat')!;
+  if (o.size) fill.setTransform(new DOMMatrix().scale(o.size / img.width));
+  return fill;
+}
+
 export function makePaint(contrast: boolean, scale: number, repaint: () => void, textScale: number = readTextScale()): Paint {
   let g: G | null = null;
   return {

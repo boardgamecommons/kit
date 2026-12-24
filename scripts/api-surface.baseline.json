@@ -177,7 +177,13 @@
   "@boardgamecommons/presentation": {
     "exports": {
       ".": "./src/index.ts",
-      "./figures": "./src/figures/index.ts"
+      "./figures": "./src/figures/index.ts",
+      "./recorded/cards": "./src/recorded/cards.ts",
+      "./recorded/chips": "./src/recorded/chips.ts",
+      "./recorded/dice": "./src/recorded/dice.ts",
+      "./recorded/tiles": "./src/recorded/tiles.ts",
+      "./recorded/wood": "./src/recorded/wood.ts",
+      "./woods": "./src/woods/index.ts"
     },
     "peerDependencies": {
       "@base-ui/react": "^1.9.0",
@@ -261,6 +267,8 @@
         "Pointer": "interface Pointer { readonly id: string | null; set(id: string | null): void; listen(f: () => void): () => void; }",
         "Preview": "interface Preview { light?: string[]; value?: string; }",
         "Reach": "type Reach = { w: number; h: number; } | null;",
+        "recorded": "(of: \"dice\" | Stuff, load: () => Promise<{ default: Partial<Record<Moment, readonly string[]>>; }>) => void",
+        "Recorded": "type Recorded = Partial<Record<Moment, readonly string[]>>;",
         "scaleFontSize": "(baseSize: number, textScale: number) => number",
         "Scene": "interface Scene<I extends Item = Item> { width: number; height: number; minWidth?: number; minWidthFine?: number; status: string; confirmLabel?: string; badge?: string; items: I[]; labels?: Label[]; figures?: FigureSpot[]; gone?: Record<string, string>; path?: { through: Spot[]; colour?: string; width?: number; }; aim?: boolean; }",
         "sceneTouch": "<I extends Item>(scene: Scene<I>, o: SceneTouch<I>) => TouchTable",
@@ -272,7 +280,7 @@
         "SquareBoard": "interface SquareBoard { width: number; height: number; x: number; y: number; size: number; cell: number; from: { x: number; y: number; }; shown: number; centre(x: number, y: number): [ number, number ]; box(x: number, y: number): { x: number; y: number; w: number; h: number; }; shows(x: number, y: number): boolean; plates: Record<'you' | 'rival', { x: number; y: number; w: number; h: number; feet: Pick<FigureSpot, 'x' | 'y' | 'size'>; }>; heap: { x: number; y: number; size: number; }; tags: { x: number; y: number; w: number; h: number; }[]; map: { x: number; y: number; w: number; h: number; }; }",
         "startsAt": "(t: TouchTable, seat: string, x: number, y: number, finger?: number) => \"hold\" | \"tap\" | null",
         "stone": "(g: CanvasRenderingContext2D, cx: number, cy: number, r: number, o: { colour: string; shape?: \"round\" | \"square\" | undefined; ink?: string | undefined; }, p: Paint) => void",
-        "Stuff": "type Stuff = 'card' | 'stone' | 'tile';",
+        "Stuff": "type Stuff = 'card' | 'stone' | 'tile' | 'wood' | 'chip';",
         "Suit": "type Suit = 'C' | 'D' | 'H' | 'S';",
         "SUIT_INK": "Record<Suit, string>",
         "Surface": "interface Surface { material: Material; tint?: string; }",
@@ -290,6 +298,7 @@
         "useLiveAnnouncer": "() => LiveAnnouncerContextValue",
         "useReach": "() => Reach",
         "useTextScale": "(containerRef?: RefObject<HTMLElement | null> | undefined) => number",
+        "veneer": "(g: CanvasRenderingContext2D, p: Paint, src: string, o: { material: Material; tint?: string | undefined; size?: number | undefined; }) => string | CanvasPattern",
         "words": "(g: CanvasRenderingContext2D, text: string, o: { cx: number; top: number; width: number; height: number; size: number; colour: string; font?: string | undefined; weight?: number | undefined; }, p: Paint) => number",
         "XY": "interface XY { x: number; y: number; }"
       },
@@ -298,6 +307,26 @@
         "Figure": "class Figure { constructor(host: HTMLElement, make: Make, look: { seat: number; bot: boolean; flip?: boolean | undefined; }); look: (at: Point | null) => void; perform: (id: \"alert\" | \"clap\" | \"high-five\" | \"knock\" | \"laugh\" | \"lose\" | \"play\" | \"point\" | \"shrug\" | \"suspicious\" | \"thumbs-up\" | \"wave\" | \"win\" | \"wobble\", { towards }?: { towards?: Point | undefined; }) => void; remove: () => void; set: (state: \"away\" | \"here\" | \"offline\" | \"turn\") => void; step: (dt: number) => boolean; svg: SVGSVGElement; talk: (level: number) => void }",
         "FigureState": "type FigureState = keyof typeof STATES;",
         "woodcuts": "Record<\"ante\" | \"dash\" | \"deuce\" | \"dogear\" | \"hinge\" | \"inky\" | \"latch\" | \"mica\" | \"penny\" | \"sidestep\" | \"sleeper\" | \"vigil\", Make>"
+      },
+      "./recorded/cards": {
+        "default": "{ lift: string[]; land: string[]; gather: string[]; }"
+      },
+      "./recorded/chips": {
+        "default": "{ lift: string[]; land: string[]; gather: string[]; }"
+      },
+      "./recorded/dice": {
+        "default": "{ roll: string[]; }"
+      },
+      "./recorded/tiles": {
+        "default": "{ land: string[]; gather: string[]; }"
+      },
+      "./recorded/wood": {
+        "default": "{ land: string[]; }"
+      },
+      "./woods": {
+        "ebony": "string",
+        "maple": "string",
+        "walnut": "string"
       }
     }
   },
