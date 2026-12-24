@@ -104,9 +104,12 @@ function finish(st: State, out: string | null, events: GameEvent[]): State {
   const { side, points } = settle(bySide, out && sides[out], st.house.rules);
   const result: HandResult = { hand: st.handNo + 1, out, side, points, pips };
   const scores = side === null ? st.scores : { ...st.scores, [side]: st.scores[side] + points };
-  events.push({ type: 'dominoes.hand-over', result, tiles: st.hands, scores });
+  // Sorted, because the order they are held in is the order they were drawn.
+  events.push({ type: 'dominoes.hand-over', result, tiles: turnedUp(st), scores });
   return end({ ...st, phase: 'count', scores, lastHand: result }, events);
 }
+
+const turnedUp = (st: State) => record(st.seats, (s) => [...st.hands[s]].sort(dominoes.compare));
 
 /** Closes the match once a side has reached the target. */
 function end(st: State, events: GameEvent[]): State {
@@ -134,8 +137,9 @@ function putDown(st: State, seat: SeatId, tile: string, line: Line, end_: LineEn
   }
   if (!next.hands[seat].length) return { ok: true, state: finish(next, seat, events), events, reveal: true };
   if (blocked(next)) return { ok: true, state: finish(next, null, events), events, reveal: true };
-  // A partner has seen the tile, so it can't be taken back.
-  return { ok: true, state: next, events, ...(st.house.pairs ? { reveal: true } : {}) };
+  // A partner has seen the tile, so it can't be taken back. Nor can any tile once nobody can draw: the hand going on tells the player that somebody
+  // holds a tile that fits, just as its ending would say that nobody does.
+  return { ok: true, state: next, events, ...(st.house.pairs || leftIn(next) === 0 ? { reveal: true } : {}) };
 }
 
 /** Why `seat` may neither draw nor pass, or null when it must. */
@@ -236,7 +240,7 @@ const game: Game<State, Move, View> = {
       yard: yard.length,
       left: leftIn(st),
       sides: sidesOf(st),
-      shown: handOver(st) ? record(seats, (s) => [...hands[s]].sort(dominoes.compare)) : null,
+      shown: handOver(st) ? turnedUp(st) : null,
     };
   },
   /** Hands the bot its own seat's view, never the state, so it cannot see another hand, its partner's included, or the boneyard. */

@@ -12,6 +12,8 @@ Two to four players, each alone, or four in two pairs. Play all your tiles befor
 | 3 or 4 | 5 each | 7 each |
 | Two pairs | 7 each | 10 each |
 
+  Two pairs with a double six set hold every tile, so there is no boneyard and Draw plays as Block.
+
 - **Begin.** In the first hand, whoever holds the highest double plays it. If nobody was dealt a double, whoever holds the tile with the most pips
   plays that. After that, whoever went out begins the next hand with any tile.
 - **Join.** Play goes clockwise. Join one tile to either end of the line, so that the numbers that touch are the same. Doubles lie across the line, and it still has
@@ -19,7 +21,7 @@ Two to four players, each alone, or four in two pairs. Play all your tiles befor
 - If you have a tile that fits, you must play one.
 - **Draw.** If none fits, draw from the boneyard one tile at a time until you can play. The last two tiles are never drawn. Once only those are left,
   pass.
-- A tile you play can be taken back until the next player moves, but not in pairs, where your partner has seen it.
+- A tile you play can be taken back until the next player moves, but only while there are tiles to draw, and never in pairs, where your partner has seen it.
 
 ## The end of a hand
 

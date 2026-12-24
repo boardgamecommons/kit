@@ -16,6 +16,7 @@ export function touch(scene: DominoScene, f: Frame): TouchTable {
       return [s, s === me ? { x: scene.width / 2, y: scene.height } : { x: i.x + i.w / 2, y: i.y + i.h / 2 }];
     })),
     top: pairs ? { x: 0, y: 0, rx: 1, ry: 1 } : { x: x + w / 2, y: y + h / 2, rx: w / 2, ry: h / 2 },
-    name: (t) => (t.kind === 'seat' || (!pairs && t.id.startsWith('line:')) ? t.id : undefined),
+    // By its numbers, not its place, which moves along when a tile joins the left end. A room takes a pair of numbers only with a comma.
+    name: (t) => (t.kind === 'seat' ? t.id : !pairs && t.id.startsWith('line:') ? t.id.replace('-', ',') : undefined),
   });
 }

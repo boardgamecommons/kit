@@ -2,7 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { createRng, frameFor, hostOf, startMatch, type Frame, type Game, type MatchRecord, type OptionValues } from '@boardgamecommons/core';
+import { act, createRng, frameFor, hostOf, startMatch, type Frame, type Game, type Json, type MatchRecord, type OptionValues } from '@boardgamecommons/core';
 import { dominoes } from '@boardgamecommons/tabletop';
 import { finished } from '../../../core/test/finished.ts';
 import { touched } from '../../../presentation/test/touched.ts';
@@ -20,41 +20,65 @@ const TABLES: [number, OptionValues][] = [[2, {}], [3, { rules: 'block', nine: t
 /** Plays at random, and shows each table on the way to `look`. */
 async function walk(seed: string, n: number, options: OptionValues, moves: number, look: (rec: MatchRecord, st: State) => void | Promise<void>) {
   const rng = createRng(seed);
-  const rec = await start(seed, n, options);
-  let st = rec.state as unknown as State;
-  for (let i = 0; i < moves && !game.outcome(st); i++) {
-    await look({ ...rec, state: st } as unknown as MatchRecord, st);
+  let rec = await start(seed, n, options);
+  for (let i = 0; i <= moves; i++) {
+    const st = rec.state as unknown as State;
+    await look(rec, st);
+    if (game.outcome(st)) return;
     const [seat] = game.activeSeats(st);
     const legal = game.getLegalMoves(st, seat);
-    const res = game.applyMove(st, seat, legal[rng.int(legal.length)], rng);
+    const res = await act(host, rec, seat, { kind: 'move', move: legal[rng.int(legal.length)] as unknown as Json });
     assert.ok(res.ok);
-    st = res.state;
+    rec = res.rec;
   }
 }
 
-test('swapping every hidden tile changes nothing a player is sent, may do or sees, spectators included', async () => {
-  let [swapped, held] = [0, 0];
-  for (const [n, options] of TABLES)
-    await walk(`hide-${n}`, n, options, 70, async (rec, st) => {
-      if (st.phase !== 'play') return;
+test('swapping every hidden tile changes nothing a player is sent, may do, is refused or sees, spectators included', async () => {
+  const seen = { swapped: 0, moves: 0, ended: 0, refused: 0, count: 0, turnedUp: 0, wonMidHand: 0, must: 0 };
+  const tables: [string, number, OptionValues, number][] = TABLES.map(([n, o], i) => [`hide-${i}`, n, o, 70]);
+  for (let i = 0; i < 4; i++) tables.push([`hide-end-${i}`, 2, { rules: 'fives', target: 50 }, 400]);
+  for (const [seed, n, options, moves] of tables)
+    await walk(seed, n, options, moves, async (rec, st) => {
+      // What everyone has been told since the deal. It says by itself whether the hands were turned up.
+      const told = rec.log.slice(rec.log.findLastIndex((e) => e.events.some((v) => v.type === 'dominoes.deal')) + 1);
+      const up = told.some((e) => e.events.some((v) => v.type === 'dominoes.hand-over'));
+      if (st.phase === 'count') seen.count++;
+      if (st.phase === 'over') seen[up ? 'turnedUp' : 'wonMidHand']++;
+      const all = dominoes.set(st.house.set);
+      const tries = [...all.flatMap((tile) => [{ kind: 'lead', tile }, { kind: 'play', tile, end: 'left' }, { kind: 'play', tile, end: 'right' }]), { kind: 'draw' }, { kind: 'pass' }, { kind: 'next' }] as Move[];
       for (const viewer of [...st.seats, null]) {
-        const other = redealt(st, viewer, `${rec.seq}:${viewer}`);
-        if (JSON.stringify(other.hands) !== JSON.stringify(st.hands)) swapped++;
+        const other = redealt(st, viewer, `${rec.seq}:${viewer}`, up);
+        if (JSON.stringify([other.hands, other.yard]) !== JSON.stringify([st.hands, st.yard])) seen.swapped++;
+        if (other.must !== st.must) seen.must++;
+        const hidden = [...(up ? [] : st.seats.filter((s) => s !== viewer).flatMap((s) => st.hands[s])), ...st.yard];
         const [a, b] = await Promise.all([st, other].map((state) => frameFor(host, { ...rec, state } as unknown as MatchRecord, viewer)));
+        assert.equal(a.log.length, rec.log.length);
+        const words = JSON.stringify(a.log.slice(a.log.length - told.length));
+        for (const t of hidden) assert.ok(!words.includes(`"${t}"`), `${viewer}: the log names ${t}`);
         assert.deepEqual(b, a, `${viewer}: the frame`);
-        for (const narrow of [false, true]) assert.deepEqual(scene(b, narrow), scene(a, narrow), `${viewer}: the table`);
-        // What a move tells everyone may name only the tile played. A hand that ends with it is turned up, and shows them all.
-        for (const move of viewer ? game.getLegalMoves(st, viewer) : []) {
+        for (const narrow of [false, true]) {
+          const [s, t] = [scene(a, narrow), scene(b, narrow)];
+          assert.deepEqual(t, s, `${viewer}: the table`);
+          assert.deepEqual(touch(t, b), touch(s, a), `${viewer}: what may be touched`);
+        }
+        for (const move of viewer ? tries : []) {
           const [x, y] = [st, other].map((s) => game.applyMove(s, viewer!, move, createRng('same')));
-          assert.ok(x.ok && y.ok);
-          if (x.state.phase !== 'play' || y.state.phase !== 'play') continue;
-          assert.deepEqual(y.events, x.events);
-          assert.equal(y.reveal, x.reveal);
-          held++;
+          if (!x.ok || !y.ok) {
+            assert.deepEqual(y, x, `${viewer}: ${JSON.stringify(move)} refused`);
+            seen.refused++;
+            continue;
+          }
+          // Whether a move can be taken back must not turn on hidden tiles, or trying it and taking it back would tell of them.
+          assert.equal(y.reveal, x.reveal, `${viewer}: ${JSON.stringify(move)} taken back`);
+          // The tiles turned up at the end differ, of course. All that is said before that is the same.
+          const before = (r: typeof x) => r.events.slice(0, r.events.findIndex((e) => e.type === 'dominoes.hand-over') >>> 0);
+          assert.deepEqual(before(y), before(x));
+          seen[x.state.phase === st.phase && y.state.phase === st.phase ? 'moves' : 'ended']++;
         }
       }
     });
-  assert.ok(swapped > 700 && held > 400, `${swapped} swaps, ${held} moves`);
+  assert.ok(seen.swapped > 700 && seen.moves > 400 && seen.refused > 10_000, JSON.stringify(seen));
+  for (const k of ['ended', 'count', 'turnedUp', 'wonMidHand', 'must'] as const) assert.ok(seen[k] > 0, `${k} never came up: ${JSON.stringify(seen)}`);
 });
 
 test('no tile in a hand, no draw and no place it could go is ever shared by touching it, and partners share no part of the line', async () => {
@@ -63,10 +87,11 @@ test('no tile in a hand, no draw and no place it could go is ever shared by touc
   assert.deepEqual(alone.told.slice(0, 5), []);
   assert.ok(alone.looked > 500, `only ${alone.looked} things pressed`);
   assert.ok(alone.shared.has('line') && alone.shared.has('seat'), [...alone.shared].join());
+  assert.deepEqual([...alone.unread], [], 'a room passes on every name');
   const pairs = { ...game, setup: (o: object) => game.setup({ ...o, options: { pairs: true } } as never) };
   const two = await touched({ game: pairs, players: 4, seed: 'touch-2', model, touch, secret: (i: any) => secret(i) || i.id.startsWith('line:'), moves: 70 });
   assert.deepEqual(two.told.slice(0, 5), []);
-  assert.deepEqual([...two.shared], ['seat']);
+  assert.deepEqual([[...two.shared], [...two.unread]], [['seat'], []]);
 });
 
 test('every tile you may play and every end is at least 44 px on a phone, upright and sideways, with any hand', async () => {

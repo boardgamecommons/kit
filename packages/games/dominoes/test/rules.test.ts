@@ -114,6 +114,7 @@ test('whoever goes out scores the pips the others hold', () => {
   assert.deepEqual(types(res), ['dominoes.play', 'dominoes.hand-over']);
   assert.deepEqual(res.state.lastHand, { hand: 1, out: 's0', side: 's0', points: 18, pips: { s0: 0, s1: 8, s2: 10 } });
   assert.deepEqual(res.state.scores, { s0: 18, s1: 0, s2: 0 });
+  assert.deepEqual(res.events[1].tiles, { s0: [], s1: ['2-2', '4-0'], s2: ['5-5'] }, 'in order, not as they were drawn');
   assert.deepEqual(view(res.state, null).shown, { s0: [], s1: ['2-2', '4-0'], s2: ['5-5'] });
 });
 
@@ -159,7 +160,17 @@ test('partners: a blocked hand goes by both hands of a pair, and their lighter h
   assert.deepEqual(out.state.scores, { Gold: 17, Silver: 0 });
   assert.equal(game.teamChat, undefined, 'partners may not talk in private');
   assert.equal(ok(at(['6-1 0-0', '5-4', '5-3', '4-4'], '6-3 3-4', { options: { pairs: true } }), 's0', play('6-1', 'left')).reveal, true, 'a partner has seen the tile');
-  assert.equal(ok(at(['6-1 0-0', '5-4'], '6-3 3-4'), 's0', play('6-1', 'left')).reveal, undefined, 'a player alone may take it back');
+});
+
+test('a tile may be taken back only by a player alone, and only while somebody could still draw', () => {
+  const reveal = (hands: string[], over: Parameters<typeof at>[2]) => ok(at(hands, shut, over), 's0', play('6-1', 'right')).reveal;
+  const yard = ['5-5', '4-4', '5-1'];
+  // Whether anyone holds a tile that fits decides if the hand goes on, so it must not decide what may be taken back.
+  for (const [fits, other] of [[true, '5-4 1-0'], [false, '5-4 4-0']] as const) {
+    assert.equal(reveal(['6-1 3-2', other], { yard }), undefined, 'three left, so one may be drawn');
+    assert.equal(reveal(['6-1 3-2', other], { yard: yard.slice(1) }), true, `the last two stay, fits ${fits}`);
+    assert.equal(reveal(['6-1 3-2', other], { yard, options: { rules: 'block' } }), true, `Block, fits ${fits}`);
+  }
 });
 
 test('Fives: the ends score when they add up to a multiple of five, and a double at an end counts twice', () => {
