@@ -77,7 +77,8 @@ const shot = (page: Page, name: string) => process.env.SHOTS && page.screenshot(
 /** A stone from the heap, one brought to an empty space, and two drags that are called off. */
 const hex: Play = async (stack, page, f, small) => {
   const game = await table(stack, page, 'hex', 2);
-  const heap = '.mirror-handle[data-drag]';
+  // Any of the three stones in the heap can be picked up.
+  const [heap, second, third] = [0, 1, 2].map((n) => `.mirror-handle[data-drag] >> nth=${n}`);
   const clear = under(small, (await game.locator(heap).boundingBox())!.width);
   const below = async (cell: string) => {
     const p = await spot(game, `[data-cell="${cell}"]`);
@@ -92,13 +93,13 @@ const hex: Play = async (stack, page, f, small) => {
   if (f.cancel) await f.cancel();
   else await page.keyboard.press('Escape').then(() => f.up());
   // Let go beside the board, it goes home.
-  await drag(page, f, await spot(game, heap), await stage(game, 0.1, small ? 0.97 : 0.3));
+  await drag(page, f, await spot(game, second), await stage(game, 0.1, small ? 0.97 : 0.3));
   await page.waitForTimeout(400);
   assert.equal(await seq(page), at, 'a drag that is called off plays nothing');
   assert.equal(await game.locator('.mirror[data-holding]').count(), 0);
   // A drop the shell never took is not a confirmation of the tap that comes after it.
   await page.evaluate(() => ((window as any).deaf = true));
-  await drag(page, f, await spot(game, heap), await below('5,5'));
+  await drag(page, f, await spot(game, third), await below('5,5'));
   // The browser answers for a finger before the frame has seen it lift.
   await page.waitForTimeout(300);
   await page.evaluate(() => ((window as any).deaf = false));
@@ -181,12 +182,11 @@ const WIDE = { viewport: { width: 1280, height: 800 } };
 
 const GAMES: Record<string, Play> = { Hex: hex, Terraces: terraces, Hearts: hearts };
 
-// Hex has a piece picked up, one brought to a finger and drags called off, so it alone stands for the other two browsers.
 for (const [name, small, engine, games] of [
   ['a finger', true, null, ['Hex', 'Terraces', 'Hearts']],
   ['a mouse', false, null, ['Hex', 'Terraces', 'Hearts']],
-  ['a mouse in Firefox', false, firefox, ['Hex']],
-  ['a mouse in WebKit', false, webkit, ['Hex']],
+  ['a mouse in Firefox', false, firefox, ['Hex', 'Terraces', 'Hearts']],
+  ['a mouse in WebKit', false, webkit, ['Hex', 'Terraces', 'Hearts']],
 ] as const) {
   const skip = engine !== null && !process.env.CI && !existsSync(engine.executablePath()) && `${engine.name()} is not installed: npx playwright-core install ${engine.name()}`;
   for (const game of games)
@@ -202,3 +202,59 @@ for (const [name, small, engine, games] of [
       }),
     );
 }
+
+/** ADR 0005's budget for one frame, in ms. */
+const FRAME = 16.6;
+
+// What the page itself does for each frame while a piece is held: its script, styles and layout. Drawing the picture is left out, because
+// a test machine has no graphics card, and draws in software what a phone's own chip would; that still has to be measured on real phones.
+test("the page's own work stays within the frame budget while a piece is held", { timeout: 180_000 }, () =>
+  withStack(async (stack) => {
+    const b = await browser();
+    try {
+      for (const [name, seats, piece] of [['hex', 2, '.mirror-handle[data-drag]'], ['terraces', 2, '[data-tile]'], ['hearts', 4, '[data-card]']] as const) {
+        const page = await (await b.newContext(PHONE)).newPage();
+        const game = await table(stack, page, name, seats);
+        const f = await finger(page);
+        const cdp = await page.context().newCDPSession(page);
+        await cdp.send('Performance.enable');
+        const work = async () => (await cdp.send('Performance.getMetrics')).metrics.reduce((ms, m) => ms + (/^(Script|Layout|RecalcStyle)Duration$/.test(m.name) ? m.value * 1000 : 0), 0);
+        // The renderer for machines with no graphics card, then PixiJS, which phones use.
+        for (const [renderer, graphics] of [['compat', 'compatibility'], ['pixi', 'standard']]) {
+          await game.evaluate((g) => dispatchEvent(new CustomEvent('bgc:settings', { detail: { graphics: g } })), graphics);
+          await game.locator(renderer === 'pixi' ? '.stage-canvas canvas' : '.stage-paint').waitFor();
+          // The pictures are loaded and drawn once first.
+          await page.waitForTimeout(1500);
+          await f.down(await spot(game, piece, 0.2, 0.2));
+          await f.to(await stage(game, 0.5, 0.5));
+          await game.locator('.mirror[data-holding]').waitFor();
+          await game.evaluate(() => {
+            const w = window as any;
+            w.beats = [];
+            const beat = (t: number) => w.beats && (w.beats.push(t), requestAnimationFrame(beat));
+            requestAnimationFrame(beat);
+          });
+          const before = await work();
+          // In and out of the places it could go, which is the most a held piece asks of the page.
+          for (let i = 0; i < 6; i++) await f.to(await stage(game, i % 2 ? 0.25 : 0.75, 0.35 + (i % 3) * 0.12), 20);
+          const spent = (await work()) - before;
+          const frames: number = await game.evaluate(() => {
+            const n = (window as any).beats.length;
+            (window as any).beats = null;
+            return n;
+          });
+          assert.equal(await game.locator('.mirror[data-holding]').count(), 1, 'it was held all along');
+          await f.cancel!();
+          await game.locator('.mirror[data-holding]').waitFor({ state: 'detached' });
+          const each = spent / frames;
+          console.log(`${name}, ${renderer}: ${each.toFixed(1)} ms of the page's own work a frame, over ${frames} frames`);
+          assert.ok(frames > 20, `only ${frames} frames`);
+          assert.ok(each < FRAME, `${name}: ${each.toFixed(1)} ms of work a frame`);
+        }
+        await page.close();
+      }
+    } finally {
+      await b.close();
+    }
+  }),
+);
