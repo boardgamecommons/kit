@@ -1,5 +1,6 @@
 // The chessboard as numbers, for the rules, the bots and the table: where the men stand, every legal move, and playing one or taking it back.
 // Squares are numbered y * 16 + x with a8 at 0, so a step off the board always lands on a number with a bit of 0x88 set.
+import type { State } from './index.ts';
 import { BISHOP, BLACK, EARLY, FIGHT, KING, KNIGHT, LATE, PAWN, QUEEN, ROOK } from './worth.ts';
 
 export { BISHOP, BLACK, KING, KNIGHT, PAWN, QUEEN, ROOK };
@@ -405,3 +406,18 @@ export const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
 /** Castling as it is written, KQkq, to a number and back. */
 export const rights = (text: string) => [...'KQkq'].reduce((n, c, i) => n | (text.includes(c) ? 1 << i : 0), 0);
 export const written = (castling: number) => [...'KQkq'].filter((_, i) => castling & (1 << i)).join('');
+
+export type Kind = 'pawn' | 'knight' | 'bishop' | 'rook' | 'queen' | 'king';
+/** What each kind is called, by its number. */
+export const KINDS: Kind[] = ['pawn', 'pawn', 'knight', 'bishop', 'rook', 'queen', 'king'];
+
+/** The board as the rules' state, or a player's view of it, has it. */
+export function boardOf(s: Pick<State, 'board' | 'seats' | 'toMove' | 'castling' | 'passing' | 'quiet' | 'ply'>): Board {
+  const b = new Board();
+  s.board.cells.forEach((man, i) => man && b.put((i >> 3) * 16 + (i & 7), manOf((man as string)[0])));
+  b.side = s.ply % 2 ? 1 : 0;
+  b.castling = rights(s.castling);
+  b.passed = square(s.passing);
+  b.quiet = s.quiet;
+  return b;
+}

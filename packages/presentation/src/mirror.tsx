@@ -194,6 +194,8 @@ export function Mirror({ scene, label, hand, onPick, onConfirm, onDrop, onAim, p
     if (a.from?.brings !== undefined) {
       if (Math.hypot(e.clientX - a.x, e.clientY - a.y) < 8) return pointer?.set(item?.id ?? null);
       a.held = true;
+      // A man is chosen as it is picked up, as in `start`: only then does the table know where it may go.
+      if (onlyChoice(a.from) && !a.from.selected) onPick(a.from);
       return follow(a.from, { pointerId: e.pointerId, pointerType: e.pointerType, clientX: a.x, clientY: a.y });
     }
     pointer?.set(item?.id ?? null);

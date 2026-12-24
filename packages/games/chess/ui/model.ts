@@ -1,9 +1,9 @@
 // Chess's semantic presentation model: the board and its men, the players and what they have taken, the score sheet, and what is said beside the
 // board. Both renderers (through art.ts) and the mirror read it.
 import { SEAT_SHAPES, type Frame, type Json, type ToGame } from '@boardgamecommons/core';
-import { formatSeat, inTray, squareBoard, standing, steps, type Chessman, type FigureSpot, type Item, type Label, type Scene, type Shade, type SquareBoard, type SquareMark } from '@boardgamecommons/presentation';
-import { from, manOf, square as numberOf, to } from '../src/board.ts';
-import { boardOf, KINDS, type Move, type View } from '../src/index.ts';
+import { formatSeat, inTray, squareBoard, standing, steps, type Chessman, type FigureSpot, type Item, type Label, type Reach, type Scene, type Shade, type SquareBoard, type SquareMark } from '@boardgamecommons/presentation';
+import { boardOf, from, KINDS, manOf, square as numberOf, to } from '../src/board.ts';
+import type { Move, View } from '../src/index.ts';
 import { endingWords } from './events.ts';
 
 export type Thing =
@@ -28,8 +28,10 @@ const kindOf = (man: string): Chessman => KINDS[manOf(man[0]) & 7];
 /** A man's own id, from the square he started on. */
 const idOf = (man: string) => `man:${man.slice(1)}`;
 
-/** Room to draw in: how big the screen is under a finger, and how large the player likes their text. */
-export type Room = { short: boolean; text: number };
+/** What there is to draw in: the screen under a finger, or null for a mouse, and how large the player likes their text. */
+export type Room = { reach: Reach; text: number };
+/** The smallest a square may be under a finger, in CSS px. */
+const FINGER = 44;
 
 const DRAWS = {
   accept: { text: 'Accept draw', confirm: 'Accept the draw', about: 'The game ends now, and nobody loses.' },
@@ -52,12 +54,16 @@ function status(f: Frame, v: View, step: { from?: string; choices: unknown[] }):
 
 export function model({ frame: f, pending }: ToGame, narrow = false, local: string | null = null, extra?: unknown): ChessScene {
   const v = f.view as unknown as View;
-  const room = (extra ?? { short: false, text: 1 }) as Room;
+  const room = (extra ?? { reach: null, text: 1 }) as Room;
   const p = pending as Move | null;
   const turned = f.seat !== null && f.seat === v.seats[1];
   const mine: Shade = turned ? 'black' : 'white';
   const yours = f.seat !== null && f.activeSeats.includes(f.seat);
   const b = squareBoard({ n: 8, narrow, on: 'squares', turned, rim: narrow ? 6 : 28 });
+  // A phone held sideways has no room for small print, and one whose squares are smaller than a fingertip gets the lens. High Contrast
+  // keeps 16 px clear at each side.
+  const short = room.reach !== null && room.reach.h < 500;
+  const small = room.reach !== null && b.cell * Math.min((room.reach.w - 32) / b.width, (room.reach.h - 16) / b.height) < FINGER;
   const box = (square: string) => b.box(...at(square));
   const cells = v.board.cells as (string | null)[];
   const on = new Map(SQUARES.map((square, i) => [square, cells[i]]));
@@ -101,12 +107,10 @@ export function model({ frame: f, pending }: ToGame, narrow = false, local: stri
     const takes = goes && (on.get(square) || (walk.from && kindOf(on.get(walk.from)!) === 'pawn' && walk.from[0] !== square[0]));
     if (goes) mark(square, takes ? 'take' : 'go');
     const what = man ? `${shadeOf(man)} ${kindOf(man)}${square === checked ? ', in check' : ''}` : 'empty';
-    // Anything else a player tries is a move the rules refuse, in their own words.
-    const tried: Json | undefined = f.seat === null || v.end ? undefined
-      : walk.from ? { kind: 'move', from: walk.from, to: square }
-      : man && shadeOf(man) === mine ? { kind: 'move', from: square, to: square } : undefined;
+    // Anything else a player tries is a move the rules refuse, in their own words. So every square can be reached, and heard, by keyboard.
+    const tried: Json | undefined = f.seat === null || v.end ? undefined : { kind: 'move', from: walk.from ?? square, to: square };
     return {
-      id: `square:${square}`, kind: 'square', ...box(square), rest: box(square), raise: 0, short: square, data: { square }, dropTarget: walk.goes(square),
+      id: `square:${square}`, kind: 'square', ...box(square), rest: box(square), raise: 0, short: square, data: { square, ...(!walk.from && walk.lifts(square) ? { lifts: 'true' } : {}) }, dropTarget: walk.goes(square),
       label: `${square}, ${what}${goes ? (takes ? ', take it' : ', move here') : ''}`,
       brings: man && (walk.lifts(square) || square === walk.at) ? idOf(man) : undefined,
       ...(tap.select !== undefined || tap.move !== undefined ? tap : tried ? { move: tried } : {}),
@@ -122,7 +126,7 @@ export function model({ frame: f, pending }: ToGame, narrow = false, local: stri
 
   const labels: Label[] = [];
   const wood = '#f0dfc0';
-  if (!narrow && !room.short)
+  if (!narrow && !short)
     for (let k = 0; k < 8; k++)
       labels.push(
         { id: `col:${k}`, x: b.centre(k, 0)[0], y: b.y + b.size + 14, text: 'abcdefgh'[k], size: 16, colour: wood },
@@ -146,7 +150,7 @@ export function model({ frame: f, pending }: ToGame, narrow = false, local: stri
     if (lead) labels.push({ id: `lead:${i}`, x: plate.x + plate.w - 12, y: plate.y + plate.h / 2, text: lead, size: narrow ? 17 : 23, align: 'end', look: 'strong' });
     // Pawns first, then up to the queen, as players sort them.
     const taken = v.taken.filter((man) => shadeOf(man) !== shade).map((man) => ({ man, as: kindOf(man) })).sort((q, r) => WORTH[q.as] - WORTH[r.as]);
-    inTray(b.trays[side], taken.length, narrow ? 34 : 50).forEach((spot, k) => {
+    inTray(b.trays[side], taken.length, narrow ? 44 : 66).forEach((spot, k) => {
       const { man, as } = taken[k];
       trays.push({ id: idOf(man), kind: 'man', ...spot, shade: shadeOf(man), as, label: '', stuff: 'wood', tilt: 0 });
     });
@@ -170,7 +174,7 @@ export function model({ frame: f, pending }: ToGame, narrow = false, local: stri
 
   // The score sheet. A small screen has the same list in the log.
   const sheet: Thing[] = [];
-  if (!narrow && !room.short) {
+  if (!narrow && !short) {
     const [x, y, w, h] = [24, 30, 214, 264];
     sheet.push({ id: 'sheet', kind: 'sheet', x, y, w, h, label: '' });
     const row = 24 * room.text;
@@ -202,5 +206,6 @@ export function model({ frame: f, pending }: ToGame, narrow = false, local: stri
     items: [...sheet, ...marks, ...seats, ...pieces, ...trays, ...squares, ...tags, ...choices],
     labels,
     figures,
+    aim: small,
   };
 }

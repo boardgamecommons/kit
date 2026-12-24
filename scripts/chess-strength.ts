@@ -7,7 +7,8 @@ import { availableParallelism } from 'node:os';
 import { parseArgs } from 'node:util';
 import { createRng, type BotDifficulty, type Game } from '@boardgamecommons/core';
 import { search } from '../packages/games/chess/src/bot.ts';
-import rules, { boardOf, type State } from '../packages/games/chess/src/index.ts';
+import { boardOf } from '../packages/games/chess/src/board.ts';
+import rules, { type State } from '../packages/games/chess/src/index.ts';
 
 const chess = rules as unknown as Game<any, any, any>;
 const { values: o } = parseArgs({ options: { level: { type: 'string', default: 'hard' }, elo: { type: 'string', default: '1320' }, movetime: { type: 'string', default: '50' }, games: { type: 'string', default: '200' }, stockfish: { type: 'string', default: '/usr/games/stockfish' } } });

@@ -220,3 +220,23 @@ for (const [name, seats] of [['hearts', 4], ['hex', 2], ['terraces', 2], ['go', 
     same((await post('/fresh', { bundle: rules, calls: recorded.map((r) => r.call) })).results);
   });
 }
+
+test('Chess stays inside its limits with 218 moves to choose from, and on Hard in the busiest positions', async () => {
+  const bundled = Buffer.from((await bundleGame(join(root, 'packages/games/chess'))).files['rules.js']).toString();
+  const at = (rows: string, castling = '') => {
+    const cells = [...rows.replaceAll('/', '').replace(/\d/g, (n) => '.'.repeat(Number(n)))].map((c, i) => (c === '.' ? null : `${c}${'abcdefgh'[i % 8]}${8 - (i >> 3)}`));
+    return { board: { w: 8, h: 8, cells }, seats: ['s0', 's1'], toMove: 's0', castling, passing: null, quiet: 0, ply: 40, taken: [], offer: null, offers: { s0: 0, s1: 0 }, positions: [1], end: null };
+  };
+  const ask = (state: object, op: string, args: object = {}): RealmCall => ({ digest: 'chess', bundle: bundled, op, argsJson: JSON.stringify({ state, seat: 's0', rngSeed: 'x', ...args }), cpuMs: op === 'bot' ? 1000 : 25 });
+  const most = at('R6R/3Q4/1Q4Q1/4Q3/2Q4Q/Q4Q2/pp1Q4/kBNN1KB1');
+  // The hosted host gives loading the rules a budget of its own, so a first call pays for it here.
+  const [, view] = await calls([{ ...ask(most, 'status'), cpuMs: 1000 }, ask(most, 'view')]);
+  assert.ok(view.outcome.ok);
+  const { legalMoves } = JSON.parse(view.outcome.value);
+  assert.equal(legalMoves.filter((m: any) => m.kind === 'move').length, 218);
+  const played = await calls([legalMoves[0], legalMoves[217]].map((move) => ask(most, 'apply', { move })));
+  const busy = [most, at('rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR', 'KQkq'), at('r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R', 'KQkq'), at('3qk3/1q4q1/8/2q2q2/2Q2Q2/8/1Q4Q1/3QK3')];
+  const thought = await calls(busy.map((state) => ask(state, 'bot', { difficulty: 'hard' })));
+  for (const r of [...played, ...thought]) assert.ok(r.outcome.ok, JSON.stringify(r.outcome));
+  console.log(`218 moves: a view used ${view.ms.toFixed(1)} and a move ${Math.max(...played.map((r) => r.ms)).toFixed(1)} of 25 ms; Hard used at most ${Math.max(...thought.map((r) => r.ms)).toFixed(0)} of 1000 ms`);
+});

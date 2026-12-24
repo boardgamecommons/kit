@@ -1,10 +1,10 @@
 // Chess (public domain), by the FIDE Laws: castling, taking in passing, promotion, and every way to draw. Rules in ../RULES.md. s0 is White.
 import type { BotDifficulty, Game, GameEvent, Json, MoveResult, SeatId } from '@boardgamecommons/core';
 import { squareGrid, type SquareGrid } from '@boardgamecommons/tabletop';
-import { becomes, BISHOP, Board, castles, from, KING, KNIGHT, LETTERS, manOf, name, passing, PAWN, QUEEN, rights, ROOK, square, to, written, type Ply } from './board.ts';
+import { becomes, BISHOP, type Board, boardOf, castles, from, KINDS, type Kind, KING, KNIGHT, LETTERS, manOf, name, passing, PAWN, QUEEN, ROOK, square, to, written, type Ply } from './board.ts';
 import { choose } from './bot.ts';
 
-export type Kind = 'pawn' | 'knight' | 'bishop' | 'rook' | 'queen' | 'king';
+export type { Kind } from './board.ts';
 export type Promotion = Exclude<Kind, 'pawn' | 'king'>;
 /** How a game ended. */
 export type Ending = 'checkmate' | 'resigned' | 'stalemate' | 'agreed' | 'threefold' | 'fifty' | 'fivefold' | 'seventy-five' | 'dead';
@@ -38,23 +38,12 @@ export type Move = { kind: 'move'; from: string; to: string; becomes?: Promotion
 /** What everyone sees. `check` is whether the player to move is in check. */
 export type View = Omit<State, 'positions'> & { check: boolean };
 
-export const KINDS: Kind[] = ['pawn', 'pawn', 'knight', 'bishop', 'rook', 'queen', 'king'];
 const PROMOTIONS: Promotion[] = ['queen', 'rook', 'bishop', 'knight'];
 /** A player may offer a draw once in this many of their own moves. */
 const OFFER_EVERY = 10;
 
 /** A square of the state's board from its number on `Board`, and back. */
 const cell = (sq: number) => (sq >> 4) * 8 + (sq & 7);
-
-export function boardOf(s: Pick<State, 'board' | 'seats' | 'toMove' | 'castling' | 'passing' | 'quiet' | 'ply'>): Board {
-  const b = new Board();
-  s.board.cells.forEach((man, i) => man && b.put((i >> 3) * 16 + (i & 7), manOf((man as string)[0])));
-  b.side = s.ply % 2 ? 1 : 0;
-  b.castling = rights(s.castling);
-  b.passed = square(s.passing);
-  b.quiet = s.quiet;
-  return b;
-}
 
 const asMove = (m: Ply): Move => ({ kind: 'move', from: name(from(m)), to: name(to(m)), ...(becomes(m) ? { becomes: KINDS[becomes(m)] as Promotion } : {}) });
 const other = (s: State, seat: SeatId) => (seat === s.seats[0] ? s.seats[1] : s.seats[0]);

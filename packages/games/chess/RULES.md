@@ -66,4 +66,22 @@ may still put it down and move another.
 
 ## The bots
 
-BOTS-TODO
+- **Easy** looks one move ahead and sometimes misjudges it. It is for someone who has just learnt the moves.
+- **Normal** looks at your reply as well, and at everything that can be taken after it.
+- **Hard** looks as far ahead as it has time for.
+
+Over 600 games each, Normal beat Easy 97% of the time and Hard beat Normal 96%, counting a draw as half.
+
+Against Stockfish 16, a free engine that can be told to play at a set rating, with 50 ms a move and 200 games each:
+
+| Our bot | Stockfish set to | Won | Drew | Lost |
+| ------- | ---------------- | --- | ---- | ---- |
+| Hard    | 1320             | 148 | 22   | 30   |
+| Hard    | 1700             | 85  | 35   | 80   |
+| Hard    | 2000             | 50  | 50   | 100  |
+| Normal  | 1320             | 84  | 24   | 92   |
+
+So Hard is about level with Stockfish at 1700, and Normal at 1320. Those ratings are set against other engines, given
+longer to think. How our bots do against people is not yet known. A strong club player should expect to beat Hard.
+
+The bots never resign. They accept or claim a draw only when they are not ahead.

@@ -59,10 +59,11 @@ export const art: TableArt<ChessScene> = {
       for (const x of [43, 125]) (g.moveTo(x, 8), g.lineTo(x, t.h - 8));
       g.stroke();
     } else if (t.kind === 'choice') {
-      plaque(g, t.w, t.h, 12, p, '#e8d3ab');
+      // White men on dark wood, black ones on light.
+      plaque(g, t.w, t.h, 12, p, t.shade === 'white' ? '#7a4d31' : '#e8d3ab');
       if (t.selected) outline(g, t.w, t.h, { radius: 12, state: 'chosen' }, p);
-      g.translate(t.w * 0.05, t.h * 0.05);
-      chessman(g, t.w * 0.9, t.h * 0.9, { kind: t.as, shade: t.shade, pictures: chessmen }, p);
+      g.translate(t.w * -0.1, t.h * -0.1);
+      chessman(g, t.w * 1.2, t.h * 1.2, { kind: t.as, shade: t.shade, pictures: chessmen }, p);
     } else if (t.kind === 'tag') {
       g.save();
       g.globalAlpha = t.can ? 1 : 0.5;

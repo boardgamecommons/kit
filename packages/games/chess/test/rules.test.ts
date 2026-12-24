@@ -2,8 +2,8 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRng, type Game } from '@boardgamecommons/core';
-import { becomes as becoming, Board, from, fromFen, name, START, to } from '../src/board.ts';
-import rules, { boardOf, KINDS, type Ending, type State } from '../src/index.ts';
+import { becomes as becoming, Board, boardOf, from, fromFen, KINDS, name, START, to } from '../src/board.ts';
+import rules, { type Ending, type State } from '../src/index.ts';
 
 const game = rules as unknown as Game<any, any, any>;
 const seats = ['s0', 's1'];

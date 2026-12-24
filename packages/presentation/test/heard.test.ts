@@ -97,7 +97,7 @@ test('every Reference game plays by keyboard alone, keeps the keyboard on the bo
                 const [x, y] = middle(document.activeElement!);
                 // A man of chess is picked up before it has anywhere to go. Resigning is not a place.
                 const legal = [...document.querySelectorAll<HTMLElement>('.mirror [data-move-index][aria-pressed=false]')].filter((el) => !el.dataset.item!.startsWith('tag:'));
-                const ways = (legal.length ? legal : [...document.querySelectorAll('.mirror button[data-square][aria-pressed=false]')]).map(middle).map(([a, b]) => [a - x, b - y]);
+                const ways = (legal.length ? legal : [...document.querySelectorAll('.mirror button[data-lifts]')]).map(middle).map(([a, b]) => [a - x, b - y]);
                 return ways.sort((p, q) => Math.hypot(p[0], p[1]) - Math.hypot(q[0], q[1]))[0] ?? [0, 0];
               });
               if (Math.hypot(x, y) < 1) {
