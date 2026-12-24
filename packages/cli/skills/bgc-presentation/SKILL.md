@@ -55,6 +55,10 @@ animation code and no PixiJS code.
   clear of every face-up card, space, score and name. `perform(seat, 'laugh')` asks for something more. A game whose seats have
   portraits of their own leaves `figures` out.
 - Lay hands out with `handLayout`, boards with `hexLayout`.
+- **A card game for three or four** starts from `cardTable(narrow, { players, auction, open })` with `trickItems` and `cardArt`. `bidBox` lays out an
+  auction, up to seven bids across and five down, `wonBid` keeps the winning bid by its bidder, `kittyItem` is the kitty face down, and `openHand` a
+  hand laid face up. In a doubled pack, name the cards of a hand with `copies` and give `trickItems` its `left`.
+- Words printed on a small piece take `within`, the room they have: enlarged text then grows only that far and stays on its piece.
 
 ## Help the player decide
 
@@ -68,7 +72,10 @@ animation code and no PixiJS code.
 - **`squareBoard({ turned })`** seats the player at the other side of the board, `rows` makes it taller than it is wide, and `inTray` sets out taken pieces.
 - **Mahjong tiles**: `mahjongTile` paints one, `rackLayout` stands up to 14 where a finger can hit each, and `wallLayout` stacks a wall. Pass `mahjongFaces` from
   `@boardgamecommons/presentation/faces/mahjong`, and offer `corner` for players who don't read Chinese. A hidden tile has `face: null` and an `id` made from its
-  place. Test it: swap every hidden tile in the state, and the Scene must come out the same.
+  place. Drawing one shows its player something new, so that move returns `reveal: true`, or undo would let them draw again.
+- **Prove that hidden pieces stay hidden**, tiles, dominoes and cards alike. A player's browser is sent the whole view, so a Scene that looks right is not enough. Swap
+  every hidden piece in the state for another: the view, `legalMoves`, the events that player may see and the Scene must all come out the same. Make each hidden
+  value a string, such as `d5.2`, and list it in `secretsFor`: `bgc fuzz` looks only for strings, so it never finds a leaked number.
 - **Dominoes**: `domino` paints one, and `chainLayout` lays the line, which turns at the edges and always fits its box. Its `ends` are the drop targets.
 - **Chips**: `chipStacks` makes up an amount, `chipRow` sets the stacks out, `chips` paints one, and `chipWords` counts them for the label.
 - **`choose(msg, local, ['card', 'wreck'])`** makes a move in several taps. It narrows `legalMoves` a field at a time, so
@@ -121,6 +128,9 @@ finished board reads well with no seat of its own.
     the next place in a trick.
   - `swing: true` for a card: it hangs from the finger, and a flick throws it.
   - `brings` on a space or a bag names the piece a finger there picks up. An `unseen` piece shows only in the hand.
+  - For a move made in steps, such as several pieces and one Confirm, each place's `select` holds the steps so far and only
+    the last place has the `move` too. Where a tap and a drag on the same place mean different things, `lifts` is the
+    `select` that picking up from it chooses.
 - The game frame's CSP has no `unsafe-eval`, no `connect-src` and no `media-src`:
   - never `fetch` a picture: `p.image('../assets/a.webp')` gives it, or null until it arrives, and the piece is painted
     again then. A `.webp` imported from `ui/` works too: the import is its address;

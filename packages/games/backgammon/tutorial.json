@@ -1,0 +1,101 @@
+{
+  "seats": 2,
+  "you": "s0",
+  "seed": "learn-backgammon-2874361",
+  "steps": [
+    {
+      "text": "You are White. Your checkers go from point 24 down to point 1, round the board, and then off. Red goes the other way.",
+      "point": [
+        "point:24",
+        "point:13",
+        "point:8",
+        "point:6"
+      ]
+    },
+    {
+      "text": "You rolled 3 and 1. Each number moves one checker, and two checkers together hold a point. Move one from 8 and one from 6, so both land on point 5. Then confirm the turn.",
+      "point": [
+        "point:8",
+        "point:6",
+        "point:5"
+      ],
+      "moves": [
+        {
+          "kind": "play",
+          "steps": "8/5 6/5"
+        }
+      ],
+      "instead": "That is allowed, but here put two checkers on point 5: one from 8 and one from 6."
+    },
+    {
+      "others": [
+        {
+          "seat": "s1",
+          "move": {
+            "kind": "play",
+            "steps": "24/18 13/11"
+          }
+        }
+      ],
+      "text": "Red can’t land on point 5 now. But Red left a checker by itself on point 7, and you rolled 6 and 1. Land on it with both dice.",
+      "point": [
+        "point:7"
+      ],
+      "show": [
+        "point:13",
+        "point:8",
+        "point:7"
+      ],
+      "moves": [
+        {
+          "kind": "play",
+          "steps": "13/7 8/7"
+        }
+      ],
+      "instead": "Hit the checker on point 7 with both dice: the 6 brings one from 13, and the 1 brings one from 8."
+    },
+    {
+      "text": "The checker you hit is on the bar. It has to come in on points 1 to 6 before Red can move anything else. Red rolled 6 and 5, but you hold points 6 and 5, so Red lost the turn.",
+      "point": [
+        "bar:1",
+        "point:6",
+        "point:5"
+      ]
+    },
+    {
+      "text": "It is your turn again, with double 2s, and a double is played four times. Move two checkers from 6 to 4 and two from 13 to 11.",
+      "point": [
+        "point:6",
+        "point:13"
+      ],
+      "show": [
+        "point:6",
+        "point:13",
+        "point:4",
+        "point:11"
+      ],
+      "moves": [
+        {
+          "kind": "play",
+          "steps": "13/11 13/11 6/4 6/4"
+        }
+      ],
+      "instead": "Play all four 2s: two checkers from 6 to 4, and two from 13 to 11."
+    },
+    {
+      "text": "Points 4 to 7 are all yours, which is a wall Red has to get past. Until you confirm a turn, you can drag any checker back, or tap a die you have played.",
+      "point": [
+        "point:7",
+        "point:6",
+        "point:5",
+        "point:4"
+      ]
+    },
+    {
+      "text": "Once all 15 of your checkers are on points 1 to 6, your dice take them off into the tray. The first player with none left wins, and the win counts double if the other has taken off none.",
+      "point": [
+        "tray:0"
+      ]
+    }
+  ]
+}

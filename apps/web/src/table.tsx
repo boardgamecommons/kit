@@ -1003,7 +1003,8 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
       if (!lesson && !now.outcome && !now.legalMoves.length && now.activeSeats.some((seat) => now.bots.includes(seat))) return setMessage('It is not your turn yet.');
       // A legal move waits for the player's confirm; anything else goes to the server, whose refusal explains it.
       if (legalIndex(now, msg.move) >= 0) setPicked({ seq: now.seq, move: msg.move, lapsed: false });
-      else {
+      else if (!b) {
+        // One at a time: the rules may take this move, with no Confirm between it and the next.
         const id = newId();
         tried.current = typeof msg.about === 'string' && msg.about ? { id, about: msg.about.slice(0, ABOUT_MAX) } : null;
         send({ t: 'move', move: msg.move, clientMoveId: id });
@@ -3088,7 +3089,7 @@ function BugReport({ tableId, token, seq, revoked }: { tableId: string; token: s
 
 /** End-of-match feedback (R-6): one rating per seat, shown once the game is over. */
 function Feedback({ tableId, token, compact, rated, onRated }: { tableId: string; token: string; compact?: boolean; rated?: boolean; onRated?: () => void }) {
-  const [rating, setRating] = useState('5');
+  const [rating, setRating] = useState(''); // starts unset, so pressing send alone never gives a score
   const [comment, setComment] = useState('');
   const [state, setState] = useState<'open' | 'busy' | 'sent'>(rated ? 'sent' : 'open');
   const [error, setError] = useState('');
@@ -3113,11 +3114,12 @@ function Feedback({ tableId, token, compact, rated, onRated }: { tableId: string
       <h3>Rate this game</h3>
       <label htmlFor="feedback-rating">Rating</label>
       <select id="feedback-rating" data-testid="feedback-rating" value={rating} onChange={(e) => setRating(e.target.value)}>
+        <option value="" disabled>Choose</option>
         {['5 – loved it', '4', '3', '2', '1 – did not enjoy it'].map((t) => <option key={t} value={t[0]}>{t}</option>)}
       </select>
       <label htmlFor="feedback-comment">Comment for the creator (optional)</label>
       <textarea id="feedback-comment" data-testid="feedback-comment" maxLength={1000} rows={compact ? 2 : 3} value={comment} onChange={(e) => setComment(e.target.value)} />
-      <button className="primary" data-testid="feedback-submit" disabled={state === 'busy'}>Send rating</button>
+      <button className="primary" data-testid="feedback-submit" disabled={!rating || state === 'busy'}>Send rating</button>
       {error && <p className="msg" role="alert">{error}</p>}
     </form>
   );

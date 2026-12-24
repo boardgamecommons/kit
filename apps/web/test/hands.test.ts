@@ -6,7 +6,7 @@ import { GAMES, api, browser, createTable, join, openDrawer, push, root, withSta
 
 const shots = process.env.CAPTURE_SCREENSHOTS; // a folder to put pictures in
 /** Bare table, as parts of the stage's width and height. */
-const BARE = { hearts: [0.4, 0.62], hex: [0.55, 0.05], terraces: [0.1, 0.97], reversi: [0.12, 0.4], draughts: [0.1, 0.25] } as const;
+const BARE = { hearts: [0.4, 0.62], hex: [0.55, 0.05], terraces: [0.1, 0.97], reversi: [0.12, 0.4] } as const;
 
 const game = (page: Page) => page.frameLocator('iframe[data-testid=game-frame], iframe').first();
 const canvas = (page: Page) => game(page).locator('canvas.hands');
@@ -206,7 +206,7 @@ test('a finger still scrolls a table that is taller than its room, at 200% text'
       const { linkToken } = await push(stack, `${root}/packages/games/hearts`);
       const table = await createTable(stack, linkToken, 4, [1, 2, 3]);
       const { token } = await join(stack, table.tableId, 'Ana');
-      const page = await (await b.newContext({ viewport: { width: 640, height: 240 }, hasTouch: true, isMobile: true })).newPage();
+      const page = await (await b.newContext({ viewport: { width: 640, height: 180 }, hasTouch: true, isMobile: true })).newPage();
       await page.addInitScript(([id, seat]) => {
         if (origin === 'null') return;
         localStorage.setItem('bgc:seats', JSON.stringify({ [id]: JSON.parse(seat) }));

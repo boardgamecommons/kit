@@ -14,10 +14,10 @@ import type { Page } from 'playwright-core';
 import type { ClientMessage, Frame, Game, ServerMessage } from '../packages/core/src/types.ts';
 
 export const root = resolve(import.meta.dirname, '..');
-export const GAMES = ['hearts', 'hex', 'terraces', 'reversi', 'draughts'] as const;
-/** Go too, for the rows that need no push or share one: its options take the Reference host about a minute to admit. Its table in a browser
- * is in apps/web/test/go.test.ts. */
-export const EVERY_GAME = [...GAMES, 'go'] as const;
+export const GAMES = ['hearts', 'hex', 'terraces', 'reversi'] as const;
+/** The rest too, for the rows that need no push or share one: their options take the Reference host up to a minute to admit. Their tables in
+ * a browser are in apps/web/test/go.test.ts, draughts.test.ts, backgammon.test.ts and loaded-words.test.ts, and packages/presentation/test/drag.test.ts. */
+export const EVERY_GAME = [...GAMES, 'go', 'draughts', 'backgammon', 'spades', 'cribbage', 'loaded-words'] as const;
 export type GameName = (typeof EVERY_GAME)[number];
 
 export const core = () => import('../packages/core/src/index.ts');

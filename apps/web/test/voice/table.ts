@@ -6,11 +6,12 @@ import { createTable, join, type Stack } from '../../../../checks/lib.ts';
 export type Pair = [number, number];
 export interface Sent { token: string; note: { id: string; levels: number[]; screams: Pair[] }; file: Blob }
 
+type Answer = { status?: number; body: object };
 /** One table's voice host. */
 export class Host {
   sent: Sent[] = [];
   /** What it says to each recording, oldest first. With nothing left it takes them. */
-  answers: ((s: Sent) => { status?: number; body: object })[] = [];
+  answers: ((s: Sent) => Answer | Promise<Answer>)[] = [];
   /** Every request for a recording, with the seat's token. */
   asked: string[] = [];
   paths: string[] = [];
@@ -56,7 +57,7 @@ export class Host {
       const form = await new Response(new Uint8Array(req.postDataBuffer()!), { headers: { 'content-type': req.headers()['content-type'] } }).formData();
       const s: Sent = { token: String(form.get('token')), note: JSON.parse(String(form.get('note'))), file: form.get('file') as Blob };
       this.sent.push(s);
-      const answer = this.answers.shift()?.(s) ?? { body: {} };
+      const answer = (await this.answers.shift()?.(s)) ?? { body: {} };
       await route.fulfill({ status: answer.status ?? 200, json: answer.body });
       if ((answer.status ?? 200) === 200 && !('cut' in answer.body)) {
         const { id, levels, screams } = s.note;

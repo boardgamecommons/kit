@@ -1,6 +1,6 @@
 // The tiles fixture's Scene: your rack, the other player's from behind, the wall, what is down, a pot of chips and a line of dominoes.
 import type { ToGame } from '@boardgamecommons/core';
-import { chainLayout, chipRow, chipStacks, chipWords, dominoName, indexOf, MAHJONG_FACES, mahjongName, rackLayout, wallLayout, type ChipStack, type DominoEnds, type Item, type MahjongFace, type Scene } from '@boardgamecommons/presentation';
+import { chainLayout, chipRow, chipStacks, chipWords, dominoName, indexOf, mahjongName, rackLayout, wallLayout, type ChipStack, type DominoEnds, type Item, type MahjongFace, type Scene } from '@boardgamecommons/presentation';
 import type { Tile, View } from '../src/index.ts';
 
 export type Thing =
@@ -9,7 +9,7 @@ export type Thing =
   | (Item & { kind: 'chips'; stack: ChipStack });
 export type TilesScene = Scene<Thing>;
 
-const face = (t: Tile) => MAHJONG_FACES[t >> 2];
+const face = (t: Tile) => t.split('.')[0] as MahjongFace;
 /** Every tile of a double six set, end to end. */
 export const LINE: DominoEnds[] = [];
 {

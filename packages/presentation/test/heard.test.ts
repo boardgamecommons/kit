@@ -49,9 +49,11 @@ const GAMES = [
   { game: 'terraces', seats: 2, moves: 6, said: /^Bot 1 (placed \w+ at Row \d, Column \d|drew a tile)/ },
   { game: 'reversi', seats: 2, moves: 4, said: /^Bot 1 placed at [a-h][1-8] and turned \d+\.$/ },
   { game: 'hearts', seats: 4, moves: 5, said: /Bot \d played \w+ of (clubs|diamonds|spades|hearts)\./ },
+  { game: 'spades', seats: 4, moves: 4, said: /Bot \d played \w+ of (clubs|diamonds|spades|hearts)/ },
+  { game: 'cribbage', seats: 2, moves: 4, said: /Bot 1 played \w+ of (clubs|diamonds|spades|hearts)/ },
 ] as const;
 
-test('every Reference game plays by keyboard alone, keeps the keyboard on the board, and says each rival’s move', { timeout: 120_000 }, async () => {
+test('every Reference game plays by keyboard alone, keeps the keyboard on the board, and says each rival’s move', { timeout: 240_000 }, async () => {
   await withStack(async (stack) => {
     const b = await browser();
     try {

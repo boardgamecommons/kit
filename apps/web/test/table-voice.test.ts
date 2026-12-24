@@ -2,6 +2,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { chromium, firefox, webkit } from 'playwright-core';
+import { FIGURE_IDS } from '@boardgamecommons/core';
 import { createTable, drawn, join, openDrawer, push, root, withStack } from '../../../checks/lib.ts';
 import { game, hold, table, talkButton } from './voice/table.ts';
 
@@ -74,6 +75,12 @@ test('voice notes at a table', { timeout: 240_000 }, async (t) => {
         assert.equal(second[0][0], 0.3);
         assert.ok(third[0][0] < 0.3);
         assert.equal((second[0][1] - second[0][0]).toFixed(3), (third[0][1] - third[0][0]).toFixed(3));
+        const own = await page.evaluate(async (figure) => Promise.all([1, 2].map(async (n) => {
+          const res = await fetch(`/voice/screams/${figure}-${n}.mp3`);
+          return (await new AudioContext().decodeAudioData(await res.arrayBuffer())).duration;
+        })), FIGURE_IDS[0]);
+        const long = second[0][1] - second[0][0];
+        assert.ok(own.some((s) => Math.abs(s - long) < 0.01), `${long} s is one of the player’s own figure’s screams: ${own}`);
       });
 
       await t.test('a note that fails says so and can be sent again; one that is refused can’t', async () => {

@@ -2,9 +2,9 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { join } from 'node:path';
-import { createRng } from '@boardgamecommons/core';
+import { admit, createRng, hostOf } from '@boardgamecommons/core';
 import { loadUi } from '../../games/hex/test/load-model.ts';
-import game from './tiles-game/src/index.ts';
+import game, { type State } from './tiles-game/src/index.ts';
 
 const file = (f: string) => loadUi(join(import.meta.dirname, f));
 const [{ chainLayout }, { rackLayout, mahjongName, MAHJONG_FACES }, { chipStacks, chipWords, chipRow }, { model, LINE }] = await Promise.all(['../src/dominoes.ts', '../src/mahjong.ts', '../src/chips.ts', './tiles-game/ui/model.ts'].map(file));
@@ -77,22 +77,42 @@ test('every face has a name of its own', () => {
   assert.deepEqual(['d5', 'east', 'red'].map(mahjongName), ['5 dots', 'East wind', 'Red dragon']);
 });
 
-test('nothing on the table changes with a tile you have not been shown', () => {
+test('nothing a player is sent, and nothing on the table, changes with a tile they have not been shown', () => {
   const rng = createRng('hidden');
   const seats = ['s0', 's1'];
   let s = game.setup({ seats, rng } as never);
   for (let k = 0; k < 28; k++) {
+    const mover = game.activeSeats(s)[0];
+    const move = game.computeBotMove!(s, mover, rng);
+    const play = (state: State) => {
+      const res = game.applyMove(state, mover, move, rng);
+      assert.ok(res.ok);
+      return res;
+    };
     for (const seat of ['s0', 's1', null]) {
-      const frame = (state: typeof s) => ({ frame: { view: game.projectView(state, seat as never), seats, seat, activeSeats: game.activeSeats(state), legalMoves: seat ? game.getLegalMoves(state, seat) : [], log: [], outcome: null, seq: k }, pending: null });
-      // The same table with every hidden tile swapped for another.
-      const hidden = [...s.wall, ...s.racks.flatMap((r, i) => (seats[i] === seat ? [] : r))];
-      const other = rng.shuffle(hidden);
-      const swapped = { ...s, wall: s.wall.map(() => other.pop()!), racks: s.racks.map((r, i) => (seats[i] === seat ? r : r.map(() => other.pop()!))) };
-      for (const narrow of [false, true]) assert.deepEqual(model(frame(swapped), narrow), model(frame(s), narrow), `move ${k}, seen by ${seat}`);
+      // The same table with every hidden tile swapped for another, but for the one about to be put down.
+      const other = rng.shuffle([...s.wall, ...s.racks.flatMap((r, i) => (seats[i] === seat ? [] : r))].filter((t) => t !== move.put));
+      const swap = (t: string) => (t === move.put ? t : other.pop()!);
+      const swapped = { ...s, wall: s.wall.map(swap), racks: s.racks.map((r, i) => (seats[i] === seat ? r : r.map(swap))) };
+      const sent = (state: State) => ({
+        view: game.projectView(state, seat as never), seats, seat, activeSeats: game.activeSeats(state), legalMoves: seat ? game.getLegalMoves(state, seat) : [], outcome: game.outcome(state), seq: k,
+        log: [{ seq: k + 1, seat: mover, events: play(state).events.filter((e) => !e.visibleTo || (seat !== null && e.visibleTo.includes(seat))) }],
+      });
+      const [real, changed] = [sent(s), sent(swapped)];
+      assert.deepEqual(changed, real, `move ${k}: what ${seat} is sent`);
+      for (const narrow of [false, true]) assert.deepEqual(model({ frame: changed, pending: null }, narrow), model({ frame: real, pending: null }, narrow), `move ${k}: what ${seat} sees`);
     }
-    const seat = game.activeSeats(s)[0];
-    const res = game.applyMove(s, seat, game.computeBotMove!(s, seat, rng), rng) as any;
-    assert.ok(res.ok);
-    s = res.state;
+    s = play(s).state;
   }
+});
+
+test('the leak check knows what is hidden, and a draw cannot be taken back', async () => {
+  const run = (g: typeof game) => admit(hostOf(g as never), ['s0', 's1']);
+  const kinds = async (g: typeof game) => JSON.stringify(await run(g));
+  assert.doesNotMatch(await kinds(game), /"leak"/);
+  const leaky = { ...game, projectView: (s: State, seat: string | null) => ({ ...(game.projectView(s, seat as never) as object), behind: s.wall }) } as unknown as typeof game;
+  assert.match(await kinds(leaky), /"leak"/);
+  const s = game.setup({ seats: ['s0', 's1'], rng: createRng('undo') } as never);
+  const res = game.applyMove(s, 's0', game.getLegalMoves(s, 's0')[0], createRng('undo'));
+  assert.ok(res.ok && res.reveal);
 });
