@@ -62,13 +62,19 @@ async function play(stack: Stack, page: Page, linkToken: string, { by, name, rul
   await page.locator('[data-testid=message]').filter({ hasText: 'nowhere to go' }).waitFor();
 
   const finger = by === 'finger' ? await page.context().newCDPSession(page) : null;
+  /** The man rises and finds its place as the table is drawn, so on a slow machine it takes frames, not a set time. */
+  const arrived = async (to: number) => {
+    await game.locator(`[data-square="${to}"]:is([aria-label*="move here"], [aria-label*=", take"])`).waitFor();
+    await game.evaluate(async () => { for (let n = 0; n < 12; n++) await new Promise((next) => requestAnimationFrame(next)); });
+    await page.waitForTimeout(250);
+  };
   const drag = async (from: number, to: number, held?: string) => {
     const [a, z] = [await middle(from), await middle(to)];
     if (!finger) {
       await page.mouse.move(a.x, a.y);
       await page.mouse.down();
       await page.mouse.move(z.x, z.y, { steps: 12 });
-      await page.waitForTimeout(250);
+      await arrived(to);
       if (held) await shot(page, held);
       return page.mouse.up();
     }
@@ -77,7 +83,7 @@ async function play(stack: Stack, page: Page, linkToken: string, { by, name, rul
     const send = (type: 'touchStart' | 'touchMove' | 'touchEnd', p?: { x: number; y: number }) => finger.send('Input.dispatchTouchEvent', { type, touchPoints: p ? [{ x: p.x, y: p.y }] : [] });
     await send('touchStart', a);
     for (let i = 1; i <= 12; i++) await send('touchMove', { x: a.x + ((end.x - a.x) * i) / 12, y: a.y + ((end.y - a.y) * i) / 12 });
-    await page.waitForTimeout(250);
+    await arrived(to);
     if (held) await shot(page, held);
     await send('touchEnd');
   };
