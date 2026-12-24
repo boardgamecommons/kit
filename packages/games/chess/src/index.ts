@@ -95,8 +95,9 @@ function why(b: Board, a: number, z: number): string {
   if (a < 0 || z < 0) return 'That square is not on the board.';
   const man = b.at[a];
   if (!man) return 'There is nothing on that square to move.';
-  if (man >> 3 !== b.side) return 'That is the other player’s.';
-  if (b.at[z] && b.at[z] >> 3 === b.side) return 'Your own man stands there.';
+  if (man >> 3 !== b.side) return 'That is the other player’s piece.';
+  if (a === z) return b.check() ? 'You are in check, and moving that piece doesn’t help.' : b.moves().some((m) => from(m) === a) ? 'Moving that piece would leave your king in check.' : 'That piece has nowhere to go yet.';
+  if (b.at[z] && b.at[z] >> 3 === b.side) return 'Your own piece stands there.';
   if (b.moves().some((m) => from(m) === a && to(m) === z)) return b.check() ? 'Your king would still be in check.' : 'That would leave your king in check.';
   const kind = man & 7;
   if (kind === KING && a >> 4 === z >> 4 && Math.abs(a - z) === 2 && (a & 7) === 4) {
@@ -137,7 +138,7 @@ const chess: Game<State, Move, View> = {
     if (s.toMove === null) return no('The game is over, so no more moves can be made.');
     if (seat !== s.toMove) return no('It is not your turn yet.');
     const m = move as { kind?: unknown; from?: unknown; to?: unknown; becomes?: unknown } | null;
-    if (m === null || typeof m !== 'object' || Array.isArray(m)) return no('Move one of your men.');
+    if (m === null || typeof m !== 'object' || Array.isArray(m)) return no('Move one of your pieces.');
     const rival = other(s, seat);
     const over = (how: Ending, winner: SeatId | null, events: GameEvent[]): MoveResult<State> => ({
       ok: true, state: { ...s, toMove: null, offer: null, end: { how, winner } }, events: [...events, { type: 'ended', how, winner }],
@@ -156,7 +157,7 @@ const chess: Game<State, Move, View> = {
       const how = claim(s, b, legal);
       return how ? over(how, null, [{ type: 'claimed', seat, how }]) : no('There is no draw to claim yet.');
     }
-    if (m.kind !== 'move') return no('Move one of your men.');
+    if (m.kind !== 'move') return no('Move one of your pieces.');
     const [a, z] = [square(m.from), square(m.to)];
     const ways = legal.filter((o) => from(o) === a && to(o) === z);
     if (!ways.length) return no(why(b, a, z));
@@ -188,7 +189,6 @@ const chess: Game<State, Move, View> = {
       offer: s.offer === seat ? seat : null,
     };
     const events: GameEvent[] = [
-      ...(s.offer === rival ? [{ type: 'declined', seat }] : []),
       {
         type: 'moved', seat, man: KINDS[manOf(man[0]) & 7], from: name(a), to: name(z), san,
         ...(taken ? { taken: KINDS[manOf(taken[0]) & 7] } : {}),
@@ -197,6 +197,7 @@ const chess: Game<State, Move, View> = {
         ...(passing(ply) ? { passing: true } : {}),
         ...(check ? { check: true } : {}),
       },
+      ...(s.offer === rival ? [{ type: 'declined', seat }] : []),
     ];
     const end: State['end'] = !b.canMove()
       ? check ? { how: 'checkmate', winner: seat } : { how: 'stalemate', winner: null }

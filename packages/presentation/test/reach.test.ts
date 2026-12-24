@@ -8,7 +8,7 @@ import type { Item } from '../src/scene.ts';
 import { towards } from '../src/keys.ts';
 
 const WAYS: [number, number][] = [[-1, 0], [1, 0], [0, -1], [0, 1]];
-const GAMES = [{ name: 'hex', seats: 2 }, { name: 'terraces', seats: 2 }, { name: 'reversi', seats: 2 }, { name: 'go', seats: 2, options: { size: 'small' } }, { name: 'hearts', seats: 4 }];
+const GAMES = [{ name: 'hex', seats: 2 }, { name: 'terraces', seats: 2 }, { name: 'reversi', seats: 2 }, { name: 'go', seats: 2, options: { size: 'small' } }, { name: 'chess', seats: 2 }, { name: 'hearts', seats: 4 }];
 
 for (const { name, seats, options = {} } of GAMES)
   test(`the arrow keys reach every legal move of ${name} from anywhere, through whole games`, async () => {
@@ -41,7 +41,9 @@ for (const { name, seats, options = {} } of GAMES)
           assert.deepEqual(buttons.filter((i) => !i.unseen && !back.has(i)).map((i) => i.id), [], `${where}: these lead nowhere`);
           assert.deepEqual(legal.filter((i) => !on.has(i)).map((i) => i.id), [], `${where}: these can't be reached`);
         }
-        const res = game.applyMove(state, seat, frame.legalMoves[rng.int(frame.legalMoves.length)], rng);
+        // In chess, giving up or agreeing a draw would end the walk.
+        const picks = name === 'chess' ? frame.legalMoves.filter((m) => (m as { kind: string }).kind === 'move') : frame.legalMoves;
+        const res = game.applyMove(state, seat, picks[rng.int(picks.length)], rng);
         assert.ok(res.ok);
         state = res.state;
       }

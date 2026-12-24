@@ -28,7 +28,7 @@ export const framesOf = async (host: GameHost, rec: MatchRecord): Promise<string
 export const start = (host: GameHost, m: Pick<Stored, 'seats' | 'seed' | 'options'>) => startMatch(host, { version: 'corpus@1.0.0+0', seats: m.seats, bots: [], seed: m.seed, options: m.options });
 
 const SETUPS: [game: string, seats: number, options?: OptionValues][] = [
-  ['hearts', 4], ['hearts', 4, { passing: false }], ['hex', 2], ['hex', 2, { size: 7 }], ['terraces', 2], ['terraces', 3], ['terraces', 4], ['go', 2], ['reversi', 2],
+  ['hearts', 4], ['hearts', 4, { passing: false }], ['hex', 2], ['hex', 2, { size: 7 }], ['terraces', 2], ['terraces', 3], ['terraces', 4], ['go', 2], ['reversi', 2], ['chess', 2],
 ];
 const MOVES = 260;
 
@@ -45,7 +45,8 @@ if (import.meta.main) {
       const { activeSeats, outcome } = await host.status(rec.state);
       if (outcome) break;
       const seat = activeSeats[pick.int(activeSeats.length)];
-      const { legalMoves } = await host.view(rec.state, seat);
+      // In chess, a player may give up or agree a draw on any turn, which would store a match of a few moves.
+      const legalMoves = (await host.view(rec.state, seat)).legalMoves.filter((m) => game !== 'chess' || (m as { kind: string }).kind === 'move');
       const res = await act(host, rec, seat, { kind: 'move', move: legalMoves[pick.int(legalMoves.length)] });
       if (!res.ok) throw new Error(`${game}: ${res.error}`);
       rec = res.rec;

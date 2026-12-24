@@ -248,6 +248,53 @@ export const SHELL_RULEBOOKS: Record<string, GameRulebook> = {
       { id: 'win-conditions', label: 'Win Conditions', badge: 'Core', summary: 'The game ends when neither player can move. Most discs wins, and equal discs is a draw.' },
     ],
   },
+  chess: {
+    gameId: 'chess',
+    title: 'Chess',
+    seats: '2 players',
+    listed: false,
+    sections: [
+      { id: 'overview', label: 'Overview', badge: '2P', summary: 'Trap the other king. When it is attacked and can’t get away, it is checkmate, and you win.' },
+      {
+        id: 'roles-setup',
+        label: 'Roles & Setup',
+        summary: 'Each player has a king, a queen, two rooks, two bishops, two knights and eight pawns. White plays first.',
+      },
+      {
+        id: 'turn-phases',
+        label: 'Turn Phases',
+        summary: 'Take turns to move one piece.',
+        steps: ['Move a piece to an empty square, or onto one of theirs to take it.', 'If your king is in check, your move has to get it out.', 'A pawn that reaches the far row becomes a queen, rook, bishop or knight.'],
+        footnote: 'You can never make a move that leaves your own king in check.',
+      },
+      {
+        id: 'actions',
+        label: 'Actions',
+        summary: 'Only the knight jumps over other pieces.',
+        bullets: [
+          { term: 'King', text: 'One square in any direction.' },
+          { term: 'Queen', text: 'Any distance along a row, a column or a diagonal.' },
+          { term: 'Rook', text: 'Any distance along a row or a column.' },
+          { term: 'Bishop', text: 'Any distance along a diagonal.' },
+          { term: 'Knight', text: 'Two squares along a row or a column, then one to the side.' },
+          { term: 'Pawn', text: 'One square forward, or two from where it started. It takes one square diagonally forward.' },
+          { term: 'Castling', text: 'The king moves two squares towards a rook, and the rook lands on its other side. Neither may have moved, nothing may stand between them, and the king can’t start in, cross or land on an attacked square.' },
+          { term: 'Taking in passing', text: 'When a pawn moves two squares and lands beside yours, your next move may take it as if it had moved one.' },
+        ],
+      },
+      {
+        id: 'win-conditions',
+        label: 'Win Conditions',
+        badge: 'Core',
+        summary: 'Checkmate wins. A player may also resign on their turn.',
+        bullets: [
+          { term: 'Drawn at once', text: 'A player who isn’t in check has no move, neither side has enough left to give mate, the same position comes up five times, or seventy-five moves each go by with nothing taken and no pawn moved.' },
+          { term: 'Claim a draw', text: 'On your turn, when the same position has come up three times, or fifty moves each have gone by with nothing taken and no pawn moved, or your next move can make it so.' },
+          { term: 'Offer a draw', text: 'On your turn, before you move. The other player accepts, or turns it down by moving. Then wait ten of your moves to offer again.' },
+        ],
+      },
+    ],
+  },
   terraces: {
     gameId: 'terraces',
     title: 'Terraces',

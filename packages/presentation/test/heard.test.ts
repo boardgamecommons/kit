@@ -48,6 +48,7 @@ const GAMES = [
   { game: 'hex', seats: 2, moves: 4, said: /^Bot 1 placed at [A-K]\d+\.$/ },
   { game: 'terraces', seats: 2, moves: 6, said: /^Bot 1 (placed \w+ at Row \d, Column \d|drew a tile)/ },
   { game: 'reversi', seats: 2, moves: 4, said: /^Bot 1 placed at [a-h][1-8] and turned \d+\.$/ },
+  { game: 'chess', seats: 2, moves: 4, said: /^Bot 1 moved the \w+ from [a-h][1-8] to [a-h][1-8]/ },
   { game: 'hearts', seats: 4, moves: 5, said: /Bot \d played \w+ of (clubs|diamonds|spades|hearts)\./ },
 ] as const;
 
@@ -94,7 +95,9 @@ test('every Reference game plays by keyboard alone, keeps the keyboard on the bo
               const [x, y] = await game.evaluate(() => {
                 const middle = (el: Element) => { const r = el.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; };
                 const [x, y] = middle(document.activeElement!);
-                const ways = [...document.querySelectorAll('.mirror [data-move-index][aria-pressed=false]')].map(middle).map(([a, b]) => [a - x, b - y]);
+                // A man of chess is picked up before it has anywhere to go. Resigning is not a place.
+                const legal = [...document.querySelectorAll<HTMLElement>('.mirror [data-move-index][aria-pressed=false]')].filter((el) => !el.dataset.item!.startsWith('tag:'));
+                const ways = (legal.length ? legal : [...document.querySelectorAll('.mirror button[data-square][aria-pressed=false]')]).map(middle).map(([a, b]) => [a - x, b - y]);
                 return ways.sort((p, q) => Math.hypot(p[0], p[1]) - Math.hypot(q[0], q[1]))[0] ?? [0, 0];
               });
               if (Math.hypot(x, y) < 1) {
