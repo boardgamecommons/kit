@@ -34,6 +34,17 @@ const NEWER_MS = 1500;
 const AT_ONCE = 4;
 const NOT_HERE: ApiError = { error: 'This game is not on this device yet. Connect once to keep it.', status: 0 };
 
+// What this page is downloading. A page that opens a table leaves in the middle of it, and the table's page asks for the rest.
+let downloading = new AbortController();
+globalThis.addEventListener?.('pageshow', () => downloading.signal.aborted && (downloading = new AbortController())); // it can come back
+
+/** Goes to a table, once this page has stopped its downloads. Left to run, they are refused as the page goes, and WebKit reports
+ * each one as an error. */
+export function goToTable(tableId: string, how: 'assign' | 'replace' = 'assign'): void {
+  downloading.abort();
+  location[how](`/t/${tableId}`);
+}
+
 const isError = (r: object): r is ApiError => 'error' in r;
 export const isText = (path: string) => /\.(js|css|html|json|txt)$/i.test(path);
 
@@ -73,7 +84,7 @@ function download(found: Found): Promise<LocalGame | ApiError> {
   let going = downloads.get(found.versionId);
   if (!going) {
     going = (async () => {
-      const res = await fetch(`${found.base}local.json`).catch(() => null);
+      const res = await fetch(`${found.base}local.json`, { signal: downloading.signal }).catch(() => null);
       if (res?.status === 404) return { error: 'This game only plays online.', status: 404 };
       if (!res?.ok) return { error: 'Could not download this game. Check your connection and try again.', status: res?.status ?? 0 };
       const game: LocalGame = { ...found, ...(await res.json()), complete: false, added: Date.now() };
@@ -131,7 +142,7 @@ export function gameFile(game: LocalGame, path: string): Promise<string | ArrayB
     going = (async () => {
       const here = await read<string | ArrayBuffer>('files', key);
       if (here !== undefined) return here;
-      const res = await fetch(game.base + path.split('/').map(encodeURIComponent).join('/'));
+      const res = await fetch(game.base + path.split('/').map(encodeURIComponent).join('/'), { signal: downloading.signal });
       if (!res.ok) throw new Error(`${path}: HTTP ${res.status}`);
       const data = isText(path) ? await res.text() : await res.arrayBuffer();
       await write('files', key, data);
