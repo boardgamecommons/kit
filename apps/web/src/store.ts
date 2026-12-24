@@ -11,7 +11,7 @@ export type SeatEntry = {
   result?: MatchOutcomeResult;
   score?: number | null;
   endedAt?: number;
-  /** Taken as a guest by someone signed in: it stays out of their account, and so does its rematch. */
+  /** Taken as a guest or recovered by someone signed in: it stays out of their account, and so does its rematch. */
   guest?: true;
 };
 type Seats = Record<string, SeatEntry>;
@@ -46,7 +46,7 @@ export function seats(): Seats {
 export type SeatKind = {
   /** Offers the nickname again at the next table. */
   remember?: boolean;
-  /** Chosen by a signed-in player who sat down as a guest. */
+  /** A signed-in player sat down as a guest, or recovered the seat. */
   guest?: boolean;
   /** The seat came from the player's account, so it is there already. */
   linked?: boolean;

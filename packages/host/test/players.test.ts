@@ -226,11 +226,13 @@ test('a connection from before the seat was linked is asked to come back, not sh
   const early = await watchClose(tableId, seat.token);
   const [sam, laptop, phone] = [randomUUID(), randomUUID(), randomUUID()];
   await players('claimSeats', sam, laptop, [{ tableId, token: seat.token }]);
-  await players('openSeat', sam, phone, tableId);
-  await players('endDevice', phone);
-  assert.equal(await early.reason(), 'reconnect');
+  assert.equal(await early.reason(), 'reconnect', 'whoever else had the seat’s token stops seeing the hand');
   const back = new Page(tableId, seat.token);
   await back.until('a board', () => back.frame);
+  await players('openSeat', sam, phone, tableId);
+  await players('endDevice', phone);
+  await new Promise((go) => setTimeout(go, 200));
+  assert.equal(back.closed, null, 'the laptop plays on');
 });
 
 test('a seat due for seven days with no move may be handed to a bot', async () => {
@@ -246,4 +248,19 @@ test('a seat due for seven days with no move may be handed to a bot', async () =
   await kit.until('the stalled seat', () => kit.frame.timedOutSeats?.includes('s0'));
   assert.equal((await expel()).status, 200);
   await kit.until('the bot', () => kit.frame.bots.includes('s0'));
+});
+
+test('a turn on a clock is the clock\'s to end, however long it runs', async () => {
+  const { body: { tableId } } = await call('POST', 'tables', { linkToken: game.linkToken, seats: 2, turnSeconds: 30 * 86_400 });
+  const { body: sam } = await call('POST', `tables/${tableId}/join`, { nickname: 'Sam' });
+  const { body: kit } = await call('POST', `tables/${tableId}/join`, { nickname: 'Kit' });
+  const page = new Page(tableId, kit.token);
+  await page.until('a board', () => page.frame);
+  page.move('k1');
+  await page.until('the move', () => page.frame.seq === 1);
+  await fetch(new URL('/?later=8', url));
+  assert.equal((await call('POST', `tables/${tableId}/expel`, { token: kit.token, seat: 's0' })).status, 409);
+  const again = new Page(tableId, sam.token);
+  await again.until('a board', () => again.frame);
+  assert.equal(again.frame.timedOutSeats, undefined);
 });

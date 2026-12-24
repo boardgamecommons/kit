@@ -279,6 +279,8 @@ function TablePage({ tableId }: { tableId: string }) {
   const [gameName, setGameName] = useState<string | null>(null);
   const shortId = shortTableId(tableId);
   const account = useContext(AccountContext);
+  const signedIn = useRef(false);
+  signedIn.current = account !== null; // a recovered seat stays a guest's (arrival.tsx)
   const [seatHere, setSeatHere] = useState<'unknown' | 'asking' | 'none' | 'failed'>('unknown'); // what the player's account says
   const openMine = useCallback(async () => {
     if (!account || account === 'checking') return false;
@@ -310,7 +312,7 @@ function TablePage({ tableId }: { tableId: string }) {
         setReclaimError(r.error);
         setSeat(seats()[tableId]);
       } else {
-        setSeat(saveSeat(tableId, r.token, r.nickname));
+        setSeat(saveSeat(tableId, r.token, r.nickname, null, { guest: signedIn.current }));
       }
     });
     return () => {

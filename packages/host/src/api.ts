@@ -1,7 +1,7 @@
 // The hosted host's API Worker (ticket 58): the same fetch handlers, MatchRoom and catalogue SQL as the Reference
 // host, on Cloudflare. A singleton Catalog Durable Object holds the catalogue and answers /api/v1; each table is a
 // MatchRoom, reached directly for its WebSocket; bundles live in R2. The shell is this Worker's static assets.
-import { DurableObject, WorkerEntrypoint, type DurableObjectState } from 'cloudflare:workers';
+import { DurableObject, WorkerEntrypoint, waitUntil, type DurableObjectState } from 'cloudflare:workers';
 import { admit, type GameHost, type OptionRun, type Problem, type SeatId } from '@boardgamecommons/core';
 import { HttpError, handleApi } from '@boardgamecommons/runtime/api';
 import { catalogOn, type Db } from '@boardgamecommons/runtime/catalog';
@@ -361,7 +361,16 @@ async function openSocket(req: Request, env: Env, tableId: string, request: stri
   if (seat) headers.set('x-bgc-seat', seat);
   if (device) headers.set('x-bgc-device', device);
   if (visitor) headers.set('x-bgc-visitor', visitor);
-  return env.ROOMS.get(env.ROOMS.idFromName(tableId)).fetch(new Request(`http://room/room/${tableId}/ws`, { headers }));
+  const room = env.ROOMS.get(env.ROOMS.idFromName(tableId));
+  const opened = await room.fetch(new Request(`http://room/room/${tableId}/ws`, { headers }));
+  // The token may have been ended after it was checked and before the room had the connection to close.
+  if (seat && opened.status === 101) {
+    waitUntil((async () => {
+      const now = (await (await catalogOf(env).fetch(`http://catalog/internal/seat?${q}`)).json()) as { seat: string | null; device: string | null };
+      if (now.seat !== seat || now.device !== device) await room.fetch(new Request(`http://room/room/${tableId}/disconnect`, { method: 'POST', body: JSON.stringify({ seat, device: '' }) }));
+    })().catch((e) => log('browser-not-closed', { request, table: tableId, ...fault(e) })));
+  }
+  return opened;
 }
 
 export default {

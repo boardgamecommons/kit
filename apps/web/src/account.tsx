@@ -23,6 +23,7 @@ export type Seating = {
   guest: boolean;
   /** Who is sitting down, or the field that asks. */
   field: (label: string, input: { ref?: Ref<HTMLInputElement>; value?: string; onChange?(v: string): void }) => ReactNode;
+  playAsGuest(): void;
   /** The way to the other choice. Null without an account. */
   other: ReactNode;
 };
@@ -35,6 +36,7 @@ export function useSeating(): Seating {
   return {
     name: playing ? account.name : null,
     guest: account !== null && asGuest,
+    playAsGuest: () => setAsGuest(true),
     field: (label, { ref, value, onChange }) => playing ? (
       <p className="playing-as" data-testid="playing-as">Playing as <strong>{account.name}</strong></p>
     ) : (
