@@ -2,7 +2,7 @@
 // every game answers a finger the same way. Many players never feel the vibration: Firefox on Android and every iPhone browser have none.
 // A moment therefore always has a sound and a movement too, and never tells a player anything by vibration alone.
 import { Howler } from 'howler';
-import { pulses, type Moment } from './pulses.ts';
+import { RAP_MS, pulses, type Moment } from './pulses.ts';
 import { isMuted, sound } from './sound.ts';
 
 /** What the piece is made of. */
@@ -53,6 +53,13 @@ function hear(m: Moment, of: Stuff, hard: number): void {
   const t = a.currentTime;
   if (m === 'refuse') return knock(a, t, 70, 150, 0.22), knock(a, t + 0.09, 80, 125, 0.22);
   if (m === 'gather') return [0, 0.05, 0.1].forEach((d) => brush(a, t + d, 70, 1500, 0.8, 0.12));
+  // Knuckles on a wooden table; somebody else's come from further off. A wave is a sleeve going past, twice.
+  if (m === 'knock' || m === 'their-knock') {
+    const near = m === 'knock' ? 1 : 0.6;
+    for (const at of [t, t + RAP_MS / 1000]) knock(a, at, 90, 190, 0.34 * near), knock(a, at, 28, 720, 0.1 * near), brush(a, at, 24, 1100, 0.8, 0.08 * near);
+    return;
+  }
+  if (m === 'their-wave') return brush(a, t, 150, 1300, 0.7, 0.07), brush(a, t + 0.2, 150, 1700, 0.7, 0.07);
   if (of === 'card') {
     if (m === 'lift') brush(a, t, 60, 3200, 0.9, 0.1);
     else if (m === 'tick') brush(a, t, 16, 2600, 1.4, 0.09);

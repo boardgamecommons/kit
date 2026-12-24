@@ -4,12 +4,14 @@ import { mount, painted, play } from '@boardgamecommons/presentation';
 import { art } from './art.ts';
 import { describeEvent } from './events.ts';
 import { model } from './model.ts';
+import { touch } from './touch.ts';
 
 const score = (v: unknown, seat: string | null) => (seat ? ((v as { scores: Record<string, number> }).scores[seat] ?? 0) : 0);
 
 mount({
   model,
   ...painted(art),
+  touch,
   board: 'Garden terrace board',
   describeEvent,
   story: async (frame) => (await import('./story.ts')).story(frame),

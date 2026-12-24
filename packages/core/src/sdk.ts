@@ -1,7 +1,7 @@
 // Shell <-> game frame protocol. The game UI runs in a cross-origin sandboxed iframe with no network;
 // it only ever sees Frames (already projected for its seat) and can only propose moves.
 import type { GameStory } from './story.ts';
-import type { Frame, Json } from './types.ts';
+import type { Frame, HandMoment, Json, SeatId } from './types.ts';
 
 /** Host OS family used only to tune HUD material tokens; layouts follow window width and input type (ADR 0007). */
 export type Platform = 'ios' | 'macos' | 'windows' | 'android' | 'other';
@@ -45,11 +45,17 @@ export type Settings = {
   turnSound?: boolean;
   notifications?: boolean;
   graphics?: GraphicsTier;
+  /** False: other players don't see this one point, knock or wave. */
+  shareTouch?: boolean;
 };
 export type AudioSettings = Pick<Settings, 'muted' | 'ambient' | 'volume'>;
+/** Other players' hands. `hands` comes first, and again on each change: whose are hidden here, and whether this player's may be sent. Until it
+ * has come, the table shows no hands and sends none. */
+export type ToHands = { t: 'hands'; hidden: SeatId[]; share: boolean } | { t: 'hand'; seat: SeatId; hand: HandMoment };
 /** Everything the shell sends on the port. connectToShell applies `settings`, `platform` and `panel-open` itself; the game UI sees only ToGame. */
 export type ToFrame =
   | ToGame
+  | ToHands
   | { t: 'settings'; settings: Settings }
   | { t: 'platform'; platform: Platform }
   | { t: 'panel-open'; open: boolean }
@@ -80,6 +86,8 @@ export type ToShell =
   | { t: 'catch-up' }
   /** The answer to `story`. Null when the game has none to tell. */
   | ({ t: 'story' } & StoryAnswer)
+  /** What this player's finger does on the bare table. */
+  | { t: 'hand'; hand: HandMoment }
   | { t: 'shown'; seq: number }
   | { t: 'size'; height: number; viewport?: number };
 
@@ -113,6 +121,9 @@ export type ShellBridge = {
   onPoint(handler: (ids: string[], focus: boolean) => void): () => void;
   /** Answers the shell when it asks for the story of a finished game. */
   onStory(handler: (frame: Frame) => Promise<StoryAnswer>): void;
+  /** Calls `handler` with whose hands to show, and with each thing another player's hand does. */
+  onHands(handler: (msg: ToHands) => void): void;
+  sendHand(hand: HandMoment): void;
   setContrast(contrast: 'more' | 'standard'): void;
   saveAudio(audio: AudioSettings): void;
   saveGraphics(graphics: GraphicsTier): void;
@@ -129,6 +140,7 @@ export function connectToShell(onFrame: (msg: ToGame) => void): Promise<ShellBri
       const toolListeners = new Set<(id: string) => void>();
       const pointListeners = new Set<(ids: string[], focus: boolean) => void>();
       let pointed: string[] = [];
+      let hands: (msg: ToHands) => void = () => {};
       let tell: (frame: Frame) => Promise<StoryAnswer> = async () => ({ story: null, picture: null });
       // A full-height body keeps its box when its content spills past it, so overflow counts too, measured after each frame and settings change.
       const body = document.body;
@@ -145,6 +157,8 @@ export function connectToShell(onFrame: (msg: ToGame) => void): Promise<ShellBri
         } else if (msg?.t === 'point') {
           pointed = msg.ids;
           for (const listener of pointListeners) listener(pointed, msg.focus === true);
+        } else if (msg?.t === 'hands' || msg?.t === 'hand') {
+          return hands(msg); // nothing changes size, so nothing is measured
         } else if (msg?.t === 'story') {
           tell(msg.frame).then(
             (answer) => send({ t: 'story', ...answer }),
@@ -181,6 +195,8 @@ export function connectToShell(onFrame: (msg: ToGame) => void): Promise<ShellBri
           return () => pointListeners.delete(handler);
         },
         onStory: (handler) => void (tell = handler),
+        onHands: (handler) => void (hands = handler),
+        sendHand: (hand) => send({ t: 'hand', hand }),
         setContrast: (contrast) => send({ t: 'contrast', contrast }),
         saveAudio: (audio) => send({ t: 'audio', audio }),
         saveGraphics: (graphics) => send({ t: 'graphics', graphics }),

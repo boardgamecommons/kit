@@ -3,17 +3,11 @@
 //
 // This is also the guard for hidden information. Only what a game lists by name may be touched in front of others: anything else on the table,
 // such as a card in the hand, and anything the player could choose just now, gives null, and null is never sent.
-import type { SeatId } from '@boardgamecommons/core';
+import type { SeatId, Touch } from '@boardgamecommons/core';
 import { pressable } from '../point.ts';
 import { LIFT, type Item, type Scene } from '../scene.ts';
 
-export type Touch =
-  | { on: string }
-  /** On the bare table: 1 is its edge. */
-  | { x: number; y: number };
-
-/** What a player does with a hand on the table. A touch of null takes the hand away. */
-export type HandMoment = { t: 'touch'; at: Touch | null } | { t: 'knock'; at: Touch } | { t: 'wave' };
+export type { HandMoment, Touch } from '@boardgamecommons/core';
 
 export interface Box {
   x: number;
