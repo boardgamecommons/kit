@@ -180,6 +180,7 @@ name. A page says `{t: 'presence', status: 'here' | 'away'}` when it is shown or
 last said of it. A reload is a moment offline, and a phone that loses its signal is offline only once its connection is given up.
 Send it no more than every 2 seconds, and last what is true. Past 6 changes in 5 seconds from one seat, the table hears how it stands only
 with the next message from anyone once those seconds have passed.
+A turn alert or low-time warning goes to a player who is away as well as to one who is offline.
 
 **Figures.** `figures: {seat: figure}` stands beside `seatNames` on a frame and a lobby, with only the seats whose player chose, and is left
 out when nobody has. `figureOf` gives the figure for any seat. A player chooses when joining, or later with `{t: 'figure', figure}`, up to 5 times
