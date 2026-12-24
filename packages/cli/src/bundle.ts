@@ -1,6 +1,7 @@
 // Turns a game package directory into the files a version is made of:
 //   rules.js     one script for the sandbox; evaluating it sets globalThis.__bgc(op, argsJson)
-//   ui/**        the game-frame UI: ui/main.ts (and the .tsx and audio it imports) bundled to ui/main.js (and its lazy chunks), other files copied
+//   ui/**        the game-frame UI: ui/main.ts (and the .tsx and audio it imports) bundled to ui/main.js (and its lazy chunks), with each .webp it
+//                imports as a file beside it, other files copied
 //   assets/**    copied as-is (card images and the like), and the game's tutorial.json, so it comes with the files a device keeps
 //   bgc.json
 import { HOST_PROTOCOL_VERSIONS, TUTORIAL_FILE, manifestProblem } from '@boardgamecommons/core';
@@ -51,6 +52,7 @@ export function readManifest(dir: string): Manifest {
 
 // The frame CSP has no media-src or connect-src, so audio reaches Howler only as data: URIs inside ui/main.js.
 const AUDIO = ['.wav', '.mp3', '.ogg', '.webm'];
+// A picture is a file of its own: an <img> may load it, and the first download doesn't wait for it.
 
 const walk = (dir: string): string[] =>
   readdirSync(dir).flatMap((f) => (statSync(join(dir, f)).isDirectory() ? walk(join(dir, f)) : [join(dir, f)]));
@@ -109,7 +111,8 @@ globalThis.__bgc = (op, a) => JSON.stringify(callGame(game, op, JSON.parse(a)));
         minify: true,
         jsx: 'automatic',
         define: { 'process.env.NODE_ENV': '"production"' },
-        loader: Object.fromEntries(AUDIO.map((x) => [x, 'dataurl' as const])),
+        assetNames: '[name]-[hash]',
+        loader: { ...Object.fromEntries(AUDIO.map((x) => [x, 'dataurl' as const])), '.webp': 'file' },
         alias,
         legalComments: 'none',
         logLevel: 'silent',

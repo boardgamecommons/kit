@@ -236,6 +236,29 @@ const spades: Play = async (stack, page, f, small) => {
   await waitSeq(page, then + 1, then + 9);
 };
 
+/** A call laid on your own plate, one let go on the bare cloth, then a card to the trick. */
+const euchre: Play = async (stack, page, f, small) => {
+  const game = await table(stack, page, 'euchre', 4);
+  const at = await seq(page);
+  const call = '[data-call]:not([data-call=pass])';
+  await drag(page, f, await spot(game, call), await stage(game, 0.5, 0.05));
+  await page.waitForTimeout(400);
+  assert.equal(await seq(page), at, 'a call let go anywhere else goes back');
+  const plate = await spot(game, '.mirror-zone');
+  const w = (await game.locator(call).first().boundingBox())!.width;
+  await drag(page, f, await spot(game, call), { x: plate.x, y: plate.y + under(small, w) });
+  await waitSeq(page, at + 1, at + 9);
+  await waitYourTurn(page);
+  await game.locator('[data-card][data-legal=true]').first().waitFor();
+  const then = await seq(page);
+  await f.down(await spot(game, '[data-card][data-legal=true]', 0.2, 0.2));
+  await f.to(await stage(game, 0.5, 0.35));
+  await game.locator('.landing [data-over]').waitFor();
+  await shot(page, `euchre-${small ? 'finger' : 'mouse'}`);
+  await f.up();
+  await waitSeq(page, then + 1, then + 9);
+};
+
 /** Two cards for the crib, one of them taken back, then a card to the count. */
 const cribbage: Play = async (stack, page, f, small) => {
   const game = await table(stack, page, 'cribbage', 2);
@@ -291,7 +314,7 @@ for (const [name, small, engine, games] of [
     );
 }
 
-for (const [name, play] of [['Spades', spades], ['Cribbage', cribbage]] as const)
+for (const [name, play] of [['Spades', spades], ['Cribbage', cribbage], ['Euchre', euchre]] as const)
   test(`${name} is played by dragging with a finger and with a mouse`, { timeout: 180_000 }, () =>
     withStack(async (stack) => {
       const b = await browser();
