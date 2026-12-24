@@ -25,3 +25,15 @@ export function shellSecurityHeaders(framesOrigin?: string, opts: ShellSecurityH
     'referrer-policy': 'no-referrer',
   };
 }
+
+/**
+ * For /voice/worker.js alone. A worker follows its own file's policy, not the page's, so the character voices can compile their engine
+ * while the page and every game frame still can't. It can reach this address and nothing else.
+ */
+export function voiceWorkerHeaders(): Record<string, string> {
+  return {
+    'content-security-policy': "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; connect-src 'self'",
+    'x-content-type-options': 'nosniff',
+    'referrer-policy': 'no-referrer',
+  };
+}
