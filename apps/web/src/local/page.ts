@@ -240,6 +240,9 @@ export function openRules(rules: string): { port: MessagePort; close(): void } {
   frame.hidden = true;
   frame.srcdoc = `<!doctype html>${policy("worker-src blob:")}${script(`${KEEPER}(${inScript(REALM)}, ${inScript(nonce())})`)}`;
   frame.onload = () => frame.contentWindow?.postMessage({ t: RULES, rules }, '*', [port2]);
-  document.body.append(frame);
-  return { port: port1, close: () => (port1.close(), frame.remove()) };
+  // In a shadow root, where no other frame on the page can find it: it holds the whole game.
+  const holder = document.createElement('div');
+  holder.attachShadow({ mode: 'open' }).append(frame);
+  document.body.append(holder);
+  return { port: port1, close: () => (port1.close(), holder.remove()) };
 }

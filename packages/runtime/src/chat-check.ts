@@ -11,8 +11,16 @@ export interface ChatVerdict {
   /** How likely each kind of harm is, 0 to 1. */
   scores: Record<string, number>;
 }
-/** Why a message was not checked. The words are fixed, so they can be logged: they never hold any of the message. */
-export class ChatCheckError extends Error {}
+/** A message was not checked. It says why in fixed words, for the log, and never holds any of the message or the answer. */
+export class ChatCheckError extends Error {
+  readonly reason: 'too-slow' | 'no-answer' | 'unreadable' | 'status';
+  readonly status?: number;
+  constructor(reason: ChatCheckError['reason'], status?: number) {
+    super(`chat not checked: ${reason}`);
+    this.reason = reason;
+    this.status = status;
+  }
+}
 export type ChatChecker = (chat: ChatToCheck) => Promise<ChatVerdict>;
 
 const GAME = 'Players at an online board game table often talk about killing, stealing, lying and beating each other in the game. That is normal play.';
@@ -66,13 +74,13 @@ export function jevChecker({ key, timeoutMs = 1500, url = 'https://api.typesafe.
       if (res.ok) answers = ((await res.json()) as { answers?: typeof answers } | null)?.answers;
     } catch {
       // An error from here can quote the answer, and the answer can quote the message.
-      throw new ChatCheckError(signal.aborted ? 'too slow' : status ? 'unreadable answer' : 'no answer');
+      throw new ChatCheckError(signal.aborted ? 'too-slow' : status ? 'unreadable' : 'no-answer');
     }
-    if (status < 200 || status > 299) throw new ChatCheckError(`status ${status}`);
+    if (status < 200 || status > 299) throw new ChatCheckError('status', status);
     const scores: Record<string, number> = {};
     for (const id of Object.keys(HARMS)) {
       const score = answers?.[id]?.noul;
-      if (typeof score !== 'number') throw new ChatCheckError('unreadable answer');
+      if (typeof score !== 'number') throw new ChatCheckError('unreadable');
       scores[id] = score;
     }
     return { refused: Object.entries(HARMS).some(([id, h]) => scores[id] >= h.at), scores };

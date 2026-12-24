@@ -3,7 +3,7 @@
 // The table fills the viewport and never scrolls (ADR 0005 (b)5); seats, moves and invite live in a drawer.
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { CHAT_HISTORY_LIMIT, CHAT_MAX_LENGTH, HOST_PROTOCOL_VERSIONS, INIT, SEAT_SHAPES, agreeProtocol, legalIndex, type ChangedOption, type ChatMessage, type ChatSettings, type ClientMessage, type Frame, type GameEvent, type HudInfo, type HudTool, type Init, type Json, type LobbyState, type Platform, type ReactionEvent, type ReactionId, type ServerMessage, type ToFrame, type ToGame, type ToShell } from '@boardgamecommons/core';
+import { withNames, CHAT_HISTORY_LIMIT, CHAT_MAX_LENGTH, HOST_PROTOCOL_VERSIONS, INIT, SEAT_SHAPES, agreeProtocol, legalIndex, type ChangedOption, type ChatMessage, type ChatSettings, type ClientMessage, type Frame, type GameEvent, type HudInfo, type HudTool, type Init, type Json, type LobbyState, type Platform, type ReactionEvent, type ReactionId, type ServerMessage, type ToFrame, type ToGame, type ToShell } from '@boardgamecommons/core';
 import { isLesson, isLocal, serveGame, shortId, type TableSocket } from './local/room.ts';
 import { SEAT_LOST, api, apiUrl, asTester, isStorageFailed, joinTable, openSocket, removeSeat, saveSettings, seatLost, settings, updateSeatMeta, type ApiError } from './store.ts';
 import { arrivalTitle } from './arrival.tsx';
@@ -14,6 +14,8 @@ import { inviteAvailability, type TableSeatInfo } from './seats.ts';
 import { onFrame, onKeep, posted, type Picked } from './pick.ts';
 import { mergeFrameMessage, mergeSpectatorFrame, shouldAckMove } from './frame-sync.ts';
 import { describe } from './log.ts';
+import { ShareBoard, TurningPoints, useStory } from './end-story.tsx';
+import { GameFrame } from './game-frame.tsx';
 import { buildStandings, computeMatchResult, formatDuration, outcomeLabel } from './match-summary.ts';
 import { liveTurnPhaseBadge, rulebookFor, type RuleSectionId } from './rules.ts';
 import { useModalIsolation } from './modal-shell.tsx';
@@ -313,6 +315,12 @@ function ReactionIcon({ reaction }: { reaction: ReactionId }) {
 
 /** The host's picture of a game, by game id. It stands in for the table until the game has drawn. */
 export const GameArt = createContext<(gameId: string) => ReactNode>(() => null);
+
+/** Where the end-of-game screen's `Something else` goes, after a table that has just finished. The shell has no games of its own to offer. */
+export type MoreGames = (last: { gameId: string; players: number; durationMs: number | null }) => string;
+export const MoreGamesLink = createContext<MoreGames | null>(null);
+
+const getApi = (method: 'GET', path: string) => api(method, path);
 
 /** The table a host had already looked up when it served the page, so nothing waits for a second look. */
 export const KnownTable = createContext<TableInfo | null>(null);
@@ -953,12 +961,12 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
     }
   }, [replayTotal, replayFramePath, frame?.seat]);
 
-  const startReplay = useCallback(async () => {
+  const startReplay = useCallback(async (from = 0) => {
     if (!frame?.outcome || revokedReason || replayLoading || replayUnavailable) return;
     setReplayLoading(true);
     setReplayStatus('');
     try {
-      const res = await api('GET', replayFramePath(0, frame.seat));
+      const res = await api('GET', replayFramePath(from, frame.seat));
       if (res.error) {
         const status = (res as ApiError).status;
         if (status === 403) {
@@ -979,7 +987,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
       }
 
       const initialFrame = res.frame as Frame;
-      const initialMove = typeof res.moveIndex === 'number' ? res.moveIndex : 0;
+      const initialMove = typeof res.moveIndex === 'number' ? res.moveIndex : from;
       const totalMoves = typeof res.totalMoves === 'number' ? res.totalMoves : frame.log.length;
       replayFrameCacheRef.current.clear();
       replayFrameCacheRef.current.set(initialMove, initialFrame);
@@ -1326,6 +1334,28 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
       }
     }
   }, [drawerOpen, drawer, overlayDrawer]);
+  const match = useMemo(() => (info ? {
+    tableId,
+    moves: info.moves ?? frame?.log.length ?? 0,
+    game: { frameUrl: info.frameUrl, page: info.page, ...(local ? { loaded: (w: Window) => serveGame(w, info.versionId, () => {}) } : {}) },
+  } : null), [tableId, info, local, frame?.log.length]);
+  // Asked for when the summary first opens, and kept while the player looks at the board.
+  const [storyWanted, setStoryWanted] = useState(false);
+  useEffect(() => setStoryWanted(false), [tableId]);
+  useEffect(() => {
+    if (summaryOpen && info) setStoryWanted(true);
+  }, [summaryOpen, info]);
+  const told = useStory(storyWanted ? match : null, getApi);
+  const [sharing, setSharing] = useState(false);
+  const shareButton = useRef<HTMLButtonElement>(null);
+  const wasSharing = useRef(false);
+  useEffect(() => {
+    if (!summaryOpen) setSharing(false);
+  }, [summaryOpen]);
+  useEffect(() => {
+    if (wasSharing.current && !sharing) shareButton.current?.focus();
+    wasSharing.current = sharing;
+  }, [sharing]);
   const canRate = !!frame?.outcome && !revokedReason && token !== null && !local;
   const canRematch = !lesson && !!frame?.outcome && (token !== null || Boolean(shared));
   const canReplay = !lesson && !!frame?.outcome && !revokedReason;
@@ -1342,6 +1372,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
           : 'Table menu';
   const gameId = (frame?.version ?? lobby?.version ?? info?.versionId ?? '').split('@')[0];
   const picture = useContext(GameArt)(gameId);
+  const moreGames = useContext(MoreGamesLink);
   const rulebook = rulebookFor(gameId);
   const livePhaseBadge = liveTurnPhaseBadge(frame);
   const jumpToRuleSection = (sectionId: RuleSectionId) => {
@@ -1402,7 +1433,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
               aria-busy={replayLoading || undefined}
               disabled={replayLoading || Boolean(replayUnavailable)}
               title={replayUnavailable ?? 'Watch a move-by-move visual replay of this match'}
-              onClick={startReplay}
+              onClick={() => void startReplay()}
             >
               <svg className="btn-icon" viewBox="0 0 20 20" width="16" height="16" fill="currentColor" aria-hidden="true">
                 <path d="M6.5 4.5l9 5.5-9 5.5V4.5z" />
@@ -1610,7 +1641,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
         </div>
       ))}
       {actionsUp && turnButtons && <div className="actionbar" data-compact-actions={headerActions || undefined} role="toolbar" aria-label="Turn actions">{turnButtons}</div>}
-      {frame?.outcome && !revokedReason && !lesson && (
+      {frame?.outcome && !revokedReason && !lesson && !summaryOpen && (
         <button
           ref={viewSummaryRef}
           type="button"
@@ -2291,6 +2322,9 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
             ...(info?.changedOptions?.length ? [optionsText(info.changedOptions)] : []),
             ...(info?.gameName || gameTitle ? [info?.gameName || gameTitle!] : []),
           ];
+          const names = Object.fromEntries(frame.seats.map((seat) => [seat, seat === frame.seat && !effectiveBots.includes(seat) ? nickname || 'You' : name(seat)]));
+          const people = Object.fromEntries(frame.seats.filter((seat) => !effectiveBots.includes(seat) && names[seat] !== 'You').map((seat) => [seat, names[seat]]));
+          const other = info && moreGames?.({ gameId, players: frame.seats.length, durationMs: info.durationMs ?? null });
           return (
             <div
               className="summary-backdrop"
@@ -2311,6 +2345,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
                 <div className="summary-head">
                   <div className="summary-head-copy">
                     <h2 id="summary-title">{headline}</h2>
+                    {told?.story && <p className="summary-how" data-testid="summary-how">{withNames(told.story.how, names)}</p>}
                     <p className="summary-meta" data-testid="summary-meta">{metaParts.join(' · ')}</p>
                   </div>
                   <button
@@ -2322,6 +2357,27 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
                   >
                     Close
                   </button>
+                </div>
+                {sharing && told && match ? (
+                  <ShareBoard told={told} match={match} get={getApi} people={people} winners={frame.outcome.winners} gameName={info?.gameName || gameTitle || 'Board game'} onBack={() => setSharing(false)} />
+                ) : (<>
+                <div className="summary-actions">
+                  {canRematch && (
+                    <button
+                      type="button"
+                      className="primary"
+                      data-testid="summary-rematch"
+                      aria-busy={rematchBusy || undefined}
+                      disabled={rematchBusy}
+                      onClick={rematch}
+                    >
+                      {rematchBusy ? 'Starting rematch…' : rematchTableId ? 'Join rematch' : 'Rematch'}
+                    </button>
+                  )}
+                  {other && <a className="btn secondary" data-testid="summary-other" href={other}>Something else</a>}
+                  {canReplay && (told === undefined || told?.picture) && (
+                    <button ref={shareButton} type="button" className="secondary" data-testid="summary-share" disabled={!told} onClick={() => setSharing(true)}>Share board</button>
+                  )}
                 </div>
                 <div className="summary-standings">
                   <table data-testid="summary-standings">
@@ -2355,6 +2411,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
                                 <span className="summary-player-name">{label}</span>
                                 {row.isWinner && <span className="summary-winner-pill">Winner</span>}
                               </span>
+                              {told?.story?.best[row.seat] && <span className="summary-best" data-testid={`best-${row.seat}`}>{withNames(told.story.best[row.seat].text, names)}</span>}
                             </td>
                             {hasScores && (
                               <td className="col-score" data-testid={`standing-score-${row.seat}`}>
@@ -2367,33 +2424,13 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
                     </tbody>
                   </table>
                 </div>
+                <TurningPoints told={canReplay ? told : null} names={names} moveOf={(seq) => frame.log.findIndex((e) => e.seq === seq) + 1 || null} onOpen={(move) => void startReplay(move)} />
                 {canRate && token !== null && (
                   <div className="summary-feedback">
                     <Feedback tableId={tableId} token={token} compact rated={rated} onRated={() => setRated(true)} />
                   </div>
                 )}
-                <div className="summary-actions">
-                  <button
-                    type="button"
-                    className="secondary"
-                    data-testid="summary-inspect"
-                    onClick={() => setSummaryDismissed(true)}
-                  >
-                    Inspect board
-                  </button>
-                  {canRematch && (
-                    <button
-                      type="button"
-                      className="primary"
-                      data-testid="summary-rematch"
-                      aria-busy={rematchBusy || undefined}
-                      disabled={rematchBusy}
-                      onClick={rematch}
-                    >
-                      {rematchBusy ? 'Starting rematch…' : rematchTableId ? 'Join rematch' : 'Rematch'}
-                    </button>
-                  )}
-                </div>
+                </>)}
               </section>
             </div>
           );
@@ -2438,8 +2475,8 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
         {picture && (waiting || !ready) && <div className="stage-picture" aria-hidden="true">{picture}</div>}
         {/* Loaded while the table still waits for players, so the match opens on a board. */}
         {info ? (
-          <iframe ref={frameEl} className="game" data-testid="game-frame" title="Game board" sandbox="allow-scripts" {...(info.page ? { srcDoc: info.page } : { src: info.frameUrl })} onLoad={onFrameLoad}
-            data-loading={waiting ? 'waiting' : ready ? undefined : 'game'}
+          <GameFrame frameRef={frameEl} src={info.frameUrl} page={info.page} onLoad={onFrameLoad}
+            loading={waiting ? 'waiting' : ready ? undefined : 'game'}
             inert={overlayDrawer || summaryOpen || waiting || !ready}
             style={fits ? undefined : { height: content }} />
         ) : loadError ? (

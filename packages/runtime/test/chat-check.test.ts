@@ -220,12 +220,12 @@ test('an answer that quotes the message fails without its words, so they can be 
   const service = await standIn();
   try {
     const check = jevChecker({ key: 'secret-key', url: service.url, timeoutMs: 300 });
-    const why = (text: string) => check({ text, before: [] }).then(() => 'answered', (e) => (e instanceof ChatCheckError ? e.message : `unexpected ${e}`));
-    assert.equal(await why('garbled'), 'unreadable answer');
+    const why = (text: string) => check({ text, before: [] }).then(() => 'answered', (e) => (e instanceof ChatCheckError ? [e.reason, e.status].filter(Boolean).join(' ') : `unexpected ${e}`));
+    assert.equal(await why('garbled'), 'unreadable');
     assert.equal(await why('broken'), 'status 500');
-    assert.equal(await why('stuck'), 'too slow');
+    assert.equal(await why('stuck'), 'too-slow');
   } finally {
     service.close();
   }
-  assert.equal(await jevChecker({ key: 'k', url: service.url })({ text: 'x', before: [] }).catch((e) => e.message), 'no answer');
+  assert.equal(await jevChecker({ key: 'k', url: service.url })({ text: 'x', before: [] }).catch((e) => e.reason), 'no-answer');
 });
