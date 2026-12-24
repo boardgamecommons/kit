@@ -276,8 +276,7 @@ function useSeat(
       clearTimeout(check);
       check = setTimeout(() => {
         if (stopped || heard >= asked || st.ws !== ws || ws.readyState !== WebSocket.OPEN) return;
-        ws.onclose = ws.onmessage = null;
-        ws.close();
+        hangUp(ws);
         setOnline(false);
         openNow();
       }, SILENT_MS);
