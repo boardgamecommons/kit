@@ -36,7 +36,7 @@ Two to four players, each alone, or four in two pairs. Play all your tiles befor
 | Game | Draw | **Block**: nobody draws, so pass if nothing fits. **Fives**: below |
 | Partners | Off | On, for four: the first and third seats are Gold, the second and fourth Silver |
 | Double nine set | Off | On: 55 tiles, up to double nine |
-| Play to | 100 | 50, 150, 200 or 250 |
+| Play to | 100 | 50 to 250, in steps of 25 |
 
 ## Fives
 

@@ -9,7 +9,7 @@ const OPTIONS: GameOption[] = [
   { id: 'rules', label: 'Game', kind: 'choice', choices: [{ value: 'draw', label: 'Draw' }, { value: 'block', label: 'Block' }, { value: 'fives', label: 'Fives' }], default: 'draw' },
   { id: 'pairs', label: 'Partners', kind: 'switch', default: false, seats: [4] },
   { id: 'nine', label: 'Double nine set', kind: 'switch', default: false },
-  { id: 'target', label: 'Play to', kind: 'range', min: 50, max: 250, step: 50, default: 100 },
+  { id: 'target', label: 'Play to', kind: 'range', min: 50, max: 250, step: 25, default: 100 },
 ];
 
 /** How this table plays, fixed at setup. `set` is the highest double: 6 or 9. */
