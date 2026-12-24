@@ -30,6 +30,17 @@ That number rises with each move that sets `reveal: true`, and with each one who
 undo crosses a roll or a draw. A version built with an older Kit never says `drew`, so its rolls can still be undone unless they set
 `reveal: true`: publish it again with this Kit.
 
+**Moves too many to list.** `allowsMove(view, seat, move)` is optional. A game without it behaves as it always has.
+
+- A move is legal if `getLegalMoves` lists it, or if `allowsMove` returns `true`. It is asked only about a move that isn't listed, by a seat that is active.
+- It gets the seat's view, never the state, so the same view always gives the same answer.
+- The kernel asks only about plain JSON of at most 64 values, with no text over 200 characters. A throw is a refusal. The move goes into the log as
+  it was sent, so the game must refuse a field it doesn't know.
+- `getLegalMoves` still returns at least one move for an active seat. Admission, lessons and the plain UI play from that list.
+- The shell offers Confirm only for a listed move. It sends any other straight to the room, so the game's own UI must make sure the player means it.
+- Each published version carries its own kernel (`callGame` is bundled into `rules.js`), so a host or page built before this runs such a game too,
+  and `hostProtocol` stays 1. A game that uses it must be published with a `bgc` that has it.
+
 **Teams and shared wins.** Each is optional, and a game without them has the frames, log and state hash it always had.
 
 - `teams(state)` returns `{seat: name}`. It is public: every frame carries it as `frame.teams`, so a game with hidden sides leaves them out.

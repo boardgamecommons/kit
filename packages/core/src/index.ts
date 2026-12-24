@@ -48,6 +48,39 @@ export interface GameHost {
   secretAudiences?(state: Json): Promise<Record<string, SeatId[]>>;
 }
 
+/** The most a move that isn't listed may hold: values, counting objects and lists themselves, and characters in one text or name. */
+const MOVE_VALUES = 64;
+const MOVE_TEXT = 200;
+
+/** Whether an unlisted move is small, plain JSON. Anyone at a table can send anything, so a game is only asked about one that is. */
+function plainMove(move: unknown): boolean {
+  let left = MOVE_VALUES;
+  const plain = (v: unknown): boolean => {
+    if (--left < 0) return false;
+    if (v === null || typeof v === 'boolean') return true;
+    if (typeof v === 'number') return Number.isFinite(v);
+    if (typeof v === 'string') return v.length <= MOVE_TEXT;
+    if (typeof v !== 'object') return false;
+    if (Array.isArray(v)) return v.length <= left && v.every(plain);
+    const proto = Object.getPrototypeOf(v);
+    if (proto !== Object.prototype && proto !== null) return false;
+    const keys = Object.keys(v);
+    return keys.length <= left && keys.every((k) => k.length <= MOVE_TEXT && k !== '__proto__' && plain((v as Record<string, unknown>)[k]));
+  };
+  return plain(move);
+}
+
+/** Whether the game takes a move it doesn't list. It is asked with what the seat sees, so its answer can't tell the player more than that. */
+function allowed(game: Game, state: Json, seat: SeatId, move: Json): boolean {
+  if (!game.allowsMove || !plainMove(move) || !game.activeSeats(state).includes(seat)) return false;
+  const view = game.projectView(state, seat);
+  try {
+    return game.allowsMove(view, seat, move) === true;
+  } catch {
+    return false;
+  }
+}
+
 const NOT_LEGAL = 'That move is not one of your legal moves right now.';
 
 /** The same rng, telling `used` when it is asked for anything. */
@@ -91,7 +124,7 @@ export function callGame(game: Game, op: string, a: any): Json {
     }
     case 'apply': {
       const legalMoves = game.getLegalMoves(a.state, a.seat);
-      const legal = legalMoves.some((m) => jsonEqual(m, a.move));
+      const legal = legalMoves.some((m) => jsonEqual(m, a.move)) || allowed(game, a.state, a.seat, a.move);
       let res: MoveResult<Json>;
       let drew = false;
       try {
