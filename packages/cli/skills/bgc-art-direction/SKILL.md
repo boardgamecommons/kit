@@ -7,7 +7,8 @@ description: Record the designer's own visual direction for a Board Game Commons
 
 Use before `bgc-presentation` makes a table look like this game, or when the designer changes the look. The
 direction is the designer's: ask, write it down, and don't invent a style or make any art. Art comes from the
-designer's own files (`assets/`, imported with `bgc-components`).
+designer’s own files or a separate commission. For a designer-approved ImageGen workflow, asset provenance
+and play-size checks, use [production art](../bgc-presentation/production-art.md) in `bgc-presentation`.
 
 ## Ask the designer
 

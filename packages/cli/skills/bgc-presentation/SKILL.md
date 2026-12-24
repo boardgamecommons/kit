@@ -18,6 +18,7 @@ The stack is fixed (ADR 0005): React 19, Base UI (`@base-ui/react`), Motion (`mo
 Howler.js and PixiJS v8. **Never replace it with a plain HTML/CSS page**, and never write a second game for devices
 without WebGL: the Compatibility renderer draws the same model.
 
+For production art, ImageGen briefs and decision coverage, follow [production-art.md](production-art.md).
 Read `table-design-rules.md` beside this file first: game actions are played on in-world objects, chrome is pressed,
 and text lives in DOM. Only if you write a stage of your own, read the upstream skill `node_modules/pixi.js/skills/pixijs/SKILL.md` and the topic files
 it routes you to. Don't copy it here.
@@ -107,6 +108,9 @@ finished board reads well with no seat of its own.
     the next place in a trick.
   - `swing: true` for a card: it hangs from the finger, and a flick throws it.
   - `brings` on a space or a bag names the piece a finger there picks up. An `unseen` piece shows only in the hand.
+  - For a move made in steps, such as several pieces and one Confirm, each place's `select` holds the steps so far and only
+    the last place has the `move` too. Where a tap and a drag on the same place mean different things, `lifts` is the
+    `select` that picking up from it chooses.
 - The game frame's CSP has no `unsafe-eval`, no `connect-src` and no `media-src`:
   - never `fetch` a picture: `p.image('../assets/a.webp')` gives it, or null until it arrives, and the piece is painted
     again then;

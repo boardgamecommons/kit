@@ -1028,7 +1028,8 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
       if (!lesson && !now.outcome && !now.legalMoves.length && now.activeSeats.some((seat) => now.bots.includes(seat))) return setMessage('It is not your turn yet.');
       // A legal move waits for the player's confirm; anything else goes to the server, whose refusal explains it.
       if (legalIndex(now, msg.move) >= 0) setPicked({ seq: now.seq, move: msg.move, lapsed: false });
-      else {
+      else if (!b) {
+        // One at a time: the rules may take this move, with no Confirm between it and the next.
         const id = newId();
         tried.current = typeof msg.about === 'string' && msg.about ? { id, about: msg.about.slice(0, ABOUT_MAX) } : null;
         send({ t: 'move', move: msg.move, clientMoveId: id });

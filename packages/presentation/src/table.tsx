@@ -366,7 +366,7 @@ function Table<S extends Scene>({
   const landed = useRef<ReturnType<typeof setTimeout>>(undefined);
   const dropOn = (item: Item, target: Item, brought?: Item) => {
     // A piece that is a choice was chosen when the drag began, so the place it lands on holds the move.
-    const moving = target.move !== undefined && (item.move === undefined || item.select !== undefined) ? target : item.move === undefined && item.select === undefined && brought ? brought : item;
+    const moving = (target.move !== undefined || target.select !== undefined) && (item.move === undefined || item.select !== undefined) ? target : item.move === undefined && item.select === undefined && brought ? brought : item;
     pick(moving);
     let far = 0;
     if (moving.move !== undefined && moving.moveIndex !== undefined && moving.select === undefined) {

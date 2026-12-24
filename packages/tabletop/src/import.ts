@@ -31,8 +31,11 @@ function parseCsv(text: string): string[][] {
 }
 
 export async function importComponents({ csv, images }: { csv: string; images: string }): Promise<{ components: Component[] }> {
-  const { readFile, realpath, stat } = await import('node:fs/promises');
-  const { isAbsolute, relative, resolve, sep } = await import('node:path');
+  // Keep specifiers opaque so browser UI bundlers (esbuild) do not try to resolve Node built-ins.
+  const fsMod = 'node:fs/promises';
+  const pathMod = 'node:path';
+  const { readFile, realpath, stat } = (await import(/* @vite-ignore */ fsMod)) as typeof import('node:fs/promises');
+  const { isAbsolute, relative, resolve, sep } = (await import(/* @vite-ignore */ pathMod)) as typeof import('node:path');
   const isInside = (root: string, target: string) => {
     const rel = relative(root, target);
     return rel !== '' && rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel);
