@@ -4,6 +4,7 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { withNames, CHAT_HISTORY_LIMIT, CHAT_MAX_LENGTH, HOST_PROTOCOL_VERSIONS, INIT, SEAT_SHAPES, agreeProtocol, legalIndex, type ChangedOption, type ChatMessage, type ChatSettings, type ClientMessage, type Frame, type GameEvent, type HandMoment, type HudInfo, type HudTool, type Init, type Json, type LobbyState, type Platform, type ReactionEvent, type ReactionId, type ServerMessage, type ToFrame, type ToGame, type ToHands, type ToShell } from '@boardgamecommons/core';
+import { readHand } from '@boardgamecommons/core/room';
 import { isLesson, isLocal, serveGame, shortId, type TableSocket } from './local/room.ts';
 import { SEAT_LOST, api, apiUrl, asTester, isStorageFailed, joinTable, openSocket, removeSeat, saveSettings, seatLost, settings, updateSeatMeta, type ApiError } from './store.ts';
 import { ABSENCE_WORDS, useAbsence, type Absent } from './absence.ts';
@@ -729,7 +730,8 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
   // Hands belong to a table of several devices, and to the board as it is now.
   const [shareTouch, setShareTouch] = useState(() => settings().shareTouch !== false);
   const hiddenSeats = (frame?.seats ?? []).filter(people.isHidden).join(' ');
-  handsOn.current = !local && !shared && !replayMode;
+  // No hands until the host has said whom this seat blocks.
+  handsOn.current = !local && !shared && !replayMode && (token === null || info?.blocked !== undefined);
   const touchShared = handsOn.current && token !== null && shareTouch;
   const now = { frame: activeFrame, pending: activePending, lapsed: activeLapsed, busy, shellPanelOpen, replayMode, waiting, token, send, tell, hiddenSeats, touchShared };
   const latest = useRef(now);
@@ -750,7 +752,28 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
   const postHands = () => {
     if (!local && !shared) port.current?.postMessage({ t: 'hands', hidden: latest.current.hiddenSeats ? latest.current.hiddenSeats.split(' ') : [], share: latest.current.touchShared } satisfies ToHands);
   };
-  useEffect(() => postHands(), [hiddenSeats, touchShared]);
+  const handUp = useRef(false);
+  /** A game's page may say anything, and the same socket carries moves and chat, so only a hand built again here goes out. */
+  const shareHand = (said: unknown) => {
+    if (!latest.current.touchShared) return;
+    if (settings().shareTouch === false) return setShareTouch(false); // turned off in another tab
+    const hand = readHand(said);
+    if (!hand) return;
+    if (hand.t === 'touch') handUp.current = hand.at !== null;
+    latest.current.tell(hand);
+  };
+  useEffect(() => {
+    if (!touchShared && handUp.current) {
+      handUp.current = false;
+      tell({ t: 'touch', at: null });
+    }
+    postHands();
+  }, [hiddenSeats, touchShared]);
+  useEffect(() => {
+    const elsewhere = () => setShareTouch(settings().shareTouch !== false);
+    addEventListener('storage', elsewhere);
+    return () => removeEventListener('storage', elsewhere);
+  }, []);
   const askedEarly = useRef(false); // `Show me`, pressed before the board could take the keyboard
   const pointAt = (ids: string[], focus = false) => {
     pointed.current = ids;
@@ -796,7 +819,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
       }
       if (msg?.t === 'shown') return setShownSeq(msg.seq);
       if (msg?.t === 'catch-up') return void catchUp();
-      if (msg?.t === 'hand') return void (latest.current.touchShared && latest.current.tell(msg.hand));
+      if (msg?.t === 'hand') return shareHand(msg.hand);
       if (msg?.t === 'hud') return setHudInfo(msg.hud ?? null);
       if (msg?.t === 'tool-closed') {
         const btn = inlineToolRefs.current[msg.id];

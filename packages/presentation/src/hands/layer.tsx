@@ -214,11 +214,12 @@ export function HandsLayer(props: HandsLayerProps) {
     const menu = (e: Event) => finger !== null && e.preventDefault();
     const on: [EventTarget, string, (e: never) => void][] = [[document, 'pointerdown', press], [document, 'pointermove', move], [document, 'pointerup', lift], [document, 'pointercancel', lift], [document, 'click', click], [document, 'visibilitychange', leave], [window, 'blur', leave], [stage, 'contextmenu', menu]];
     for (const [to, type, f] of on) to.addEventListener(type, f as EventListener, true);
-    // Sliding a finger over the table points. It still scrolls a stage that is wider than the screen, and two fingers still zoom.
+    // Sliding a finger over the table points. It still scrolls a stage that is wider or taller than its room, and two fingers still zoom.
     const area = stage.parentElement;
-    const fit = () => void (stage.style.touchAction = now.current.send && area && area.scrollWidth <= area.clientWidth + 1 ? 'pinch-zoom' : '');
+    const fit = () => void (stage.style.touchAction = now.current.send && area && area.scrollWidth <= area.clientWidth + 1 && area.scrollHeight <= area.clientHeight + 1 ? 'pinch-zoom' : '');
     const ro = new ResizeObserver(fit);
     ro.observe(stage);
+    if (area) ro.observe(area);
     return () => {
       leave();
       ro.disconnect();
