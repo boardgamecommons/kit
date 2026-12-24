@@ -109,6 +109,7 @@ export class Player {
   private ws?: WebSocket;
   private closed = false;
   private lineFreeAt = 0;
+  private onTheLine: (() => void)[] = [];
   private waiting = new Set<{ until: (frame: Frame) => boolean; done: (frame: Frame) => void }>();
 
   constructor(host: Host, tableId: string, held: { seat: string; token: string } | null, options: Options = {}) {
@@ -138,12 +139,14 @@ export class Player {
     setTimeout(() => this.closed || this.connect(), ms);
   }
 
-  /** Runs `fn` when a message of this size would have crossed this player's line. Messages keep their order. */
+  /** Runs `fn` when a message of this size would have crossed this player's line. Messages keep their order: when this process runs late,
+   * Node can fire a later timer before an earlier one, so each timer takes whichever message has waited longest. */
   private later(bytes: number, fn: () => void) {
     if (!this.options.slow) return fn();
     const now = performance.now();
     this.lineFreeAt = Math.max(this.lineFreeAt, now) + bytes / SLOW.bytesPerMs;
-    setTimeout(fn, this.lineFreeAt - now + SLOW.rttMs / 2);
+    this.onTheLine.push(fn);
+    setTimeout(() => this.onTheLine.shift()!(), this.lineFreeAt - now + SLOW.rttMs / 2);
   }
 
   private hear(text: string) {
