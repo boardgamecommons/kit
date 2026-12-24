@@ -230,6 +230,8 @@ export interface Bid {
   name: string;
   /** The suit it is printed in the colour of. */
   suit?: Suit;
+  /** A few characters under it, such as what the bid is worth: `200`. The bidder's shape takes their place once it is made. */
+  note?: string;
   /** True once a higher bid stands. */
   gone?: boolean;
   about?: string;
@@ -267,10 +269,12 @@ export function bidBox(f: Frame, table: CardTable, o: {
       label: `${b.name}${by === undefined ? '' : `, bid by ${formatSeat(f, by)}`}${state === 'stands' ? ', stands' : ''}`,
       data: { call: b.call },
     });
+    const alone = by === undefined && !b.note;
     // A bid nobody can make any more is dimmed, so its ink stays dark enough to read.
     const colour = state === 'gone' || !b.suit ? INK : SUIT_INK[b.suit];
-    labels.push({ id: `call:${b.call}`, x: x + w / 2, y: y + h * (by === undefined ? 0.5 : 0.4), text: b.text, size: sizeOf(b.text, w, h), within: { w: w - 6, h: h * (by === undefined ? 0.8 : 0.56) }, look: 'strong', colour });
+    labels.push({ id: `call:${b.call}`, x: x + w / 2, y: y + h * (alone ? 0.5 : b.note ? 0.37 : 0.4), text: b.text, size: sizeOf(b.text, w, h), within: { w: w - 6, h: h * (alone ? 0.8 : 0.56) }, look: 'strong', colour });
     if (by !== undefined) labels.push({ id: `by:${b.call}`, x: x + w / 2, y: y + h * 0.79, text: SEAT_SHAPES[f.seats.indexOf(by) % SEAT_SHAPES.length], size: h * 0.28, within: { w, h: h * 0.28 }, colour: INK });
+    else if (b.note) labels.push({ id: `note:${b.call}`, x: x + w / 2, y: y + h * 0.73, text: b.note, size: h * 0.25, within: { w: w - 6, h: h * 0.3 }, colour: INK });
   };
   const gap = 2;
   const across = Math.max(...o.rows.map((r) => r.length));
@@ -285,7 +289,10 @@ export function bidBox(f: Frame, table: CardTable, o: {
 
 /** The bid that was won, lying by the player who won it for as long as the hand lasts. */
 export function wonBid(f: Frame, table: CardTable, k: number, seat: SeatId, b: Bid): { item: CardThing; label: Label } {
-  const at = table.seat(k).bid;
+  const spot = table.seat(k).bid;
+  // `8NT` and `Open` need a wider piece than `7♥`. It grows to the left, where there is always room.
+  const more = Math.min(2, Math.max(0, b.text.length - 2)) * spot.w * 0.2;
+  const at = { ...spot, x: spot.x - more, w: spot.w + more };
   return {
     item: { id: 'bid', kind: 'call', piece: `call:${b.call}`, from: `seat:${seat}`, ...at, state: 'stands', label: `${formatSeat(f, seat)} plays ${b.name}` },
     label: { id: 'bid', x: at.x + at.w / 2, y: at.y + at.h / 2, text: b.text, size: sizeOf(b.text, at.w, at.h * 1.3), within: { w: at.w - 6, h: at.h * 0.86 }, look: 'strong', colour: b.suit ? SUIT_INK[b.suit] : INK },
@@ -410,9 +417,9 @@ export const cardArt = {
       const [w, h] = [t.w - 3, t.h - 6];
       tile(g, w, h, { colour: p.contrast ? (t.state === 'gone' ? '#b4b4b4' : '#ffffff') : t.state === 'stands' ? '#d9b56a' : t.state === 'gone' ? '#9a9c8b' : '#efe3c6', radius, side: 3 }, p);
       if (p.contrast) {
-        // Every tile has an edge, and the bid that stands a second one inside it.
+        // Every tile has an edge, and the bid that stands among the others a second one inside it.
         [g.lineWidth, g.strokeStyle] = [2, '#000000'];
-        for (const m of t.state === 'stands' ? [0, 5] : [0]) {
+        for (const m of t.state === 'stands' && t.id !== 'bid' ? [0, 5] : [0]) {
           g.beginPath();
           g.roundRect(m, m, w - m * 2, h - m * 2, radius);
           g.stroke();

@@ -61,9 +61,10 @@ animation code and no PixiJS code.
   portraits of their own leaves `figures` out.
 - Lay hands out with `handLayout`, boards with `hexLayout`.
 - **A card game for three or four** starts from `cardTable(narrow, { players, auction, open })` with `trickItems` and `cardArt`. `bidBox` lays out an
-  auction, up to seven bids across and five down, `wonBid` keeps the winning bid by its bidder, `kittyItem` is the kitty face down, and `openHand` a
-  hand laid face up. In a doubled pack, name the cards of a hand with `copies` and give `trickItems` its `left`. `pairPlates` puts two pairs' scores
-  in the corners. When the last trick deals the next hand, show that trick from the log first, as `packages/games/euchre/ui/hold.ts` does.
+  auction, up to seven bids across and five down (`note` prints what a bid is worth under it), `wonBid` keeps the winning bid by its bidder,
+  `kittyItem` is the kitty face down, and `openHand` a hand laid face up. In a doubled pack, name the cards of a hand with `copies` and give
+  `trickItems` its `left`. `pairPlates` puts two pairs' scores in the corners. When the last trick deals the next hand, show that trick from the log
+  first, as `packages/games/euchre/ui/hold.ts` does.
 - Words in a colour of their own on the bare table take `tone`, not `colour`: high contrast then draws them in the page's ink.
 - Words printed on a small piece take `within`, the room they have: enlarged text then grows only that far and stays on its piece.
 

@@ -28,7 +28,7 @@ npx bgc dev .
 | ![Crosslight: brass lamps throw beams across a slate board](docs/images/crosslight.webp) | ![Hex: pointing at a hex lights the whole chain it would join, edge to edge](docs/images/hex.webp) |
 | ![Hearts: a trick in progress on green felt](docs/images/hearts.webp) | ![Terraces: pointing at a square shows the tile, turned to fit, and what it scores](docs/images/terraces.webp) |
 
-Crosslight is a starter. Hex, Hearts, Spades, Euchre, Cribbage, Terraces, Go, Reversi, Backgammon, Loaded Words and Crokinole are in [`packages/games`](packages/games).
+Crosslight is a starter. Hex, Hearts, Spades, Euchre, 500, Cribbage, Terraces, Go, Reversi, Backgammon, Loaded Words and Crokinole are in [`packages/games`](packages/games).
 
 ## Change one rule
 

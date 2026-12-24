@@ -259,6 +259,43 @@ const euchre: Play = async (stack, page, f, small) => {
   await waitSeq(page, then + 1, then + 9);
 };
 
+/** A bid laid on your own plate. If the bots let it stand, three cards for the kitty, one of them taken back. Then a card to the trick. */
+const fiveHundred: Play = async (stack, page, f, small) => {
+  const game = await table(stack, page, 'five-hundred', 4);
+  const at = await seq(page);
+  // Open misère outranks all but two bids, so the bots nearly always let it stand and the kitty comes here.
+  const bid = '[data-call=open-misere]';
+  const plate = await spot(game, '.mirror-zone');
+  const w = (await game.locator(bid).boundingBox())!.width;
+  await drag(page, f, await spot(game, bid), { x: plate.x, y: plate.y + under(small, w) });
+  await waitSeq(page, at + 1, at + 12);
+  await waitYourTurn(page);
+  const cloth = await stage(game, 0.5, small ? 0.45 : 0.4);
+  const staged = (n: number) => game.waitForFunction((n) => document.querySelectorAll('[data-card][aria-pressed=true]').length === n, n);
+  const names = await Promise.all([0, 5, 9].map((n) => game.locator('[data-card]').nth(n).getAttribute('data-card')));
+  const lay = async (n: number, to: At, then: number) => {
+    // A card slides along the hand as others leave it.
+    await page.waitForTimeout(200);
+    await drag(page, f, await spot(game, `[data-card="${names[n]}"]`, 0.2, 0.2), to);
+    await staged(then);
+  };
+  await lay(0, cloth, 1);
+  await lay(0, await stage(game, 0.5, 0.9), 0);
+  await lay(0, cloth, 1);
+  await lay(1, cloth, 2);
+  await lay(2, cloth, 3);
+  await confirmMove(page);
+  await game.locator('[data-card][data-legal=true]:not([data-card=X])').first().waitFor();
+  await waitYourTurn(page);
+  const then = await seq(page);
+  await f.down(await spot(game, '[data-card][data-legal=true]:not([data-card=X])', 0.2, 0.2));
+  await f.to(await stage(game, 0.5, 0.35));
+  await game.locator('.landing [data-over]').waitFor();
+  await shot(page, `five-hundred-${small ? 'finger' : 'mouse'}`);
+  await f.up();
+  await waitSeq(page, then + 1, then + 12);
+};
+
 /** Two cards for the crib, one of them taken back, then a card to the count. */
 const cribbage: Play = async (stack, page, f, small) => {
   const game = await table(stack, page, 'cribbage', 2);
@@ -314,7 +351,7 @@ for (const [name, small, engine, games] of [
     );
 }
 
-for (const [name, play] of [['Spades', spades], ['Cribbage', cribbage], ['Euchre', euchre]] as const)
+for (const [name, play] of [['Spades', spades], ['Cribbage', cribbage], ['Euchre', euchre], ['500', fiveHundred]] as const)
   test(`${name} is played by dragging with a finger and with a mouse`, { timeout: 180_000 }, () =>
     withStack(async (stack) => {
       const b = await browser();

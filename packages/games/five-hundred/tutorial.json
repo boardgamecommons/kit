@@ -1,0 +1,109 @@
+{
+  "seats": 4,
+  "seed": "learn-500-4375",
+  "steps": [
+    {
+      "text": "500 is played in pairs. Bot 2, across from you, is your partner, and you two are Gold. Everyone has ten cards, and three more wait in the kitty.",
+      "point": ["seat:s2", "pair:Gold"]
+    },
+    {
+      "text": "First you bid how many of the ten tricks your pair will take, and which suit is trumps. The joker is the highest trump. Next come the two red Jacks if hearts are trumps.",
+      "point": ["hand:X", "hand:JH", "hand:JD"]
+    },
+    {
+      "text": "You hold all three and two more hearts. Bid seven hearts.",
+      "point": ["call:7-H"],
+      "moves": [{ "kind": "call", "call": "7-H" }],
+      "instead": "Bid seven hearts: your best cards are all trumps then."
+    },
+    {
+      "text": "Everyone passed, so you took the kitty. Now lay any three cards away. Without spades or diamonds, you can trump them. Lay away both spades and the Ten of diamonds.",
+      "others": [
+        { "seat": "s1", "move": { "kind": "call", "call": "pass" } },
+        { "seat": "s2", "move": { "kind": "call", "call": "pass" } },
+        { "seat": "s3", "move": { "kind": "call", "call": "pass" } }
+      ],
+      "point": ["hand:7S", "hand:QS", "hand:10D"],
+      "moves": [{ "kind": "lay", "cards": ["10D", "7S", "QS"] }],
+      "instead": "Lay away the two spades and the Ten of diamonds."
+    },
+    {
+      "text": "You lead the first trick. Everyone must follow the suit led if they can. Lead the joker to draw out their hearts.",
+      "point": ["hand:X"],
+      "moves": [{ "kind": "play", "card": "X" }],
+      "instead": "Lead the joker: nothing can beat it."
+    },
+    {
+      "text": "Three hearts fell. Next is the right bower, the Jack of trumps.",
+      "others": [
+        { "seat": "s1", "move": { "kind": "play", "card": "5H" } },
+        { "seat": "s2", "move": { "kind": "play", "card": "10H" } },
+        { "seat": "s3", "move": { "kind": "play", "card": "6H" } }
+      ],
+      "point": ["hand:JH"],
+      "moves": [{ "kind": "play", "card": "JH" }],
+      "instead": "Lead the Jack of hearts."
+    },
+    {
+      "text": "Your Jack of diamonds is the left bower. It counts as a heart and beats the Ace. Lead it.",
+      "others": [
+        { "seat": "s1", "move": { "kind": "play", "card": "7H" } },
+        { "seat": "s2", "move": { "kind": "play", "card": "QH" } },
+        { "seat": "s3", "move": { "kind": "play", "card": "8H" } }
+      ],
+      "point": ["hand:JD"],
+      "moves": [{ "kind": "play", "card": "JD" }],
+      "instead": "Lead the Jack of diamonds."
+    },
+    {
+      "text": "Three tricks, and only you have hearts now. Lead your Ace of clubs.",
+      "others": [
+        { "seat": "s1", "move": { "kind": "play", "card": "AH" } },
+        { "seat": "s2", "move": { "kind": "play", "card": "5S" } },
+        { "seat": "s3", "move": { "kind": "play", "card": "KH" } }
+      ],
+      "point": ["hand:AC"],
+      "moves": [{ "kind": "play", "card": "AC" }],
+      "instead": "Lead the Ace of clubs."
+    },
+    {
+      "text": "Four. Only the King of clubs beats your Queen. Lead the Queen to make it fall.",
+      "others": [
+        { "seat": "s1", "move": { "kind": "play", "card": "4D" } },
+        { "seat": "s2", "move": { "kind": "play", "card": "5C" } },
+        { "seat": "s3", "move": { "kind": "play", "card": "10C" } }
+      ],
+      "point": ["hand:QC"],
+      "moves": [{ "kind": "play", "card": "QC" }],
+      "instead": "Lead the Queen of clubs."
+    },
+    {
+      "text": "Silver took that one and led a spade. You have no spades, so you may play any card. Trump it with the Four of hearts.",
+      "others": [
+        { "seat": "s1", "move": { "kind": "play", "card": "6D" } },
+        { "seat": "s2", "move": { "kind": "play", "card": "8C" } },
+        { "seat": "s3", "move": { "kind": "play", "card": "KC" } },
+        { "seat": "s3", "move": { "kind": "play", "card": "KS" } }
+      ],
+      "point": ["trick:s3", "hand:4H"],
+      "moves": [{ "kind": "play", "card": "4H" }],
+      "instead": "Play the Four of hearts: even a low trump beats the King."
+    },
+    {
+      "text": "That is five, and every card you have left will win. Seven hearts scores 200. If you fell short you would lose 200. Silver gets 10 for each trick it takes.",
+      "others": [
+        { "seat": "s1", "move": { "kind": "play", "card": "6S" } },
+        { "seat": "s2", "move": { "kind": "play", "card": "8S" } }
+      ],
+      "point": ["pair:Gold", "pair:Silver"]
+    },
+    {
+      "text": "You can also bid no trumps, or misère: a promise to take no tricks, played without your partner.",
+      "point": ["seat:s2"]
+    },
+    {
+      "text": "Reach 500 by making a bid and your pair wins. Fall to minus 500 and you lose.",
+      "point": ["pair:Gold", "pair:Silver"]
+    }
+  ]
+}

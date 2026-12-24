@@ -207,7 +207,7 @@
         "ActId": "type ActId = keyof typeof ACTS;",
         "along": "({ at }: Track, ms: number) => { x: number; y: number; }",
         "AnnounceOptions": "interface AnnounceOptions { debounceMs?: number; }",
-        "Bid": "interface Bid { call: string; text: string; name: string; suit?: Suit; gone?: boolean; about?: string; }",
+        "Bid": "interface Bid { call: string; text: string; name: string; suit?: Suit; note?: string; gone?: boolean; about?: string; }",
         "bidBox": "(f: Frame, table: CardTable, o: { rows: readonly (readonly Bid[])[]; calls: readonly Bid[]; made: readonly { seat: string; call: string; }[]; stands: string | null; move(call: string): Json; pending: Json; }) => { items: CardThing[]; labels: Label[]; }",
         "Box": "interface Box { x: number; y: number; w: number; h: number; name?: string; choice?: boolean; press?: boolean; }",
         "buildSeatNames": "(frame: SeatFrame) => Record<string, string>",
