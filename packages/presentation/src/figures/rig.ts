@@ -1,6 +1,6 @@
 // How a figure moves: one pose of about twenty numbers, a spring on each, and acts written as short lists of poses. Every figure is moved
 // by the same numbers, so any figure can do any act.
-import { motionOff, motionSpeed } from '../paint.ts';
+import { motionOff, motionSpeed } from '../motion-setting.ts';
 import { draw, type Make } from './draw.ts';
 
 const REST = {

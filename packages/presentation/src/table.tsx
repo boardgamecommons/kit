@@ -6,14 +6,14 @@ import { canonicalJson, connectToShell, useTokens, type Frame, type GameEvent, t
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentType, type CSSProperties, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
-import { LiveAnnouncerProvider } from './live-announcer.ts';
+import { LiveAnnouncerProvider, useLiveAnnouncer } from './live-announcer.ts';
 import { feel } from './feel.ts';
 import { Hand, type Drag } from './hand.ts';
 import { Labels } from './labels.tsx';
 import { isDarkSurface, paintSurface, surfaceColour, type Surface } from './materials.ts';
 import { Mirror, place, type Aim } from './mirror.tsx';
 import { TRAVEL } from './motion.ts';
-import { motionOff, motionSpeed } from './paint.ts';
+import { motionOff, motionSpeed } from './motion-setting.ts';
 import type { Draw, StageProps } from './pixi-stage.tsx';
 import { pointFocus, type Point } from './point.ts';
 import { Pointed } from './pointed.tsx';
@@ -22,6 +22,7 @@ import { detectTier, TIERS, type Tier } from './quality.ts';
 import { minWidthFine, type Item, type Scene } from './scene.ts';
 import { buildSeatNames, formatSeat } from './seat.ts';
 import { onMutePersist, setMuted } from './sound.ts';
+import { newMoves } from './speak.ts';
 import { useTextScale } from './text-scale.ts';
 // The frame's shared styles; esbuild emits them as ui/main.css, which the game's index.html links first.
 import { answered, keeping, type Decision } from './kept.ts';
@@ -57,6 +58,9 @@ export interface GameUi<S extends Scene> {
   onFrame?(next: ToGame, prev: ToGame | null): void;
   /** Optional plain-text formatter for a visible log event. Return null to fall back to the shell's default. */
   describeEvent?(event: GameEvent, seatNames: Record<SeatId, string>): string | null;
+  /** The same event said aloud, for a screen reader, where the written one has symbols or short forms. Null says
+   * nothing. Default: `describeEvent`, then the event's `summary`. */
+  sayEvent?(event: GameEvent, seatNames: Record<SeatId, string>): string | null;
   /** How a finished game was won, the moves that swung it and each player's best moment. `frame` is what a spectator sees, and players are
    * written `{s0}`. Work it out from the public log and view alone. */
   story?(frame: Frame): GameStory | Promise<GameStory>;
@@ -115,6 +119,17 @@ function DisplayDialog({ choice, tier, onChoice, onClose }: { choice: Tier | 'au
       </div>
     </div>
   );
+}
+
+/** Says each new move aloud. The status line says whose turn it is, and never what the last player did. */
+function Said({ ui, frame }: { ui: Pick<GameUi<Scene>, 'describeEvent' | 'sayEvent'>; frame: Frame }) {
+  const { announce } = useLiveAnnouncer();
+  const was = useRef<Frame | null>(null);
+  useEffect(() => {
+    announce(newMoves(was.current, frame, ui.sayEvent ?? ((event, names) => ui.describeEvent?.(event, names) ?? event.summary ?? null)));
+    was.current = frame;
+  }, [frame]);
+  return null;
 }
 
 /** Until the browser has nothing more urgent to do. Safari has no idle callback. */
@@ -330,6 +345,7 @@ function Table<S extends Scene>({
   const fineMinWidth = minWidthFine(scene);
   return (
     <LiveAnnouncerProvider>
+      <Said ui={ui} frame={msg.frame} />
       <div ref={tableRef} className="table" data-surface={ui.surface && !contrast ? (isDarkSurface(ui.surface) ? 'dark' : 'light') : undefined} style={ui.surface && !contrast ? { backgroundColor: surfaceColour(ui.surface) } : undefined}>
         {ui.surface && !contrast && <TableTop surface={ui.surface} />}
         {ui.Hud && (

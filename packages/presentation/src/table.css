@@ -88,6 +88,7 @@ body { font-family: var(--bgc-font); background: var(--bgc-surface); color: var(
   .mirror-target { min-width: var(--bgc-target); min-height: var(--bgc-target); }
   .stage { min-width: var(--min-width, var(--min-width-fine, 0)); }
 }
+.mirror-target > .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 .mirror-zone { pointer-events: none; }
 .mirror-handle { position: absolute; translate: -50% -50%; border-radius: 12px; touch-action: none; }
 [data-drag] { cursor: grab; }

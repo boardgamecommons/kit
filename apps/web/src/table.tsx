@@ -3,7 +3,7 @@
 // The table fills the viewport and never scrolls (ADR 0005 (b)5); seats, moves and invite live in a drawer.
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { withNames, CHAT_HISTORY_LIMIT, CHAT_MAX_LENGTH, HOST_PROTOCOL_VERSIONS, INIT, SEAT_SHAPES, agreeProtocol, legalIndex, type ChangedOption, type ChatMessage, type ChatSettings, type ClientMessage, type Frame, type GameEvent, type HudInfo, type HudTool, type Init, type Json, type LobbyState, type Platform, type ReactionEvent, type ReactionId, type ServerMessage, type ToFrame, type ToGame, type ToShell } from '@boardgamecommons/core';
+import { withNames, CHAT_HISTORY_LIMIT, CHAT_MAX_LENGTH, HOST_PROTOCOL_VERSIONS, INIT, SEAT_SHAPES, agreeProtocol, figureOf, legalIndex, type ChangedOption, type ChatMessage, type ChatSettings, type ClientMessage, type Frame, type GameEvent, type HudInfo, type HudTool, type Init, type Json, type LobbyState, type Platform, type ReactionEvent, type ReactionId, type ServerMessage, type ToFrame, type ToGame, type ToShell } from '@boardgamecommons/core';
 import { isLesson, isLocal, serveGame, shortId, type TableSocket } from './local/room.ts';
 import { SEAT_LOST, api, apiUrl, asTester, hangUp, isStorageFailed, joinTable, openSocket, removeSeat, saveSettings, seatLost, settings, updateSeatMeta, type ApiError } from './store.ts';
 import { arrivalTitle } from './arrival.tsx';
@@ -15,6 +15,7 @@ import { onFrame, onKeep, posted, type Picked } from './pick.ts';
 import { createPace, type Pace } from './pace.ts';
 import { mergeFrameMessage, mergeSpectatorFrame, shouldAckMove } from './frame-sync.ts';
 import { describe } from './log.ts';
+import { SeatFigure } from './seat-figure.tsx';
 import { TurningPoints, useStory } from './end-story.tsx';
 import { GameFrame } from './game-frame.tsx';
 import { buildStandings, computeMatchResult, formatDuration, outcomeLabel } from './match-summary.ts';
@@ -1929,6 +1930,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
                       >
                         <div className="seat-head">
                           <span className="shape" aria-hidden="true">{SEAT_SHAPES[i % SEAT_SHAPES.length]}</span>
+                          {drawerOpen && (bot || occupied) && <SeatFigure id={figureOf(seatList, seat)} place={i} bot={bot} />}
                           {isOther ? (
                             <span className="who">
                               <PersonName name={seatLabel} testId={`person-${seat}`} controls={`person-${personKey}`} open={openPerson === personKey} onToggle={() => setOpenPerson((k) => (k === personKey ? null : personKey))} />
@@ -2468,6 +2470,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
                             <td>
                               <span className="summary-player">
                                 <span className="shape" aria-hidden="true">{SEAT_SHAPES[row.seatIndex % SEAT_SHAPES.length]}</span>
+                                <SeatFigure id={figureOf(frame.seats, row.seat)} place={row.seatIndex} bot={isBot} act={row.isWinner ? 'win' : 'lose'} />
                                 <span className="summary-player-name">{label}</span>
                                 {row.isWinner && <span className="summary-winner-pill">Winner</span>}
                               </span>
@@ -2683,6 +2686,7 @@ function WaitingLobby({ tableId, gameTitle, changed, lobby, nickname, token, act
               style={{ '--seat': `var(--bgc-seat-${i % SEAT_SHAPES.length})` } as CSSProperties}
             >
               <span className="lobby-shape" aria-hidden="true">{SEAT_SHAPES[i % SEAT_SHAPES.length]}</span>
+              {(bot || joined) && <SeatFigure id={figureOf(lobby.seats, seat)} place={i} bot={bot} act={bot ? undefined : 'wave'} />}
               <span className="lobby-seat-name">
                 {bot ? `Bot ${lobby.bots.indexOf(seat) + 1}` : mine ? `${joined || nickname || 'You'} (you)` : joined || 'Open seat'}
               </span>

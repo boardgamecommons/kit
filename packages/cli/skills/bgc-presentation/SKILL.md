@@ -60,6 +60,8 @@ animation code and no PixiJS code.
   moves left, so the last field is optional. Where players choose at once, pass the round as `turn`,
   and give `mount()` a `decision`, such as the round: otherwise a rival's move empties your hand. It must change with every
   new question, even one with the same answers.
+- **Every move is said aloud** to players using a screen reader, in the words of `describeEvent`, after the mover's name: `placed at F6`. Without
+  it they hear whose turn it is and never what happened. Give `mount()` a `sayEvent` too when the written line has symbols, such as Q♠.
 - **`path`** is a lit line for a fact that stays, such as a winning chain. `fx` in `moments()` is decoration and may not play.
 - **`fit` and `short`** on a label that sits in a box: enlarged text that no longer fits says `short`, such as the seat's shape, instead of a
   cut-off name.
