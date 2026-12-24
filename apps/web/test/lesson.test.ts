@@ -150,8 +150,17 @@ test("a game's page offers its lesson, and a game without one says so", async ()
       const bare = await push(stack, join(cwd, 'hex'));
 
       const page = await b.newPage();
+      // Whether there is a lesson is known last. Its link must not push the choices out from under a finger.
+      let answer = () => {};
+      const held = new Promise<void>((done) => (answer = done));
+      await page.route('**/local.json', async (route) => (await held, route.continue()));
       await page.goto(`${stack.shellUrl}/g/${linkToken}?local`);
+      const bots = page.getByTestId('mode-bots');
+      const before = await bots.boundingBox();
+      assert.equal(await page.getByTestId('learn-link').count(), 0);
+      answer();
       assert.equal(await page.getByTestId('learn-link').getAttribute('href'), `/g/${linkToken}/learn`);
+      assert.deepEqual(await bots.boundingBox(), before);
       await page.goto(`${stack.shellUrl}/g/${bare.linkToken}/learn`);
       await page.getByTestId('learn').getByText('has no lesson yet').waitFor();
     } finally {

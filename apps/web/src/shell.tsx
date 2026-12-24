@@ -634,7 +634,6 @@ function Landing({ linkToken }: { linkToken: string }) {
       )}
       <section className="card landing-card">
         <h1>{game ? `Start a table of ${game.name}` : 'Start a table'}</h1>
-        {learnable && <p className="landing-learn"><a className="btn secondary" data-testid="learn-link" href={`/g/${linkToken}/learn`}>Learn {game?.name}</a></p>}
         <p className="landing-helper" data-testid="landing-helper">
           {game ? landingSeatSummary(players, effectiveBotCount) : error ? 'Choose a valid game link to start a table.' : 'Loading game details…'}
         </p>
@@ -802,6 +801,8 @@ function Landing({ linkToken }: { linkToken: string }) {
             {busy ? 'Starting table…' : 'Start table'}
           </button>
         </form>
+        {/* Below the form: it is known after the rest, and nothing may move under a finger. */}
+        {learnable && <p className="landing-learn"><a className="btn secondary" data-testid="learn-link" href={`/g/${linkToken}/learn`}>Learn {game?.name}</a></p>}
         {error && <RecoveryPanel error={error} linkToken={linkToken} audience="host" />}
       </section>
     </div>
