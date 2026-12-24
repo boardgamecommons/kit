@@ -1051,6 +1051,9 @@ html.immersive .side .invite .url, html.immersive .side .invite .invite-status {
 .seats li.seat-timed-out { border-color: var(--bgc-danger); }
 .seat-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--bgc-space-2); min-height: calc(var(--bgc-target) - 2 * var(--bgc-space-2)); }
 .seats .shape { color: var(--seat); font-size: 1.05em; flex: none; }
+.seat-figure { --tone: var(--seat); --deep: color-mix(in srgb, var(--seat) 38%, #0b0f0d); flex: none; width: 40px; height: 50px; }
+.seat-figure svg { display: block; width: 100%; height: 100%; overflow: visible; transform: translateY(-9%); }
+.seat-figure :is(.ring, .talk) { display: none; }
 .seats .who { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .seats li[data-bot="true"] .who { font-weight: 600; }
 .seat-action { font-size: var(--bgc-text-sm); padding: 0 var(--bgc-space-2); margin-left: auto; }
@@ -1447,7 +1450,7 @@ html.immersive .side .invite .url, html.immersive .side .invite .invite-status {
   border-bottom: 1px solid var(--shell-line, var(--bgc-line));
 }
 .summary-standings td {
-  padding: 10px var(--bgc-space-3); border-bottom: 1px solid var(--shell-line, var(--bgc-line));
+  padding: 6px var(--bgc-space-3); border-bottom: 1px solid var(--shell-line, var(--bgc-line));
   font-variant-numeric: tabular-nums;
 }
 .summary-standings tbody tr:last-child td { border-bottom: 0; }

@@ -164,7 +164,8 @@
   },
   "@boardgamecommons/presentation": {
     "exports": {
-      ".": "./src/index.ts"
+      ".": "./src/index.ts",
+      "./figures": "./src/figures/index.ts"
     },
     "peerDependencies": {
       "@base-ui/react": "^1.9.0",
@@ -269,6 +270,12 @@
         "useTextScale": "(containerRef?: RefObject<HTMLElement | null> | undefined) => number",
         "words": "(g: CanvasRenderingContext2D, text: string, o: { cx: number; top: number; width: number; height: number; size: number; colour: string; font?: string | undefined; weight?: number | undefined; }, p: Paint) => number",
         "XY": "interface XY { x: number; y: number; }"
+      },
+      "./figures": {
+        "ActId": "type ActId = keyof typeof ACTS;",
+        "Figure": "class Figure { constructor(host: HTMLElement, make: Make, look: { seat: number; bot: boolean; flip?: boolean | undefined; }); look: (at: Point | null) => void; perform: (id: \"alert\" | \"clap\" | \"high-five\" | \"knock\" | \"laugh\" | \"lose\" | \"play\" | \"point\" | \"shrug\" | \"suspicious\" | \"thumbs-up\" | \"wave\" | \"win\" | \"wobble\", { towards }?: { towards?: Point | undefined; }) => void; remove: () => void; set: (state: \"away\" | \"here\" | \"offline\" | \"turn\") => void; step: (dt: number) => boolean; svg: SVGSVGElement; talk: (level: number) => void }",
+        "FigureState": "type FigureState = keyof typeof STATES;",
+        "woodcuts": "Record<\"ante\" | \"dash\" | \"deuce\" | \"dogear\" | \"hinge\" | \"inky\" | \"latch\" | \"mica\" | \"penny\" | \"sidestep\" | \"sleeper\" | \"vigil\", Make>"
       }
     }
   },

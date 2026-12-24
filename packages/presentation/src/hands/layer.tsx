@@ -3,7 +3,7 @@
 import type { SeatId } from '@boardgamecommons/core';
 import { useEffect, useMemo, useRef } from 'react';
 import { useLiveAnnouncer } from '../live-announcer.ts';
-import { motionOff } from '../paint.ts';
+import { motionOff } from '../motion-setting.ts';
 import { glove, paintHand, paintRipple } from './draw.ts';
 import { Gesture, HOLD_MS } from './gesture.ts';
 import { Hands, KEEP_MS } from './hands.ts';

@@ -9,7 +9,8 @@
     "./local": "./src/local/index.ts"
   },
   "dependencies": {
-    "@boardgamecommons/core": "*"
+    "@boardgamecommons/core": "*",
+    "@boardgamecommons/presentation": "*"
   },
   "peerDependencies": {
     "react": "^19.3.1",
