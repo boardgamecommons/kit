@@ -3,7 +3,7 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -186,6 +186,14 @@ test('every figure has a voice of its own', () => {
     return v.join();
   }));
   assert.equal(seen.size, FIGURE_IDS.length);
+});
+
+test('every figure has two short screams of its own', () => {
+  const dir = join(import.meta.dirname, '../voice/screams');
+  assert.deepEqual(readdirSync(dir).sort(), FIGURE_IDS.flatMap((id) => [`${id}-1.mp3`, `${id}-2.mp3`]).sort());
+  const all = readdirSync(dir).map((f) => readFileSync(join(dir, f)));
+  assert.equal(new Set(all.map(sha)).size, all.length);
+  for (const b of all) assert.ok(b.length > 4_000 && b.length < 12_000, 'about half a second to a second and a half');
 });
 
 test('the engine a site serves is the one the worker is built with', () => {
