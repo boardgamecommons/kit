@@ -129,7 +129,7 @@ function scoreHand(st: State, events: GameEvent[], rng: Rng): State {
   const bids = record(st.seats, (s) => st.bids[s]!);
   const made = record(st.seats, (s) => points(bids[s], taken[s], st.house.scoring));
   const scores = record(st.seats, (s) => st.scores[s] + made[s]);
-  events.push({ type: 'oh-hell.hand-scored', hand: st.handNo + 1, bids, taken, points: made, scores });
+  events.push({ type: 'oh-hell.hand-scored', hand: st.handNo + 1, bids, taken, points: made, scores, turned: st.zones.turned[0] });
   const lastHand: LastHand = { handNo: st.handNo, size: sizeOf(st), bids, taken, points: made, scores };
   if (st.handNo + 1 === sizesOf(st).length) {
     const best = Math.max(...Object.values(scores));
