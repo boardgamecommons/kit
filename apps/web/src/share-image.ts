@@ -1,5 +1,6 @@
 // The image a player shares after a game: the final board as the game painted it, with the result under it.
 import { withNames, type SeatId } from '@boardgamecommons/core';
+import type { sideResult } from './match-summary.ts';
 import type { Told } from './story.ts';
 
 const BAND = 150;
@@ -7,8 +8,11 @@ const PAD = 40;
 const COLOURS = { band: '#16181b', ink: '#f1eee8', soft: '#b9b3aa' };
 const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif';
 
-/** "Player 2 won", in the names the picture uses. */
-export function resultLine(winners: readonly SeatId[], names: Record<SeatId, string>): string {
+type Side = ReturnType<typeof sideResult>;
+
+/** "Player 2 won", in the names the picture uses, or "Red won" for a team. */
+export function resultLine(winners: readonly SeatId[], names: Record<SeatId, string>, side?: Side): string {
+  if (side) return `${side.who} ${side.won ? 'won' : 'lost'}`;
   const who = winners.map((s) => names[s] ?? 'A player');
   if (!who.length) return 'Nobody won';
   if (who.length > 3) return `${who.length} players won`;
@@ -23,7 +27,7 @@ function fit(g: CanvasRenderingContext2D, text: string, width: number): string {
 }
 
 /** Null when the game gave no picture, or one that can't be read. Only its pixels go into the image, never its file. */
-export async function shareImage(o: { told: Told; winners: readonly SeatId[]; gameName: string }): Promise<Blob | null> {
+export async function shareImage(o: { told: Told; winners: readonly SeatId[]; side?: Side; gameName: string }): Promise<Blob | null> {
   const { story, picture, names } = o.told;
   const board = picture && (await createImageBitmap(picture).catch(() => null));
   if (!board) return null;
@@ -44,7 +48,7 @@ export async function shareImage(o: { told: Told; winners: readonly SeatId[]; ga
   g.textAlign = 'left';
   g.fillStyle = COLOURS.ink;
   g.font = `700 40px ${FONT}`;
-  g.fillText(fit(g, resultLine(o.winners, names), room), PAD, canvas.height - BAND + 54);
+  g.fillText(fit(g, resultLine(o.winners, names, o.side), room), PAD, canvas.height - BAND + 54);
   if (story) {
     g.fillStyle = COLOURS.soft;
     g.font = `400 26px ${FONT}`;

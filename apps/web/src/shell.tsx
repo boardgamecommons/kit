@@ -962,7 +962,7 @@ function peek(tableId: string, token: string): { promise: Promise<PeekResult>; c
       const yours = !f.outcome && f.seat !== null && f.activeSeats.includes(f.seat);
       const hasTimer = !f.outcome && typeof f.turnDeadlineMs === 'number';
       if (f.outcome) {
-        const result = computeMatchResult(f.outcome.winners, f.seat);
+        const result = computeMatchResult(f.outcome, f.seat, f.teams);
         const rawScore = f.seat !== null ? f.outcome.scores?.[f.seat] : undefined;
         const score = typeof rawScore === 'number' && Number.isFinite(rawScore) ? rawScore : null;
         const status = result ? outcomeLabel(result) : 'Finished';

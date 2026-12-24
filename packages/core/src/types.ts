@@ -60,8 +60,13 @@ export type MoveResult<S> =
   | { ok: false; /** plain-text reason a player can read (T-4) */ error: string };
 
 export interface Outcome {
+  /** Every seat that won. A team that wins has all its seats here; a table that wins together has everyone, and one that loses together nobody. */
   winners: SeatId[];
   scores?: Record<SeatId, number>;
+  /** A score for each team, by the names `teams` gives. */
+  teamScores?: Record<string, number>;
+  /** The whole table played against the game: whether it won, and the level it reached, out of `levels` when there is a last one. */
+  together?: { won: boolean; level?: number; levels?: number };
 }
 
 export type TableBallot<M extends Json = Json> = {
@@ -100,6 +105,11 @@ export interface Game<S extends Json = Json, M extends Json = Json, V extends Js
   outcome(state: S): Outcome | null;
   /** Leak-fuzzer hook: string tokens hidden from `viewer` in this state (card ids in other hands, deck order). */
   secretsFor?(state: S, viewer: SeatId | null): string[];
+  /** The team each seat plays for, by the name players read, such as `{ s0: 'Red', s1: 'Blue' }`. Everyone sees it, spectators too: while sides
+   * are secret, leave those seats out. Omit it in a game without teams. */
+  teams?(state: S): Record<SeatId, string>;
+  /** Seats that may write to their team alone just now. Omit it where partners may not talk in private, as in most partnership card games. */
+  teamChat?(state: S): SeatId[];
   /** Intended audiences for tokens shared privately. Spectators are never in a private audience. */
   secretAudiences?(state: S): Record<string, SeatId[]>;
 }
@@ -113,6 +123,8 @@ export interface LogEntry {
   move: Json;
   events: GameEvent[];
   reveal: boolean;
+  /** The rules used the kernel's `rng` for this move, so undo can't cross it. Absent on a move that didn't, and on one from an older Kit. */
+  drew?: true;
   /** Client-chosen id, so a resent move after a reconnect is applied once (T-5). */
   clientMoveId?: string;
 }
@@ -129,7 +141,7 @@ export interface MatchRecord {
   seq: number;
   state: Json;
   log: LogEntry[];
-  /** Highest seq whose move revealed hidden information. Undo cannot cross it (T-3). */
+  /** Highest seq whose move revealed hidden information or drew on chance. Undo cannot cross it (T-3). */
   revealBarrierSeq: number;
 }
 
@@ -151,6 +163,10 @@ export interface Frame {
   view: Json;
   legalMoves: Json[];
   tableBallot?: PublicBallot;
+  /** Each seat's team, in a game with teams. The same for everyone. */
+  teams?: Record<SeatId, string>;
+  /** This seat may write to its team alone now. */
+  teamChat?: true;
   log: { seq: number; seat: SeatId; events: GameEvent[] }[];
   canUndo: boolean;
   outcome: Outcome | null;
@@ -174,6 +190,8 @@ export interface ChatMessage {
   seat: SeatId;
   text: string;
   ts: number;
+  /** Set on a message only this team was sent. */
+  team?: string;
 }
 
 export interface ReactionEvent {
@@ -209,7 +227,7 @@ export type ClientMessage =
   | { t: 'undo'; rev?: number }
   | { t: 'sync' }
   | { t: 'abandon' }
-  | { t: 'chat'; text: string; clientMessageId: string }
+  | { t: 'chat'; text: string; clientMessageId: string; /** Only to the sender's team. */ to?: 'team' }
   | { t: 'reaction'; reaction: ReactionId }
   | { t: 'figure'; figure: FigureId }
   /** Whether this page is on show. A connection that never says so is. */

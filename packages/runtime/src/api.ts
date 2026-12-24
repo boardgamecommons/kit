@@ -721,7 +721,7 @@ async function answer(req: Request, ctx: ApiCtx, request: string, seen: Seen): P
         if (catalog.messageReportCountForSeat(t.table_id, seat, Date.now() - REPORT_WINDOW_MS) >= REPORT_RATE_LIMIT)
           throw new HttpError(429, `You have sent ${REPORT_RATE_LIMIT} reports for this table recently. Please wait before sending another.`, { retryAfter: REPORT_WINDOW_MS / 1000 });
         limit('reports', seatVisitor(catalog, t.table_id, seat));
-        const r = await ctx.room(t.table_id, 'chatcontext', { id: messageId });
+        const r = await ctx.room(t.table_id, 'chatcontext', { id: messageId, by: seat });
         if (r.status !== 200) throw new HttpError(r.status, r.body?.error ?? 'That message could not be reported.');
         const messages = r.body.messages as ChatMessage[];
         const reported = messages.at(-1)!.seat;

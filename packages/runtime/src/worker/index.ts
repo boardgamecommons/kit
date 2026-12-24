@@ -3,7 +3,7 @@
 // own SQLite storage after every accepted action, talks to seats over hibernatable WebSockets, and runs the
 // rules through env.SANDBOX (a Node function in the control plane). No timers: the turn clock is an alarm.
 import { DurableObject } from 'cloudflare:workers';
-import { CHAT_HISTORY_LIMIT, CHAT_MAX_LENGTH, REACTION_IDS, act, botMove, frameFor, frameFromView, isFigureId, startMatch, stateHash } from '@boardgamecommons/core';
+import { CHAT_HISTORY_LIMIT, CHAT_MAX_LENGTH, REACTION_IDS, act, botMove, frameFor, frameFromView, isFigureId, startMatch, stateHash, teamTalk } from '@boardgamecommons/core';
 import type { Absence, Action, BotDifficulty, ChatMessage, ChatSettings, ClientMessage, FigureId, Frame, GameEvent, GameHost, Json, LobbyState, MatchRecord, OptionValues, ReactionId, SeatId, ServerMessage, Status } from '@boardgamecommons/core';
 import { createRoomReplay, isHand, passedFrame, playBotsInSteps, readHand, type RoomReplay } from '@boardgamecommons/core/room';
 import { seatLabel } from '../catalog.ts';
@@ -47,6 +47,8 @@ type Meta = {
   dueSince?: Record<SeatId, number>;
   /** The last chat row from before the host passed a seat on. Whoever has the seat now can't take that chat back. */
   passedOn?: Record<SeatId, number>;
+  /** Seats the host has made a link for that nobody has opened yet. */
+  linkOut?: SeatId[];
   /** The last chat row from before the filter was last turned on. The chat checker is never sent what was said before it. */
   unfilteredTo?: number;
   /** Log positions an undo has replaced: a reader who stopped between `from` and `to` may hold entries that are gone. */
@@ -54,6 +56,7 @@ type Meta = {
   /** A commit report the catalogue has not accepted yet. */
   unreported?: string;
 };
+type TeamTalk = NonNullable<ReturnType<typeof teamTalk>>;
 type RoomChat = { strangers: boolean; filter: boolean; reactionsOnly: boolean };
 /** A table still waiting for players: what its match will start from. */
 type PendingLobby = { version: string; seats: SeatId[]; bots: SeatId[]; botDifficulty?: BotDifficulty; options?: OptionValues; seed: string; turnSeconds?: number };
@@ -94,6 +97,10 @@ function frameByteLength(data: string | ArrayBuffer): number {
 }
 const CHAT_RATE_LIMIT = 5;
 const CHAT_RATE_WINDOW_MS = 10_000;
+/** Rows of `chat` that the player at a seat was sent: bind the seat, then `heardFrom` it. */
+const HEARD = '(heard IS NULL OR (EXISTS (SELECT 1 FROM json_each(heard) WHERE value = ?) AND n > ?))';
+const chatMessage = (r: any): ChatMessage => ({ id: String(r.id), seat: String(r.seat), text: String(r.text), ts: Number(r.ts), ...(r.team === null ? {} : { team: String(r.team) }) });
+const NO_TEAM_CHAT = 'You can’t write to your team alone just now.';
 const CHAT_TOO_FAST = 'You are sending chat messages too quickly. Wait a few seconds and try again.';
 /** How many messages before the new one the chat checker reads. */
 const CHAT_CHECK_BEFORE = 4;
@@ -188,9 +195,10 @@ export class MatchRoom extends DurableObject<Env> {
   private createTables() {
     this.ctx.storage.sql.exec(`CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS actions (n INTEGER PRIMARY KEY AUTOINCREMENT, seq INTEGER NOT NULL, kind TEXT NOT NULL, body TEXT NOT NULL);
-      CREATE TABLE IF NOT EXISTS chat (n INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, seat TEXT NOT NULL, text TEXT NOT NULL, ts INTEGER NOT NULL, hidden INTEGER);`);
-    if (!this.ctx.storage.sql.exec('PRAGMA table_info(chat)').toArray().some((c) => c.name === 'hidden'))
-      this.ctx.storage.sql.exec('ALTER TABLE chat ADD COLUMN hidden INTEGER');
+      CREATE TABLE IF NOT EXISTS chat (n INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE, seat TEXT NOT NULL, text TEXT NOT NULL, ts INTEGER NOT NULL, hidden INTEGER, team TEXT, heard TEXT);`);
+    // Tables made by an older Kit. `team` and `heard`, the seats it was sent to as JSON, are null on a message for everyone.
+    const has = new Set(this.ctx.storage.sql.exec('PRAGMA table_info(chat)').toArray().map((c) => c.name));
+    for (const [name, type] of [['hidden', 'INTEGER'], ['team', 'TEXT'], ['heard', 'TEXT']]) if (!has.has(name)) this.ctx.storage.sql.exec(`ALTER TABLE chat ADD COLUMN ${name} ${type}`);
   }
 
   /** Room work runs one job at a time: sandbox calls are awaits, and two moves must not interleave. */
@@ -257,7 +265,7 @@ export class MatchRoom extends DurableObject<Env> {
   private sendLobby(ws: WebSocket, seat: SeatId | null) {
     this.send(ws, { t: 'lobby', lobby: this.makeLobby(seat) });
     if (seat !== null) this.sendChatSettings(ws);
-    const history = this.chatHistory();
+    const history = this.chatHistory(seat);
     if (history.length > 0) this.send(ws, { t: 'chat-history', messages: history });
     this.sendPresence(ws);
   }
@@ -822,7 +830,7 @@ export class MatchRoom extends DurableObject<Env> {
   /** Shows everyone here the names and chat as they now stand. */
   private async showForgotten(rec: MatchRecord | null) {
     if (this.meta!.revoked) return;
-    this.broadcastMessage({ t: 'chat-history', messages: this.chatHistory() });
+    for (const ws of this.openSockets()) this.send(ws, { t: 'chat-history', messages: this.chatHistory(((ws as any).deserializeAttachment() as Attachment).seat) });
     if (!rec) return this.broadcastLobby();
     await this.broadcast(this.host(rec.version), rec, rec).catch((e) => this.log('frames-not-sent', { op: 'names', ...fault(e) })); // the rules may be failing
   }
@@ -901,11 +909,17 @@ export class MatchRoom extends DurableObject<Env> {
     }
   }
 
-  chatHistory(): ChatMessage[] {
+  /** What a team said up to this row was for whoever had the seat before, and not for the player there now. */
+  private heardFrom(seat: SeatId | null): number {
+    return (seat !== null && this.meta?.passedOn?.[seat]) || 0;
+  }
+
+  /** The latest messages `seat` was sent. A spectator, null, never sees what was said to a team. */
+  chatHistory(seat: SeatId | null): ChatMessage[] {
     return this.ctx.storage.sql
-      .exec(`SELECT id, seat, text, ts FROM (SELECT n, id, seat, text, ts FROM chat WHERE hidden IS NULL ORDER BY n DESC LIMIT ?) ORDER BY n ASC`, CHAT_HISTORY_LIMIT)
+      .exec(`SELECT id, seat, text, ts, team FROM (SELECT * FROM chat WHERE hidden IS NULL AND ${HEARD} ORDER BY n DESC LIMIT ?) ORDER BY n ASC`, seat, this.heardFrom(seat), CHAT_HISTORY_LIMIT)
       .toArray()
-      .map((r: any) => ({ id: String(r.id), seat: String(r.seat), text: String(r.text), ts: Number(r.ts) }));
+      .map(chatMessage);
   }
 
   /** The number of the last thing done at this table. It only goes up; `seq` goes back with an undo. */
@@ -1052,7 +1066,7 @@ export class MatchRoom extends DurableObject<Env> {
           this.send(server, { t: 'frame', frame: cached });
           const rematch = this.rematchMessage(null);
           if (rematch) this.send(server, rematch);
-          const history = this.chatHistory();
+          const history = this.chatHistory(null);
           if (history.length > 0) this.send(server, { t: 'chat-history', messages: history });
           this.sendPresence(server);
         } else {
@@ -1066,7 +1080,7 @@ export class MatchRoom extends DurableObject<Env> {
               if (frame) this.send(server, { t: 'frame', frame });
               const rematch = this.rematchMessage(null);
               if (rematch) this.send(server, rematch);
-              const history = this.chatHistory();
+              const history = this.chatHistory(null);
               if (history.length > 0) this.send(server, { t: 'chat-history', messages: history });
               this.sendPresence(server);
             })
@@ -1106,7 +1120,7 @@ export class MatchRoom extends DurableObject<Env> {
         this.sendChatSettings(server);
         const rematch = this.rematchMessage(seat);
         if (rematch) this.send(server, rematch);
-        const history = this.chatHistory();
+        const history = this.chatHistory(seat);
         if (history.length > 0) this.send(server, { t: 'chat-history', messages: history });
         this.sendPresence(server);
       }, request).catch((e) => this.send(server, { t: 'error', error: (e as Error).message }));
@@ -1215,9 +1229,12 @@ export class MatchRoom extends DurableObject<Env> {
           closed++;
         }
         this.presenceChanged(seat, before);
-        if (passedOn) {
-          this.dropFigures([seat]);
-          this.meta = { ...this.meta, passedOn: { ...this.meta!.passedOn, [seat]: this.lastChatRow() } };
+        // Counted again when the link is opened: the host may open it, and must not read what the team said meanwhile.
+        const opened = device === undefined && !!this.meta?.linkOut?.includes(seat);
+        if (passedOn) this.dropFigures([seat]);
+        if (passedOn || opened) {
+          const linkOut = (this.meta!.linkOut ?? []).filter((s) => s !== seat);
+          this.meta = { ...this.meta, passedOn: { ...this.meta!.passedOn, [seat]: this.lastChatRow() }, linkOut: passedOn ? [...linkOut, seat] : linkOut };
           this.put('meta', this.meta);
         }
         return Response.json({ ok: true, closed });
@@ -1261,12 +1278,13 @@ export class MatchRoom extends DurableObject<Env> {
         return Response.json(message.settings);
       }
       if (op === 'chatcontext') {
-        // For a report: the room's own copy of the message and what led to it, never the reporter's.
-        const { id } = (await req.json()) as { id: string };
+        // For a report: the room's own copy of the message and what led to it, never the reporter's, and only what the reporter was sent.
+        const { id, by } = (await req.json()) as { id: string; by: SeatId };
         const messages = this.ctx.storage.sql
-          .exec('SELECT id, seat, text, ts FROM (SELECT * FROM chat WHERE n <= (SELECT n FROM chat WHERE id = ?) ORDER BY n DESC LIMIT ?) ORDER BY n', id, REPORT_CONTEXT + 1)
-          .toArray();
-        if (!messages.length) return Response.json({ error: 'That message is no longer here to report.' }, { status: 404 });
+          .exec(`SELECT id, seat, text, ts, team FROM (SELECT * FROM chat WHERE n <= (SELECT n FROM chat WHERE id = ?) AND ${HEARD} ORDER BY n DESC LIMIT ?) ORDER BY n`, id, by, this.heardFrom(by), REPORT_CONTEXT + 1)
+          .toArray()
+          .map(chatMessage);
+        if (messages.at(-1)?.id !== id) return Response.json({ error: 'That message is no longer here to report.' }, { status: 404 });
         return Response.json({ messages, seq: rec?.seq ?? 0 });
       }
       if (op === 'seatname' && this.meta!.revoked) return Response.json({ error: `This game version was withdrawn: ${this.meta!.revoked}` }, { status: 410 });
@@ -1449,20 +1467,22 @@ export class MatchRoom extends DurableObject<Env> {
 
   /** A chat message from a seat, inside the room's queue. With a checker, it goes back in the queue once that has answered, so
    * a slow answer holds up chat and never a move. */
-  private async chatSent(ws: WebSocket, seat: SeatId, clientMessageId: string | undefined, raw: unknown, activeSeats: SeatId[]): Promise<void> {
+  private async chatSent(ws: WebSocket, seat: SeatId, clientMessageId: string | undefined, raw: unknown, activeSeats: SeatId[], to?: unknown): Promise<void> {
     const refuse = (error: string) => this.send(ws, { t: 'error', error, clientMessageId });
     if (!activeSeats.includes(seat)) return refuse('You are not seated at this table.');
     if (!clientMessageId || clientMessageId.length > 128) return refuse('Chat messages need a valid message id.');
     const text = typeof raw === 'string' ? raw.trim() : '';
     if (!text) return refuse('Write a message before sending.');
     if (text.length > CHAT_MAX_LENGTH) return refuse(`Chat messages must be ${CHAT_MAX_LENGTH} characters or fewer.`);
+    if (to !== undefined && to !== 'team') return refuse('Send a message to the table, or to your team.');
     if (this.waiting.has(clientMessageId)) return; // sent again before it was answered: the first one will be
     if (this.chatHeldBack(ws, seat, clientMessageId)) return;
     if (this.refuses(text)) return refuse('Not sent: that has a word this table doesn’t allow.');
     const checks = !!this.checker && this.filterOn;
     const waits = checks || this.waiting.size > 0;
-    if (waits) {
-      // Waiting and refused messages are not in the chat table, so they are counted here: a check is a paid call.
+    if (waits || to) {
+      // Waiting and refused messages are not in the chat table, so they are counted here: a check is a paid call, and asking who is on
+      // a team runs the game's rules.
       const now = Date.now();
       const recent = (this.checkTimes.get(seat) ?? []).filter((t) => t > now - CHAT_RATE_WINDOW_MS);
       if (recent.length >= CHAT_RATE_LIMIT) return refuse(CHAT_TOO_FAST);
@@ -1470,11 +1490,14 @@ export class MatchRoom extends DurableObject<Env> {
     }
     const over = await this.overLimit(ws, 'chat');
     if (over) return refuse(over);
-    if (!waits) return this.publishChat(seat, clientMessageId, text);
+    const team = to === 'team' ? await this.teamOf(seat).catch((e) => (this.log('internal-error', { request: this.request, op: 'chat', ...fault(e) }), 'busy' as const)) : undefined;
+    if (team === 'busy') return refuse('The table could not be reached. Please try again shortly.');
+    if (team === null) return refuse(NO_TEAM_CHAT);
+    if (!waits) return this.publishChat(seat, clientMessageId, text, team);
 
     const { request } = this;
     // Messages are read side by side and go out in turn. Not awaited: this job must end so that the room can go on.
-    const verdict = checks ? this.checkRefuses(text) : Promise.resolve(false);
+    const verdict = checks ? this.checkRefuses(text, team) : Promise.resolve(false);
     const owner = this.chatOwner.get(seat);
     this.waiting.add(clientMessageId);
     this.checking = this.checking
@@ -1489,7 +1512,9 @@ export class MatchRoom extends DurableObject<Env> {
           if ((rec ? rec.bots : lobby!.bots).includes(seat) || this.chatOwner.get(seat) !== owner) return;
           if (this.chatHeldBack(ws, seat, clientMessageId)) return;
           if (refused && this.filterOn) return refuse('Not sent: this table doesn’t allow messages like that.');
-          this.publishChat(seat, clientMessageId, text);
+          // The game may have moved on: the team that reads it is the one it was written to, or nobody.
+          if (team && JSON.stringify(await this.teamOf(seat)) !== JSON.stringify(team)) return refuse(NO_TEAM_CHAT);
+          this.publishChat(seat, clientMessageId, text, team);
         }, request),
       )
       .catch((e) => {
@@ -1503,10 +1528,11 @@ export class MatchRoom extends DurableObject<Env> {
   private chatHeldBack(ws: WebSocket, seat: SeatId, clientMessageId: string): boolean {
     const refuse = (error: string) => (this.send(ws, { t: 'error', error, clientMessageId }), true);
     const sql = this.ctx.storage.sql;
-    const existing = sql.exec('SELECT id, seat, text, ts, hidden FROM chat WHERE id = ?', clientMessageId).toArray()[0] as any;
+    const existing = sql.exec('SELECT n, id, seat, text, ts, hidden, team FROM chat WHERE id = ?', clientMessageId).toArray()[0] as any;
     if (existing) {
+      if (existing.seat !== seat || (existing.team !== null && existing.n <= this.heardFrom(seat))) return refuse('Chat messages need a valid message id.'); // somebody else's, perhaps for their team alone
       if (existing.hidden !== null) return refuse('That message was removed.');
-      this.send(ws, { t: 'chat', message: { id: String(existing.id), seat: String(existing.seat), text: String(existing.text), ts: Number(existing.ts) } });
+      this.send(ws, { t: 'chat', message: chatMessage(existing) });
       return true;
     }
     if (this.meta!.chatClosed) return refuse('Chat at this table has closed.');
@@ -1516,33 +1542,42 @@ export class MatchRoom extends DurableObject<Env> {
   }
 
   /** What the checker says of a message the word filter let through. If it can't answer, the message goes out: the word filter still held. */
-  private async checkRefuses(text: string): Promise<boolean> {
+  private async checkRefuses(text: string, team?: TeamTalk): Promise<boolean> {
     const { request } = this;
     try {
-      return (await this.checker!({ text, before: this.saidBefore() })).refused;
+      return (await this.checker!({ text, before: this.saidBefore(team) })).refused;
     } catch (e) {
       this.log('chat-not-checked', { request, ...(e instanceof ChatCheckError ? { reason: e.reason, status: e.status } : fault(e)) });
       return false;
     }
   }
 
-  /** The last few messages, for the checker. It never gets one from while the filter was off, or from a seat's owner before this one. */
-  private saidBefore(): string[] {
+  /** The team this seat may write to alone now, with every seat that hears it, or null. */
+  private async teamOf(seat: SeatId): Promise<TeamTalk | null> {
+    const rec = this.load();
+    return rec ? teamTalk(await this.host(rec.version).status(rec.state), rec.seats, seat) : null;
+  }
+
+  /** The last few messages, for the checker: with a message for everyone, none that was for a team. It never gets one from while the filter was off, or from a seat's owner before this one. */
+  private saidBefore(team?: TeamTalk): string[] {
     return this.ctx.storage.sql
-      .exec('SELECT n, seat, text FROM chat WHERE hidden IS NULL AND n > ? ORDER BY n DESC LIMIT ?', this.meta!.unfilteredTo ?? 0, CHAT_CHECK_BEFORE)
+      .exec('SELECT n, seat, text FROM chat WHERE hidden IS NULL AND (heard IS NULL OR heard = ?) AND n > ? ORDER BY n DESC LIMIT ?', team ? JSON.stringify(team.seats) : null, this.meta!.unfilteredTo ?? 0, CHAT_CHECK_BEFORE)
       .toArray()
       .filter((m) => Number(m.n) > (this.meta!.passedOn?.[String(m.seat)] ?? 0))
       .map((m) => String(m.text))
       .reverse();
   }
 
-  private publishChat(seat: SeatId, id: string, text: string) {
+  private publishChat(seat: SeatId, id: string, text: string, to?: TeamTalk) {
     const sql = this.ctx.storage.sql;
-    const message: ChatMessage = { id, seat, text, ts: Date.now() };
-    sql.exec('INSERT INTO chat (id, seat, text, ts) VALUES (?, ?, ?, ?)', id, seat, text, message.ts);
-    sql.exec('DELETE FROM chat WHERE hidden IS NULL AND n NOT IN (SELECT n FROM chat WHERE hidden IS NULL ORDER BY n DESC LIMIT ?)', CHAT_HISTORY_LIMIT);
+    const message: ChatMessage = { id, seat, text, ts: Date.now(), ...(to ? { team: to.team } : {}) };
+    const heard = to ? JSON.stringify(to.seats) : null;
+    sql.exec('INSERT INTO chat (id, seat, text, ts, team, heard) VALUES (?, ?, ?, ?, ?, ?)', id, seat, text, message.ts, to?.team ?? null, heard);
+    // Counted for each audience, so that a busy team never pushes out what everyone was told.
+    sql.exec('DELETE FROM chat WHERE hidden IS NULL AND heard IS ? AND n NOT IN (SELECT n FROM chat WHERE hidden IS NULL AND heard IS ? ORDER BY n DESC LIMIT ?)', heard, heard, CHAT_HISTORY_LIMIT);
     sql.exec('DELETE FROM chat WHERE hidden IS NOT NULL AND n NOT IN (SELECT n FROM chat WHERE hidden IS NOT NULL ORDER BY n DESC LIMIT ?)', HIDDEN_LIMIT);
-    this.broadcastMessage({ t: 'chat', message });
+    if (!to) return this.broadcastMessage({ t: 'chat', message });
+    for (const ws of this.openSockets()) if (to.seats.includes(((ws as any).deserializeAttachment() as Attachment).seat!)) this.send(ws, { t: 'chat', message });
   }
 
   async webSocketMessage(ws: WebSocket, data: string | ArrayBuffer) {
@@ -1585,7 +1620,7 @@ export class MatchRoom extends DurableObject<Env> {
       const cached = this.getCachedPublicFrame();
       if (cached) {
         this.send(ws, { t: 'frame', frame: cached });
-        this.send(ws, { t: 'chat-history', messages: this.chatHistory() });
+        this.send(ws, { t: 'chat-history', messages: this.chatHistory(null) });
         const rematch = this.rematchMessage(null);
         if (rematch) this.send(ws, rematch);
         return;
@@ -1599,7 +1634,7 @@ export class MatchRoom extends DurableObject<Env> {
           if (!rec) return;
           if (revoked) return this.send(ws, this.revokedMessage());
           if (frame) this.send(ws, { t: 'frame', frame });
-          this.send(ws, { t: 'chat-history', messages: this.chatHistory() });
+          this.send(ws, { t: 'chat-history', messages: this.chatHistory(null) });
           const rematch = this.rematchMessage(null);
           if (rematch) this.send(ws, rematch);
         })
@@ -1650,14 +1685,14 @@ export class MatchRoom extends DurableObject<Env> {
         if (!rec) return this.sendLobby(ws, seat);
         this.send(ws, { t: 'frame', frame: await this.makeFrame(this.host(rec.version), rec, seat) });
         this.sendChatSettings(ws);
-        this.send(ws, { t: 'chat-history', messages: this.chatHistory() });
+        this.send(ws, { t: 'chat-history', messages: this.chatHistory(seat) });
         const rematch = this.rematchMessage(seat);
         if (rematch) this.send(ws, rematch);
         this.sendPresence(ws);
         return;
       }
       if (msg?.t === 'figure') return this.figureChosen(ws, seat, msg.figure, rec);
-      if (msg?.t === 'chat') return this.chatSent(ws, seat, clientMessageId, msg.text, activeSeats);
+      if (msg?.t === 'chat') return this.chatSent(ws, seat, clientMessageId, msg.text, activeSeats, msg.to);
       if (msg?.t === 'reaction') {
         if (!activeSeats.includes(seat)) return this.send(ws, { t: 'error', error: 'You are not seated at this table.' });
         if (typeof msg.reaction !== 'string' || !REACTION_SET.has(msg.reaction)) {
