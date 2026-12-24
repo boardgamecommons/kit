@@ -57,7 +57,8 @@ animation code and no PixiJS code.
   `auction` and `open` are for three or four. `bidBox` lays out an
   auction, up to seven bids across and five down, `wonBid` keeps the winning bid by its bidder, `kittyItem` is the kitty face down, and `openHand` a
   hand laid face up. In a doubled pack, name the cards of a hand with `copies` and give `trickItems` its `left`.
-- Words printed on a small piece take `within`, the room they have: enlarged text then grows only that far and stays on its piece.
+- Words printed on a piece take the piece's `id`, so they go with it when it is dragged. On a small one they also take `within`, the
+  room they have: enlarged text then grows only that far and stays on its piece.
 
 ## Help the player decide
 

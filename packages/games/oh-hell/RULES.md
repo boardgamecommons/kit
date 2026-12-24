@@ -41,5 +41,5 @@ The most points after the last hand wins. Players level at the top share the win
 
 ## What each player may see
 
-Your own hand, the turned-up card, every bid, every card played and the scores. You see how many cards the others hold, not which. Nobody sees
-the cards that were not dealt. A bot is given the same view as a player in its seat.
+Your own hand, the turned-up card, every bid, every card played and the scores. You see how many cards the others hold, not which. During the
+game nobody sees the cards that were not dealt. A bot is given the same view as a player in its seat.

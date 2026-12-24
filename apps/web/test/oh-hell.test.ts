@@ -117,13 +117,21 @@ describe('a table of seven', { concurrency: 2 }, () => {
           const at = await seqOf(page);
           const piece = legal.first();
           if (way === 'drag') {
+            // The card the keyboard left its ring on lies over its neighbours, and would be the one picked up.
+            await game.locator('body').evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
             const from = (await piece.boundingBox())!;
             const onto = kind === 'bid' ? (await game.locator('.mirror-zone').first().boundingBox())! : (await game.locator('.mirror').boundingBox())!;
             const to = { x: onto.x + onto.width / 2, y: onto.y + onto.height * (kind === 'bid' ? 0.5 : 0.35) };
+            const number = game.locator('.label', { hasText: new RegExp(`^${await piece.getAttribute('data-bid')}$`) });
+            const lay = kind === 'bid' ? await number.evaluateAll((all) => all.map((e) => e.getBoundingClientRect().y)) : [];
             await page.mouse.move(from.x + from.width * 0.3, from.y + from.height * 0.3);
             await page.mouse.down();
             await page.mouse.move(to.x, to.y, { steps: 12 });
-            await page.waitForTimeout(250);
+            // A busy machine draws the place it will land a while after the hand is over it, and a piece let go before that goes back.
+            await game.locator('.landing [data-over]').waitFor().catch((e) => assert.fail(`${where}: ${e.message}`));
+            const now = await number.evaluateAll((all) => all.map((e) => e.getBoundingClientRect().y));
+            if (kind === 'bid') assert.ok(now.some((y, i) => Math.abs(y - lay[i]) > 40), `${where}: the number goes with its tile`);
+            if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${graphics}-${name}-${n}-held.png` });
             await page.mouse.up();
           } else if (way === 'tap') {
             await piece.click();

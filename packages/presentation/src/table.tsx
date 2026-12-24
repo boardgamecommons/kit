@@ -408,7 +408,7 @@ function Table<S extends Scene>({
               </>
             )}
             {scene.figures && <Suspense fallback={null}><Figures scene={scene} frame={msg.frame} /></Suspense>}
-            {scene.labels && <Labels scene={scene} labels={scene.labels} pointer={pointer} textScale={textScale} />}
+            {scene.labels && <Labels scene={scene} labels={scene.labels} pointer={pointer} hand={hand} textScale={textScale} />}
             <Mirror scene={scene} label={ui.board} onPick={pick} onConfirm={msg.pending === null ? undefined : confirm} hand={hand} onDrop={dropOn} onAim={setAim} pointer={pointer} />
             {hands && touch && (
               <HandsLayer table={touch} width={scene.width} height={scene.height} seats={msg.frame.seats} me={msg.frame.seat} hidden={hands.hidden} feed={hands.feed} send={hands.send} nameOf={(seat) => names[seat] ?? seat} contrast={contrast} held={() => performance.now() < steady.current} />

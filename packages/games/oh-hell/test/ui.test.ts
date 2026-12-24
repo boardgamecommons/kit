@@ -22,12 +22,17 @@ for (const players of [4, 7])
     assert.ok(shared.has('seat') && shared.has('turned') && shared.has('said'));
   });
 
-/** The same table with every card `viewer` can't see dealt out again: the other hands and the stock. */
-function swapped(st: State, viewer: string | null, seed: string): State {
+/** The same table with every card `viewer` can't see dealt out again, the other hands and the stock, but for a card `kept` where it is. */
+function swapped(st: State, viewer: string | null, seed: string, kept?: string): State {
   const hidden = [...st.seats.filter((s) => s !== viewer).map((s) => `hand:${s}`), 'stock'];
-  let pool = createRng(seed).shuffle(hidden.flatMap((z) => st.zones[z]));
+  let pool = createRng(seed).shuffle(hidden.flatMap((z) => st.zones[z]).filter((c) => c !== kept));
   const next: State = { ...st, zones: { ...st.zones } };
-  for (const z of hidden) [next.zones[z], pool] = [pool.slice(0, st.zones[z].length), pool.slice(st.zones[z].length)];
+  for (const z of hidden) {
+    const stays = st.zones[z].filter((c) => c === kept);
+    const dealt = pool.slice(0, st.zones[z].length - stays.length);
+    pool = pool.slice(dealt.length);
+    next.zones[z] = [...stays, ...dealt];
+  }
   return next;
 }
 
@@ -47,13 +52,54 @@ test('swapping every card a player can’t see changes nothing they are sent, no
       }
       const res = await act(host, rec, turn, { kind: 'move', move: await botMove(host, rec, turn) });
       assert.ok(res.ok);
-      // What a move says is the same whatever the hidden cards were, until the next deal.
-      const alt = game.applyMove(swapped(rec.state as unknown as State, turn, 'events'), turn, res.rec.log.at(-1)!.move as never, createRng('x'));
-      if (alt.ok && alt.state.handNo === (rec.state as unknown as State).handNo) assert.deepEqual(alt.events, res.rec.log.at(-1)!.events);
       rec = res.rec;
     }
   }
   assert.ok(swaps > 200, `only ${swaps} swaps moved a card`);
+});
+
+const DECK = ['C', 'D', 'S', 'H'].flatMap((suit) => ['2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K', 'A'].map((rank) => rank + suit));
+
+test('what a move says, and why one is refused, never depends on a card the listener can’t see', async () => {
+  let [heard, refused, deals] = [0, 0, 0];
+  for (const n of [3, 7]) {
+    let rec: MatchRecord = await start(n, `says-${n}`, { order: 'up', most: 'five' });
+    while (rec.log.length < 9 * n) {
+      const st = rec.state as unknown as State;
+      const [turn] = game.activeSeats(st);
+      const move = (await botMove(host, rec, turn)) as { kind: string; card?: string };
+      const res = await act(host, rec, turn, { kind: 'move', move });
+      assert.ok(res.ok);
+      const { events } = res.rec.log.at(-1)!;
+      for (const viewer of [...rec.seats, null]) {
+        const other = swapped(st, viewer, `says:${n}:${rec.log.length}`, move.card);
+        // The next deal is shuffled from a whole pack, so with the same shuffle it too comes out the same.
+        const [a, z] = [st, other].map((s) => game.applyMove(s, turn, move as never, createRng('next')));
+        // In another hand the card may be one that has to follow suit and can't be played.
+        if (a.ok && z.ok) {
+          assert.deepEqual(z.events, a.events, `${n} players, move ${rec.log.length}: what ${viewer} hears`);
+          heard++;
+        }
+        if (viewer !== null) for (const tried of [...DECK.map((card) => ({ kind: 'play', card })), ...[0, 1, 5, 9].map((tricks) => ({ kind: 'bid', tricks }))]) {
+          const [was, now] = [st, other].map((s) => {
+            const tryIt = game.applyMove(s, viewer, tried as never, createRng('try'));
+            return tryIt.ok ? 'played' : tryIt.error;
+          });
+          if (was !== 'played') refused++;
+          assert.equal(now, was, `${n} players, move ${rec.log.length}: ${viewer} tries ${JSON.stringify(tried)}`);
+        }
+      }
+      rec = res.rec;
+      // A deal is told in facts everyone can see on the table, and nothing beside them.
+      const dealt = events?.find((e: any) => e.type === 'oh-hell.deal');
+      if (dealt) {
+        const v = (await frameFor(host, rec, null)).view as any;
+        assert.deepEqual(dealt, { type: 'oh-hell.deal', hand: v.handNo + 1, dealer: v.dealer, size: v.size, turned: v.turned });
+        deals++;
+      }
+    }
+  }
+  assert.ok(heard > 200 && refused > 10_000 && deals >= 4, `${heard} moves heard, ${refused} refused, ${deals} deals`);
 });
 
 test('every bid is a target of at least 44 px on a phone held either way, for every number of players and size of hand', async () => {

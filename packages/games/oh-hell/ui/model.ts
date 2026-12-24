@@ -86,7 +86,8 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean, _local: st
     items.push({
       id: `seat:${seat}`, kind: 'seat', ...at.box, cards: k ? cards : 0, you: k === 0, active: !holding && !f.outcome && f.activeSeats.includes(seat),
       label: `${name}${role}: ${plural(v.scores[seat], 'point')}${over ? '' : `, ${said}`}${k && !over && !past ? `, ${plural(cards, 'card')}` : ''}`,
-      dropTarget: (bidding && mine && k === 0) || undefined,
+      // A bid let go on your plate goes to its own place beside it.
+      ...(bidding && mine && k === 0 && { dropTarget: true, rest: at.bid }),
     });
     figures.push({ seat, ...at.figure });
     items.push({ id: `taken:${seat}`, kind: 'taken', ...at.pile, tricks: over ? 0 : past ? taken - (shown!.winner === seat ? 1 : 0) : taken, label: '' });
