@@ -79,6 +79,7 @@ test('every Reference game plays by keyboard alone, keeps the keyboard on the bo
           for (let n = 1; n <= moves; n++) {
             await waitYourTurn(page);
             const seq = Number(await page.locator('[data-testid=seat-view]').getAttribute('data-seq'));
+            const tried: string[] = [];
             // Hearts asks for three cards first.
             for (let i = 0; (await played()) < n; i++) {
               assert.ok(i < 60, `${name}, move ${n}: the arrow keys never reached a legal move`);
@@ -89,21 +90,23 @@ test('every Reference game plays by keyboard alone, keeps the keyboard on the bo
                 for (let ms = 0; ms < 10_000 && (await played()) < n; ms += 100) await page.waitForTimeout(100);
                 continue;
               }
-              // As a person does it: look where the nearest legal place is, and press towards it.
-              const keys = await game.evaluate(() => {
+              // As a person does it: press towards the nearest legal place, and from a spot already tried, another way than last time.
+              const [x, y] = await game.evaluate(() => {
                 const middle = (el: Element) => { const r = el.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; };
                 const [x, y] = middle(document.activeElement!);
                 const ways = [...document.querySelectorAll('.mirror [data-move-index][aria-pressed=false]')].map(middle).map(([a, b]) => [a - x, b - y]);
-                const [dx, dy] = ways.sort((p, q) => Math.hypot(p[0], p[1]) - Math.hypot(q[0], q[1]))[0] ?? [0, 0];
-                if (Math.hypot(dx, dy) < 1) return ['Enter'];
-                const across = dx > 0 ? 'ArrowRight' : 'ArrowLeft';
-                const down = dy > 0 ? 'ArrowDown' : 'ArrowUp';
-                return Math.abs(dx) > Math.abs(dy) ? [across, down] : [down, across];
+                return ways.sort((p, q) => Math.hypot(p[0], p[1]) - Math.hypot(q[0], q[1]))[0] ?? [0, 0];
               });
-              const was = await on();
-              await page.keyboard.press(keys[0]);
-              if (keys[0] === 'Enter') await game.waitForFunction(() => document.activeElement?.ariaPressed === 'true');
-              else if ((await on()) === was) await page.keyboard.press(keys[1]);
+              if (Math.hypot(x, y) < 1) {
+                await page.keyboard.press('Enter');
+                await game.waitForFunction(() => document.activeElement?.ariaPressed === 'true');
+                continue;
+              }
+              const at = await on();
+              const used = (key: string) => tried.filter((t) => t === `${at} ${key}`).length;
+              const [[key]] = ([['ArrowLeft', -x], ['ArrowRight', x], ['ArrowUp', -y], ['ArrowDown', y]] as const).toSorted((p, q) => used(p[0]) - used(q[0]) || q[1] - p[1]);
+              tried.push(`${at} ${key}`);
+              await page.keyboard.press(key);
             }
             // The host has the move before the page shows it: until then the table still offers the turn just taken.
             await waitSeq(page, seq + 1, Infinity);
