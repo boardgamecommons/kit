@@ -17,6 +17,7 @@
     "app.css": { "rawBytes": 90673, "gzipBytes": 14146, "rawBudgetBytes": 95207, "gzipBudgetBytes": 14854 },
     "app.js": { "rawBytes": 462972, "gzipBytes": 143184, "rawBudgetBytes": 486121, "gzipBudgetBytes": 150344 },
     "app.js.LEGAL.txt": { "rawBytes": 2709, "gzipBytes": 943, "rawBudgetBytes": 2845, "gzipBudgetBytes": 991 },
+    "figure-kit.js": { "rawBytes": 22042, "gzipBytes": 9652, "rawBudgetBytes": 23145, "gzipBudgetBytes": 10135 },
     "generic-game/index.html": { "rawBytes": 288, "gzipBytes": 224, "rawBudgetBytes": 303, "gzipBudgetBytes": 236 },
     "generic-game/main.js": { "rawBytes": 13120, "gzipBytes": 4614, "rawBudgetBytes": 13776, "gzipBudgetBytes": 4845 },
     "icon.svg": { "rawBytes": 262, "gzipBytes": 186, "rawBudgetBytes": 276, "gzipBudgetBytes": 196 },
@@ -25,7 +26,7 @@
     "story-kit.js": { "rawBytes": 12824, "gzipBytes": 4698, "rawBudgetBytes": 13466, "gzipBudgetBytes": 4933 },
     "sw.js": { "rawBytes": 3167, "gzipBytes": 1124, "rawBudgetBytes": 3326, "gzipBudgetBytes": 1181 }
   },
-  "webDistTotal": { "rawBytes": 586864, "gzipBytes": 169645, "rawBudgetBytes": 616208, "gzipBudgetBytes": 178128 },
+  "webDistTotal": { "rawBytes": 610148, "gzipBytes": 179838, "rawBudgetBytes": 640656, "gzipBudgetBytes": 188830 },
   "a1": { "shellJsCssGzipBytes": 157330, "shellJsCssGzipBudgetBytes": 165197, "tableJsCssGzipBytes": 293225, "tableJsCssGzipBudgetBytes": 307886 },
   "perf": {
     "sandboxNormalCallMs": { "p50": 0.833, "p95": 1.039, "opsPerSec": 1200.5, "p95Budget": 10 },

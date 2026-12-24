@@ -4,7 +4,7 @@
 import { DndContext, PointerSensor, useDraggable, useSensor, useSensors, type DragStartEvent } from '@dnd-kit/core';
 import { useEffect, useRef, useSyncExternalStore, type CSSProperties, type MouseEvent, type PointerEvent } from 'react';
 import { restOn, targetsOf, type Hand } from './hand.ts';
-import { motionOff } from './paint.ts';
+import { motionOff } from './motion-setting.ts';
 import { pressable } from './point.ts';
 import type { Pointer } from './pointer.ts';
 import { LIFT, targetAriaLabel, type Item, type Scene } from './scene.ts';
