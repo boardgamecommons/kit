@@ -229,6 +229,41 @@ export const SHELL_RULEBOOKS: Record<string, GameRulebook> = {
       },
     ],
   },
+  draughts: {
+    gameId: 'draughts',
+    title: 'Draughts',
+    seats: '2 players',
+    listed: false,
+    sections: [
+      { id: 'overview', label: 'Overview', badge: '2P', summary: 'Jump over the other player’s men to take them. Take them all, or leave them no move, to win.' },
+      {
+        id: 'roles-setup',
+        label: 'Roles & Setup',
+        summary: 'Men stand on the dark squares at each end of the board.',
+        bullets: [
+          { term: 'English', text: '12 men each on 8×8. Black plays first.' },
+          { term: 'International', text: '20 men each on 10×10. White plays first.' },
+        ],
+      },
+      {
+        id: 'turn-phases',
+        label: 'Turn Phases',
+        summary: 'Take turns to move one man.',
+        steps: ['If you can take, you have to. Jump over a man next to yours to the empty square behind it, and go on while the same man can take again.', 'If you can’t take, move a man one square forwards along a diagonal.', 'A man that ends its move on the far row becomes a king.'],
+        footnote: 'International: you have to take the most men you can.',
+      },
+      {
+        id: 'actions',
+        label: 'Actions',
+        summary: 'Move a man or a king, or take with one.',
+        bullets: [
+          { term: 'Men', text: 'Move forwards. They take forwards only in the English game, and backwards too in the international one.' },
+          { term: 'Kings', text: 'Move and take both ways: one square at a time in the English game, any distance in the international one.' },
+        ],
+      },
+      { id: 'win-conditions', label: 'Win Conditions', badge: 'Core', summary: 'You win when the other player can’t move. It is a draw if a position comes up three times, or after a long run of king moves with nothing taken.' },
+    ],
+  },
   reversi: {
     gameId: 'reversi',
     title: 'Reversi',
