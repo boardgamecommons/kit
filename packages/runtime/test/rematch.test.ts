@@ -203,6 +203,8 @@ test('a signed-in player keeps their seat in the rematch on each of their device
       assert.notEqual(both[0].body.token, both[1].body.token);
       assert.deepEqual(both.map((r) => catalog.players.holder(next, r.body.token)).map((h) => [h?.seat, h?.playerId, h?.deviceId]), [['s1', player, laptop], ['s1', player, phone]]);
 
+      assert.deepEqual(catalog.players.toCloseAt(next), [], 'taking the seat cuts nobody off');
+
       // A device that was signed out has no kept seat, and the guest across the table is still a guest.
       catalog.players.endDevice(tablet, Date.now());
       assert.equal((await sit(onTablet)).body.code, 'SEATS_KEPT');

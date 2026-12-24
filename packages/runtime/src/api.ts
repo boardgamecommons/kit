@@ -647,7 +647,7 @@ async function answer(req: Request, ctx: ApiCtx, request: string, seen: Seen): P
         limit('joins', { browser: testerId, link: t.link_token });
         const seatToken = token();
         catalog.addSeat({ token: seatToken, table_id: t.table_id, seat: `s${free}`, nickname: name, link_token: t.link_token, tester_id: testerId });
-        if (playerId && deviceId) catalog.players.claim(playerId, { deviceId, testerId }, { tableId: t.table_id, token: seatToken }, Date.now());
+        if (playerId && deviceId) catalog.players.claim(playerId, { deviceId, testerId }, { tableId: t.table_id, token: seatToken }, Date.now(), true);
         const roomRes = await roomOrUndo(t.table_id, 'seatname', { seat: `s${free}`, nickname: name, figure }, () => catalog.dropSeat(t.table_id, `s${free}`));
         if (roomRes.status !== 200) {
           catalog.dropSeat(t.table_id, `s${free}`);
