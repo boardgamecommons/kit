@@ -6,7 +6,9 @@
   "exports": {
     ".": "./src/index.ts",
     "./shell.css": "./dist/app.css",
-    "./local": "./src/local/index.ts"
+    "./local": "./src/local/index.ts",
+    "./voice-files": "./voice-files.mjs",
+    "./voice-worker.js": "./dist/voice/worker.js"
   },
   "dependencies": {
     "@boardgamecommons/core": "*"
@@ -14,5 +16,8 @@
   "peerDependencies": {
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "onnxruntime-web": "1.31.1"
   }
 }

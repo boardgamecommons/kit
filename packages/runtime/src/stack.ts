@@ -20,7 +20,7 @@ import { REQUEST_HEADER, countsFrom, fault, log, requestId, setLogLevel, type Lo
 import { COMPATIBILITY_DATE, bundleStorage, bundleWorker, catalogFile, loadLocalDep, roomStorage } from './miniflare.ts';
 import { dispatchPushForTable, type PushRuntime } from './push.ts';
 import { keepDaysProblem, setKeepDays, sweepBatch, type KeepDays } from './retention.ts';
-import { shellSecurityHeaders } from './security.ts';
+import { shellSecurityHeaders, voiceWorkerHeaders } from './security.ts';
 
 export { exportHost, importHost, type HostBackup } from './backup.ts';
 export { shellSecurityHeaders };
@@ -391,9 +391,9 @@ function decodeUri(value: string): string | null {
 /** The web shell from apps/web/dist, with SPA routes; a private link that does not exist is a 404. */
 async function serveShell(req: IncomingMessage, res: ServerResponse, catalog: Catalog, framesOrigin: string) {
   const nonce = randomBytes(16).toString('base64');
-  const headers = shellSecurityHeaders(framesOrigin, { scriptNonce: nonce });
   const url = parseUrl(req.url, 'http://x');
   const path = url ? decodeUri(url.pathname) : null;
+  const headers = path === '/voice/worker.js' ? voiceWorkerHeaders() : shellSecurityHeaders(framesOrigin, { scriptNonce: nonce });
   if (path === null) return void res.writeHead(400, { ...headers, 'content-type': 'text/plain' }).end('Bad request');
   const link = path.match(/^\/g\/([^/]+)(?:\/dashboard|\/learn)?\/?$/);
   const spa = path === '/' || path === '/queue' || /^\/t\/[^/]+\/?$/.test(path) || (link && catalog.gameByLink(link[1]));

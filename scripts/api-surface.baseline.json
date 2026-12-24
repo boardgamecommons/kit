@@ -404,7 +404,8 @@
       },
       "./security": {
         "ShellSecurityHeaderOptions": "interface ShellSecurityHeaderOptions { scriptNonce?: string; }",
-        "shellSecurityHeaders": "(framesOrigin?: string | undefined, opts?: ShellSecurityHeaderOptions) => Record<string, string>"
+        "shellSecurityHeaders": "(framesOrigin?: string | undefined, opts?: ShellSecurityHeaderOptions) => Record<string, string>",
+        "voiceWorkerHeaders": "() => Record<string, string>"
       }
     }
   },
@@ -440,7 +441,9 @@
     "exports": {
       ".": "./src/index.ts",
       "./local": "./src/local/index.ts",
-      "./shell.css": "./dist/app.css"
+      "./shell.css": "./dist/app.css",
+      "./voice-files": "./voice-files.mjs",
+      "./voice-worker.js": "./dist/voice/worker.js"
     },
     "peerDependencies": {
       "react": "^19.3.1",

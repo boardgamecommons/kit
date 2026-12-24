@@ -32,7 +32,7 @@ const SOURCE_EXPORTS: Partial<Record<(typeof KIT)[number], Record<string, string
 const EXTRA: Partial<Record<(typeof KIT)[number], string[]>> = { cli: ['skills', 'templates', 'schemas'], runtime: ['src'], sandbox: ['src'] };
 // Unexported files omitted when staging source folders (shell exports ./dist/app.css; runtime exports ./dist/stack.js; sandbox exports ./dist/index.js & ./dist/worker.js).
 const EXCLUDE_SRC: Partial<Record<(typeof KIT)[number], string[]>> = {
-  shell: ['src/app.css'],
+  shell: ['src/app.css', 'src/voice/worker.ts', 'src/voice/convert.ts', 'src/voice/voices.ts'], // the voice worker ships built
   runtime: ['src/stack.ts', 'src/catalog-node.ts', 'src/backup.ts', 'src/miniflare.ts'],
   sandbox: ['src/index.ts', 'src/worker.ts'],
 };
@@ -76,7 +76,10 @@ for (const k of KIT) {
   const keep = (p: string) => !excluded.has(p);
   if (!ENTRIES[k].length) {
     cpSync(join(src, 'src'), join(stage, 'src'), { recursive: true, filter: keep });
-    if (k === 'shell') cpSync(join(webDist, 'app.css'), join(stage, 'dist/app.css'));
+    if (k === 'shell') {
+      for (const f of ['app.css', 'voice/worker.js', 'voice/worker.js.LEGAL.txt']) cpSync(join(webDist, f), join(stage, 'dist', f));
+      cpSync(join(src, 'voice-files.mjs'), join(stage, 'voice-files.mjs'));
+    }
     const p = pkgs[k];
     const manifest = {
       name: p.name, version, type: 'module',
@@ -100,7 +103,8 @@ for (const k of KIT) {
     writeFileSync(to, readFileSync(f, 'utf8').replace(/(from\s+['"]\.{1,2}\/[^'"]+)\.ts(['"])/g, '$1.js$2'));
   }
   for (const e of EXTRA[k] ?? []) cpSync(join(src, e), join(stage, e), { recursive: true, filter: keep });
-  if (k === 'runtime') cpSync(webDist, join(stage, 'shell'), { recursive: true });
+  // Without its 66 MB of files the voice worker can do nothing, so a Designer's install doesn't carry it.
+  if (k === 'runtime') cpSync(webDist, join(stage, 'shell'), { recursive: true, filter: (p) => p !== join(webDist, 'voice') });
   const p = pkgs[k];
   const main = ENTRIES[k][0].replace(/\.ts$/, '');
   const manifest: Record<string, unknown> = {

@@ -21,7 +21,7 @@ const common = {
 } as const;
 
 // Test files build the shell side by side, so nothing is ever missing or half written: each file is replaced whole, and the folder is never cleared.
-mkdirSync(join(dist, 'generic-game'), { recursive: true });
+for (const dir of ['generic-game', 'voice']) mkdirSync(join(dist, dir), { recursive: true });
 function put(path: string, data: string | Uint8Array) {
   const part = `${path}.${process.pid}`;
   writeFileSync(part, data);
@@ -38,6 +38,8 @@ const later: Plugin = {
 };
 await bundle({ entryPoints: { app: join(src, 'main.tsx') }, outdir: dist, format: 'esm', jsx: 'automatic', plugins: [later] });
 await bundle({ entryPoints: { 'story-kit': join(src, 'story-kit.ts') }, outdir: dist, format: 'esm' });
+// Character voices run in a worker of their own. A page asks for it by address, and only once the player has turned them on.
+await bundle({ entryPoints: [join(src, 'voice/worker.ts')], outfile: join(dist, 'voice/worker.js'), format: 'esm' });
 const css = await transform(TOKENS_CSS + readFileSync(join(src, 'app.css'), 'utf8'), { loader: 'css', minify: true });
 put(join(dist, 'app.css'), css.code);
 put(
