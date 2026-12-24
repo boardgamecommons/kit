@@ -1,5 +1,6 @@
 // The other players' hands over the table: what each is doing now, and where. No drawing and no clock of its own, so node can test it.
 import type { SeatId } from '@boardgamecommons/core';
+import { RAP_MS } from '../pulses.ts';
 import { spotOf, type HandMoment, type XY, type Touch, type TouchTable } from './touch.ts';
 
 export type HandPose = 'point' | 'fist' | 'open';
@@ -25,8 +26,10 @@ export interface Ripple {
 /** A pointing hand is repeated this often while it keeps still, and forgotten when it has not been for `LOST_MS`. */
 export const KEEP_MS = 1000;
 export const LOST_MS = 2600;
-export const KNOCK_MS = 620;
+export const KNOCK_MS = RAP_MS * 2;
 export const WAVE_MS = 1500;
+/** A hand is most of the way to its next place by the time it hears of another. */
+const GLIDE_MS = 80;
 const RIPPLE_MS = 700;
 const FADE_MS = 180;
 /** One player's knocks and waves closer together than this are one. The room has its own limits; this keeps a screen calm whatever arrives. */
@@ -110,7 +113,7 @@ export class Hands {
       if (waving) alpha = Math.max(alpha, clamp((now - h.wave) / FADE_MS) * clamp((h.wave + WAVE_MS - now) / FADE_MS));
       if (!h.spot) [h.spot, h.settled] = [target, now];
       else if (!still) {
-        const k = 1 - Math.exp(-dt / 55);
+        const k = 1 - Math.exp(-dt / GLIDE_MS);
         h.spot = { x: h.spot.x + (target.x - h.spot.x) * k, y: h.spot.y + (target.y - h.spot.y) * k };
       } else if (now - h.settled >= STILL_MS && (target.x !== h.spot.x || target.y !== h.spot.y)) [h.spot, h.settled] = [target, now];
       const k = (now - h.knock) / KNOCK_MS;

@@ -2,6 +2,7 @@
 // It is a picture only: hands never cover a target, and a screen reader hears a knock or a wave once and nothing for pointing.
 import type { SeatId } from '@boardgamecommons/core';
 import { useEffect, useMemo, useRef } from 'react';
+import { feel } from '../feel.ts';
 import { useLiveAnnouncer } from '../live-announcer.ts';
 import { motionOff } from '../paint.ts';
 import { glove, paintHand, paintRipple } from './draw.ts';
@@ -28,8 +29,8 @@ export function makeHandsFeed(): HandsFeed {
   };
 }
 
-/** A pointing hand moves at most this often for others. Their screens glide it between places. */
-const SEND_MS = 80;
+/** A pointing hand moves at most this often for others. Their screens glide it between places. The room drops more than 10 a second. */
+const SEND_MS = 150;
 /** Half a fingertip, in CSS px: this near a private thing counts as on it. */
 const FINGER = 22;
 /** A screen reader hears about one player's knocks and waves no more often than this. */
@@ -102,6 +103,7 @@ export function HandsLayer(props: HandsLayerProps) {
       const t = performance.now();
       if (!hands.hear(seat, m, t)) return;
       wake.current();
+      if (m.t !== 'touch' && !document.hidden) feel(m.t === 'knock' ? 'their-knock' : 'their-wave');
       if (m.t === 'touch' || t - (said.get(seat) ?? -Infinity) < SAY_MS) return;
       said.set(seat, t);
       announce(`${nameOf(seat)} ${m.t === 'knock' ? 'knocked on the table' : 'waved'}`);
@@ -158,6 +160,7 @@ export function HandsLayer(props: HandsLayerProps) {
         if (!at) return;
         hands.mine(me, at, performance.now());
         wake.current();
+        feel('knock');
         send({ t: 'knock', at });
       } else if (e === 'wave') send({ t: 'wave' });
       else if (e === 'point') {
