@@ -856,6 +856,8 @@ form .playing-as, .dock .playing-as { margin: 0; overflow-wrap: anywhere; }
   border-left: 4px solid var(--shell-legal, var(--bgc-legal));
   box-shadow: var(--bgc-chrome-highlight, none), 0 10px 28px rgb(0 0 0 / 0.42);
 }
+/* Behind the end screen or the drawer, which make it inert. */
+.rematch-banner[inert] { z-index: 2; }
 .rematch-banner-copy { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .rematch-banner-copy p { margin: 0; font-size: var(--bgc-text-sm); line-height: 1.35; }
 .rematch-banner-icon { flex: none; color: var(--shell-legal, var(--bgc-legal)); }
@@ -1502,6 +1504,7 @@ html.immersive .side .invite .url, html.immersive .side .invite .invite-status {
 }
 .summary-actions { display: flex; flex-wrap: wrap; gap: var(--bgc-space-2); }
 .summary-share .summary-actions { justify-content: flex-end; }
+.summary-seats { display: grid; place-items: center; min-height: var(--bgc-target); padding-inline: var(--bgc-space-3); color: var(--shell-ink-soft, var(--bgc-ink-soft)); }
 @media (max-height: 500px) and (min-width: 600px) {
   .summary-share { grid-template-columns: auto minmax(0, 1fr); align-items: end; }
   .summary-share-image { grid-row: 1 / span 2; height: 46dvh; }
@@ -1512,7 +1515,7 @@ html.immersive .side .invite .url, html.immersive .side .invite .invite-status {
   .summary-actions { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); }
   /* Share board can go when there is no picture to share. Rematch keeps its width, so no other button takes its place. */
   .summary-actions > .primary:is(:only-child, :has(+ a)), .summary-actions > a:last-child,
-  .summary-actions > [data-testid="summary-swap"] + button:last-child { grid-column: 1 / -1; }
+  .summary-actions > :is([data-testid="summary-swap"], .summary-seats) + button:last-child { grid-column: 1 / -1; }
   .summary-standings :is(th, td) { padding-inline: var(--bgc-space-2); }
   .summary-standings .col-rank { width: 2.75rem; }
   .view-summary-btn { padding: 0 8px !important; }

@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { join as pathJoin } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
-import { api, browser, createTable, join, push, root, Seat, withStack } from '../../../checks/lib.ts';
+import { api, browser, createTable, drawn, join, push, root, Seat, withStack } from '../../../checks/lib.ts';
 import { openCatalog } from '../src/catalog-node.ts';
 
 async function finishHexMatch(stack: Parameters<typeof createTable>[0], tableId: string, t0: string, t1: string) {
@@ -233,9 +233,15 @@ test('kept seats open to anyone after ten minutes, and a wins count does not pas
     const sit = (body: object) => api(stack, 'POST', `/api/v1/tables/${next}/join`, body);
     db.prepare('UPDATE tables SET session = ? WHERE table_id = ?').run(JSON.stringify({ games: 3, wins: { s0: 2, s1: 1 } }), next);
     try {
+      // Someone who finds another table full is sent only where they can sit.
+      const full = await createTable(stack, linkToken, 2);
+      for (const name of ['Kim', 'Lee']) await join(stack, full.tableId, name);
+      const elsewhere = async () => (await api(stack, 'GET', `/api/v1/tables/${full.tableId}`)).body.openTableId;
       age(9);
       assert.equal((await sit({ nickname: 'Sam' })).body.code, 'SEATS_KEPT');
+      assert.equal(await elsewhere(), null);
       age(11);
+      assert.equal(await elsewhere(), next);
       const sam = (await sit({ nickname: 'Sam' })).body;
       assert.equal(sam.seat, 's0');
       assert.deepEqual((await api(stack, 'GET', `/api/v1/tables/${next}`)).body.session, { games: 3, wins: { s1: 1 } });
@@ -278,6 +284,69 @@ test('a swap moves the bots too, and a bot that takes a seat does not take its w
     const after = await read();
     for (const w of after.winners ?? []) expected[w] = (expected[w] ?? 0) + 1;
     assert.deepEqual(after.session.wins, expected);
+  });
+});
+
+test('a rematch opened by its link still gives a returning player their seat, and everyone is told of a swap', async () => {
+  await withStack(async (stack) => {
+    const { linkToken } = await push(stack, `${root}/packages/games/hex`);
+    const b = await browser();
+    try {
+      const finished = async () => {
+        const { tableId, joinUrl } = await createTable(stack, linkToken, 2);
+        const maya = await join(stack, tableId, 'Maya');
+        const page = await (await b.newContext({ viewport: { width: 390, height: 844 } })).newPage();
+        await page.goto(joinUrl);
+        await page.locator('input[name=nickname]').fill('Alex');
+        await page.locator('[data-testid=join]').click();
+        await page.locator('[data-testid=seat-view][data-seq]').waitFor();
+        await finishHexMatch(stack, tableId, maya.token, await page.evaluate(() => Reflect.get(window, '__bgcToken') as string));
+        await page.locator('[data-testid=summary-swap]').waitFor();
+        const again = async (swap: boolean) => (await api(stack, 'POST', `/api/v1/tables/${tableId}/rematch`, { token: maya.token, swap })).body;
+        return { tableId, page, again };
+      };
+
+      const one = await finished();
+      const opened = await one.again(true);
+      assert.equal(opened.swapped, true);
+      await one.page.locator('[data-testid=summary-seats]', { hasText: 'Seats swapped' }).waitFor();
+      assert.equal(await one.page.locator('[data-testid=summary-swap]').count(), 0);
+      assert.ok(await one.page.locator('[data-testid=summary-rematch]').evaluate((el) => {
+        const { x, y, width } = el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(x + width / 2, y + 4));
+      }), 'the banner does not cover the end screen');
+      assert.equal(await one.page.locator('.rematch-banner').evaluate((el) => getComputedStyle(el).zIndex < getComputedStyle(document.querySelector('.summary-backdrop')!).zIndex), true);
+      if (process.env.BGC_SWAPPED_SCREENSHOT) await one.page.screenshot({ path: process.env.BGC_SWAPPED_SCREENSHOT });
+      await one.page.locator('[data-testid=summary-close]').click();
+      await one.page.locator('[data-testid=rematch-banner]', { hasText: 'Maya started a rematch, seats swapped' }).waitFor();
+      // The link, in the same browser, and under another name.
+      const known = (await api(stack, 'GET', `/api/v1/tables/${opened.tableId}`)).body;
+      assert.equal(known.rematchOf, one.tableId.slice(0, 8));
+      assert.ok(!JSON.stringify(known).includes(one.tableId), 'whoever has the new link is not given the old table');
+      await one.page.goto(`${stack.shellUrl}/t/${opened.tableId}`);
+      await one.page.locator('input[name=nickname]').fill('Lex');
+      await one.page.locator('[data-testid=join]').click();
+      await one.page.locator('[data-testid=waiting-lobby]').waitFor();
+      const now = (await api(stack, 'GET', `/api/v1/tables/${opened.tableId}`)).body.seats;
+      assert.deepEqual(now.map((s: { nickname: string | null }) => s.nickname), ['Lex', null], 'Alex had s1, and the swap made it s0');
+
+      // Maya opens the next one while Alex presses Swap seats: Alex is told before going there.
+      const two = await finished();
+      await two.page.route('**/rematch', async (route) => {
+        await two.again(false);
+        await route.continue();
+      }, { times: 1 });
+      await drawn(two.page);
+      await two.page.locator('[data-testid=summary-swap]').click();
+      await two.page.locator('[data-testid=message]', { hasText: 'The rematch already started with the same seats' }).waitFor();
+      if (process.env.BGC_SWAPPED_SCREENSHOT) await two.page.screenshot({ path: process.env.BGC_SWAPPED_SCREENSHOT.replace('.png', '-late.png') });
+      assert.ok(two.page.url().includes(two.tableId));
+      await two.page.locator('[data-testid=summary-rematch]', { hasText: 'Join rematch' }).click();
+      await two.page.waitForURL((u) => !u.pathname.includes(two.tableId));
+      await two.page.locator('[data-testid=waiting-lobby]').waitFor();
+    } finally {
+      await b.close();
+    }
   });
 });
 
@@ -399,6 +468,20 @@ test('browser rematch broadcasts live banner, joins in one click with saved nick
       assert.deepEqual(sharedNext.body.seats.map((s: { nickname: string }) => s.nickname), ['West', 'East']);
       await choose.click();
       for (const name of ['West', 'East']) await pageShared.getByRole('button', { name, exact: true }).waitFor();
+
+      // A shared device that comes by the link: whoever gives the name they had gets their seat.
+      const third = (await api(stack, 'POST', `/api/v1/tables/${sharedNextId}/rematch`, { token: sharedTokens[0] })).status;
+      assert.equal(third, 403, 'a token from the last table is not one from this');
+      const tokens = await pageShared.evaluate((id) => (JSON.parse(sessionStorage.getItem(`bgc:shared:${id}`) ?? localStorage.getItem(`bgc:shared:${id}`)!) as { token: string }[]).map((s) => s.token), sharedNextId);
+      await finishHexMatch(stack, sharedNextId, tokens[0], tokens[1]);
+      const byLink = (await api(stack, 'POST', `/api/v1/tables/${sharedNextId}/rematch`, { token: tokens[0] })).body.tableId;
+      await pageShared.goto(`${stack.shellUrl}/t/${byLink}?shared=1`);
+      await choose.click();
+      await pageShared.getByRole('button', { name: 'Add a seat on this device' }).click();
+      await pageShared.getByRole('textbox', { name: 'Nickname' }).fill('east');
+      await pageShared.getByRole('button', { name: 'Take a seat' }).click();
+      await pageShared.getByRole('button', { name: 'Open my seat' }).waitFor();
+      assert.deepEqual((await api(stack, 'GET', `/api/v1/tables/${byLink}`)).body.seats.map((s: { nickname: string | null }) => s.nickname), [null, 'east']);
       await ctxShared.close();
     } finally {
       await b.close();

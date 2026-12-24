@@ -126,6 +126,23 @@ export async function moveHotSeats(tableId: string, nextTableId: string): Promis
   if (next.length) saveHotSeats(nextTableId, next, persisted);
 }
 
+/** This browser's seat token at the table `tableId` is the rematch of, if it has one: the seat there is kept for its player.
+ * `rematchOf` is the start of that table's id, as the host tells anyone; asked for when the page doesn't know it. A shared
+ * device has a seat for each player, so there `nickname` says who is back. */
+export async function lastSeatToken(tableId: string, rematchOf?: string | null, nickname?: string): Promise<string | undefined> {
+  const last = rematchOf === undefined ? ((await api('GET', `/tables/${tableId}`)).rematchOf as string | null | undefined) : rematchOf;
+  if (!last) return undefined;
+  if (nickname === undefined) return Object.entries(seats()).find(([id]) => id.startsWith(last))?.[1].token;
+  const same = (name: string) => name.trim().toLowerCase() === nickname.trim().toLowerCase();
+  for (const store of [localStorage, sessionStorage])
+    try {
+      const key = Object.keys(store).find((k) => k.startsWith(`bgc:shared:${last}`));
+      const seat = key && loadHotSeats(key.slice('bgc:shared:'.length)).seats.find((s) => same(s.nickname));
+      if (seat) return seat.token;
+    } catch {}
+  return undefined;
+}
+
 const mutesKey = (tableId: string) => `bgc:mutes:${tableId}`;
 
 /** Seats this browser has muted at a table. */

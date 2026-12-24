@@ -3,7 +3,7 @@
 // @boardgamecommons/shell (ticket 62): a host mounts <Shell />; the Reference host's own page is main.tsx.
 import { Suspense, lazy, useCallback, useContext, useEffect, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { BOT_DIFFICULTIES, SEAT_SHAPES, applySettings, type BotDifficulty, type Frame, type GameOption, type OptionValues, type Platform, type ServerMessage, type Settings } from '@boardgamecommons/core';
-import { SEAT_LOST, api, asTester, clearHotSeats, lastNickname, loadHotSeats, openSocket, playsLocally, pushWarnLowTime, removeSeat, request, saveHotSeats, saveSeat, saveSettings, seats, setApiBase, setLocalPlay, setPushWarnLowTime, settings, startTable, testerId, updateSeatMeta, type ApiError, type LocalSeat, type OpenTableListing, type SeatEntry, type TableVisibility } from './store.ts';
+import { SEAT_LOST, api, asTester, clearHotSeats, lastNickname, lastSeatToken, loadHotSeats, openSocket, playsLocally, pushWarnLowTime, removeSeat, request, saveHotSeats, saveSeat, saveSettings, seats, setApiBase, setLocalPlay, setPushWarnLowTime, settings, startTable, testerId, updateSeatMeta, type ApiError, type LocalSeat, type OpenTableListing, type SeatEntry, type TableVisibility } from './store.ts';
 import { TURN_TIMER_PRESETS, computeSkewMs, formatCountdown, isLowTime, remainingTurnMs } from './turn-clock.ts';
 import { disablePushSubscriptions, ensurePushSubscription, getExistingPushSubscription, getPushSupport, pushSupportMessage, removeSeatPushSubscription, sendTestPushAlert, syncAllSeatPushSubscriptions, syncSeatPushSubscription } from './push.ts';
 import { goToTable } from './local/games.ts';
@@ -366,7 +366,8 @@ function SharedJoin({ tableId, onSeated }: { tableId: string; onSeated(s: LocalS
     e.preventDefault();
     setBusy(true);
     setError(null);
-    const r = await api('POST', `/tables/${tableId}/join`, { nickname: nickname.trim(), testerId: testerId() });
+    const from = await lastSeatToken(tableId, undefined, nickname);
+    const r = await api('POST', `/tables/${tableId}/join`, { nickname: nickname.trim(), testerId: testerId(), ...(from ? { from } : {}) });
     setBusy(false);
     if (r.error) setError(r);
     else onSeated({ token: r.token, nickname: nickname.trim(), id: r.seat });

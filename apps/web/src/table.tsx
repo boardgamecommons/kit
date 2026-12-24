@@ -84,7 +84,7 @@ function useSeat(
   const [chatSettings, setChatSettings] = useState(USUAL_CHAT);
   const [revoked, setRevoked] = useState('');
   const [revokedKind, setRevokedKind] = useState<'withdrawn' | 'bot_takeover' | 'closed' | null>(null);
-  const [rematch, setRematch] = useState<{ tableId: string; initiatedBy: string } | null>(null);
+  const [rematch, setRematch] = useState<{ tableId: string; initiatedBy: string; swapped?: boolean } | null>(null);
   const [online, setOnline] = useState(true);
   const [busy, setBusy] = useState(false);
   const handlersRef = useRef(handlers);
@@ -187,7 +187,7 @@ function useSeat(
           // Without a kind the table itself is gone, as when an old one is deleted, and the reason says why.
           setRevokedKind(m.kind ?? 'closed');
         } else if (m.t === 'rematch') {
-          setRematch({ tableId: m.tableId, initiatedBy: m.initiatedBy });
+          setRematch({ tableId: m.tableId, initiatedBy: m.initiatedBy, swapped: !!m.swapped });
         }
       };
       ws.onclose = (ev) => {
@@ -259,6 +259,8 @@ export type TableInfo = {
   /** Seats whose players this browser has blocked, each with its block's id. */
   blocked?: Record<string, string>;
   rematchTableId?: string | null;
+  /** The start of the id of the table this is a rematch of. */
+  rematchOf?: string | null;
   /** The games finished here and at the tables this is a rematch of. */
   session?: Session | null;
   openTableId?: string | null;
@@ -1226,6 +1228,13 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
         if (isCapError(r)) return setRematchError(r);
         return setMessage(r.error);
       }
+      // Somebody else opened it first, and chose the other way. Said here, so that nobody meets it at the table.
+      if (!rematchTableId && r.swapped !== undefined && r.swapped !== swap) {
+        rematchLock.current = false;
+        setRematchBusy(false);
+        setInfo((now) => now && { ...now, rematchTableId: nextTableId });
+        return setMessage(r.swapped ? 'The rematch already started with seats swapped' : 'The rematch already started with the same seats');
+      }
       if (shared) {
         await moveHotSeats(tableId, nextTableId);
         return location.assign(`/t/${nextTableId}?shared=1`);
@@ -1772,7 +1781,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
               </svg>
               <p>
                 {rematchInitiator ? (
-                  <><strong>{rematchInitiator}</strong> started a rematch</>
+                  <><strong>{rematchInitiator}</strong> started a rematch{rematchEvent?.swapped ? ', seats swapped' : ''}</>
                 ) : (
                   <>A rematch is ready</>
                 )}
@@ -2445,6 +2454,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
                   {canRematch && !rematchTableId && (
                     <button type="button" className="secondary" data-testid="summary-swap" disabled={rematchBusy} onClick={() => void rematch(true)}>Swap seats</button>
                   )}
+                  {canRematch && rematchEvent && <span className="summary-seats" data-testid="summary-seats">{rematchEvent.swapped ? 'Seats swapped' : 'Same seats'}</span>}
                   {other && <a className="btn secondary" data-testid="summary-other" href={other}>Something else</a>}
                   {canReplay && (told === undefined || told?.picture) && (
                     <button ref={shareButton} type="button" className="secondary" data-testid="summary-share" disabled={!told} onClick={() => setSharing(true)}>Share board</button>
