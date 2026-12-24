@@ -86,7 +86,7 @@ test('MatchRoom attaches turnDeadlineMs and serverNowMs on timed tables and clea
     await new Promise((r) => setTimeout(r, 30));
     const move = frame.legalMoves[0];
     seat.send({ t: 'move', move, clientMoveId: 'm1' });
-    const next = await seat.frameAtLeast(frame.seq + 1);
+    const next = await seat.frameAtLeast(frame.seq + 2); // the bot's move, which makes it this seat's turn again
     assert.equal(typeof next.turnDeadlineMs, 'number');
     assert.ok(next.turnDeadlineMs! >= frame.turnDeadlineMs!, 'turnDeadlineMs advances on new turn');
     seat.close();

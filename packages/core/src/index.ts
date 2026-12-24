@@ -272,6 +272,8 @@ export async function playBotsWithStatus(
   rec: MatchRecord,
   maxMoves = 100_000,
   initialStatus?: Status,
+  /** Hears the match after each bot's move, in order. */
+  onMove?: (rec: MatchRecord) => void,
 ): Promise<{ rec: MatchRecord; status: Status }> {
   let status = initialStatus;
   for (let i = 0; i < maxMoves; i++) {
@@ -282,6 +284,7 @@ export async function playBotsWithStatus(
     const res = await act(host, rec, seat, { kind: 'move', move: await botMove(host, rec, seat) }, [], current);
     if (!res.ok) throw new Error(`bot ${seat} chose a refused move at seq ${rec.seq + 1}: ${res.error}`);
     rec = res.rec;
+    onMove?.(rec);
   }
   throw new Error(`bots made ${maxMoves} moves without the game ending`);
 }

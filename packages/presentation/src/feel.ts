@@ -1,0 +1,84 @@
+// What a hand feels and hears. The table names the moment ('tick', 'land') and this file alone knows the sound and the milliseconds, so
+// every game answers a finger the same way. Many players never feel the vibration: Firefox on Android and every iPhone browser have none.
+// A moment therefore always has a sound and a movement too, and never tells a player anything by vibration alone.
+import { Howler } from 'howler';
+import { pulses, type Moment } from './pulses.ts';
+import { isMuted, sound } from './sound.ts';
+
+/** What the piece is made of. */
+export type Stuff = 'card' | 'stone' | 'tile';
+
+let hiss: AudioBuffer | null = null;
+
+/** Paper: a band of noise that fades. */
+function brush(a: AudioContext, at: number, ms: number, hz: number, q: number, gain: number): void {
+  if (!hiss) {
+    hiss = a.createBuffer(1, a.sampleRate / 4, a.sampleRate);
+    const d = hiss.getChannelData(0);
+    for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  }
+  const [src, filter] = [a.createBufferSource(), a.createBiquadFilter()];
+  src.buffer = hiss;
+  [filter.type, filter.frequency.value, filter.Q.value] = ['bandpass', hz, q];
+  src.connect(filter).connect(fade(a, at, ms, gain));
+  src.start(at);
+  src.stop(at + ms / 1000);
+}
+
+/** Wood or stone: a tone that drops as it fades. */
+function knock(a: AudioContext, at: number, ms: number, hz: number, gain: number): void {
+  const osc = a.createOscillator();
+  osc.frequency.setValueAtTime(hz, at);
+  osc.frequency.exponentialRampToValueAtTime(hz * 0.72, at + ms / 1000);
+  osc.connect(fade(a, at, ms, gain));
+  osc.start(at);
+  osc.stop(at + ms / 1000);
+}
+
+function fade(a: AudioContext, at: number, ms: number, gain: number): GainNode {
+  const g = a.createGain();
+  g.gain.setValueAtTime(gain, at);
+  g.gain.exponentialRampToValueAtTime(0.0001, at + ms / 1000);
+  // Howler's own output, so mute covers these too.
+  g.connect(Howler.masterGain);
+  return g;
+}
+
+function hear(m: Moment, of: Stuff, hard: number): void {
+  if (isMuted()) return;
+  // Howler makes its audio context with the first sound, and starts it on the player's first touch.
+  sound();
+  const a = Howler.ctx;
+  if (a?.state !== 'running') return;
+  const t = a.currentTime;
+  if (m === 'refuse') return knock(a, t, 70, 150, 0.22), knock(a, t + 0.09, 80, 125, 0.22);
+  if (m === 'gather') return [0, 0.05, 0.1].forEach((d) => brush(a, t + d, 70, 1500, 0.8, 0.12));
+  if (of === 'card') {
+    if (m === 'lift') brush(a, t, 60, 3200, 0.9, 0.1);
+    else if (m === 'tick') brush(a, t, 16, 2600, 1.4, 0.09);
+    else brush(a, t, 70, 900, 0.7, 0.3 * hard), knock(a, t, 60, 130, 0.25 * hard);
+    return;
+  }
+  const [high, higher] = of === 'stone' ? [2300, 3700] : [1450, 2350];
+  if (m === 'lift') knock(a, t, 26, high, 0.05), brush(a, t, 30, 2400, 1, 0.05);
+  else if (m === 'tick') knock(a, t, 12, high, 0.035);
+  else knock(a, t, 60, high, 0.13 * hard), knock(a, t, 34, higher, 0.07 * hard), knock(a, t, 80, 170, 0.3 * hard);
+}
+
+/** A finger crossing a row of places ticks no faster than this. */
+const TICK_GAP = 70;
+let ticked = -Infinity;
+
+/** Plays one moment: its sound, unless the table is muted, and its vibration, where the browser has one and the player has not turned it
+ * off. `hard` is how firmly a piece came down, about 0.6 to 1.4. */
+export function feel(m: Moment, of: Stuff = 'card', hard = 1): void {
+  if (m === 'tick') {
+    const now = performance.now();
+    if (now - ticked < TICK_GAP) return;
+    ticked = now;
+  }
+  hear(m, of, hard);
+  const p = pulses(m, document.documentElement.dataset.vibration);
+  // The browser ignores this until the player has finished one touch inside the frame, and some never vibrate at all.
+  if (p) navigator.vibrate?.(p);
+}
