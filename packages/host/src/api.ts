@@ -35,6 +35,8 @@ export interface Env {
   VAPID_SUBJECT?: string;
   /** A Worker secret that turns on the chat checker (packages/runtime/src/chat-check.ts). It sends chat to TypeSafe, so it is off without one. */
   CHAT_CHECK_KEY?: string;
+  /** A Worker that writes out what is said in a voice note (packages/runtime/src/voice.ts). Tables offer no voice notes without one. */
+  TRANSCRIBE?: Fetcher;
 }
 
 const DAY = 86_400_000;
