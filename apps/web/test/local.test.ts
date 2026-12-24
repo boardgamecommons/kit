@@ -12,7 +12,7 @@ import { createSandboxPool } from '@boardgamecommons/sandbox';
 import { GLOBALS, REALM } from '../src/local/realm.ts';
 import { bundleGame } from '../../../packages/cli/src/bundle.ts';
 import { workerModules } from '../../../packages/host/test/worker.ts';
-import { browser, confirmMove, openDrawer, push, root, waitSeq, waitYourTurn, withStack, type Stack } from '../../../checks/lib.ts';
+import { browser, confirmMove, openDrawer, push, root, waitKept, waitSeq, waitUntil, waitYourTurn, withStack, type Stack } from '../../../checks/lib.ts';
 
 const pool = createSandboxPool({ size: 1 });
 const hosted = new Miniflare({ ...(await workerModules('test/fixtures/probe.ts')), compatibilityDate: '2026-07-01' });
@@ -70,15 +70,6 @@ async function start(page: Page, stack: Stack, linkToken: string): Promise<strin
   return page.url().split('/').at(-1)!;
 }
 
-/** Waits until every file of the game is on the device. */
-const kept = (page: Page) => page.waitForFunction(() => new Promise<boolean>((done) => {
-  const open = indexedDB.open('bgc:local');
-  open.onsuccess = () => {
-    const all = open.result.transaction('games').objectStore('games').getAll();
-    all.onsuccess = () => (open.result.close(), done(all.result.length > 0 && all.result.every((g) => g.complete)));
-  };
-}), undefined, { polling: 100 });
-
 /** Cuts off the host and the frame origin. Only the shell's own page and script still load: keeping those is the job of the
  * site that mounts the shell. Returns what was asked for anyway. */
 async function cutOff(ctx: BrowserContext, stack: Stack): Promise<string[]> {
@@ -111,7 +102,7 @@ test('Hearts against bots plays to the end with no host, through a reload halfwa
       const page = await ctx.newPage();
       const errors = watch(page);
       const tableId = await start(page, stack, linkToken);
-      await kept(page);
+      await waitKept(page);
       await cutOff(ctx, stack);
       for (let i = 0; i < 20; i++) {
         await waitYourTurn(page);
@@ -227,7 +218,7 @@ for (const engine of [firefox, webkit]) {
           if (game === 'hex') {
             await playOne(page);
             await waitSeq(page, 2, Infinity);
-            await kept(page); // a reload in the middle of a download is refused, which WebKit reports as an error
+            await waitKept(page); // a reload in the middle of a download is refused, which WebKit reports as an error
             await page.reload();
             await waitYourTurn(page);
           }
@@ -530,7 +521,7 @@ test("a move is saved before the bots think, a rematch can't bring back a table 
         (globalThis as any).held = navigator.locks.request(`bgc:${id}`, () => new Promise((go) => ((globalThis as any).release = go)));
       }, ended);
       const rematch = kit(page, 'localApi', 'POST', `/tables/${ended}/rematch`);
-      await page.waitForFunction(async (id) => (await navigator.locks.query()).pending!.some((l) => l.name === `bgc:${id}`), ended);
+      await waitUntil(page, 'the rematch to wait for its table', async (id) => (await navigator.locks.query()).pending!.some((l) => l.name === `bgc:${id}`), ended);
       await inStore(page, 'tables', `(tables) => tables.delete('${ended}')`);
       await page.evaluate(() => (globalThis as any).release());
       assert.equal((await rematch).status, 404);

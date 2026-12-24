@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Page } from 'playwright-core';
 import type { Json, Tutorial } from '@boardgamecommons/core';
-import { browser, push, root, withStack, type Stack } from '../../../checks/lib.ts';
+import { browser, push, root, waitKept, withStack, type Stack } from '../../../checks/lib.ts';
 
 type Move = { kind: string; card?: string; cards?: string[]; q?: number; r?: number; tile?: string; x?: number; y?: number };
 /** What a player presses to make a move, in order. */
@@ -116,13 +116,7 @@ test('a lesson keeps its place, refuses other moves with a reason, and can be sk
       await page.getByTestId('message').getByText('That cell is already taken. Stones never move.').waitFor();
 
       // The link opens it where it was, with the host gone.
-      await page.waitForFunction(() => new Promise<boolean>((done) => {
-        const open = indexedDB.open('bgc:local');
-        open.onsuccess = () => {
-          const all = open.result.transaction('games').objectStore('games').getAll();
-          all.onsuccess = () => (open.result.close(), done(all.result.every((g) => g.complete)));
-        };
-      }), undefined, { polling: 100 });
+      await waitKept(page);
       await ctx.route((url) => url.origin === new URL(stack.sandboxUrl).origin || url.pathname.startsWith('/api/'), (route) => route.abort('internetdisconnected'));
       await page.goto(`${stack.shellUrl}/g/${linkToken}/learn`);
       await onStep(page, 3);
