@@ -53,6 +53,8 @@ Use once `bgc rules check <game folder>` passes. `src/index.ts` must default-exp
 - A game the whole table plays against ends with `{ winners: seats, together: { won: true, level: 3, levels: 5 } }`, or with `winners: []` and
   `won: false`. Leave the levels out if it has none.
 - Use `@boardgamecommons/tabletop` (`deck`, `hand`, `zones`, `counters`, `dice`, `teams`, `squareGrid`, `hexGrid`, `graphMap`) before writing your own helpers.
+- For two players who see everything, `search(duel, position, { budget, rng })` from `@boardgamecommons/tabletop` is the bot: you give it the moves, the
+  next position and a score. `budget` counts positions, never time, so a replay plays the same move. Measure the busiest position before you set it.
 
 ## Check as you go
 

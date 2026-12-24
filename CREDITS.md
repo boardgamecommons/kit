@@ -22,3 +22,5 @@ domain game can still have protected artwork, names, editions and rules text, so
 | `packages/presentation/src/woods/walnut.webp` | [American Walnut Veneer](https://polyhaven.com/a/american_walnut_veneer) | Poly Haven | CC0-1.0 | Made smaller and recoloured |
 | `packages/presentation/src/woods/maple.webp` | [Cherry Veneer](https://polyhaven.com/a/cherry_veneer) | Poly Haven | CC0-1.0 | Made smaller and recoloured |
 | `packages/presentation/src/woods/ebony.webp` | [Flamed Black Veneer](https://polyhaven.com/a/flamed_black_veneer) | Poly Haven | CC0-1.0 | Made smaller and recoloured |
+| `packages/presentation/src/men/{king,queen,rook,bishop,knight,pawn}-*.webp` | [Chess Set](https://polyhaven.com/a/chess_set) | Poly Haven | CC0-1.0 | Pictures of the 3D models, recoloured ivory and ebony |
+| `packages/presentation/src/men/{man,crowned}-*.webp` | This project | Board Game Commons | Apache-2.0 | Turned in the Kit's own maple and ebony |

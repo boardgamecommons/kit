@@ -1,18 +1,18 @@
 {
-  "commit": "8e1c1f2",
+  "commit": "bea303c",
   "sizeHeadroomPct": 5,
   "perfHeadroomMultiplier": 4,
   "tarballs": {
     "core": { "bytes": 32285, "budgetBytes": 33900 },
-    "tabletop": { "bytes": 5114, "budgetBytes": 5370 },
-    "sandbox": { "bytes": 7396, "budgetBytes": 7766 },
-    "runtime": { "bytes": 326833, "budgetBytes": 343175 },
-    "cli": { "bytes": 373799, "budgetBytes": 392489 },
-    "presentation": { "bytes": 222812, "budgetBytes": 233953 },
-    "shell": { "bytes": 198211, "budgetBytes": 208122 },
-    "host": { "bytes": 250144, "budgetBytes": 262652 }
+    "tabletop": { "bytes": 6328, "budgetBytes": 6645 },
+    "sandbox": { "bytes": 7395, "budgetBytes": 7765 },
+    "runtime": { "bytes": 326832, "budgetBytes": 343174 },
+    "cli": { "bytes": 374369, "budgetBytes": 393088 },
+    "presentation": { "bytes": 317855, "budgetBytes": 333748 },
+    "shell": { "bytes": 198210, "budgetBytes": 208121 },
+    "host": { "bytes": 250143, "budgetBytes": 262651 }
   },
-  "tarballsTotal": { "bytes": 1416594, "budgetBytes": 1487424 },
+  "tarballsTotal": { "bytes": 1513417, "budgetBytes": 1589088 },
   "webDist": {
     "app.css": { "rawBytes": 91855, "gzipBytes": 14413, "rawBudgetBytes": 96448, "gzipBudgetBytes": 15134 },
     "app.js": { "rawBytes": 477462, "gzipBytes": 148097, "rawBudgetBytes": 501336, "gzipBudgetBytes": 155502 },
@@ -29,7 +29,7 @@
     "voice/worker.js.LEGAL.txt": { "rawBytes": 218, "gzipBytes": 179, "rawBudgetBytes": 229, "gzipBudgetBytes": 188 }
   },
   "webDistTotal": { "rawBytes": 725158, "gzipBytes": 226697, "rawBudgetBytes": 761416, "gzipBudgetBytes": 238032 },
-  "a1": { "shellJsCssGzipBytes": 162510, "shellJsCssGzipBudgetBytes": 170636, "tableJsCssGzipBytes": 310897, "tableJsCssGzipBudgetBytes": 326442 },
+  "a1": { "shellJsCssGzipBytes": 162510, "shellJsCssGzipBudgetBytes": 170636, "tableJsCssGzipBytes": 310986, "tableJsCssGzipBudgetBytes": 326536 },
   "perf": {
     "sandboxNormalCallMs": { "p50": 0.833, "p95": 1.039, "opsPerSec": 1200.5, "p95Budget": 10 },
     "sandboxLoopKillMs": { "p50": 26.603, "p95": 26.671, "opsPerSec": 37.6, "p95Budget": 150 },

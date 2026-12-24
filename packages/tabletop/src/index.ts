@@ -8,3 +8,5 @@ export { teams } from './teams.ts';
 export type { Teams } from './teams.ts';
 export { importComponents } from './import.ts';
 export type { Component } from './import.ts';
+export { search } from './search.ts';
+export type { Duel, SearchOptions } from './search.ts';

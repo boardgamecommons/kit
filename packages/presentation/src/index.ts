@@ -15,6 +15,8 @@ export * from './die.ts';
 export * from './layout.ts';
 export * from './square-board.ts';
 export * from './choose.ts';
+export * from './steps.ts';
+export * from './men.ts';
 export * from './hands/index.ts';
 export { scaleFontSize, useTextScale } from './text-scale.ts';
 export type { Pointer } from './pointer.ts';

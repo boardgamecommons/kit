@@ -17,7 +17,8 @@ export const place = (s: Scene, i: Item): CSSProperties => ({
   left: `${((i.x + i.w / 2) / s.width) * 100}%`,
   // The target goes up with a chosen piece, and over its neighbours.
   top: `${((i.y + i.h / 2 - (i.selected ? (i.raise ?? LIFT) : 0)) / s.height) * 100}%`,
-  zIndex: i.selected ? 1 : undefined,
+  // A man in hand is only drawn over its neighbours: their squares still take the tap.
+  zIndex: i.selected && pressable(i) ? 1 : undefined,
   width: `${(i.w / s.width) * 100}%`,
   height: `${(i.h / s.height) * 100}%`,
   rotate: i.tilt ? `${i.tilt}deg` : undefined,
@@ -133,12 +134,21 @@ export function Mirror({ scene, label, hand, onPick, onConfirm, onDrop, onAim, p
     };
     frame = requestAnimationFrame(beat);
     const key = (k: KeyboardEvent) => k.key === 'Escape' && letGoOf.current?.();
+    // The drag library lets go when the frame changes size, which a longer status line or a phone's address bar does. So the hand has its own end.
+    const up = (p: globalThis.PointerEvent) => p.pointerId === e.pointerId && release(p.timeStamp);
+    const lost = (p: Event) => (p instanceof PointerEvent ? p.pointerId === e.pointerId : document.hidden) && letGoOf.current?.();
     window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', lost);
+    document.addEventListener('visibilitychange', lost);
     window.addEventListener('keydown', key);
     letGoOf.current = () => {
       letGoOf.current = null;
       cancelAnimationFrame(frame);
       window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', lost);
+      document.removeEventListener('visibilitychange', lost);
       window.removeEventListener('keydown', key);
       hand.drop();
       pointer?.set(null);
@@ -218,7 +228,7 @@ export function Mirror({ scene, label, hand, onPick, onConfirm, onDrop, onAim, p
   const keys = useBoardKeys(root, scene.items);
   const facts = scene.items.filter((i) => !pressable(i));
   return (
-    <DndContext sensors={sensors} onDragStart={start} onDragEnd={end} onDragCancel={() => letGoOf.current?.()} accessibility={{ restoreFocus: true, announcements: QUIET, screenReaderInstructions: { draggable: 'Press to choose it, or drag it onto the table.' } }}>
+    <DndContext sensors={sensors} onDragStart={start} onDragEnd={end} accessibility={{ restoreFocus: true, announcements: QUIET, screenReaderInstructions: { draggable: 'Press to choose it, or drag it onto the table.' } }}>
       <div ref={root} className="mirror" role="group" {...keys} data-aim={scene.aim || undefined} {...aim} aria-label={label} aria-describedby="board-facts">
         <p id="board-facts" hidden>
           {facts.map((i) => i.label).filter(Boolean).join('. ')}

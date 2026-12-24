@@ -60,6 +60,12 @@ animation code and no PixiJS code.
 
 - **`preview` explains a move before it is made**: `light` names the items it concerns, `value` is a few characters such as
   `2×2 = 4`. Work it out in the model from the view, and say the same in the item's `label`.
+- **`steps(msg, local, (move) => ({ path: ['e2', 'e4'], choice }))`** moves a man from place to place: chess, draughts, shogi. Spread `tap(place)` into each
+  square, and give the square `rest` (its own box), `dropTarget: goes(place)` and `brings` (the man on it). A chain of jumps is a longer `path`, and
+  `choices` holds what a man may become. List the men before the squares, so the squares take the taps.
+- **Men and marks**: `chessman` and `draughtsman` paint them, with pictures from `@boardgamecommons/presentation/men/chess` and `/men/draughts`. A chessman's item
+  goes in `standing(square)`. `squareMark` shows the last move, the man in hand, where it may go, what it would take and a check.
+- **`squareBoard({ turned })`** seats the player at the other side of the board, `rows` makes it taller than it is wide, and `inTray` sets out taken pieces.
 - **`choose(msg, local, ['card', 'wreck'])`** makes a move in several taps. It narrows `legalMoves` a field at a time, so
   the table never offers a step that leads nowhere. Spread `c.tap(field, value)` into the item. `settle` proposes one of the
   moves left, so the last field is optional. Where players choose at once, pass the round as `turn`,
