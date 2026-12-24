@@ -251,8 +251,9 @@ export function cardStock(g: G, w: number, h: number, o: { radius?: number; colo
   g.restore();
 }
 
-export type Suit = 'C' | 'D' | 'H' | 'S';
-export const SUIT_INK: Record<Suit, string> = { C: '#1f2430', S: '#1f2430', D: '#b3202e', H: '#b3202e' };
+/** `X` is the joker's own: its pip is a star. */
+export type Suit = 'C' | 'D' | 'H' | 'S' | 'X';
+export const SUIT_INK: Record<Suit, string> = { C: '#1f2430', S: '#1f2430', D: '#b3202e', H: '#b3202e', X: '#5b2a6e' };
 
 /** A suit pip, `size` high, centred on (cx, cy). Drawn as a shape, so it looks the same in every browser. */
 export function pip(g: G, suit: Suit, cx: number, cy: number, size: number, colour = SUIT_INK[suit]): void {
@@ -260,7 +261,13 @@ export function pip(g: G, suit: Suit, cx: number, cy: number, size: number, colo
   g.save();
   g.translate(cx, cy);
   g.beginPath();
-  if (suit === 'D') {
+  if (suit === 'X') {
+    for (let i = 0; i < 10; i++) {
+      const [r, a] = [i % 2 ? s * 0.42 : s, (i * Math.PI) / 5];
+      g.lineTo(r * Math.sin(a), -r * Math.cos(a));
+    }
+    g.closePath();
+  } else if (suit === 'D') {
     g.moveTo(0, -s);
     g.quadraticCurveTo(s * 0.28, -s * 0.42, s * 0.76, 0);
     g.quadraticCurveTo(s * 0.28, s * 0.42, 0, s);
@@ -316,7 +323,7 @@ const INDEX_FONT = 'Georgia, "Times New Roman", serif';
 
 /** Half a court card: a bust with its crown, turned about the middle for the other half. */
 function court(g: G, rank: string, suit: Suit, w: number, h: number): void {
-  const [robe, trim] = { H: ['#b3202e', '#23395d'], D: ['#c4532d', '#2f5d50'], S: ['#23395d', '#b3202e'], C: ['#2f5d50', '#c4532d'] }[suit];
+  const [robe, trim] = { H: ['#b3202e', '#23395d'], D: ['#c4532d', '#2f5d50'], S: ['#23395d', '#b3202e'], C: ['#2f5d50', '#c4532d'], X: ['#5b2a6e', '#2f5d50'] }[suit];
   const [gold, deep, steel] = ['#dca73a', '#1f2430', '#c9ced6'];
   const u = w / 40;
   g.save();
@@ -341,6 +348,28 @@ function court(g: G, rank: string, suit: Suit, w: number, h: number): void {
     [g.lineWidth, g.strokeStyle] = [0.5 * u, deep];
     g.stroke();
   };
+  if (suit === 'X') {
+    // The joker: a ruff over a tunic in halves, and a cap of three points with a bell on each.
+    shape([-18, 2, -15, -9, 0, -13, 0, 2], robe);
+    shape([18, 2, 15, -9, 0, -13, 0, 2], trim);
+    shape([-13, -9, -10, -5, -6.5, -8.5, -3.4, -4, 0, -8, 3.4, -4, 6.5, -8.5, 10, -5, 13, -9, 7, -14, -7, -14], '#f6efe0');
+    g.beginPath();
+    g.ellipse(0, -18.5 * u, 5.6 * u, 6.4 * u, 0, 0, Math.PI * 2);
+    g.fillStyle = '#f7e3cb';
+    g.fill();
+    [g.lineWidth, g.strokeStyle] = [0.7 * u, deep];
+    g.stroke();
+    for (const x of [-2.2, 2.2]) dot(x, -19, 0.5, deep);
+    g.beginPath();
+    g.arc(0, -17 * u, 2.8 * u, 0.35, Math.PI - 0.35);
+    g.stroke();
+    shape([-6.6, -21, -9, -25, -14.5, -25.5, -17, -19, -17.5, -28, -11, -32.5, -4, -30, 0, -24], robe);
+    shape([6.6, -21, 9, -25, 14.5, -25.5, 17, -19, 17.5, -28, 11, -32.5, 4, -30, 0, -24], trim);
+    shape([-5.5, -22, -4.6, -29, 0, -36, 4.6, -29, 5.5, -22], gold);
+    for (const [x, y] of [[-17, -17.6], [17, -17.6], [0, -36]]) dot(x, y, 1.7, gold);
+    g.restore();
+    return;
+  }
   // What each one holds, behind the shoulder: the king a sword, the jack a halberd.
   if (rank === 'K') {
     shape([12.6, -11, 12.6, -31, 14, -34.5, 15.4, -31, 15.4, -11], steel);
@@ -420,7 +449,7 @@ function court(g: G, rank: string, suit: Suit, w: number, h: number): void {
   g.restore();
 }
 
-/** A full French-suited playing card, with real pip layouts and drawn courts. */
+/** A full French-suited playing card, with real pip layouts and drawn courts. The joker has the suit `X` and no rank. */
 export function playingCard(g: G, w: number, h: number, card: { rank: string; suit: Suit }, p: Paint): void {
   const { rank, suit } = card;
   const ink = p.contrast ? (suit === 'D' || suit === 'H' ? '#8f0f0a' : '#000000') : SUIT_INK[suit];
@@ -431,6 +460,7 @@ export function playingCard(g: G, w: number, h: number, card: { rank: string; su
     g.textAlign = 'center';
     g.textBaseline = 'alphabetic';
     g.font = `700 ${w * 0.255}px ${INDEX_FONT}`;
+    if (suit === 'X') return pip(g, suit, w * 0.135, h * 0.12, w * 0.2, ink);
     g.fillText(rank, w * 0.135, h * 0.158, w * 0.2);
     pip(g, suit, w * 0.135, h * 0.225, w * 0.14, ink);
   };
@@ -471,6 +501,7 @@ export function playingCard(g: G, w: number, h: number, card: { rank: string; su
       g.restore();
     }
     g.restore();
+    if (suit === 'X') return g.restore();
     pip(g, suit, w * 0.29, h * 0.2, w * 0.13, ink);
     upsideDown(() => pip(g, suit, w * 0.29, h * 0.2, w * 0.13, ink));
   }

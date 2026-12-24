@@ -219,6 +219,8 @@ test('per-version win rate by seat, match length, abandonment and feedback, on t
       await page.getByRole('button', { name: 'Rate this game' }).click();
       await page.locator('[data-testid=feedback-form]').waitFor();
       await audit(page, true, 'finished table with feedback form');
+      assert.equal(await page.locator('[data-testid=feedback-rating]').inputValue(), '', 'no rating is chosen for the player');
+      assert.ok(await page.locator('[data-testid=feedback-submit]').isDisabled(), 'nothing to send until one is chosen');
       await page.locator('[data-testid=feedback-rating]').selectOption('1');
       await page.locator('[data-testid=feedback-comment]').fill('Played on my phone.');
       await page.locator('[data-testid=feedback-submit]').click();

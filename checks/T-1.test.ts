@@ -19,6 +19,11 @@ test('five guests join from the QR on a phone-sized, throttled browser; median t
         await host.goto(joinUrl);
         await host.locator('input[name=nickname]').fill('host');
         await host.locator('[data-testid=join]').click();
+        // Its place is on the page before the picture has loaded.
+        await host.waitForFunction(() => {
+          const img = document.querySelector<HTMLImageElement>('[data-testid=invite-qr]');
+          return img?.complete && img.naturalWidth > 0;
+        });
         const qr = PNG.sync.read(await host.locator('[data-testid=invite-qr]').screenshot());
         const code = jsQR(new Uint8ClampedArray(qr.data), qr.width, qr.height);
         assert.ok(code, 'QR decodes');

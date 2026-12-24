@@ -144,11 +144,17 @@ function useLevel(seat: string) {
   }, [seat]);
 }
 
-type Sending = { at: 'idle' } | { at: 'checking' } | { at: 'failed'; error: string; again?: () => void };
+/** What went wrong with one note, or with the microphone. */
+type Problem = { of: string; error: string; again?: () => void };
 
 export function TalkBar({ Figure, figure, arrived, onHeard, send, load, newId, onTalk, onSettings, onRecording, muted, covered, teamOnly = false }: TalkBarProps) {
   const voices = useChanger();
-  const [sending, setSending] = useState<Sending>({ at: 'idle' });
+  /** Notes on their way. */
+  const [checking, setChecking] = useState(0);
+  const [problems, setProblems] = useState<Problem[]>([]);
+  /** A note that can be sent again stays until the player sends or dismisses it. The rest makes way for what comes next. */
+  const problem = (next?: Problem) => setProblems((all) => [...all.filter((p) => p.again && p.of !== next?.of), ...(next ? [next] : [])]);
+  const settle = (of: string) => setProblems((all) => all.filter((p) => p.of !== of));
   const [recording, setRecording] = useState(false);
   const now = useRef({ figure, send, onTalk, onRecording, live: true });
   now.current = { ...now.current, figure, send, onTalk, onRecording };
@@ -193,15 +199,25 @@ export function TalkBar({ Figure, figure, arrived, onHeard, send, load, newId, o
     now.current.onRecording(on);
   }, []);
 
-  const deliverNote = async (id: string, note: Recorded, changed: boolean) => {
-    setSending({ at: 'checking' });
+  /** The last note's way out. A player can talk again meanwhile, and their notes arrive in the order they said them. */
+  const out = useRef<Promise<void>>(Promise.resolve());
+  const deliverNote = (id: string, note: Recorded, changed: boolean) => {
+    setChecking((n) => n + 1);
+    out.current = out.current.then(() => sendOut(id, note, changed)).finally(() => setChecking((n) => n - 1));
+  };
+  const sendOut = async (id: string, note: Recorded, changed: boolean) => {
+    if (!now.current.live) return;
     const answer = await deliver(id, note, {
       figure: now.current.figure,
       change: changed ? changer.change : undefined,
       send: (out) => now.current.send(out),
     }).catch((): Answer => ({ error: changed && changer.state().at !== 'ready' ? 'Character voice is off. Your voice note wasn’t sent.' : 'Your voice note wasn’t sent.', again: true }));
     if (!now.current.live) return;
-    setSending('error' in answer ? { at: 'failed', error: answer.error, again: answer.again ? () => void deliverNote(id, note, changed) : undefined } : { at: 'idle' });
+    if (!('error' in answer)) return;
+    problem({ of: id, error: answer.error, again: answer.again ? () => {
+      settle(id);
+      deliverNote(id, note, changed);
+    } : undefined });
   };
 
   const next = arrived[0];
@@ -210,16 +226,19 @@ export function TalkBar({ Figure, figure, arrived, onHeard, send, load, newId, o
       <style href="bgc-talk-bar" precedence="default">{CSS}</style>
       {!teamOnly && <span className="talk-name" aria-hidden="true">Hold to talk</span>}
       {!teamOnly && <HoldToTalk
-        onNote={(note) => void deliverNote(newId(), note, inCharacter.current)}
+        onNote={(note) => {
+          problem();
+          deliverNote(newId(), note, inCharacter.current);
+        }}
         onTalking={mine}
         onActive={active}
-        onProblem={(error) => setSending({ at: 'failed', error })}
+        onProblem={(error) => problem({ of: 'microphone', error })}
         muted={muted}
-        disabled={covered || sending.at === 'checking' || voices === 'waiting' || voices === 'broken'}
+        disabled={covered || voices === 'waiting' || voices === 'broken'}
       />}
       <div className="talk-above">
-        <div role="status" className={sending.at === 'checking' || voices === 'waiting' ? 'talk-card' : 'sr-only'} data-testid="talk-status">
-          {sending.at === 'checking' ? 'Checking words' : voices === 'waiting' ? 'Getting voices ready' : ''}
+        <div role="status" className={checking || voices === 'waiting' ? 'talk-card' : 'sr-only'} data-testid="talk-status">
+          {checking ? 'Checking words' : voices === 'waiting' ? 'Getting voices ready' : ''}
         </div>
         {voices === 'broken' && (
           <div className="talk-card" data-testid="talk-voices">
@@ -227,15 +246,15 @@ export function TalkBar({ Figure, figure, arrived, onHeard, send, load, newId, o
             <button type="button" className="secondary" onClick={onSettings}>Voice settings</button>
           </div>
         )}
-        {sending.at === 'failed' && (
-          <div className="talk-card" data-testid="talk-problem">
-            <span role="alert">{sending.error}</span>
-            {sending.again && !recording && <button type="button" className="secondary" data-testid="talk-again" onClick={sending.again}>Try again</button>}
-            <button type="button" className="quiet talk-card-close" aria-label="Dismiss" onClick={() => setSending({ at: 'idle' })}>
+        {problems.map(({ of, error, again }) => (
+          <div key={of} className="talk-card" data-testid="talk-problem">
+            <span role="alert">{error}</span>
+            {again && !recording && <button type="button" className="secondary" data-testid="talk-again" onClick={again}>Try again</button>}
+            <button type="button" className="quiet talk-card-close" aria-label="Dismiss" onClick={() => settle(of)}>
               <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" aria-hidden="true"><path d="M4 4l8 8M12 4L4 12" /></svg>
             </button>
           </div>
-        )}
+        ))}
       </div>
       <span className="sr-only" role="status" data-testid="talk-heard">{next ? `${next.from}, voice note: ${next.note.words.map((w) => w ?? 'scream').join(' ')}` : ''}</span>
       <div className="talk-arrival">

@@ -175,9 +175,9 @@ const hearts: Play = async (stack, page, f, small) => {
   await drag(page, f, await take(`[data-card="${names[1]}"]`), cloth);
   await staged(3);
   await confirmMove(page);
-  await game.locator('[data-card][data-legal=false]').first().waitFor();
-  await waitYourTurn(page);
+  // While three cards wait to be passed none can be played, so one that can means the pass is over. Until then "your turn" may be the pass.
   await game.locator('[data-card][data-legal=true]').first().waitFor();
+  await waitYourTurn(page);
   const at = await seq(page);
   await drag(page, f, await take('[data-card][data-legal=false]'), cloth);
   await page.locator('[data-testid=message]').filter({ hasText: /\w/ }).waitFor();

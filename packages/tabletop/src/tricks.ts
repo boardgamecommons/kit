@@ -1,6 +1,7 @@
 // Trick-taking: whose turn it is, what may be played, who wins, and what a bot may suppose of the hands it can't see. Every function works on
 // plain card ids, so it suits any deck: `TrickCards` says how to read one.
 import type { Rng, SeatId } from '@boardgamecommons/core';
+import { playingCards } from './playing-cards.ts';
 
 /** One card played to a trick. */
 export type Play = { seat: SeatId; card: string };
@@ -11,7 +12,31 @@ export interface TrickCards {
   rank(card: string): number;
   /** The suit that beats the others. Leave it out for a game without trumps. */
   trump?: string;
+  /** The suit its leader named for a card that has none of its own, such as the joker without trumps. The others must follow it. */
+  named?: string;
 }
+
+export interface TrumpOptions {
+  /** The trump suit. Leave it out when only the cards in `top` are trumps. */
+  suit?: string | null;
+  /** Cards that are trumps whatever their suit and beat every other trump, highest first: the joker and the bowers, or the queens and jacks. */
+  top?: readonly string[];
+  /** The ranks from low to high, where a ten beats a king. Default: two to ace. */
+  ranks?: readonly string[];
+}
+
+/** How to read the cards once trumps are known. A card in `top` belongs to trumps alone: it follows trumps, and never the suit printed on it. */
+export function trumps({ suit: named = null, top = [], ranks = playingCards.ranks }: TrumpOptions): TrickCards & { suit(card: string): string; trump: string; compare(a: string, b: string): number } {
+  const trump = named ?? TOP_ONLY;
+  const suit = (card: string) => (top.includes(card) ? trump : playingCards.suit(card));
+  const rank = (card: string) => (top.includes(card) ? 100 + top.length - top.indexOf(card) : ranks.indexOf(card.slice(0, -1)));
+  const group = (card: string) => (suit(card) === trump ? 9 : (playingCards.suits as readonly string[]).indexOf(suit(card)));
+  // Sorts a hand by suit, then from low to high, with trumps last.
+  return { suit, rank, trump, compare: (a, b) => group(a) - group(b) || rank(a) - rank(b) };
+}
+
+/** The name of the trump suit when no printed suit is trumps. */
+const TOP_ONLY = 'T';
 
 /** How often `dealUnseen` starts over before it gives up on what the seats are known to be out of. */
 const ATTEMPTS = 12;
@@ -27,9 +52,12 @@ export const tricks = {
   /** Who played each card of a trick that `leader` led. */
   plays: (seats: readonly SeatId[], leader: SeatId, cards: readonly string[]): Play[] => cards.map((card, i) => ({ seat: tricks.turn(seats, leader, i), card })),
   /** The suit this hand must follow, or null when it may play anything: nothing is led yet, or it holds none of that suit. */
-  mustFollow: (hand: readonly string[], trick: readonly string[], { suit }: Pick<TrickCards, 'suit'>): string | null =>
-    trick.length > 0 && hand.some((c) => suit(c) === suit(trick[0])) ? suit(trick[0]) : null,
-  /** Which card of a trick wins it: the highest trump, or the highest card of the suit led. */
+  mustFollow: (hand: readonly string[], trick: readonly string[], { suit, named }: Pick<TrickCards, 'suit' | 'named'>): string | null => {
+    if (!trick.length) return null;
+    const led = named ?? suit(trick[0]);
+    return hand.some((c) => suit(c) === led) ? led : null;
+  },
+  /** Which card of a trick wins it: the highest trump, or the highest card of the suit led. Of two the same, the first played. */
   winner,
   /** The finished tricks of a hand, each in the order it was played, from the pile of tricks each seat has won. */
   finished: (seats: readonly SeatId[], won: (seat: SeatId) => readonly string[], cards: TrickCards): Play[][] =>

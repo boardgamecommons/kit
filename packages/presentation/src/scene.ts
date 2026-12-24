@@ -107,6 +107,9 @@ export interface Label {
   fit?: number;
   /** Said instead of `text` where that does not fit, such as a seat's shape alone for `● Greta`. */
   short?: string;
+  /** For words printed on a piece, such as a bid on its tile: the room they have. Enlarged text grows only as far as this and stays where it is,
+   * instead of moving aside for its neighbours. */
+  within?: { w: number; h: number };
   /** `strong` for the number or name that matters, `badge` for text on a pill. */
   look?: 'plain' | 'strong' | 'badge';
   colour?: string;
