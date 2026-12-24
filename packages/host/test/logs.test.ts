@@ -4,6 +4,8 @@ import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { fork } from 'node:child_process';
 import { once } from 'node:events';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
@@ -16,6 +18,7 @@ import { workerModules } from './worker.ts';
 
 const root = resolve(import.meta.dirname, '../../..');
 const ADMIN = 'admin-secret-9f2c';
+const CHECK_KEY = 'chat-check-key-77aa';
 const ADDRESS = '203.0.113.77';
 
 type Running = { url: string; output(): string; tailed?(): string; stop(): Promise<void> };
@@ -25,8 +28,8 @@ const collect = (...streams: Readable[]) => {
   return () => text;
 };
 
-const HOSTS: Record<string, (dir: string) => Promise<Running>> = {
-  async hosted(dir) {
+const HOSTS: Record<string, (dir: string, checkUrl: string) => Promise<Running>> = {
+  async hosted(dir, checkUrl) {
     let output = () => '';
     // What Cloudflare itself keeps of each invocation: the lines logged, and any exception nothing caught, with its message.
     let tailed = '';
@@ -44,7 +47,7 @@ const HOSTS: Record<string, (dir: string) => Promise<Running>> = {
           compatibilityFlags: ['nodejs_compat'],
           durableObjects: { CATALOG: { className: 'Catalog', useSQLite: true }, ROOMS: { className: 'MatchRoom', useSQLite: true } },
           r2Buckets: ['BUNDLES'],
-          bindings: { SHELL_URL: 'https://play.test', FRAMES_URL: 'https://frames.test', ADMIN_SECRET: ADMIN },
+          bindings: { SHELL_URL: 'https://play.test', FRAMES_URL: 'https://frames.test', ADMIN_SECRET: ADMIN, CHAT_CHECK_KEY: CHECK_KEY, CHAT_CHECK_URL: checkUrl },
           serviceBindings: { TELEMETRY: { name: 'bgc-host-api', entrypoint: 'TelemetryEntrypoint' }, ASSETS: async () => new MfResponse('shell') },
         },
         {
@@ -59,8 +62,8 @@ const HOSTS: Record<string, (dir: string) => Promise<Running>> = {
     });
     return { url: String(await mf.ready).replace(/\/$/, ''), output: () => `${output()}\n${tailed}`, tailed: () => tailed, stop: () => mf.dispose() };
   },
-  async reference(dir) {
-    const child = fork(join(import.meta.dirname, 'fixtures/reference-host.ts'), [dir], { silent: true });
+  async reference(dir, checkUrl) {
+    const child = fork(join(import.meta.dirname, 'fixtures/reference-host.ts'), [dir, CHECK_KEY, checkUrl], { silent: true });
     const output = collect(child.stdout!, child.stderr!);
     const [{ url }] = (await Promise.race([once(child, 'message'), once(child, 'exit').then(() => assert.fail(output()))])) as [{ url: string }];
     return {
@@ -93,8 +96,16 @@ for (const [kind, start] of Object.entries(HOSTS)) {
     const dir = mkdtempSync(join(tmpdir(), 'bgc-logs-'));
     after(() => rmSync(dir, { recursive: true, force: true, maxRetries: 5 }));
     const hosted = kind === 'hosted';
-    const host = await start(dir);
-    const secrets = new Map<string, string>([[ADMIN, 'the admin secret'], [ADDRESS, 'an address']]);
+    // A chat checker that repeats everything it was sent, key and all: as an answer that isn't JSON, then as a failure.
+    let checks = 0;
+    const checker = createServer((req, res) => {
+      let sent = '';
+      req.on('data', (d) => (sent += d)).on('end', () => res.writeHead(checks++ ? 500 : 200).end(`${req.headers.authorization} said ${sent}`));
+    });
+    await new Promise<void>((done) => checker.listen(0, '127.0.0.1', done));
+    after(() => (checker.closeAllConnections(), checker.close()));
+    const host = await start(dir, `http://127.0.0.1:${(checker.address() as AddressInfo).port}`);
+    const secrets = new Map<string, string>([[ADMIN, 'the admin secret'], [ADDRESS, 'an address'], [CHECK_KEY, 'the chat checker key']]);
     const keep = (value: string, what: string) => (secrets.set(value, what), value);
     let counters: Record<string, number> = {};
     try {
@@ -154,6 +165,8 @@ for (const [kind, start] of Object.entries(HOSTS)) {
       player.say({ t: 'move', move: { kind: keep('a-made-up-move', 'a move') } });
       await player.next('error');
       player.say({ t: 'chat', text: keep('the heron flies at midnight', 'chat'), clientMessageId: 'c1' });
+      await player.next('chat');
+      player.say({ t: 'chat', text: keep('the otter answers at dawn', 'chat'), clientMessageId: 'c2' });
       await player.next('chat');
 
       // The same seat again, a second later: a reconnect.
@@ -216,14 +229,15 @@ for (const [kind, start] of Object.entries(HOSTS)) {
 
     const lines = output.split('\n').filter((l) => l.startsWith('{')).map((l) => JSON.parse(l) as Record<string, any>);
     const of = (event: string) => lines.filter((l) => l.event === event);
-    for (const event of ['request', 'socket-opened', 'socket-refused', 'move', 'move-refused', 'move-failed', 'rules-failed', 'bots-stalled'])
+    for (const event of ['request', 'socket-opened', 'socket-refused', 'move', 'move-refused', 'move-failed', 'rules-failed', 'bots-stalled', 'chat-not-checked'])
       assert.ok(of(event).length, `the log has a ${event} line, so the scan had something to find`);
     const stray = lines.filter((l) => l.event === 'request' && l.status === 404).map((l) => l.route);
     assert.ok(stray.includes('unknown'), `an address the host does not know is logged as unknown: ${stray}`);
     // One id from the socket's upgrade to what its moves did in the room.
     const upgraded = lines.filter((l) => l.request === '11111111-2222-4333-8444-555555555555');
-    assert.deepEqual([...new Set(upgraded.map((l) => l.event))].sort(), ['bots-stalled', 'move', 'move-failed', 'move-refused', 'rules-failed', 'socket-opened']);
+    assert.deepEqual([...new Set(upgraded.map((l) => l.event))].sort(), ['bots-stalled', 'chat-not-checked', 'move', 'move-failed', 'move-refused', 'rules-failed', 'socket-opened']);
     assert.ok(upgraded.every((l) => l.table === upgraded[0].table && l.table), 'each names its table');
+    assert.deepEqual(of('chat-not-checked').map((l) => [l.reason, l.status]), [['unreadable', undefined], ['status', 500]]);
     assert.equal(of('move').length, ARMED);
     assert.ok(of('rules-failed').some((l) => l.op === 'view'));
     // Counts reach the catalogue at most every ten seconds or as a socket closes.

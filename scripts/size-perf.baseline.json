@@ -6,7 +6,7 @@
     "core": { "bytes": 26774, "budgetBytes": 28113 },
     "tabletop": { "bytes": 3910, "budgetBytes": 4106 },
     "sandbox": { "bytes": 7396, "budgetBytes": 7766 },
-    "runtime": { "bytes": 259559, "budgetBytes": 272537 },
+    "runtime": { "bytes": 285429, "budgetBytes": 299701 },
     "cli": { "bytes": 371401, "budgetBytes": 389972 },
     "presentation": { "bytes": 55601, "budgetBytes": 58382 },
     "shell": { "bytes": 126678, "budgetBytes": 133012 },

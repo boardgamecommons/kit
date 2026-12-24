@@ -51,6 +51,7 @@ the API and in the table's room. A socket keeps the id of the request that opene
 | `bots-stalled`, `turn-clock-failed` | warn | The table waits: a bot could not move, or a turn that ran out could not be played |
 | `frames-not-sent` | warn | A change was saved but not everyone saw it. A reload shows it |
 | `report-failed` | warn | The room could not tell the catalogue something. A move's report is sent again |
+| `chat-not-checked` | warn | The chat checker failed (`reason`), so a message went out on the word filter's answer. Many in a row: the service is down, or `CHAT_CHECK_KEY` is wrong (`status` 401) |
 | `push-failed`, `rematch-not-announced`, `sweep-left-table` | warn | That one thing was missed. Play goes on |
 | `request-failed` | error | An answer of 500 or more. The line with the same `request` before it says why |
 | `internal-error` | error | A fault in the host itself. `at` is the place in the code |
