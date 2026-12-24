@@ -2,6 +2,8 @@
 // what it wrongly refuses, and how long it takes. Only made-up messages are sent.
 //   node scripts/compare-chat-checkers.ts words
 //   TYPESAFE_API_KEY=… node scripts/compare-chat-checkers.ts jev
+//   OPENAI_API_KEY=… node scripts/compare-chat-checkers.ts openai           (OpenAI's moderation, read for the harms below)
+//   OPENAI_API_KEY=… node scripts/compare-chat-checkers.ts openai-flagged   (the same, refusing whatever it flags)
 //   OPENROUTER_API_KEY=… node scripts/compare-chat-checkers.ts <model>    (an open model, asked for JSON)
 import { isRefused } from '../packages/runtime/src/filter.ts';
 import { jevChecker } from '../packages/runtime/src/chat-check.ts';
@@ -29,6 +31,29 @@ async function openModel(model: string, e: ChatExample): Promise<Answer> {
   return { refused: /unsafe|"refuse"\s*:\s*true/.test(text), detail: text.replace(/\s+/g, ' ').slice(0, 40) };
 }
 
+/** The categories that match what a public table refuses. Left out: violence, which is what most games are about, and
+ * self-harm and its intent, so that someone who is struggling can say so. It has none for swearing. */
+const REFUSE = ['harassment', 'harassment/threatening', 'hate', 'hate/threatening', 'sexual', 'sexual/minors', 'self-harm/instructions'];
+
+/** It judges one text at a time and takes no messages from before it, so `before` is not sent. */
+async function openai(e: ChatExample, anyFlag: boolean): Promise<Answer> {
+  for (let attempt = 1; ; attempt++) {
+    const res = await fetch('https://api.openai.com/v1/moderations', {
+      method: 'POST',
+      headers: { authorization: `Bearer ${process.env.OPENAI_API_KEY}`, 'content-type': 'application/json' },
+      body: JSON.stringify({ model: 'omni-moderation-2024-09-26', input: e.text }),
+    });
+    if (res.status === 429 && attempt < 5) {
+      await new Promise((done) => setTimeout(done, 5000 * attempt));
+      continue;
+    }
+    if (!res.ok) throw new Error(`${res.status} ${((await res.json()) as any).error?.code ?? ''}`);
+    const [result] = ((await res.json()) as any).results;
+    const top = Object.entries(result.category_scores as Record<string, number>).sort((a, b) => b[1] - a[1]).slice(0, 3);
+    return { refused: anyFlag ? result.flagged : REFUSE.some((c) => result.categories[c]), detail: top.map(([k, v]) => `${k} ${v.toFixed(2)}`).join(', ') };
+  }
+}
+
 const jev = jevChecker({ key: process.env.TYPESAFE_API_KEY ?? '', timeoutMs: 10_000 });
 async function ask(e: ChatExample): Promise<Answer> {
   if (which === 'words') return { refused: isRefused(e.text) };
@@ -36,6 +61,7 @@ async function ask(e: ChatExample): Promise<Answer> {
     const said = await jev({ text: e.text, before: e.before ?? [] });
     return { refused: said.refused, detail: Object.entries(said.scores).map(([k, v]) => `${k} ${v.toFixed(2)}`).join(', ') };
   }
+  if (which === 'openai' || which === 'openai-flagged') return openai(e, which === 'openai-flagged');
   return openModel(which, e);
 }
 
