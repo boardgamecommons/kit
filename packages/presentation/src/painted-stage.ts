@@ -5,6 +5,7 @@ import { settle, Motion } from './motion.ts';
 import { explained, HAZE, litKey, makePaint, Paintings, SHADOW, softShadow, SPILL, spotIn, type Fx, type TableArt } from './paint.ts';
 import type { Draw, DrawContext } from './pixi-stage.tsx';
 import type { Item, Scene } from './scene.ts';
+import { QUAKE, type Quake } from './shake.ts';
 import { scaleFontSize } from './text-scale.ts';
 
 interface Node { root: Container; shadow: NineSliceSprite | Sprite | null; art: Sprite; look: string; w: number; h: number; cast: 'none' | 'box' | 'cut' }
@@ -56,8 +57,11 @@ class Table<S extends Scene> {
     layer.addChild(this.board, this.low, this.pieces, this.lit, this.line, this.top);
     const beat = (t: { deltaMS: number }) => this.tick(Math.min(t.deltaMS, 50));
     ctx.ticker.add(beat);
+    const shake = (e: Event) => this.motion.shake((e as CustomEvent<Quake>).detail);
+    window.addEventListener(QUAKE, shake);
     layer.once('destroyed', () => {
       ctx.ticker.remove(beat);
+      window.removeEventListener(QUAKE, shake);
       this.drop();
       this.shadow.destroy(true);
       this.spark.destroy(true);

@@ -1450,6 +1450,7 @@ function Settings() {
       Boolean(cur.muted) !== Boolean(s.muted) ||
       cur.turnSound !== s.turnSound ||
       cur.shareTouch !== s.shareTouch ||
+      cur.shakes !== s.shakes ||
       cur.notifications !== s.notifications ||
       cur.graphics !== s.graphics ||
       cur.vibration !== s.vibration
@@ -1462,6 +1463,7 @@ function Settings() {
         muted: Boolean(s.muted),
         turnSound: s.turnSound,
         shareTouch: s.shareTouch,
+        shakes: s.shakes,
         notifications: s.notifications,
         graphics: s.graphics,
         vibration: s.vibration,
@@ -1649,6 +1651,24 @@ function Settings() {
             className="toggle-switch"
             data-testid="setting-share-touch"
             onClick={() => setS((cur) => ({ ...cur, shareTouch: cur.shareTouch === false }))}
+          >
+            <span className="toggle-track" aria-hidden="true">
+              <span className="toggle-thumb" />
+            </span>
+          </button>
+        </div>
+        <div className="settings-toggle">
+          <div className="settings-toggle-copy">
+            <span className="settings-toggle-label" id="setting-shakes-label">Others can shake my table</span>
+          </div>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={s.shakes !== false}
+            aria-labelledby="setting-shakes-label"
+            className="toggle-switch"
+            data-testid="setting-shakes"
+            onClick={() => setS((cur) => ({ ...cur, shakes: cur.shakes === false }))}
           >
             <span className="toggle-track" aria-hidden="true">
               <span className="toggle-thumb" />

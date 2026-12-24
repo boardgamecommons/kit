@@ -45,8 +45,6 @@ export const TABLE_REST_MS = 8_000;
 export const SHAKE_REST_MS = 20_000;
 /** A player has had their turn this long before anyone may nudge them, and that once. */
 export const NUDGE_AFTER_MS = 8_000;
-/** How long a hand stays up for a high five. */
-export const RAISE_MS = 6_000;
 
 /** A long run of bot moves, such as a table everyone has left, is not worth watching move by move. */
 const MAX_STEPS = 12;

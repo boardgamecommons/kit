@@ -1,7 +1,7 @@
 // The other players' hands over the table: what each is doing now, and where. No drawing and no clock of its own, so node can test it.
-import type { SeatId } from '@boardgamecommons/core';
+import { RAISE_MS, type SeatId } from '@boardgamecommons/core';
 import { RAP_MS } from '../pulses.ts';
-import { spotOf, type HandMoment, type XY, type Touch, type TouchTable } from './touch.ts';
+import { spotOf, type HandShown, type XY, type Touch, type TouchTable } from './touch.ts';
 
 export type HandPose = 'point' | 'fist' | 'open';
 export interface ShownHand {
@@ -28,6 +28,10 @@ export const KEEP_MS = 1000;
 export const LOST_MS = 2600;
 export const KNOCK_MS = RAP_MS * 2;
 export const WAVE_MS = 1500;
+export const FIVE_MS = 1100;
+export const NUDGE_MS = 1300;
+/** Two hands meet this far into a high five. */
+const MEET = 0.35;
 /** A hand is most of the way to its next place by the time it hears of another. */
 const GLIDE_MS = 80;
 const RIPPLE_MS = 700;
@@ -47,7 +51,12 @@ interface Hand {
   settled: number;
   knock: number;
   wave: number;
+  /** A hand held up for a high five, one meeting another, or one tapping beside the player whose turn it is. */
+  act: { t: 'raise' | 'five' | 'nudge'; born: number; to?: SeatId } | null;
 }
+
+const ACT_MS = { raise: RAISE_MS, five: FIVE_MS, nudge: NUDGE_MS };
+const towards = (from: XY, to: XY, k: number): XY => ({ x: from.x + (to.x - from.x) * k, y: from.y + (to.y - from.y) * k });
 
 const clamp = (n: number) => Math.max(0, Math.min(1, n));
 
@@ -64,11 +73,20 @@ export class Hands {
     this.ripples = this.ripples.filter((r) => !seats.has(r.seat));
   }
 
+  private of(seat: SeatId, now: number): Hand {
+    let h = this.hands.get(seat);
+    if (!h) this.hands.set(seat, (h = { at: null, since: now, heard: now, left: -Infinity, spot: null, settled: -Infinity, knock: -Infinity, wave: -Infinity, act: null }));
+    return h;
+  }
+
   /** Takes in what a player did. False when it is not shown: from a hidden player, or right after the same thing. */
-  hear(seat: SeatId, m: HandMoment, now: number): boolean {
-    if (this.hidden.has(seat)) return false;
-    const h = this.hands.get(seat) ?? { at: null, since: now, heard: now, left: -Infinity, spot: null, settled: -Infinity, knock: -Infinity, wave: -Infinity };
-    if (m.t === 'touch') {
+  hear(seat: SeatId, m: Exclude<HandShown, { t: 'shake' }>, now: number): boolean {
+    if (this.hidden.has(seat) || (m.t === 'five' && this.hidden.has(m.with))) return false;
+    const h = this.of(seat, now);
+    if (m.t === 'raise') h.act = { t: 'raise', born: now };
+    else if (m.t === 'nudge') h.act = { t: 'nudge', born: now, to: m.to };
+    else if (m.t === 'five') for (const one of [h, this.of(m.with, now)]) one.act = { t: 'five', born: now };
+    else if (m.t === 'touch') {
       if (m.at === null) {
         if (h.at && h.left < h.since) h.left = now;
       } else {
@@ -84,7 +102,6 @@ export class Hands {
         if (!h.at || h.left >= h.since) Object.assign(h, { at: m.at, since: now, left: now + KNOCK_MS, heard: now, spot: null });
       }
     }
-    this.hands.set(seat, h);
     return true;
   }
 
@@ -99,6 +116,13 @@ export class Hands {
     this.last = now;
     const hands: ShownHand[] = [];
     for (const [seat, h] of this.hands) {
+      if (h.act && now - h.act.born >= ACT_MS[h.act.t]) h.act = null;
+      const acting = h.act && this.acting(table, seat, h.act, now, still);
+      if (acting) {
+        hands.push(acting);
+        h.spot = null;
+        continue;
+      }
       if (h.at && h.left < h.since && now - h.heard > LOST_MS) h.left = now;
       const waving = now - h.wave < WAVE_MS;
       const gone = h.at && h.left >= h.since && now - h.left > FADE_MS;
@@ -134,6 +158,24 @@ export class Hands {
       return at ? [{ seat: r.seat, ...at, age: still ? 0.4 : (now - r.born) / RIPPLE_MS }] : [];
     });
     return { hands: hands.filter((h) => h.alpha > 0), ripples };
+  }
+
+  private acting(table: TouchTable, seat: SeatId, act: NonNullable<Hand['act']>, now: number, still: boolean): ShownHand | null {
+    const [mine, home] = [table.seats[seat], hello(table, seat)];
+    if (!mine || !home) return null;
+    const [age, ms] = [now - act.born, ACT_MS[act.t]];
+    const k = clamp(age / ms);
+    const alpha = still ? 1 : clamp(age / FADE_MS) * clamp((ms - age) / FADE_MS);
+    if (act.t === 'raise') return { seat, pose: 'open', ...home, lift: still ? 0 : 0.5, rock: still ? 0 : Math.sin(age / 260) * 7, alpha };
+    if (act.t === 'nudge') {
+      const them = table.seats[act.to!];
+      if (!them) return null;
+      // Two taps on the table in front of them, clear of the cards in their hand.
+      return { seat, pose: 'point', ...towards(them, table.top, 0.36), lift: still ? 0 : Math.abs(Math.cos(k * Math.PI * 2)) * 0.4, rock: 0, alpha };
+    }
+    // They come in from their own sides, meet in the middle, and draw back.
+    const gap = still ? 0.1 : k < MEET ? 0.7 - 0.62 * (k / MEET) ** 2 : 0.08 + 0.3 * (1 - (1 - (k - MEET) / (1 - MEET)) ** 3);
+    return { seat, pose: 'open', ...towards(table.top, mine, gap), lift: still ? 0 : 0.3, rock: 0, alpha };
   }
 
   /** True while anything is on show or about to be. */

@@ -56,6 +56,14 @@ function hear(m: Moment, of: Stuff, hard: number): void {
     for (const at of [t, t + RAP_MS / 1000]) knock(a, at, 90, 190, 0.34 * near), knock(a, at, 28, 720, 0.1 * near), brush(a, at, 24, 1100, 0.8, 0.08 * near);
     return;
   }
+  // Everything on the table jumps, then patters down.
+  if (m === 'shake') {
+    knock(a, t, 400, 95, 0.4 * hard);
+    for (let i = 0; i < 16; i++) brush(a, t + (i * i) / 330 + Math.random() * 0.02, 30, 1400 + Math.random() * 2400, 3, (0.2 * hard * (18 - i)) / 18);
+    return;
+  }
+  if (m === 'five') return brush(a, t, 80, 1300, 0.7, 0.45), knock(a, t, 120, 240, 0.25);
+  if (m === 'nudge') return knock(a, t, 120, 330, 0.14), knock(a, t + 0.16, 160, 415, 0.14);
   if (m === 'their-wave') return brush(a, t, 150, 1300, 0.7, 0.07), brush(a, t + 0.2, 150, 1700, 0.7, 0.07);
   if (of === 'card') {
     if (m === 'lift') brush(a, t, 60, 3200, 0.9, 0.1);

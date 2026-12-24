@@ -6,18 +6,19 @@ import { feel } from '../feel.ts';
 import { LiveAnnouncer, createLiveAnnouncerController } from '../live-announcer.ts';
 import { motionOff } from '../motion-setting.ts';
 import { glove, paintHand, paintRipple } from './draw.ts';
-import { Gesture, HOLD_MS } from './gesture.ts';
+import { Gesture, HOLD_MS, SLOP } from './gesture.ts';
 import { Hands, KEEP_MS } from './hands.ts';
-import { startsAt, touchAt, type HandMoment, type Touch, type TouchTable } from './touch.ts';
+import { rattle } from '../shake.ts';
+import { startsAt, touchAt, type HandMoment, type HandShown, type Touch, type TouchTable, type XY } from './touch.ts';
 
 /** Carries what other players do to the layer, outside React: a moving hand never re-renders the table. */
 export interface HandsFeed {
-  hear(seat: SeatId, moment: HandMoment): void;
-  listen(f: (seat: SeatId, moment: HandMoment) => void): () => void;
+  hear(seat: SeatId, moment: HandShown): void;
+  listen(f: (seat: SeatId, moment: HandShown) => void): () => void;
 }
 
 export function makeHandsFeed(): HandsFeed {
-  const heard = new Set<(seat: SeatId, moment: HandMoment) => void>();
+  const heard = new Set<(seat: SeatId, moment: HandShown) => void>();
   return {
     hear(seat, moment) {
       for (const f of heard) f(seat, moment);
@@ -38,6 +39,11 @@ const SAY_MS = 4000;
 /** Things over the stage that take a press themselves. The mirror's own targets are in the table's boxes. */
 const CONTROLS = 'button:not(.mirror-target), a, input, select, textarea, [role=dialog], [data-drag]';
 
+/** From here to the edge of the bare table a finger can take hold of it: drawn outwards this far, in CSS px, it is a shake. */
+const RIM = 0.8;
+const PULL = 28;
+const RIM_MS = 1600;
+
 const same = (a: Touch | null, b: Touch | null) => JSON.stringify(a) === JSON.stringify(b);
 
 export interface HandsLayerProps {
@@ -56,13 +62,16 @@ export interface HandsLayerProps {
   send?: (m: HandMoment) => void;
   nameOf(seat: SeatId): string;
   contrast: boolean;
+  /** Whether this player has a piece in the hand, or had a moment ago. A shake then lights the rim and moves nothing. */
+  held?: () => boolean;
 }
 
 export function HandsLayer(props: HandsLayerProps) {
   const canvas = useRef<HTMLCanvasElement>(null);
+  const rim = useRef<HTMLSpanElement>(null);
   const hands = useMemo(() => new Hands(), []);
   // Hands have a region of their own, so a knock never takes the place of what the game was about to say, such as what a search found.
-  const [said, setSaid] = useState('');
+  const [words, setWords] = useState('');
   const now = useRef(props);
   now.current = props;
   const wake = useRef(() => {});
@@ -98,18 +107,52 @@ export function HandsLayer(props: HandsLayerProps) {
     };
     wake.current = () => void (frame ||= requestAnimationFrame(draw));
     const voice = createLiveAnnouncerController();
-    voice.subscribe(setSaid);
+    voice.subscribe(setWords);
     const spoke = new Map<string, number>();
+    const quake = (seat: SeatId, m: Extract<HandShown, { t: 'shake' }>) => {
+      const { seats, contrast, held } = now.current;
+      const [light, still, holding] = [rim.current!, motionOff(), held?.() ?? false];
+      const { main } = glove(seats.indexOf(seat), contrast);
+      light.style.boxShadow = `inset 0 0 0 4px ${main}, inset 0 0 36px ${main}`;
+      light.animate({ opacity: still ? [1, 1] : [0, 1, 1, 0], offset: still ? [0, 1] : [0, 0.05, 0.5, 1] }, RIM_MS);
+      el.dataset.shook = `${seat}:${still || holding ? 'still' : 'moved'}`;
+      if (!document.hidden && !holding) feel('shake', 'tile', 0.5 + m.power * 0.5);
+      if (still || holding) return;
+      rattle(m);
+      // The table itself gives a little. The stage's own margin holds it, so nothing starts to scroll.
+      const far = 6 * m.power;
+      const steps = Array.from({ length: 15 }, (_, i) => {
+        const left = (1 - i / 14) ** 2 * far;
+        return { transform: `translate(${(Math.sin(i * 2.1 + (m.seed % 7)) * left).toFixed(2)}px, ${(Math.cos(i * 2.7 + (m.seed % 5)) * left).toFixed(2)}px)` };
+      });
+      el.parentElement!.animate([{ transform: 'none' }, ...steps], { duration: 620 });
+    };
     const quiet = now.current.feed.listen((seat, m) => {
-      const { me, seats, nameOf } = now.current;
-      if (seat === me || !seats.includes(seat)) return;
+      const { me, seats, hidden, nameOf } = now.current;
+      const mine = seat === me;
+      if (!seats.includes(seat) || (mine && (m.t === 'touch' || m.t === 'knock' || m.t === 'wave'))) return;
       const t = performance.now();
-      if (!hands.hear(seat, m, t)) return;
-      wake.current();
-      if (m.t !== 'touch' && !document.hidden) feel(m.t === 'knock' ? 'their-knock' : 'their-wave');
-      if (m.t === 'touch' || t - (spoke.get(seat) ?? -Infinity) < SAY_MS) return;
+      if (m.t === 'shake') {
+        if (hidden.has(seat)) return;
+        quake(seat, m);
+      } else {
+        if (!hands.hear(seat, m, t)) return;
+        wake.current();
+        const mood = m.t === 'knock' ? 'their-knock' : m.t === 'wave' ? 'their-wave' : m.t === 'raise' ? !mine && 'their-wave' : m.t === 'nudge' ? m.to === me && 'nudge' : m.t === 'five' && 'five';
+        if (mood && !document.hidden) feel(mood);
+      }
+      if (m.t === 'touch' || (mine && m.t !== 'five')) return;
+      // A nudge and a high five are always said: the room lets few through.
+      if (m.t !== 'nudge' && m.t !== 'five' && t - (spoke.get(seat) ?? -Infinity) < SAY_MS) return;
       spoke.set(seat, t);
-      voice.announce(`${nameOf(seat)} ${m.t === 'knock' ? 'knocked on the table' : 'waved'}`);
+      const said =
+        m.t === 'knock' ? 'knocked on the table'
+        : m.t === 'wave' ? 'waved'
+        : m.t === 'raise' ? 'has a hand up for a high five'
+        : m.t === 'shake' ? 'shook the table'
+        : m.t === 'nudge' ? (m.to === me ? 'nudged you. It is your turn.' : `nudged ${nameOf(m.to)}`)
+        : `and ${m.with === me ? 'you' : nameOf(m.with)} high-fived`;
+      voice.announce(`${nameOf(seat)} ${said}`);
     });
     return () => {
       quiet();
@@ -128,6 +171,9 @@ export function HandsLayer(props: HandsLayerProps) {
     let timer: ReturnType<typeof setTimeout> | undefined;
     let pointing = false;
     let knocks = false;
+    /** Where a finger took the table by its edge, and how far out it has drawn it. */
+    let edge: { x: number; y: number; out: XY } | null = null;
+    let pull: number | null = null;
     /** The finger pointed, so the click its lift makes is not a tap on what is under it. */
     let pointed = -Infinity;
 
@@ -190,12 +236,35 @@ export function HandsLayer(props: HandsLayerProps) {
       knocks = start === 'tap';
       finger = e.pointerId;
       last = { x: e.clientX, y: e.clientY };
+      const at = knocks ? touching() : null;
+      const { top } = now.current.table;
+      const away = Math.hypot(p.x - top.x, p.y - top.y);
+      edge = at && 'x' in at && Math.hypot(at.x, at.y) >= RIM ? { ...last, out: { x: (p.x - top.x) / away, y: (p.y - top.y) / away } } : null;
+      pull = null;
       gesture.press(e.clientX, e.clientY, performance.now());
       timer = setTimeout(() => gesture.tick(performance.now()), HOLD_MS);
     };
     const move = (e: PointerEvent) => {
       if (e.pointerId !== finger) return;
       last = { x: e.clientX, y: e.clientY };
+      if (edge && !pointing) {
+        const [dx, dy] = [e.clientX - edge.x, e.clientY - edge.y];
+        const out = dx * edge.out.x + dy * edge.out.y;
+        // Outwards from the start is a pull; any other way is a finger on the table.
+        if (pull === null && Math.hypot(dx, dy) > SLOP) {
+          if (out < Math.hypot(dx, dy) * 0.7) edge = null;
+          else {
+            clearTimeout(timer);
+            gesture.cancel();
+          }
+        }
+        if (edge && Math.hypot(dx, dy) > SLOP) pull = out;
+        if (pull !== null) {
+          const give = Math.max(0, Math.min(6, pull * 0.1));
+          if (!motionOff()) stage.style.translate = `${(edge?.out.x ?? 0) * give}px ${(edge?.out.y ?? 0) * give}px`;
+          return;
+        }
+      }
       gesture.move(e.clientX, e.clientY, performance.now());
       share();
     };
@@ -203,13 +272,27 @@ export function HandsLayer(props: HandsLayerProps) {
       if (e.pointerId !== finger) return;
       finger = null;
       clearTimeout(timer);
+      if (pull !== null) {
+        const far = pull;
+        letGo();
+        if (e.type === 'pointerup' && far >= PULL) now.current.send?.({ t: 'shake', power: Math.max(0.35, Math.min(1, far / 110)) });
+        return;
+      }
+      edge = null;
       if (e.type === 'pointerup') gesture.lift(performance.now());
       else gesture.cancel();
+    };
+    const letGo = () => {
+      [edge, pull] = [null, null];
+      stage.style.translate = '';
+      pointed = performance.now(); // the click after a pull is no tap either
     };
     const leave = (e?: Event) => {
       // A button losing the focus is heard here too, and a tap on the table does that.
       if (e?.type === 'blur' && e.target !== window) return;
       finger = null;
+      if (pull !== null) letGo();
+      edge = null;
       clearTimeout(timer);
       gesture.cancel();
     };
@@ -243,7 +326,8 @@ export function HandsLayer(props: HandsLayerProps) {
   return (
     <>
       <canvas ref={canvas} aria-hidden="true" className="hands" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none', zIndex: 2 }} />
-      <LiveAnnouncer message={said} of="hands" />
+      <span ref={rim} aria-hidden="true" className="rim" style={{ position: 'absolute', inset: 0, borderRadius: 'inherit', pointerEvents: 'none', opacity: 0, zIndex: 2 }} />
+      <LiveAnnouncer message={words} of="hands" />
     </>
   );
 }

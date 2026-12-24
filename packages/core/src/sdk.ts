@@ -47,10 +47,14 @@ export type Settings = {
   graphics?: GraphicsTier;
   /** False: other players don't see this one point, knock or wave. */
   shareTouch?: boolean;
+  /** False: another player's shake doesn't reach this table. */
+  shakes?: boolean;
   /** How strongly pieces vibrate in the hand, on the phones that can. Light when left out. */
   vibration?: 'off' | 'light' | 'strong';
 };
 export type AudioSettings = Pick<Settings, 'muted' | 'ambient' | 'volume'>;
+/** How long a hand stays up for a high five. */
+export const RAISE_MS = 6_000;
 /** Other players' hands. `hands` comes first, and again on each change: whose are hidden here, and whether this player's may be sent. Until it
  * has come, the table shows no hands and sends none. */
 export type ToHands = { t: 'hands'; hidden: SeatId[]; share: boolean } | { t: 'hand'; seat: SeatId; hand: HandShown };
@@ -90,6 +94,8 @@ export type ToShell =
   | ({ t: 'story' } & StoryAnswer)
   /** What this player's finger does on the bare table. */
   | { t: 'hand'; hand: HandMoment }
+  /** This player has a piece in the hand, or has let go of it: a phone that moves meanwhile isn't being shaken. */
+  | { t: 'holding'; on: boolean }
   | { t: 'shown'; seq: number }
   | { t: 'size'; height: number; viewport?: number };
 
@@ -126,6 +132,7 @@ export type ShellBridge = {
   /** Calls `handler` with whose hands to show, and with each thing another player's hand does. */
   onHands(handler: (msg: ToHands) => void): void;
   sendHand(hand: HandMoment): void;
+  holding(on: boolean): void;
   setContrast(contrast: 'more' | 'standard'): void;
   saveAudio(audio: AudioSettings): void;
   saveGraphics(graphics: GraphicsTier): void;
@@ -199,6 +206,7 @@ export function connectToShell(onFrame: (msg: ToGame) => void): Promise<ShellBri
         onStory: (handler) => void (tell = handler),
         onHands: (handler) => void (hands = handler),
         sendHand: (hand) => send({ t: 'hand', hand }),
+        holding: (on) => send({ t: 'holding', on }),
         setContrast: (contrast) => send({ t: 'contrast', contrast }),
         saveAudio: (audio) => send({ t: 'audio', audio }),
         saveGraphics: (graphics) => send({ t: 'graphics', graphics }),

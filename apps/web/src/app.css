@@ -1062,6 +1062,10 @@ html.immersive .side .invite .url, html.immersive .side .invite .invite-status {
 .seats .who { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .seats li[data-bot="true"] .who { font-weight: 600; }
 .seat-action { font-size: var(--bgc-text-sm); padding: 0 var(--bgc-space-2); margin-left: auto; }
+.table-gestures { display: flex; flex-wrap: wrap; gap: var(--bgc-space-2); margin-bottom: var(--bgc-space-3); }
+.table-gestures > button { flex: 1 1 auto; }
+.table-gestures > button[aria-disabled="true"] { opacity: .55; cursor: default; }
+.table-gestures > button[aria-pressed="true"] { opacity: 1; border-color: var(--shell-accent, var(--bgc-accent)); }
 .recovery-box {
   margin-top: var(--bgc-space-2); padding: var(--bgc-space-3); border-radius: var(--bgc-radius);
   background: var(--shell-surface, var(--bgc-surface)); border: 1px solid var(--shell-accent, var(--bgc-line));

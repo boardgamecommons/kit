@@ -4,6 +4,7 @@
 // PixiJS stage and the Compatibility renderer show the same motion and node can test it.
 import type { Drag } from './hand.ts';
 import { LIFT, type Item, type Scene } from './scene.ts';
+import { QUAKE_MS, jolt, type Quake } from './shake.ts';
 
 /** What a renderer draws for one piece, now. Positions are piece centres, in scene units. */
 export interface Pose {
@@ -38,6 +39,8 @@ interface Actor extends Pose {
   leaving: boolean;
   /** How far up the pile being chosen puts it. */
   top: number;
+  /** Printed on the table: a shake leaves it alone. */
+  printed: boolean;
 }
 
 export interface SyncOptions {
@@ -70,12 +73,27 @@ export class Motion {
   private laid: Drag = null;
   /** The piece whose place was left by the one put down: the next stone of a heap is simply there. */
   private next = '';
+  private quake: (Quake & { age: number }) | null = null;
   /** True while something is still moving. */
   busy = false;
 
   /** Every piece on the table, lowest first. */
   poses(): Pose[] {
-    return [...this.actors.values()].filter((a) => !(a.next.unseen && a.z < 5e3)).sort((a, b) => a.z - b.z);
+    const all = [...this.actors.values()].filter((a) => !(a.next.unseen && a.z < 5e3)).sort((a, b) => a.z - b.z);
+    const q = this.quake;
+    if (!q) return all;
+    return all.map((a) => {
+      if (a.printed || a.z >= 1e6) return a;
+      const j = jolt(q, a.id, q.age / QUAKE_MS);
+      const size = Math.min(a.item.w, a.item.h, 90);
+      return { ...a, x: a.x + j.x * size, y: a.y + j.y * size, up: a.up + j.up * size, tilt: a.tilt + j.tilt };
+    });
+  }
+
+  /** Rattles every loose piece but one in the hand. Where a piece belongs never changes, so each ends where it was. */
+  shake(quake: Quake): void {
+    this.quake = { ...quake, age: 0 };
+    this.busy = true;
   }
 
   sync(scene: Scene, prev: Scene | null, o: SyncOptions): void {
@@ -85,6 +103,7 @@ export class Motion {
     const first = this.actors.size === 0;
     this.size = size;
     // Motion turned off part way: everything is where it was going.
+    if (!o.move) this.quake = null;
     if (!o.move)
       for (const [id, a] of this.actors) {
         if (a.leaving) this.actors.delete(id);
@@ -112,7 +131,7 @@ export class Motion {
         [this.put, this.laid] = [{ id, kind: item.kind, x, y }, mine];
       }
       if (!a || a.leaving) {
-        a = { id, item, next: item, x, y, toX: x, toY: y, tilt, toTilt: tilt, scale: 1, turn: 1, up: 0, lift: 0, liftTo: 0, alpha: 1, z: order, pointed: false, journey: null, turning: null, leaving: false, top: 0 };
+        a = { id, item, next: item, x, y, toX: x, toY: y, tilt, toTilt: tilt, scale: 1, turn: 1, up: 0, lift: 0, liftTo: 0, alpha: 1, z: order, pointed: false, journey: null, turning: null, leaving: false, top: 0, printed: false };
         this.actors.set(id, a);
         const from = at(item.from);
         if (id === this.next) this.next = '';
@@ -152,6 +171,7 @@ export class Motion {
         // Not at rest, so letting go starts a journey home or on to the new place.
         a.toX = Number.POSITIVE_INFINITY;
       }
+      a.printed = o.height(item) === 0;
       a.pointed = o.hover === item.id && item.moveIndex !== undefined;
       const raise = item.raise ?? LIFT;
       a.liftTo = held ? (held.up ?? 30) : item.selected && !mine?.down ? raise : a.pointed ? raise / 2 : 0;
@@ -203,6 +223,8 @@ export class Motion {
 
   tick(ms: number): void {
     this.busy = false;
+    if (this.quake && (this.quake.age += ms) >= QUAKE_MS) this.quake = null;
+    if (this.quake) this.busy = true;
     for (const [id, a] of this.actors) {
       let arc = 0;
       const j = a.journey;

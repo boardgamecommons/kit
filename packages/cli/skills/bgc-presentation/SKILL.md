@@ -78,6 +78,8 @@ wiggle waves. Make it with `sceneTouch`, which needs each player's place, the ba
   never sent, named or not.
 - Leave out an empty place where a finger would show what the player is thinking of.
 - `fixed: true` says the board lies the same way up for everyone. Without it, a place is turned to each player's own side.
+- With it come shaking the table, high fives and nudges. A shake rattles every piece whose `height` isn't 0 and leaves each where it was, so
+  a game does nothing for it.
 - Test it: press every private item and every legal choice in a match from a fixed seed, and check that `touchAt` gives null.
 
 ## Tell the story when it ends

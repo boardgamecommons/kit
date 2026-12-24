@@ -162,3 +162,36 @@ test('with motion off a hand never lifts, rocks or slides', () => {
   assert.equal(look(h, 230, true).hands[0].x, first.x);
   assert.ok(Math.abs(look(h, 800, true).hands[0].x - 80) < 1);
 });
+
+test('two hands come in from their own sides, meet in the middle and part', () => {
+  const h = new Hands();
+  h.hear('s1', { t: 'raise' }, 0);
+  look(h, 0);
+  assert.deepEqual(look(h, 3000).hands.map((x) => [x.seat, x.pose]), [['s1', 'open']]);
+  h.hear('s2', { t: 'five', with: 's1' }, 3000);
+  const apart = (t: number, still = false) => {
+    const [a, b] = look(h, t, still).hands;
+    return Math.hypot(a.x - b.x, a.y - b.y);
+  };
+  assert.ok(apart(3385) < 20, 'they meet');
+  assert.ok(apart(3385) < apart(3100) && apart(3385) < apart(3900));
+  assert.equal(apart(3300, true), apart(3700, true), 'with motion off they are simply together');
+  look(h, 4200);
+  assert.equal(h.busy, false);
+});
+
+test('a high five with a muted player shows neither hand, and neither does their nudge', () => {
+  const h = new Hands();
+  h.hide(new Set(['s1']));
+  assert.equal(h.hear('s2', { t: 'five', with: 's1' }, 0), false);
+  assert.equal(h.hear('s1', { t: 'nudge', to: 's0' }, 0), false);
+  assert.equal(h.hear('s1', { t: 'raise' }, 0), false);
+  assert.equal(h.busy, false);
+});
+
+test('a nudge taps in front of the player whose turn it is', () => {
+  const h = new Hands();
+  h.hear('s2', { t: 'nudge', to: 's0' }, 0);
+  const [one] = look(h, 600).hands;
+  assert.ok(one.seat === 's2' && Math.hypot(one.x - 100, one.y - 200) < 40, `${one.x} ${one.y}`);
+});
