@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { join as pathJoin } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { test } from 'node:test';
 import { api, browser, createTable, join, push, root, Seat, withStack } from '../../../checks/lib.ts';
 import { openCatalog } from '../src/catalog-node.ts';
@@ -215,6 +216,34 @@ test('a signed-in player keeps their seat in the rematch on each of their device
       assert.equal((await sit(onPhone)).body.seat, 's1');
     } finally {
       catalog.close();
+    }
+  });
+});
+
+test('kept seats open to anyone after ten minutes, and a wins count does not pass to whoever takes one', async () => {
+  await withStack(async (stack) => {
+    const { linkToken } = await push(stack, `${root}/packages/games/hex`);
+    const { tableId } = await createTable(stack, linkToken, 2);
+    const p0 = await join(stack, tableId, 'Maya');
+    const p1 = await join(stack, tableId, 'Alex');
+    await finishHexMatch(stack, tableId, p0.token, p1.token);
+    const next = (await api(stack, 'POST', `/api/v1/tables/${tableId}/rematch`, { token: p0.token })).body.tableId as string;
+    const db = new DatabaseSync(pathJoin(stack.dataDir, 'catalog.sqlite'));
+    const age = (minutes: number) => db.prepare('UPDATE tables SET created = ? WHERE table_id = ?').run(Date.now() - minutes * 60_000, next);
+    const sit = (body: object) => api(stack, 'POST', `/api/v1/tables/${next}/join`, body);
+    db.prepare('UPDATE tables SET session = ? WHERE table_id = ?').run(JSON.stringify({ games: 3, wins: { s0: 2, s1: 1 } }), next);
+    try {
+      age(9);
+      assert.equal((await sit({ nickname: 'Sam' })).body.code, 'SEATS_KEPT');
+      age(11);
+      const sam = (await sit({ nickname: 'Sam' })).body;
+      assert.equal(sam.seat, 's0');
+      assert.deepEqual((await api(stack, 'GET', `/api/v1/tables/${next}`)).body.session, { games: 3, wins: { s1: 1 } });
+      // Maya comes back late, to find hers gone, and gets the one that is left.
+      assert.equal((await sit({ nickname: 'Maya', from: p0.token })).body.seat, 's1');
+      assert.equal((await sit({ nickname: 'Alex', from: p1.token })).status, 409);
+    } finally {
+      db.close();
     }
   });
 });
