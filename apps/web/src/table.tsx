@@ -71,7 +71,7 @@ const USUAL_CHAT: ChatSettings = { filter: true, filterLocked: false, reactionsO
 function useSeat(
   tableId: string,
   token: string | null,
-  handlers?: { onChat?: (msg: ChatMessage) => void; onReaction?: (event: ReactionEvent) => void; onChatRefused?: (id: string) => void },
+  handlers?: { onChat?: (msg: ChatMessage) => void; onReaction?: (event: ReactionEvent) => void; onChatRefused?: (id: string) => void; onLost?: () => Promise<boolean> },
 ) {
   const [frame, setFrame] = useState<Frame | null>(null);
   const [moreToCome, setMoreToCome] = useState(false);
@@ -91,10 +91,11 @@ function useSeat(
   /** What the game says about the thing a player last tried. It follows the rules' reason when they refuse it. */
   const tried = useRef<{ id: string; about: string } | null>(null);
   // `frame` here is the newest the room has sent. The one on show may be a few bot moves behind it.
-  const s = useRef({ ws: null as TableSocket | null, unacked: null as null | { msg: ClientMessage & { t: 'move' }; seq: number }, frame: null as Frame | null, skewMs: 0, canCatchUp: false });
+  const s = useRef({ ws: null as TableSocket | null, unacked: null as null | { msg: ClientMessage & { t: 'move' }; seq: number }, frame: null as Frame | null, shown: null as Frame | null, skewMs: 0, canCatchUp: false });
   const pace = useRef<Pace>(null);
   pace.current ??= createPace({
     show: (next, more) => {
+      s.current.shown = next;
       setFrame(next);
       setMoreToCome(more);
     },
@@ -153,7 +154,8 @@ function useSeat(
           setLobby(m.lobby);
         } else if (m.t === 'frame') {
           setLobby(null);
-          if (shouldAckMove(st.unacked, m.frame)) ack();
+          // A move dropped because this player had already moved, here or on another device, is over too.
+          if (shouldAckMove(st.unacked, m.frame) || (m.dropped !== undefined && m.dropped === st.unacked?.msg.clientMoveId)) ack();
           if (typeof m.frame.serverNowMs === 'number') setSkewMs((st.skewMs = computeSkewMs(m.frame.serverNowMs)));
           const merged = mergeFrameMessage(st.frame, m);
           if (merged.resync) {
@@ -192,7 +194,7 @@ function useSeat(
         setOnline(false);
         if (ev.code === 4403) {
           stopped = true;
-          setMessage('Your seat link was rotated on another device. Use a recovery link to rejoin.');
+          setMessage(ev.reason === 'signed-out' ? 'Your seat was closed in this browser.' : 'Your seat link was rotated on another device. Use a recovery link to rejoin.');
           return;
         }
         const again = () => {
@@ -202,8 +204,10 @@ function useSeat(
         };
         // A refused upgrade looks like a dropped network from here, so ask before trying for ever.
         if (opened || token === null) return again();
-        void seatLost(tableId, token).then((lost) => {
+        void seatLost(tableId, token).then(async (lost) => {
           if (stopped || !lost) return again();
+          // A signed-in player may still hold the seat, only not with this token. A new one starts this over.
+          if ((await handlersRef.current?.onLost?.()) || stopped) return;
           stopped = true;
           setRevoked(SEAT_LOST);
           setRevokedKind('bot_takeover');
@@ -224,7 +228,11 @@ function useSeat(
     const st = s.current;
     if (msg.t === 'chat') setChatError('');
     else setMessage('');
-    if (msg.t === 'move' || msg.t === 'undo') pace.current!.catchUp();
+    if (msg.t === 'move' || msg.t === 'undo') {
+      // The board the player was looking at. The room drops this if they have since moved on another device (ADR 0009).
+      if (st.shown?.rev !== undefined) msg = { ...msg, rev: st.shown.rev };
+      pace.current!.catchUp();
+    }
     if (msg.t === 'move') {
       st.unacked = { msg, seq: st.frame?.seq ?? 0 };
       setBusy(true);
@@ -252,6 +260,8 @@ export type TableInfo = {
   rematchTableId?: string | null;
   openTableId?: string | null;
   revoked?: string | null;
+  /** This browser's seat belongs to a signed-in player, who gets it back by signing in and not by a link. */
+  linked?: true;
   seats: TableSeatInfo[];
   ended?: boolean;
   winners?: string[];
@@ -361,8 +371,12 @@ export const KnownTable = createContext<TableInfo | null>(null);
 
 /** `arrival` draws the invite card beside the table, from the table's own details. The game loads behind it in the frame
  * the player will use: a sandboxed frame shares no cache, so a second frame would download the game again. */
-export function Table({ tableId, token, rematchToken, nickname, sharedAction, shared, onTakeSeat, onGameName, arrival }: {
+export function Table({ tableId, token, rematchToken, nickname, guest, sharedAction, shared, onTakeSeat, onGameName, onLost, arrival }: {
   arrival?: (info: TableInfo | null) => ReactNode;
+  /** Asks the player's account for this seat again. True once there is a new token for it. */
+  onLost?: () => Promise<boolean>;
+  /** The seat stays out of the player's account, and so does its rematch. */
+  guest?: boolean;
   tableId: string; token: string | null; rematchToken?: string | null; nickname: string; sharedAction?: (frame: Frame | null) => ReactNode; shared?: boolean; onTakeSeat?: () => void; onGameName?: (name: string) => void;
 }) {
   const local = isLocal(tableId);
@@ -402,6 +416,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
   const { frame, lobby, skewMs, message, setMessage, chatMessages, chatSettings, chatError, setChatError, revoked, revokedKind, rematch: rematchEvent, online, busy, send, catchUp, setCanCatchUp, isBehind, moreToCome, tried } = useSeat(tableId, token, {
     onChat: handleIncomingChat,
     onReaction: handleIncomingReaction,
+    onLost,
     onChatRefused: (id) => { // back in the box, to change and send again
       if (lastSent.current?.id === id) setChatDraft((now) => now || lastSent.current!.text);
     },
@@ -1209,7 +1224,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
         return setMessage(r.error);
       }
       if (shared) return location.assign(`/t/${nextTableId}?shared=1`);
-      const j = await joinTable(nextTableId, nickname);
+      const j = await joinTable(nextTableId, nickname, { guest });
       if ('error' in j) {
         rematchLock.current = false;
         setRematchBusy(false);
@@ -1899,7 +1914,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
                       : seat === activeSeatId
                         ? `${nickname} (you)`
                         : name(seat);
-                    const isSelf = !local && !bot && seat === activeSeatId && token !== null && !shared;
+                    const isSelf = !local && !bot && seat === activeSeatId && token !== null && !shared && !info?.linked;
                     const canReissue = !bot && activeSeatId === 's0' && seat !== activeSeatId && occupied && token !== null && !shared;
                     const personKey = `seat-${seat}`;
                     const isOther = !local && !bot && seat !== activeSeatId && occupied && token !== null && !shared;
@@ -1955,7 +1970,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
                         {isOther && openPerson === personKey && <PersonActions id={`person-${personKey}`} name={seatLabel} seat={seat} people={people} />}
                         {canExpelSeat && (
                           <div className="seat-expel">
-                            <p className="seat-note">Missed turn clock. Any player can hand this seat to a bot.</p>
+                            <p className="seat-note">No move in time. Any player can hand this seat to a bot.</p>
                             {expelConfirm === seat ? (
                               <div className="expel-actions">
                                 <button
@@ -2580,7 +2595,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
             </div>
           )}
           {!rematchError && !message && timeoutNotice && <p className="msg notice" data-testid="timeout-notice" role="alert">{timeoutNotice}</p>}
-          {storageRestricted && token !== null && !shared && (
+          {storageRestricted && token !== null && !shared && !info?.linked && (
             <div className="storage-warn" data-testid="storage-warning" role="alert">
               <p>{local ? 'This browser is not saving this game. It ends when you close the tab.' : 'Browser storage is restricted in this window. Copy your seat link before closing this tab so you keep your seat.'}</p>
               {!local && <button type="button" className="primary" onClick={mintOwnSeatLink} disabled={recoveryBusy === 'self'}>

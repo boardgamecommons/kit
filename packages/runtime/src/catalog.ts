@@ -2,6 +2,7 @@
 // revocations. Bundle bytes live in R2, not here. The SQL runs on a `Db`: node:sqlite in the Reference host
 // (catalog-node.ts), a Catalog Durable Object's SQLite in the hosted host (ticket 58). Both are synchronous.
 import { fault, log, type Counter, type Counts } from './log.ts';
+import { PLAYERS_SCHEMA, opensNothing, playersOn } from './players.ts';
 
 export type Arg = string | number | null;
 /** The synchronous SQL a catalogue needs. */
@@ -44,6 +45,9 @@ const RECLAIM_ATTEMPT_WINDOW_MS = 15 * 60 * 1000;
 
 /** A table with one human or none starts as it is made. With more it waits for them, as the room does. */
 const startedAtOnce = (t: { seats: number; bots: string }, now: number) => (t.seats - (JSON.parse(t.bots) as number[]).length >= 2 ? null : now);
+
+/** A block names the player with an account, or a guest's browser. Someone blocked while signed in stays blocked in that browser. */
+const THEY_ARE = (who: 'blocker' | 'blocked') => `(b.${who} = s.tester_id OR b.${who} = 'player:' || s.player_id${who === 'blocked' ? ' OR b.blocked_browser = s.tester_id' : ''})`;
 
 /** What a seat is called once its player's name is gone. */
 export const seatLabel = (seat: string) => `Seat ${Number(seat.slice(1)) + 1}`;
@@ -137,6 +141,10 @@ export function catalogOn(db: Db) {
     if (!db.all<{ name: string }>('PRAGMA table_info(tables)').some((c) => c.name === column.split(' ')[0])) db.exec(`ALTER TABLE tables ADD COLUMN ${column};`);
   if (!db.all<{ name: string }>('PRAGMA table_info(versions)').some((c) => c.name === 'lapsed'))
     db.exec('ALTER TABLE versions ADD COLUMN lapsed INTEGER NOT NULL DEFAULT 0;');
+  // Issue 109: the player whose account a seat belongs to, and the browser an alert or a block came from.
+  for (const [name, column] of [['seats', 'player_id'], ['push_subscriptions', 'device_id'], ['blocks', 'blocked_browser']])
+    if (!db.all<{ name: string }>(`PRAGMA table_info(${name})`).some((c) => c.name === column)) db.exec(`ALTER TABLE ${name} ADD COLUMN ${column} TEXT;`);
+  db.exec(PLAYERS_SCHEMA);
   db.exec('CREATE INDEX IF NOT EXISTS idx_tables_rematch ON tables(rematch_table_id);');
   // Waitlist deduplication: normalise existing contacts to lowercase, drop duplicates, and enforce UNIQUE(contact, tier).
   if (!db.all<{ name: string }>('PRAGMA index_list(waitlist)').some((i) => i.name === 'idx_waitlist_contact_tier')) {
@@ -149,6 +157,8 @@ export function catalogOn(db: Db) {
     });
   }
   const { one, all, run } = db;
+  const players = playersOn(db);
+  const marks = (list: string[]) => list.map(() => '?').join(', ');
 
   // A table that never started counts from when it was made, or when its last player sat down.
   const UNFINISHED = '(ended IS NULL AND COALESCE(last_move, started, created) <= ?1 AND NOT EXISTS (SELECT 1 FROM seats s WHERE s.table_id = tables.table_id AND s.joined > ?1))';
@@ -157,6 +167,7 @@ export function catalogOn(db: Db) {
   const HIDDEN_DUE = '(hidden_from <= ?4)';
 
   return {
+    players,
     version: (id: string) => one<Version>('SELECT * FROM versions WHERE version_id = ?', id),
     versionBySemver: (gameId: string, semver: string) => one<Version>('SELECT * FROM versions WHERE game_id = ? AND semver = ?', gameId, semver),
     game: (gameId: string) => one<{ game_id: string; link_token: string; latest: string; owner: string | null; listed_name: string | null }>('SELECT * FROM games WHERE game_id = ?', gameId),
@@ -252,7 +263,8 @@ export function catalogOn(db: Db) {
         if (!taken.length) return;
         run('UPDATE tables SET bots = ? WHERE table_id = ?', JSON.stringify([...bots, ...taken.map((s) => Number(s.slice(1)))]), id);
         for (const seat of taken) {
-          run('UPDATE seats SET token = ? WHERE table_id = ? AND seat = ?', `revoked:${crypto.randomUUID()}`, id, seat);
+          run('UPDATE seats SET token = ? WHERE table_id = ? AND seat = ?', opensNothing('revoked'), id, seat);
+          run('DELETE FROM seat_devices WHERE table_id = ? AND seat = ?', id, seat);
           run('DELETE FROM reclaim_tokens WHERE table_id = ? AND seat = ? AND redeemed IS NULL', id, seat);
           run('DELETE FROM push_subscriptions WHERE table_id = ? AND seat = ?', id, seat);
         }
@@ -283,21 +295,34 @@ export function catalogOn(db: Db) {
       all<IssueReport & { version_id: string }>(
         'SELECT t.version_id, r.id, r.table_id, r.seat, r.category, r.note, r.seq, r.submitted FROM issue_reports r JOIN tables t ON t.table_id = r.table_id JOIN versions v ON v.version_id = t.version_id WHERE v.game_id = ? ORDER BY r.submitted DESC, r.id DESC', gameId),
     /** Keeps two browsers apart on public tables. `nickname` is what the blocker knew them by. Blocking someone again changes nothing. */
-    block(blocker: string, blocked: string, nickname: string, id: string): string {
-      run('INSERT OR IGNORE INTO blocks (block_id, blocker, blocked, nickname, created) VALUES (?, ?, ?, ?, ?)', id, blocker, blocked, nickname, Date.now());
+    block(blocker: string, blocked: string, nickname: string, id: string, blockedBrowser: string | null = null): string {
+      run('INSERT OR IGNORE INTO blocks (block_id, blocker, blocked, nickname, created, blocked_browser) VALUES (?, ?, ?, ?, ?, ?)', id, blocker, blocked, nickname, Date.now(), blockedBrowser);
       return one<{ block_id: string }>('SELECT block_id FROM blocks WHERE blocker = ? AND blocked = ?', blocker, blocked)!.block_id;
     },
-    unblock: (blocker: string, id: string) => run('DELETE FROM blocks WHERE block_id = ? AND blocker = ?', id, blocker).changes === 1,
-    blocksBy: (blocker: string) =>
-      all<{ block_id: string; nickname: string; created: number }>('SELECT block_id, nickname, created FROM blocks WHERE blocker = ? ORDER BY created DESC, rowid DESC', blocker),
+    unblock(testerId: string, id: string) {
+      const me = players.identities(testerId);
+      const b = one<{ blocked: string; blocked_browser: string | null }>(`SELECT blocked, blocked_browser FROM blocks WHERE block_id = ? AND blocker IN (${marks(me)})`, id, ...me);
+      if (!b) return false;
+      // The same person may have been blocked twice, once as a guest.
+      const them = [b.blocked, b.blocked_browser ?? b.blocked];
+      run(`DELETE FROM blocks WHERE blocker IN (${marks(me)}) AND (blocked IN (?, ?) OR blocked_browser IN (?, ?))`, ...me, ...them, ...them);
+      return true;
+    },
+    blocksBy(testerId: string) {
+      const me = players.identities(testerId);
+      return all<{ block_id: string; nickname: string; created: number }>(`SELECT block_id, nickname, created FROM blocks WHERE blocker IN (${marks(me)}) ORDER BY created DESC, rowid DESC`, ...me);
+    },
     /** The seats at a table whose players this browser has blocked, with each block's id. */
-    blockedSeats: (blocker: string, tableId: string) =>
-      all<{ seat: string; block_id: string }>('SELECT s.seat, b.block_id FROM seats s JOIN blocks b ON b.blocked = s.tester_id WHERE b.blocker = ? AND s.table_id = ?', blocker, tableId),
+    blockedSeats(testerId: string, tableId: string) {
+      const me = players.identities(testerId);
+      return all<{ seat: string; block_id: string }>(`SELECT s.seat, b.block_id FROM seats s JOIN blocks b ON ${THEY_ARE('blocked')} WHERE b.blocker IN (${marks(me)}) AND s.table_id = ?`, ...me, tableId);
+    },
     /** Who blocked whom, if this browser and a player now at the table are to be kept apart. A player who left no longer counts. */
     keptApart: (testerId: string, tableId: string): 'by-them' | 'by-me' | null => {
-      const seated = "FROM seats s JOIN blocks b ON %s WHERE s.table_id = ? AND s.token NOT LIKE 'revoked:%' LIMIT 1";
-      if (one(`SELECT 1 AS n ${seated.replace('%s', 'b.blocked = s.tester_id AND b.blocker = ?')}`, testerId, tableId)) return 'by-me';
-      return one(`SELECT 1 AS n ${seated.replace('%s', 'b.blocker = s.tester_id AND b.blocked = ?')}`, testerId, tableId) ? 'by-them' : null;
+      const me = players.identities(testerId);
+      const seated = (their: string, mine: string, ...args: Arg[]) => one(`SELECT 1 AS n FROM seats s JOIN blocks b ON ${their} WHERE ${mine} AND s.table_id = ? AND s.token NOT LIKE 'revoked:%' LIMIT 1`, ...args, tableId);
+      if (seated(THEY_ARE('blocked'), `b.blocker IN (${marks(me)})`, ...me)) return 'by-me';
+      return seated(THEY_ARE('blocker'), `(b.blocked IN (${marks(me)}) OR b.blocked_browser = ?)`, ...me, testerId) ? 'by-them' : null;
     },
     /** False when this seat has already reported the message. */
     addMessageReport: (r: Omit<MessageReport, 'id' | 'submitted'>, now = Date.now()) =>
@@ -322,8 +347,11 @@ export function catalogOn(db: Db) {
     tablesOn: (versionId: string) => all<{ table_id: string }>('SELECT table_id FROM tables WHERE version_id = ?', versionId),
     seatsAt: (tableId: string) => all<{ seat: string; nickname: string }>('SELECT seat, nickname FROM seats WHERE table_id = ?', tableId),
     seatInfoBySeat: (tableId: string, seat: string) => one<{ token: string; nickname: string }>('SELECT token, nickname FROM seats WHERE table_id = ? AND seat = ?', tableId, seat),
-    seatFor: (tableId: string, token: string) => one<{ seat: string }>('SELECT seat FROM seats WHERE table_id = ? AND token = ?', tableId, token)?.seat,
-    seatInfo: (tableId: string, token: string) => one<{ seat: string; nickname: string }>('SELECT seat, nickname FROM seats WHERE table_id = ? AND token = ?', tableId, token),
+    seatFor: (tableId: string, token: string) => players.holder(tableId, token)?.seat,
+    seatInfo(tableId: string, token: string): { seat: string; nickname: string } | undefined {
+      const held = players.holder(tableId, token);
+      return held && { seat: held.seat, nickname: held.nickname };
+    },
     testerAt: (tableId: string, seat: string) => one<{ tester_id: string | null }>('SELECT tester_id FROM seats WHERE table_id = ? AND seat = ?', tableId, seat)?.tester_id ?? null,
     /** Distinct testers on a private link: deduplicated by tester_id when present, falling back to seat token. A table whose
      * names are gone no longer says who played, so its testers no longer count. */
@@ -339,6 +367,7 @@ export function catalogOn(db: Db) {
     dropSeat(tableId: string, seat: string) {
       db.transaction(() => {
         run('DELETE FROM seats WHERE table_id = ? AND seat = ?', tableId, seat);
+        run('DELETE FROM seat_devices WHERE table_id = ? AND seat = ?', tableId, seat);
         run('DELETE FROM reclaim_tokens WHERE table_id = ? AND seat = ? AND redeemed IS NULL', tableId, seat); // else it would open the next player's seat
         run('DELETE FROM push_subscriptions WHERE table_id = ? AND seat = ?', tableId, seat);
       });
@@ -401,6 +430,7 @@ export function catalogOn(db: Db) {
         const bots: number[] = JSON.parse(tableRow.bots);
         const seatIndex = /^s(\d+)$/.exec(row.seat)?.[1];
         if (seatIndex !== undefined && bots.includes(Number(seatIndex))) return null;
+        if (players.isLinked(tableId, row.seat)) return null; // its account opens it, and nothing else
         if (run('UPDATE reclaim_tokens SET redeemed = ? WHERE token_hash = ? AND redeemed IS NULL', now, row.token_hash).changes !== 1) return null;
         run('DELETE FROM reclaim_tokens WHERE table_id = ? AND seat = ? AND redeemed IS NULL', tableId, row.seat);
         if (run('UPDATE seats SET token = ?, tester_id = COALESCE(?, tester_id) WHERE table_id = ? AND seat = ?', newSeatToken, tableRow.names_cleared === null ? testerId ?? null : null, tableId, row.seat).changes !== 1) return null;
@@ -409,10 +439,10 @@ export function catalogOn(db: Db) {
         return { seat: row.seat, nickname: seatRow.nickname, token: newSeatToken };
       });
     },
-    /** Saves or updates a push subscription for a seat, refusing new endpoints once the seat holds `maxPerSeat`. */
+    /** Saves or updates a push subscription for a seat, refusing new endpoints once a guest's seat, or one browser of an account, holds `maxPerBrowser`. */
     upsertPushSubscription(
-      s: { table_id: string; seat: string; endpoint: string; p256dh: string; auth: string; warn_low_time?: boolean; now?: number },
-      maxPerSeat = 5,
+      s: { table_id: string; seat: string; endpoint: string; p256dh: string; auth: string; warn_low_time?: boolean; now?: number; device_id?: string | null },
+      maxPerBrowser = 5,
     ): boolean {
       return db.transaction(() => {
         const existing = one<{ n: number }>(
@@ -421,22 +451,23 @@ export function catalogOn(db: Db) {
         );
         if (!existing) {
           const count = one<{ n: number }>(
-            'SELECT COUNT(*) AS n FROM push_subscriptions WHERE table_id = ? AND seat = ?',
-            s.table_id, s.seat,
+            'SELECT COUNT(*) AS n FROM push_subscriptions WHERE table_id = ? AND seat = ? AND device_id IS ?',
+            s.table_id, s.seat, s.device_id ?? null,
           )!.n;
-          if (count >= maxPerSeat) return false;
+          if (count >= maxPerBrowser) return false;
         }
         run(
-          'INSERT INTO push_subscriptions (table_id, seat, endpoint, p256dh, auth, warn_low_time, updated) VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (table_id, seat, endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth, warn_low_time = excluded.warn_low_time, updated = excluded.updated',
-          s.table_id, s.seat, s.endpoint, s.p256dh, s.auth, s.warn_low_time === false ? 0 : 1, s.now ?? Date.now(),
+          'INSERT INTO push_subscriptions (table_id, seat, endpoint, p256dh, auth, warn_low_time, updated, device_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (table_id, seat, endpoint) DO UPDATE SET p256dh = excluded.p256dh, auth = excluded.auth, warn_low_time = excluded.warn_low_time, updated = excluded.updated, device_id = excluded.device_id',
+          s.table_id, s.seat, s.endpoint, s.p256dh, s.auth, s.warn_low_time === false ? 0 : 1, s.now ?? Date.now(), s.device_id ?? null,
         );
         return true;
       });
     },
-    deletePushSubscription: (tableId: string, seat: string, endpoint?: string) =>
+    /** Without an endpoint, every alert of the guest's seat, or of this one browser of an account. */
+    deletePushSubscription: (tableId: string, seat: string, endpoint?: string, deviceId: string | null = null) =>
       endpoint
         ? run('DELETE FROM push_subscriptions WHERE table_id = ? AND seat = ? AND endpoint = ?', tableId, seat, endpoint).changes
-        : run('DELETE FROM push_subscriptions WHERE table_id = ? AND seat = ?', tableId, seat).changes,
+        : run('DELETE FROM push_subscriptions WHERE table_id = ? AND seat = ? AND device_id IS ?', tableId, seat, deviceId).changes,
     deletePushSubscriptionsForSeat: (tableId: string, seat: string) =>
       run('DELETE FROM push_subscriptions WHERE table_id = ? AND seat = ?', tableId, seat).changes,
     deletePushSubscriptionsByEndpoint: (endpoint: string) =>
@@ -463,7 +494,7 @@ export function catalogOn(db: Db) {
     noteHidden: (tableId: string, now: number) => run('UPDATE tables SET hidden_from = COALESCE(hidden_from, ?), forgets = forgets + 1 WHERE table_id = ?', now, tableId),
     /** Deletes at most `limit` rows of each kind that stands on its own, and says how many. `before` holds the last moment
      * each kind is too old at. */
-    deleteOldRows(before: { recoveryCodes: number; comments: number; issueReports: number; messageReports: number; blocks: number; waitlist: number }, now: number, limit: number) {
+    deleteOldRows(before: { recoveryCodes: number; comments: number; issueReports: number; messageReports: number; blocks: number; waitlist: number; endedIds: number }, now: number, limit: number) {
       const old = (table: string, where: string, ...args: Arg[]) =>
         run(`DELETE FROM ${table} WHERE rowid IN (SELECT rowid FROM ${table} WHERE ${where} LIMIT ?)`, ...args, limit).changes;
       return db.transaction(() => ({
@@ -477,6 +508,7 @@ export function catalogOn(db: Db) {
         messageReports: old('message_reports', 'submitted <= ?', before.messageReports),
         blocks: old('blocks', 'created <= ?', before.blocks),
         waitlist: old('waitlist', 'created <= ?', before.waitlist),
+        endedIds: old('ended_ids', 'ended <= ?', before.endedIds),
       }));
     },
     /** The next tables with something to delete, after row `after`. */
@@ -515,6 +547,7 @@ export function catalogOn(db: Db) {
         run('UPDATE tables SET rematch_table_id = NULL WHERE rematch_table_id = ?', id);
         const counts = { names: gone('seats'), subscriptions: gone('push_subscriptions'), recoveryCodes: gone('reclaim_tokens'), recoveryAttempts: gone('reclaim_attempts'), issueReports: gone('issue_reports') };
         gone('feedback');
+        gone('seat_devices');
         gone('tables');
         return counts;
       }),

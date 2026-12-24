@@ -792,6 +792,7 @@ html.immersive .settings-body select, html.shared-cover .settings-body select {
 .dock-form { display: grid; gap: var(--bgc-space-2); margin-top: var(--bgc-space-3); }
 .dock-form > :is(button, .btn) { width: 100%; margin: 0; }
 .dock-form > .primary { min-height: 52px; }
+form .playing-as, .dock .playing-as { margin: 0; overflow-wrap: anywhere; }
 .dock .msg { margin: var(--bgc-space-2) 0 0; }
 .dock-recover { font-size: var(--bgc-text-sm); }
 .dock-recover summary { display: flex; align-items: center; justify-content: center; min-height: var(--bgc-target); color: var(--bgc-ink-soft); cursor: pointer; list-style: none; }
