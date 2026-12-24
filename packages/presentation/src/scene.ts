@@ -57,6 +57,9 @@ export interface Item {
   /** Dragging this picks up that item instead: a space that brings a stone from your supply, a bag that hands over a tile. If neither that
    * item nor the place it is dropped on has a move, this one's is played. */
   brings?: string;
+  /** The `select` that picking it up chooses, where a tap does something else: a point that takes the checker you chose, and holds others you
+   * may drag. Default: its own `select`. */
+  lifts?: string;
   /** Not drawn unless a hand holds it, and not there for others to see touched: the next tile in a bag, or an area that only takes a drop. */
   unseen?: boolean;
   /** A light piece, such as a card: it hangs from the finger and swings, and a flick towards a drop target throws it there. */

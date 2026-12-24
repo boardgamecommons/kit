@@ -1,8 +1,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { join } from 'node:path';
 import { createRng } from '@boardgamecommons/core';
 import hearts from '../src/index.ts';
-import { describeEvent } from '../ui/events.ts';
+import { loadUi } from '../../hex/test/load-model.ts';
+import type * as Events from '../ui/events.ts';
+
+const { describeEvent } = (await loadUi(join(import.meta.dirname, '../ui/events.ts'))) as typeof Events;
 
 const SEATS = ['s0', 's1', 's2', 's3'];
 const rng = createRng('hearts-test');

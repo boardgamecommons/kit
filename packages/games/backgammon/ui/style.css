@@ -1,0 +1,4 @@
+/* Backgammon paints its own table (art.ts). The shared frame shell comes from @boardgamecommons/presentation, as ui/main.css. */
+
+/* A checker lands in a round place. */
+.landing > span { border-radius: 50%; }

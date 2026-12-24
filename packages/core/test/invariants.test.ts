@@ -3,15 +3,18 @@ import { test } from 'node:test';
 import hearts from '@boardgamecommons/game-hearts';
 import hex from '@boardgamecommons/game-hex';
 import go from '@boardgamecommons/game-go';
+import backgammon from '@boardgamecommons/game-backgammon';
+import cribbage from '@boardgamecommons/game-cribbage';
 import loadedWords from '@boardgamecommons/game-loaded-words';
 import reversi from '@boardgamecommons/game-reversi';
+import spades from '@boardgamecommons/game-spades';
 import terraces from '@boardgamecommons/game-terraces';
 import {
   act, botMove, canonicalJson, createRng, frameFor, hostOf, playBots, replay, sha256Hex, startMatch, stateHash,
   type Game, type GameHost, type Json, type MatchInit, type SeatId,
 } from '../src/index.ts';
 
-const GAMES: Game[] = [hearts as unknown as Game, hex as unknown as Game, terraces as unknown as Game, go, reversi as unknown as Game, loadedWords as unknown as Game];
+const GAMES: Game[] = [hearts as unknown as Game, hex as unknown as Game, terraces as unknown as Game, go, reversi as unknown as Game, backgammon, spades as unknown as Game, cribbage as unknown as Game, loadedWords as unknown as Game];
 const seatsOf = (game: Game): SeatId[] => Array.from({ length: game.maxSeats }, (_, i) => `s${i}`);
 const seedHex = (suite: string, gameId: string, seed: number) => sha256Hex(`invariants:${suite}:${gameId}:${seed}`);
 const failCtx = (gameId: string, seed: number, seq: number, msg: string) => `[${gameId} seed=${seed} seq=${seq}] ${msg}`;
@@ -56,10 +59,12 @@ test('undo barriers: randomized undo restores stateHash before reveals and is re
         const next = applied.rec;
         const last = next.log.at(-1)!;
         const status = await host.status(next.state);
+        // Nobody can take back a roll they don't like, either.
+        const shut = Boolean(last.reveal || last.drew);
 
-        assert.equal(next.revealBarrierSeq, last.reveal ? next.seq : prevBarrier, failCtx(game.id, seed, next.seq, 'revealBarrierSeq mismatch'));
+        assert.equal(next.revealBarrierSeq, shut ? next.seq : prevBarrier, failCtx(game.id, seed, next.seq, 'revealBarrierSeq mismatch'));
         for (const viewer of [...seats, null]) {
-          const canUndoExpected: boolean = !status.outcome && viewer === picked.seat && !last.reveal;
+          const canUndoExpected: boolean = !status.outcome && viewer === picked.seat && !shut;
           assert.equal((await frameFor(host, next, viewer)).canUndo, canUndoExpected, failCtx(game.id, seed, next.seq, `canUndo mismatch for ${viewer}`));
         }
         const other = seats.find((s) => s !== picked.seat)!;
@@ -69,7 +74,7 @@ test('undo barriers: randomized undo restores stateHash before reveals and is re
           const refused = await act(host, next, picked.seat, { kind: 'undo' });
           assert.equal(refused.ok, false, failCtx(game.id, seed, next.seq, 'undo after outcome must be rejected'));
           rec = next;
-        } else if (last.reveal) {
+        } else if (shut) {
           const refused = await act(host, next, picked.seat, { kind: 'undo' });
           assert.equal(refused.ok, false, failCtx(game.id, seed, next.seq, 'undo after reveal barrier must be rejected'));
           assert.ok(!refused.ok && refused.error.length > 0, failCtx(game.id, seed, next.seq, 'reveal refusal must include a reason'));
@@ -95,8 +100,11 @@ test('undo barriers: randomized undo restores stateHash before reveals and is re
       assert.equal(replayed.hash, stateHash(rec.state), failCtx(game.id, seed, rec.seq, 'replay diverged after undo fuzzing'));
     }
 
-    assert.ok(sawAcceptedUndo, failCtx(game.id, 0, 0, 'never exercised an accepted undo'));
-    // Hex, Go and Reversi hide nothing.
+    // A turn of Backgammon throws the next player's dice, so it can't be undone. (Half a double could, but only a roll with over 1,200 ways
+    // to play it is played in halves.) In Spades every bid and card tells a partner something, so none can be taken back.
+    if (['backgammon', 'spades'].includes(game.id)) assert.equal(sawAcceptedUndo, false, failCtx(game.id, 0, 0, 'a final move was undone'));
+    else assert.ok(sawAcceptedUndo, failCtx(game.id, 0, 0, 'never exercised an accepted undo'));
+    // Hex, Go and Reversi hide nothing and have no dice.
     if (!['hex', 'go', 'reversi'].includes(game.id)) assert.ok(sawRevealBarrier, failCtx(game.id, 0, 0, 'never encountered a reveal barrier'));
   }
 });

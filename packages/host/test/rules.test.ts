@@ -169,7 +169,7 @@ const pool = createSandboxPool({ size: 1 });
 after(() => pool.close());
 const SLOW = new Set(['setup', 'bot']);
 
-for (const [name, seats] of [['hearts', 4], ['hex', 2], ['terraces', 2], ['go', 2], ['reversi', 2], ['loaded-words', 10]] as const) {
+for (const [name, seats] of [['hearts', 4], ['hex', 2], ['terraces', 2], ['go', 2], ['reversi', 2], ['backgammon', 2], ['spades', 4], ['cribbage', 2], ['loaded-words', 10]] as const) {
   test(`${name} answers every call the same on both hosts`, async () => {
     const rules = Buffer.from((await bundleGame(join(root, 'packages/games', name))).files['rules.js']).toString();
     const recorded: { call: RealmCall; value: string }[] = [];
@@ -220,3 +220,40 @@ for (const [name, seats] of [['hearts', 4], ['hex', 2], ['terraces', 2], ['go', 
     same((await post('/fresh', { bundle: rules, calls: recorded.map((r) => r.call) })).results);
   });
 }
+
+test('no roll of Backgammon has more ways to play it than the hosted limit has time for', async () => {
+  const rules = Buffer.from((await bundleGame(join(root, 'packages/games/backgammon'))).files['rules.js']).toString();
+  const men = (points: number[]) => {
+    const at: number[][] = Array.from({ length: 26 }, () => []);
+    points.forEach((point, id) => at[point].push(id));
+    return at;
+  };
+  // Double 1s with every checker by itself can be played in 2,140 ways, and without a few of them in 1,059, near the 1,200 one move may have.
+  const spread = [3, 4, 5, 7, 8, 10, 11, 13, 14, 16, 17, 19, 20, 22, 23];
+  const under = [3, 3, 3, 3, ...spread.slice(3, 14)];
+  const die = (value: number) => ({ sides: 6, value, kept: false, rolls: 1 });
+  const base = { seats: ['s0', 's1'], length: 1, score: [0, 0], game: 1, phase: 'move', turn: 0, cube: null, doubling: false, crawford: 'to come', passed: [], ready: [false, false], last: null, dice: [[die(1), die(1)], [die(1), die(1)]] };
+  const ask = async (op: string, args: object, cpuMs = 25) => {
+    const [{ outcome, ms }] = await calls([{ digest: 'backgammon', bundle: rules, op, argsJson: JSON.stringify(args), cpuMs }]);
+    assert.ok(outcome.ok, `${op}: ${outcome.ok || outcome.message}`);
+    return { value: JSON.parse(outcome.value), ms };
+  };
+  await ask('status', { state: { ...base, men: [men(spread), men(Array(15).fill(1))] } });
+  for (const [name, points, half] of [['played in halves', spread, 1], ['at once', under, undefined]] as const) {
+    let state: any = { ...base, men: [men([...points]), men(Array(15).fill(1))], ...(half ? { half } : {}) };
+    const most = { view: 0, apply: 0, bot: 0 };
+    let ways = 0;
+    do {
+      const seen = await ask('view', { state, seat: 's0' });
+      ways = Math.max(ways, seen.value.legalMoves.length);
+      const bot = await ask('bot', { state, seat: 's0', rngSeed: 'b', difficulty: 'hard' }, 1000);
+      const done = await ask('apply', { state, seat: 's0', move: seen.value.legalMoves.at(-1), rngSeed: 'a' });
+      assert.ok(done.value.ok, done.value.error);
+      most.view = Math.max(most.view, seen.ms);
+      most.bot = Math.max(most.bot, bot.ms);
+      most.apply = Math.max(most.apply, done.ms);
+      state = done.value.state;
+    } while (state.half);
+    console.log(`${name}: ${ways} ways, view ${most.view.toFixed(1)} and apply ${most.apply.toFixed(1)} of 25 ms, bot ${most.bot.toFixed(0)} of 1000 ms`);
+  }
+});

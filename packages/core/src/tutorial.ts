@@ -117,7 +117,20 @@ export async function playInLesson(host: GameHost, l: Lesson, move: Json, client
   if (res.duplicate) return { ok: true, lesson: l };
   if (!step.moves) return { ok: false, error: lessonOver(l) ? 'The lesson is over.' : READ_ON };
   if (!step.moves.some((m) => counts(m, move))) return { ok: false, error: step.instead ?? INSTEAD };
-  return { ok: true, lesson: await enter(host, l.tutorial, res.rec, l.step + 1) };
+  // The check has played every listed move that counts. One it never saw must not leave the learner with no way on.
+  const sure = step.moves.some((m) => jsonEqual(m, move)) || (await host.view(l.rec.state, learner(l.tutorial))).legalMoves.some((m) => jsonEqual(m, move));
+  const next = sure ? await enter(host, l.tutorial, res.rec, l.step + 1) : await enter(host, l.tutorial, res.rec, l.step + 1).catch(() => null);
+  if (!next || (!sure && !lessonOver(next) && l.tutorial.steps[next.step].moves && !(await movesOn(host, next)).length)) return { ok: false, error: step.instead ?? INSTEAD };
+  return { ok: true, lesson: next };
+}
+
+/** The moves that count now: the listed ones, and any the step names exactly that the rules take without listing. */
+async function movesOn(host: GameHost, l: Lesson): Promise<Json[]> {
+  const [wanted, you] = [l.tutorial.steps[l.step].moves ?? [], learner(l.tutorial)];
+  const listed = (await host.view(l.rec.state, you)).legalMoves;
+  const out = listed.filter((m) => wanted.some((w) => counts(w, m)));
+  for (const w of wanted) if (!out.some((m) => counts(w, m)) && (await act(host, l.rec, you, { kind: 'move', move: w })).ok) out.push(w);
+  return out;
 }
 
 export interface TutorialCheck {
@@ -128,7 +141,7 @@ export interface TutorialCheck {
   problems: string[];
 }
 
-/** Plays a tutorial every way a learner may, on the game's rules as they are now. Every way needs a move that counts, and every entry in
+/** Plays a tutorial every way its listed moves and its steps' own allow, on the game's rules as they are now. Every way needs a move that counts, and every entry in
  * `moves` must be playable on some way. `onStep` sees the learner's table at each step, for a test that everything `point` names is there. */
 export async function checkTutorial(host: GameHost, raw: unknown, onStep?: (frame: Frame, step: TutorialStep, index: number) => void | Promise<void>): Promise<TutorialCheck> {
   const problem = tutorialProblem(raw);
@@ -152,7 +165,7 @@ export async function checkTutorial(host: GameHost, raw: unknown, onStep?: (fram
           keep(await enter(host, tutorial, l.rec, i + 1));
           continue;
         }
-        const legal = frame.legalMoves.filter((m) => step.moves!.some((wanted) => counts(wanted, m)));
+        const legal = await movesOn(host, l);
         for (const wanted of step.moves) if (legal.some((m) => counts(wanted, m))) unplayed.delete(wanted);
         if (!legal.length) return failed(`${at}: none of the learner's moves is legal now, such as ${canonicalJson(step.moves[0])}. ${await refusal(host, l, step.moves[0])}`);
         for (const move of legal) {

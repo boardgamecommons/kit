@@ -31,6 +31,8 @@ export interface Status {
   teams?: Record<SeatId, string>;
   /** Seats that may write to their team alone now. */
   teamChat?: SeatId[];
+  /** The game takes moves it doesn't list (Game.allowsMove). For admission; no frame carries it. */
+  unlisted?: true;
 }
 
 export type HostView = Status & { view: Json; legalMoves: Json[]; tableBallot?: TableBallot };
@@ -38,7 +40,7 @@ export type HostView = Status & { view: Json; legalMoves: Json[]; tableBallot?: 
 /** The async face of a Game. Seeds cross the boundary as strings; the host builds the Rng. */
 export interface GameHost {
   setup(seats: SeatId[], rngSeed: string, options?: OptionValues): Promise<Json>;
-  apply(state: Json, seat: SeatId, move: Json, rngSeed: string): Promise<MoveResult<Json> & { legal: boolean; /** the rules used the rng */ drew?: true }>;
+  apply(state: Json, seat: SeatId, move: Json, rngSeed: string): Promise<MoveResult<Json> & { legal: boolean; /** the rules used the rng */ drew?: true; /** an unlisted move as the rules were given it, for the log */ move?: Json }>;
   view(state: Json, seat: SeatId | null): Promise<HostView>;
   status(state: Json): Promise<Status>;
   bot(state: Json, seat: SeatId, rngSeed: string, difficulty?: BotDifficulty): Promise<Json>;
@@ -48,6 +50,44 @@ export interface GameHost {
   secretAudiences?(state: Json): Promise<Record<string, SeatId[]>>;
 }
 
+/** The most a move that isn't listed may hold: values, counting objects and lists themselves, and characters in one text or name. */
+const MOVE_VALUES = 64;
+const MOVE_TEXT = 200;
+
+/** Whether an unlisted move is small, plain JSON. Anyone at a table can send anything, so a game is only asked about one that is. */
+function plainMove(move: unknown): boolean {
+  let left = MOVE_VALUES;
+  const plain = (v: unknown): boolean => {
+    if (--left < 0) return false;
+    if (v === null || typeof v === 'boolean') return true;
+    if (typeof v === 'number') return Number.isFinite(v);
+    if (typeof v === 'string') return v.length <= MOVE_TEXT;
+    if (typeof v !== 'object') return false;
+    if (Array.isArray(v)) return v.length <= left && v.every(plain);
+    const proto = Object.getPrototypeOf(v);
+    if (proto !== Object.prototype && proto !== null) return false;
+    const keys = Object.keys(v);
+    return keys.length <= left && keys.every((k) => k.length <= MOVE_TEXT && k !== '__proto__' && plain((v as Record<string, unknown>)[k]));
+  };
+  return plain(move);
+}
+
+/** An unlisted move the game takes, as the text of it reads back, or null. The rules and the log get that copy, so a -0, which text can't hold,
+ * is a 0 from the start. The game is asked with a copy of what the seat sees, so its answer can't tell the player more than that, and nothing
+ * it does to the copies reaches the match. */
+function allowed(game: Game, state: Json, seat: SeatId, move: Json): { move: Json } | null {
+  if (!game.allowsMove || !plainMove(move) || !game.activeSeats(state).includes(seat)) return null;
+  const text = JSON.stringify(move);
+  const view = JSON.parse(JSON.stringify(game.projectView(state, seat)));
+  try {
+    return game.allowsMove(view, seat, JSON.parse(text)) === true ? { move: JSON.parse(text) } : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Said when the rules allowed a move they can't play, in place of their own words. */
+const BROKEN = "The game's rules allowed this move and then could not play it.";
 const NOT_LEGAL = 'That move is not one of your legal moves right now.';
 
 /** The same rng, telling `used` when it is asked for anything. */
@@ -78,6 +118,7 @@ export function callGame(game: Game, op: string, a: any): Json {
     }
     if (game.teams) res.teams = game.teams(state);
     if (game.teamChat) res.teamChat = game.teamChat(state);
+    if (game.allowsMove) res.unlisted = true;
     const problem = teamsProblem(res.teams, res.teamChat) ?? outcomeProblem(res.outcome);
     if (problem) throw new Error(problem);
     return res;
@@ -91,19 +132,24 @@ export function callGame(game: Game, op: string, a: any): Json {
     }
     case 'apply': {
       const legalMoves = game.getLegalMoves(a.state, a.seat);
-      const legal = legalMoves.some((m) => jsonEqual(m, a.move));
+      const listed = legalMoves.some((m) => jsonEqual(m, a.move));
+      const taken = listed ? null : allowed(game, a.state, a.seat, a.move);
+      const legal = listed || taken !== null;
       let res: MoveResult<Json>;
       let drew = false;
       try {
-        res = game.applyMove(a.state, a.seat, a.move, watched(createRng(a.rngSeed), () => (drew = true)));
+        res = game.applyMove(a.state, a.seat, taken ? taken.move : a.move, watched(createRng(a.rngSeed), () => (drew = true)));
       } catch (e) {
         // A malformed move may trip the game's code; that is just an illegal move. A legal move that throws
         // is a game fault or a sandbox limit (stack, CPU, memory), which must reach the caller as such.
-        if (legal) throw e;
+        if (listed) throw e;
+        if (legal) throw new Error(BROKEN);
         res = { ok: false, error: NOT_LEGAL };
       }
       if (!legal) return { ok: false, legal, error: !res.ok && typeof res.error === 'string' && res.error.trim() ? res.error : NOT_LEGAL };
-      return { ...res, legal, ...(drew ? { drew } : {}) } as unknown as Json;
+      // A player can try a million of these, looking for one whose failure tells them something.
+      if (!listed && !res.ok) throw new Error(BROKEN);
+      return { ...res, legal, ...(drew ? { drew } : {}), ...(taken ? { move: JSON.parse(JSON.stringify(taken.move)) } : {}) } as unknown as Json;
     }
     case 'view': {
       const tableBallot = a.seat === null ? game.tableBallot?.(a.state) : null;
@@ -206,7 +252,7 @@ export async function act(host: GameHost, rec: MatchRecord, seat: SeatId, action
   const seq = rec.seq + 1;
   const res = await host.apply(rec.state, seat, action.move, moveSeed(rec.seed, seq));
   if (!res.ok) return { ok: false, error: res.error };
-  const entry: LogEntry = { seq, seat, move: action.move, events: [...extraEvents, ...res.events], reveal: !!res.reveal, ...(res.drew ? { drew: true } : {}) };
+  const entry: LogEntry = { seq, seat, move: res.move ?? action.move, events: [...extraEvents, ...res.events], reveal: !!res.reveal, ...(res.drew ? { drew: true } : {}) };
   if (action.clientMoveId) entry.clientMoveId = action.clientMoveId;
   return {
     ok: true,
