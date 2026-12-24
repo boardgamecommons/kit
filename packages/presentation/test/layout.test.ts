@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { handLayout, hexLayout } from '../src/layout.ts';
+import { fitBounds, handLayout, hexLayout, hexPoint } from '../src/layout.ts';
 
 test('a hand is centred, keeps its order and never leaves its width, from 0 to 20 cards', () => {
   const card = { w: 80, h: 110 };
@@ -39,4 +39,29 @@ test('hex targets tile the board: neighbours touch and none overlap, whichever w
       assert.ok(Math.abs(Math.hypot(bx - ax, by - ay) - 20 * Math.sqrt(3)) < 1e-9, `${top}: ${q},${r} is one step away`);
     }
   }
+});
+
+test('hexPoint matches hexLayout corners for pointy-top hexes', () => {
+  const opts = { radius: 40, x: 300, y: 200, top: 'pointy' as const };
+  const hex = hexLayout(opts);
+  const corners = hex.corners(1, -1);
+  // Centre of (1, -1) in integer sub-grid is cx = 2*1 + (-1) = 1, cy = 3*(-1) = -3
+  const offsets: [number, number][] = [[0, -2], [1, -1], [1, 1], [0, 2], [-1, 1], [-1, -1]];
+  for (let i = 0; i < 6; i++) {
+    const [px, py] = hexPoint(1 + offsets[i][0], -3 + offsets[i][1], opts);
+    assert.ok(Math.abs(px - corners[i][0]) < 1e-6 && Math.abs(py - corners[i][1]) < 1e-6, `corner ${i} matches`);
+  }
+});
+
+test('fitBounds centres a dynamic grid inside the viewport and clamps to maxCell', () => {
+  const small = fitBounds({ minX: 0, maxX: 0, minY: 0, maxY: 0 }, { x: 0, y: 0, w: 600, h: 400, maxCell: 90 });
+  assert.equal(small.cell, 90);
+  const box = small.at(0, 0);
+  assert.equal(box.x, 255);
+  assert.equal(box.y, 155);
+
+  const wide = fitBounds({ minX: -2, maxX: 3, minY: -1, maxY: 1 }, { x: 10, y: 20, w: 620, h: 420, pad: 10, maxCell: 120 });
+  assert.equal(wide.cell, 100);
+  assert.equal(wide.at(-2, -1).x, 20);
+  assert.equal(wide.at(3, 1).x + wide.cell, 620);
 });
