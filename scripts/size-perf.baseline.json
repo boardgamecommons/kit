@@ -1,18 +1,18 @@
 {
-  "commit": "fa23cc8",
+  "commit": "c515180",
   "sizeHeadroomPct": 5,
   "perfHeadroomMultiplier": 4,
   "tarballs": {
     "core": { "bytes": 32285, "budgetBytes": 33900 },
-    "tabletop": { "bytes": 7030, "budgetBytes": 7382 },
+    "tabletop": { "bytes": 9470, "budgetBytes": 9944 },
     "sandbox": { "bytes": 7396, "budgetBytes": 7766 },
-    "runtime": { "bytes": 327622, "budgetBytes": 344004 },
-    "cli": { "bytes": 373613, "budgetBytes": 392294 },
-    "presentation": { "bytes": 107445, "budgetBytes": 112818 },
-    "shell": { "bytes": 199084, "budgetBytes": 209039 },
-    "host": { "bytes": 250144, "budgetBytes": 262652 }
+    "runtime": { "bytes": 327621, "budgetBytes": 344003 },
+    "cli": { "bytes": 374317, "budgetBytes": 393033 },
+    "presentation": { "bytes": 112010, "budgetBytes": 117611 },
+    "shell": { "bytes": 199083, "budgetBytes": 209038 },
+    "host": { "bytes": 250142, "budgetBytes": 262650 }
   },
-  "tarballsTotal": { "bytes": 1304619, "budgetBytes": 1369850 },
+  "tarballsTotal": { "bytes": 1312324, "budgetBytes": 1377941 },
   "webDist": {
     "app.css": { "rawBytes": 91855, "gzipBytes": 14413, "rawBudgetBytes": 96448, "gzipBudgetBytes": 15134 },
     "app.js": { "rawBytes": 480119, "gzipBytes": 148918, "rawBudgetBytes": 504125, "gzipBudgetBytes": 156364 },
@@ -29,7 +29,7 @@
     "voice/worker.js.LEGAL.txt": { "rawBytes": 218, "gzipBytes": 179, "rawBudgetBytes": 229, "gzipBudgetBytes": 188 }
   },
   "webDistTotal": { "rawBytes": 727815, "gzipBytes": 227518, "rawBudgetBytes": 764206, "gzipBudgetBytes": 238894 },
-  "a1": { "shellJsCssGzipBytes": 163331, "shellJsCssGzipBudgetBytes": 171498, "tableJsCssGzipBytes": 311738, "tableJsCssGzipBudgetBytes": 327325 },
+  "a1": { "shellJsCssGzipBytes": 163331, "shellJsCssGzipBudgetBytes": 171498, "tableJsCssGzipBytes": 313424, "tableJsCssGzipBudgetBytes": 329096 },
   "perf": {
     "sandboxNormalCallMs": { "p50": 0.833, "p95": 1.039, "opsPerSec": 1200.5, "p95Budget": 10 },
     "sandboxLoopKillMs": { "p50": 26.603, "p95": 26.671, "opsPerSec": 37.6, "p95Budget": 150 },
