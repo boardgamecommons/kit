@@ -496,6 +496,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
 
   const handleIncomingReaction = useCallback((event: ReactionEvent) => {
     if (chatViewStateRef.current.chatMuted || chatViewStateRef.current.isHidden(event.seat)) return;
+    port.current?.postMessage({ t: 'reaction', seat: event.seat, reaction: event.reaction } satisfies ToHands);
     setReactionToast(event);
     if (reactionTimerRef.current) clearTimeout(reactionTimerRef.current);
     reactionTimerRef.current = setTimeout(() => {
