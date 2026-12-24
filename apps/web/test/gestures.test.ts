@@ -50,11 +50,17 @@ test('a shake is felt at the other player’s table, and leaves every piece wher
         ana.on('websocket', (ws) => ws.on('framesent', (f) => void sent.push(JSON.parse(String(f.payload)))));
         for (const page of [ana, ben]) await page.goto(table.joinUrl);
         for (const page of [ana, ben]) await canvas(page).waitFor();
-        await ben.waitForTimeout(1500); // the deal is over
         // The pieces as drawn, and where each can be pressed. The figures beside them are never quite still.
         const picture = (page: Page) => game(page).locator('.stage').evaluate((el) =>
           (el.querySelector('canvas.stage-paint') as HTMLCanvasElement).toDataURL() + JSON.stringify([...el.querySelectorAll('.mirror-target')].map((t) => t.getBoundingClientRect())));
-        const before = await picture(ben);
+        // The deal is over once nothing has moved for a while. A slow machine takes longer over it.
+        let before = '';
+        await until(ben, 'finished dealing', async () => {
+          const was = before;
+          before = await picture(ben);
+          if (before !== was) await ben.waitForTimeout(600);
+          return before === was;
+        });
 
         await openDrawer(ana);
         await ana.locator('[data-testid=shake-table]').click();
@@ -63,8 +69,7 @@ test('a shake is felt at the other player’s table, and leaves every piece wher
         await until(ana, 'shaken too', async () => (await shook(ana)) === 's0:moved');
         await game(ben).locator('[data-live-announcer=hands]', { hasText: 'Ana shook the table' }).waitFor({ state: 'attached' });
         await during;
-        await ben.waitForTimeout(1800);
-        assert.ok((await picture(ben)) === before, `${name}: the table looks as it did`);
+        await until(ben, `as it was again at ${name}`, async () => (await picture(ben)) === before);
         if (name === 'hearts') {
           // The table's edge, drawn outwards.
           await ana.locator('button.drawer-toggle').click();
