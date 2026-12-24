@@ -74,9 +74,12 @@ export type ToShell =
   | { t: 'contrast'; contrast: 'more' | 'standard' }
   | { t: 'audio'; audio: AudioSettings }
   | { t: 'graphics'; graphics: GraphicsTier }
+  /** `catchUp` says this game sends `catch-up`. The shell shows bots' moves one at a time only to a game that does. */
+  | { t: 'ready'; v?: number; catchUp?: true }
+  /** The player touched the table or pressed a key: show any moves still waiting their turn now. */
+  | { t: 'catch-up' }
   /** The answer to `story`. Null when the game has none to tell. */
   | ({ t: 'story' } & StoryAnswer)
-  | { t: 'ready'; v?: number }
   | { t: 'shown'; seq: number }
   | { t: 'size'; height: number; viewport?: number };
 
@@ -155,7 +158,9 @@ export function connectToShell(onFrame: (msg: ToGame) => void): Promise<ShellBri
         requestAnimationFrame(report);
       };
       // With no version in common, the game names its own newest, and the shell says the game needs an update.
-      send({ t: 'ready', v: agreeProtocol(HOST_PROTOCOL_VERSIONS, (e.data as Init).versions) ?? Math.max(...HOST_PROTOCOL_VERSIONS) });
+      send({ t: 'ready', v: agreeProtocol(HOST_PROTOCOL_VERSIONS, (e.data as Init).versions) ?? Math.max(...HOST_PROTOCOL_VERSIONS), catchUp: true });
+      // Sent on the way down, so the newest table is under the pointer before the click lands on it.
+      for (const type of ['pointerdown', 'keydown']) addEventListener(type, () => send({ t: 'catch-up' }), { capture: true, passive: true });
       // A game laid out for its viewport reports its frame height and keeps the full-viewport table (ADR 0005 (b)5); one whose content is taller gets the flow layout, sized to the content.
       new ResizeObserver(report).observe(document.body);
       resolve({

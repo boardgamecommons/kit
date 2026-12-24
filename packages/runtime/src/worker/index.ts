@@ -3,9 +3,9 @@
 // own SQLite storage after every accepted action, talks to seats over hibernatable WebSockets, and runs the
 // rules through env.SANDBOX (a Node function in the control plane). No timers: the turn clock is an alarm.
 import { DurableObject } from 'cloudflare:workers';
-import { CHAT_HISTORY_LIMIT, CHAT_MAX_LENGTH, REACTION_IDS, act, botMove, frameFor, frameFromView, playBotsWithStatus, startMatch, stateHash } from '@boardgamecommons/core';
+import { CHAT_HISTORY_LIMIT, CHAT_MAX_LENGTH, REACTION_IDS, act, botMove, frameFor, frameFromView, startMatch, stateHash } from '@boardgamecommons/core';
 import type { Action, BotDifficulty, ChatMessage, ChatSettings, ClientMessage, Frame, GameEvent, GameHost, Json, LobbyState, MatchRecord, OptionValues, ReactionId, SeatId, ServerMessage, Status } from '@boardgamecommons/core';
-import { createRoomReplay, type RoomReplay } from '@boardgamecommons/core/room';
+import { createRoomReplay, passedFrame, playBotsInSteps, type RoomReplay } from '@boardgamecommons/core/room';
 import { seatLabel } from '../catalog.ts';
 import { ChatCheckError, chatCheckerFrom, type ChatCheckEnv } from '../chat-check.ts';
 import { isRefused } from '../filter.ts';
@@ -333,13 +333,14 @@ export class MatchRoom extends DurableObject<Env> {
     };
   }
 
-  /** Bots move until a human must act. A bot the sandbox refuses stalls the table rather than losing the human's move. */
-  async bots(host: GameHost, rec: MatchRecord, initialStatus?: Status): Promise<{ rec: MatchRecord; status?: Status }> {
+  /** Bots move until a human must act. A bot the sandbox refuses stalls the table rather than losing the human's move.
+   * `steps` is the match before them and after each of their moves. */
+  async bots(host: GameHost, rec: MatchRecord, initialStatus?: Status): Promise<{ rec: MatchRecord; status?: Status; steps: MatchRecord[] }> {
     try {
-      return await playBotsWithStatus(host, rec, MAX_BOT_MOVES, initialStatus);
+      return await playBotsInSteps(host, rec, MAX_BOT_MOVES, initialStatus);
     } catch (e) {
       this.log('bots-stalled', { seq: rec.seq, ...fault(e) });
-      return { rec, status: initialStatus };
+      return { rec, status: initialStatus, steps: [rec] };
     }
   }
 
@@ -582,7 +583,7 @@ export class MatchRoom extends DurableObject<Env> {
     const settled = await this.bots(host, res.rec);
     await this.commitWithTimeouts(host, rec, settled.rec, settled.status, undefined, { clear: [seat] });
     this.closeSeat(seat, closeReason);
-    await this.broadcast(host, rec, settled.rec);
+    await this.broadcastSteps(host, rec, settled.steps);
     return { ok: true as const, seq: settled.rec.seq, bots: settled.rec.bots };
   }
 
@@ -735,7 +736,20 @@ export class MatchRoom extends DurableObject<Env> {
       .map((r: any) => ({ id: String(r.id), seat: String(r.seat), text: String(r.text), ts: Number(r.ts) }));
   }
 
-  async broadcast(host: GameHost, prev: MatchRecord | null, next: MatchRecord) {
+  /** One frame for each step from `prev`, so a table can show the bots' moves one at a time. The last step is the match as it
+   * is saved. A seat whose view of a step fails misses that frame, sees that the next does not follow on, and syncs. */
+  async broadcastSteps(host: GameHost, prev: MatchRecord, steps: MatchRecord[]) {
+    let from = prev;
+    for (const step of steps.slice(0, -1)) {
+      try {
+        await this.broadcast(host, from, step, true);
+      } catch {}
+      from = step;
+    }
+    await this.broadcast(host, from, steps.at(-1)!);
+  }
+
+  async broadcast(host: GameHost, prev: MatchRecord | null, next: MatchRecord, passed = false) {
     const bySeat = new Map<SeatId | null, WebSocket[]>();
     for (const ws of this.ctx.getWebSockets() as WebSocket[]) {
       const { seat } = (ws as any).deserializeAttachment() as { seat: SeatId | null };
@@ -753,9 +767,9 @@ export class MatchRoom extends DurableObject<Env> {
       prev.log.every((entry, i) => next.log[i] === entry);
     const results = await Promise.allSettled(
       Array.from(bySeat, async ([seat, sockets]) => {
-        const msg: ServerMessage = delta
-          ? { t: 'frame', frame: await this.makeFrame(host, next, seat, serverNowMs, { logAfterSeq: prev!.seq }), logFromSeq: prev!.seq }
-          : { t: 'frame', frame: await this.makeFrame(host, next, seat, serverNowMs) };
+        const made = await this.makeFrame(host, next, seat, serverNowMs, delta ? { logAfterSeq: prev!.seq } : undefined);
+        const frame = passed ? passedFrame(made) : made;
+        const msg: ServerMessage = delta ? { t: 'frame', frame, logFromSeq: prev!.seq } : { t: 'frame', frame };
         return { sockets, payload: JSON.stringify(msg) };
       }),
     );
@@ -1124,7 +1138,7 @@ export class MatchRoom extends DurableObject<Env> {
         }
         const settled = await this.bots(host, next, status);
         await this.commitWithTimeouts(host, rec, settled.rec, settled.status, initialStatus, { clear: clearedTimeouts });
-        await this.broadcast(host, rec, settled.rec);
+        await this.broadcastSteps(host, rec, settled.steps);
         return Response.json({ seq: settled.rec.seq });
       }
       if (op === 'seatname') {
@@ -1489,7 +1503,7 @@ export class MatchRoom extends DurableObject<Env> {
       const timeoutUpdates = action.kind === 'move' ? { clear: [seat] } : undefined;
       const settled = await this.bots(host, res.rec);
       await this.commitWithTimeouts(host, rec, settled.rec, settled.status, undefined, timeoutUpdates);
-      await this.broadcast(host, rec, settled.rec);
+      await this.broadcastSteps(host, rec, settled.steps);
       const ms = Date.now() - now;
       const slow = ms > SLOW_MOVE_MS;
       this.log(slow ? 'slow-move' : 'move', { op: action.kind, seq: settled.rec.seq, botMoves: settled.rec.log.length - res.rec.log.length, ms });
@@ -1579,7 +1593,7 @@ export class MatchRoom extends DurableObject<Env> {
           return;
         }
         await this.commitWithTimeouts(host, rec, settled.rec, settled.status, initialStatus, { record: recordedTimeouts });
-        await this.broadcast(host, rec, settled.rec);
+        await this.broadcastSteps(host, rec, settled.steps);
       } catch (e) {
         this.log('turn-clock-failed', { seq: rec.seq, ...fault(e) });
         if (!this.meta?.revoked) {
