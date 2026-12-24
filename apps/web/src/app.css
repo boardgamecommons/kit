@@ -716,6 +716,18 @@ html.immersive .top .help-nav {
 }
 html.immersive .top .settings-label,
 html.immersive .top .help-nav-label { display: none; }
+/* A finished game has the most to put in the header. Help and Rate step back, so Settings stays on the screen: the summary
+ * holds the rating too, and Help is there while it is open. */
+@media (max-width: 719px) {
+  html.immersive .top .drawer-toggle .toggle-pill,
+  html.immersive .top:has(.view-summary-btn) :is(.help-nav, .view-summary-full) { display: none; }
+  html.immersive .top .view-summary-short { display: inline; }
+  /* Beside the turn buttons too, the result has room for its dot alone, so only a screen reader gets it here. */
+  html.immersive .top:has(.view-summary-btn):has(.actionbar) .banner { position: absolute; width: 1px; height: 1px; min-width: 0; padding: 0; overflow: hidden; clip-path: inset(50%); }
+}
+@media (max-width: 359px) {
+  html.immersive .top:has(.view-summary-btn) .banner { position: absolute; width: 1px; height: 1px; min-width: 0; padding: 0; overflow: hidden; clip-path: inset(50%); }
+}
 @media (min-width: 720px) {
   html.immersive .drawer-toggle .icon-btn-label { display: inline; }
   html.immersive .drawer-toggle .toggle-pill { display: none; }
@@ -725,6 +737,12 @@ html.immersive .top .help-nav-label { display: none; }
   html.immersive .top .help-nav-label { display: inline; }
   html.immersive .icon-btn[data-tooltip]:hover::after,
   html.immersive .icon-btn[data-tooltip]:focus-visible::after { display: none; }
+}
+@media (min-width: 720px) and (max-width: 1099px) {
+  html.immersive .top:has(.view-summary-btn) .settings summary,
+  html.immersive .top:has(.view-summary-btn) .help-nav { width: var(--bgc-target); padding: 0; }
+  html.immersive .top:has(.view-summary-btn) :is(.settings-label, .help-nav-label, .view-summary-full) { display: none; }
+  html.immersive .top .view-summary-short { display: inline; }
 }
 @media (min-width: 1024px) {
   html.immersive .side-close { display: none; }

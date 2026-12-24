@@ -8,7 +8,7 @@
     "sandbox": { "bytes": 7396, "budgetBytes": 7766 },
     "runtime": { "bytes": 285429, "budgetBytes": 299701 },
     "cli": { "bytes": 371401, "budgetBytes": 389972 },
-    "presentation": { "bytes": 92866, "budgetBytes": 97509 },
+    "presentation": { "bytes": 93764, "budgetBytes": 97509 },
     "shell": { "bytes": 126678, "budgetBytes": 133012 },
     "host": { "bytes": 248327, "budgetBytes": 260744 }
   },
