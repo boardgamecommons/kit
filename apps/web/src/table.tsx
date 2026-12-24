@@ -3,9 +3,9 @@
 // The table fills the viewport and never scrolls (ADR 0005 (b)5); seats, moves and invite live in a drawer.
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
-import { withNames, CHAT_HISTORY_LIMIT, CHAT_MAX_LENGTH, HOST_PROTOCOL_VERSIONS, INIT, SEAT_SHAPES, agreeProtocol, figureOf, legalIndex, type ChangedOption, type ChatMessage, type ChatSettings, type ClientMessage, type Frame, type GameEvent, type HudInfo, type HudTool, type Init, type Json, type LobbyState, type Platform, type ReactionEvent, type ReactionId, type ServerMessage, type ToFrame, type ToGame, type ToShell } from '@boardgamecommons/core';
+import { withNames, CHAT_HISTORY_LIMIT, CHAT_MAX_LENGTH, HOST_PROTOCOL_VERSIONS, INIT, SEAT_SHAPES, agreeProtocol, figureOf, legalIndex, type ChangedOption, type ChatMessage, type ChatSettings, type FigureId, type ClientMessage, type Frame, type GameEvent, type HudInfo, type HudTool, type Init, type Json, type LobbyState, type Platform, type ReactionEvent, type ReactionId, type ServerMessage, type ToFrame, type ToGame, type ToShell } from '@boardgamecommons/core';
 import { isLesson, isLocal, serveGame, shortId, type TableSocket } from './local/room.ts';
-import { SEAT_LOST, api, apiUrl, asTester, isStorageFailed, joinTable, openSocket, removeSeat, saveSettings, seatLost, settings, updateSeatMeta, type ApiError } from './store.ts';
+import { SEAT_LOST, api, apiUrl, asTester, isStorageFailed, joinTable, myFigure, openSocket, rememberFigure, removeSeat, saveSettings, seatLost, settings, updateSeatMeta, type ApiError } from './store.ts';
 import { arrivalTitle } from './arrival.tsx';
 import { LessonPanel } from './lesson.tsx';
 import { isCapError, RecoveryPanel } from './recovery.tsx';
@@ -15,7 +15,7 @@ import { onFrame, onKeep, posted, type Picked } from './pick.ts';
 import { createPace, type Pace } from './pace.ts';
 import { mergeFrameMessage, mergeSpectatorFrame, shouldAckMove } from './frame-sync.ts';
 import { describe } from './log.ts';
-import { SeatFigure } from './seat-figure.tsx';
+import { FigureChoice, SeatFigure } from './seat-figure.tsx';
 import { TurningPoints, useStory } from './end-story.tsx';
 import { GameFrame } from './game-frame.tsx';
 import { buildStandings, computeMatchResult, formatDuration, outcomeLabel } from './match-summary.ts';
@@ -27,6 +27,9 @@ import { ChangedOptions, optionsText } from './options.tsx';
 import { ChatSwitches, PersonActions, PersonName, ReportButton, usePeople } from './people.tsx';
 import { ReplayBar, type ReplaySpeed } from './replay-bar.tsx';
 import { MOVE_LOG_PAGE_SIZE, queryMoveLog, type LogSortOrder, type PublicLogEntry } from './move-log.ts';
+
+/** A table takes five changes of figure in ten seconds, so a player trying them all sends only the latest, this far apart. */
+const FIGURE_GAP_MS = 2200;
 
 const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 const REACTION_TOAST_MS = 3000;
@@ -645,6 +648,28 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
     if (frame) setPicked((was) => onFrame(was, frame));
   }, [frame]);
   const { pending, lapsed } = frame ? posted(onFrame(picked, frame), frame) : { pending: null };
+  const ownSeat = token === null || shared ? null : (frame ?? lobby)?.seat ?? null;
+  const figureSend = useRef({ next: 0, timer: 0 });
+  const chooseFigure = (figure: FigureId) => {
+    rememberFigure(figure);
+    const at = figureSend.current;
+    clearTimeout(at.timer);
+    at.timer = window.setTimeout(() => {
+      at.next = Date.now() + FIGURE_GAP_MS;
+      send({ t: 'figure', figure });
+    }, isLocal(tableId) ? 0 : Math.max(0, at.next - Date.now()));
+  };
+  useEffect(() => () => clearTimeout(figureSend.current.timer), []);
+  // A rematch seats a player without asking, so the table may not know their figure yet. It is told once, on arrival: a figure that the table
+  // drops later stays dropped. A device that people share has none of its own.
+  const arrived = useRef(false);
+  const missing = ownSeat !== null && !(frame ?? lobby)!.figures?.[ownSeat] && !(frame ?? lobby)!.bots.includes(ownSeat);
+  useEffect(() => {
+    if (ownSeat === null || arrived.current) return;
+    arrived.current = true;
+    const figure = myFigure();
+    if (missing && figure) send({ t: 'figure', figure });
+  }, [ownSeat, missing, send]);
   const lobbyOpenSeats = lobby ? lobby.seats.filter((s) => !lobby.bots.includes(s) && !lobby.seatNames[s]).length : 0;
   // The frame is newer than the table's details, which are fetched again after it: it already names whoever just joined.
   const openSeats = lobby ? lobbyOpenSeats
@@ -1930,7 +1955,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
                       >
                         <div className="seat-head">
                           <span className="shape" aria-hidden="true">{SEAT_SHAPES[i % SEAT_SHAPES.length]}</span>
-                          {drawerOpen && (bot || occupied) && <SeatFigure id={figureOf(seatList, seat)} place={i} bot={bot} />}
+                          {drawerOpen && (bot || occupied) && <SeatFigure id={figureOf(seatList, seat, (frame ?? lobby)?.figures)} place={i} bot={bot} />}
                           {isOther ? (
                             <span className="who">
                               <PersonName name={seatLabel} testId={`person-${seat}`} controls={`person-${personKey}`} open={openPerson === personKey} onToggle={() => setOpenPerson((k) => (k === personKey ? null : personKey))} />
@@ -1967,6 +1992,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
                             </button>
                           )}
                         </div>
+                        {drawerOpen && !bot && seat === ownSeat && <FigureChoice id={figureOf(seatList, seat, (frame ?? lobby)?.figures)} place={i} onChoose={chooseFigure} />}
                         {isOther && openPerson === personKey && <PersonActions id={`person-${personKey}`} name={seatLabel} seat={seat} people={people} />}
                         {canExpelSeat && (
                           <div className="seat-expel">
@@ -2470,7 +2496,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
                             <td>
                               <span className="summary-player">
                                 <span className="shape" aria-hidden="true">{SEAT_SHAPES[row.seatIndex % SEAT_SHAPES.length]}</span>
-                                <SeatFigure id={figureOf(frame.seats, row.seat)} place={row.seatIndex} bot={isBot} act={row.isWinner ? 'win' : 'lose'} />
+                                <SeatFigure id={figureOf(frame.seats, row.seat, frame.figures)} place={row.seatIndex} bot={isBot} act={row.isWinner ? 'win' : 'lose'} />
                                 <span className="summary-player-name">{label}</span>
                                 {row.isWinner && <span className="summary-winner-pill">Winner</span>}
                               </span>
@@ -2506,6 +2532,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
             lobby={leftBots ? { ...lobby, bots: leftBots } : lobby}
             nickname={nickname}
             token={token}
+            onFigure={chooseFigure}
             inert={overlayDrawer}
             actions={leftTable || revokedReason ? <a className="btn secondary" href="/queue">Back to your queue</a>
               : leaveConfirm ? (
@@ -2656,13 +2683,14 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
 const isLobbyHost = (lobby: LobbyState, seat = lobby.seat) => seat !== null && seat === lobby.seats.find((s) => !lobby.bots.includes(s));
 
 /** The table before its match: who has joined, and the invite for the rest. The match starts when every seat is filled. */
-function WaitingLobby({ tableId, gameTitle, changed, lobby, nickname, token, actions, inert }: {
+function WaitingLobby({ tableId, gameTitle, changed, lobby, nickname, token, onFigure, actions, inert }: {
   tableId: string;
   gameTitle: string | null;
   changed: ChangedOption[] | undefined;
   lobby: LobbyState;
   nickname: string;
   token: string | null;
+  onFigure: (id: FigureId) => void;
   actions: ReactNode;
   inert: boolean;
 }) {
@@ -2686,7 +2714,7 @@ function WaitingLobby({ tableId, gameTitle, changed, lobby, nickname, token, act
               style={{ '--seat': `var(--bgc-seat-${i % SEAT_SHAPES.length})` } as CSSProperties}
             >
               <span className="lobby-shape" aria-hidden="true">{SEAT_SHAPES[i % SEAT_SHAPES.length]}</span>
-              {(bot || joined) && <SeatFigure id={figureOf(lobby.seats, seat)} place={i} bot={bot} act={bot ? undefined : 'wave'} />}
+              {(bot || joined) && <SeatFigure id={figureOf(lobby.seats, seat, lobby.figures)} place={i} bot={bot} act={bot ? undefined : 'wave'} />}
               <span className="lobby-seat-name">
                 {bot ? `Bot ${lobby.bots.indexOf(seat) + 1}` : mine ? `${joined || nickname || 'You'} (you)` : joined || 'Open seat'}
               </span>
@@ -2696,6 +2724,7 @@ function WaitingLobby({ tableId, gameTitle, changed, lobby, nickname, token, act
         })}
       </ul>
       <Invite tableId={tableId} info={{ seats }} gameTitle={gameTitle} />
+      {token !== null && lobby.seat && <FigureChoice id={figureOf(lobby.seats, lobby.seat, lobby.figures)} place={lobby.seats.indexOf(lobby.seat)} onChoose={onFigure} />}
       <div className="lobby-actions">{actions}</div>
     </section>
   );

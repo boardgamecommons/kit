@@ -1054,6 +1054,9 @@ html.immersive .side .invite .url, html.immersive .side .invite .invite-status {
 .seats .shape { color: var(--seat); font-size: 1.05em; flex: none; }
 .seat-figure { --tone: var(--seat); --deep: color-mix(in srgb, var(--seat) 38%, #0b0f0d); flex: none; width: 40px; height: 50px; }
 .seat-figure svg { display: block; width: 100%; height: 100%; overflow: visible; transform: translateY(-9%); }
+.figure-choice > div { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: var(--bgc-space-2); margin: var(--bgc-space-2) 0 var(--bgc-space-4); }
+.figure-choice > div > button { flex-direction: column; gap: 2px; padding: var(--bgc-space-2) 4px; font-size: var(--bgc-text-sm); }
+.figure-choice > div > button[aria-pressed="true"] { border-color: var(--shell-accent, var(--bgc-accent)); box-shadow: inset 0 0 0 1px var(--shell-accent, var(--bgc-accent)); }
 .seat-figure :is(.ring, .talk) { display: none; }
 .seats .who { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
 .seats li[data-bot="true"] .who { font-weight: 600; }

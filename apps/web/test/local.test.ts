@@ -607,3 +607,29 @@ test("a view that fails after the player's move leaves the bots to move, and the
     }
   });
 });
+
+test("a player's figure is theirs at a table on the device, and changes there too", async () => {
+  await withStack(async (stack) => {
+    const { linkToken } = await push(stack, `${root}/packages/games/hex`);
+    const b = await browser();
+    try {
+      const page = await (await b.newContext({ reducedMotion: 'reduce' })).newPage();
+      const errors = watch(page);
+      await page.goto(stack.shellUrl);
+      await page.evaluate(() => localStorage.setItem('bgc:figure', 'vigil'));
+      await withKit(page);
+      const { tableId } = await kit(page, 'startLocalTable', { linkToken, seats: 2, nickname: 'Ada' });
+      await page.goto(`${stack.shellUrl}/t/${tableId}`);
+      const board = page.frameLocator('iframe[data-testid=game-frame]');
+      await board.locator('.figure[data-figure=vigil]').waitFor();
+      await page.locator('[aria-controls=table-drawer]').click();
+      await page.getByTestId('change-figure').click();
+      await page.getByTestId('figure-ante').click();
+      await board.locator('.figure[data-figure=ante]').waitFor();
+      assert.equal(await board.locator('.figure[data-figure=vigil]').count(), 0);
+      assert.deepEqual(errors, []);
+    } finally {
+      await b.close();
+    }
+  });
+});

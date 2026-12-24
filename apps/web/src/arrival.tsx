@@ -4,7 +4,7 @@ import { useContext, useEffect, useRef, useState, type FormEvent } from 'react';
 import { ChangedOptions } from './options.tsx';
 import { RecoveryPanel, isCapError } from './recovery.tsx';
 import { AccountContext, useSeating } from './account.tsx';
-import { api, saveSeat, testerId, type ApiError, type LocalSeat } from './store.ts';
+import { api, myFigure, saveSeat, testerId, type ApiError, type LocalSeat } from './store.ts';
 import type { TableInfo } from './table.tsx';
 
 /** The game and its host, from what the host says about the table: "Hex with Priya". */
@@ -35,18 +35,18 @@ export function Arrival({ tableId, info, onSeated, onWatch, initialError = '', l
   }, []);
 
   // A recovered seat may be anybody's, on anybody's computer, so it stays a guest's until the player puts it in their account.
-  const send = async (kind: 'join' | 'reclaim', body: Record<string, string>) => {
+  const send = async (kind: 'join' | 'reclaim', body: Record<string, string | undefined>) => {
     setBusy(kind);
     setError(null);
     const r = await api('POST', `/tables/${tableId}/${kind}`, body);
     setBusy(null);
     if (r.error) setError(r);
-    else onSeated(saveSeat(tableId, r.token, r.nickname ?? body.nickname, r.gameName, { remember: !seating.name, guest: seating.guest || (kind === 'reclaim' && signedIn) }));
+    else onSeated(saveSeat(tableId, r.token, r.nickname ?? body.nickname ?? '', r.gameName, { remember: !seating.name, guest: seating.guest || (kind === 'reclaim' && signedIn) }));
   };
   const onSubmit = (kind: 'join' | 'reclaim') => (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const field = (name: string) => String(new FormData(e.currentTarget).get(name) ?? '').trim();
-    void send(kind, kind === 'join' ? { nickname: seating.name ?? field('nickname'), testerId: testerId() } : { code: field('code'), testerId: testerId() });
+    void send(kind, kind === 'join' ? { nickname: seating.name ?? field('nickname'), testerId: testerId(), figure: myFigure() } : { code: field('code'), testerId: testerId() });
   };
 
   const openSeats = info?.seats.filter((s) => !s.bot && s.nickname === null).length ?? 0;

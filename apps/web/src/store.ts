@@ -1,5 +1,5 @@
 // The shell's only persistent state, in localStorage: this browser's seat tokens, one per table, and its settings.
-import type { BotDifficulty, ChangedOption, OptionValues, Settings } from '@boardgamecommons/core';
+import { isFigureId, type BotDifficulty, type ChangedOption, type FigureId, type OptionValues, type Settings } from '@boardgamecommons/core';
 import { LocalSocket, isLocal, localApi, startLocalTable, type TableSocket } from './local/room.ts';
 import type { MatchOutcomeResult } from './match-summary.ts';
 
@@ -187,6 +187,21 @@ export const lastNickname = () => {
   }
 };
 
+/** The figure this browser's player chose, or undefined while the seat's own will do. */
+export function myFigure(): FigureId | undefined {
+  try {
+    const kept = localStorage.getItem('bgc:figure');
+    return isFigureId(kept) ? kept : undefined;
+  } catch {
+    return undefined;
+  }
+}
+export function rememberFigure(figure: FigureId) {
+  try {
+    localStorage.setItem('bgc:figure', figure);
+  } catch {}
+}
+
 let cachedTesterId: string | null = null;
 
 /** Stable per-browser tester identifier so returning playtesters do not consume extra Phase 1 slots. */
@@ -333,7 +348,7 @@ export const wsUrl = (tableId: string, token: string | null = null) => {
 export async function joinTable(tableId: string, nickname: string, kind?: SeatKind) {
   const existing = seats()[tableId];
   if (existing) return { token: existing.token };
-  const j = await api('POST', `/tables/${tableId}/join`, { nickname, testerId: testerId() });
+  const j = await api('POST', `/tables/${tableId}/join`, { nickname, testerId: testerId(), figure: myFigure() });
   if (j.error) return j as ApiError;
   saveSeat(tableId, j.token, nickname, j.gameName, kind);
   return { token: j.token as string };

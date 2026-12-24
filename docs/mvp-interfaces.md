@@ -184,6 +184,7 @@ with the next message from anyone once those seconds have passed.
 **Figures.** `figures: {seat: figure}` stands beside `seatNames` on a frame and a lobby, with only the seats whose player chose, and is left
 out when nobody has. `figureOf` gives the figure for any seat. A player chooses when joining, or later with `{t: 'figure', figure}`, up to 5 times
 in 10 seconds. The choice goes when a bot takes the seat, the host passes it on, or the player's name is removed.
+The shell keeps a player's choice in this browser (`bgc:figure`) and sends it at each table they join. A table on the device reads it from there.
 
 **Word filter.** Names and chat holding a word in `packages/runtime/src/filter-words.ts` are refused, not starred out. It is on at every
 table; only the host of a private one can turn it off. It knows strong words in about 20 languages.
