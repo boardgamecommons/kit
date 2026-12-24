@@ -77,7 +77,7 @@ for (const k of KIT) {
   if (!ENTRIES[k].length) {
     cpSync(join(src, 'src'), join(stage, 'src'), { recursive: true, filter: keep });
     if (k === 'shell') {
-      for (const f of ['app.css', 'voice/worker.js', 'voice/worker.js.LEGAL.txt']) cpSync(join(webDist, f), join(stage, 'dist', f));
+      for (const f of ['app.css', 'voice/worker.js', 'voice/worker.js.LEGAL.txt', 'voice/screams']) cpSync(join(webDist, f), join(stage, 'dist', f), { recursive: true });
       cpSync(join(src, 'voice-files.mjs'), join(stage, 'voice-files.mjs'));
     }
     const p = pkgs[k];

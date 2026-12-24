@@ -23,7 +23,7 @@ function Words({ scene, label: l, size, hand, hidden }: { scene: Scene; label: L
       className="label"
       data-look={l.look}
       hidden={hidden || undefined}
-      style={{ left: `${(x / scene.width) * 100}%`, top: `${(y / scene.height) * 100}%`, '--size': (size * (held?.scale ?? 1)) / scene.width, '--pull': PULL[l.align ?? 'middle'], maxWidth: l.fit && `${(l.fit / scene.width) * 100}%`, color: l.colour } as CSSProperties}
+      style={{ left: `${(x / scene.width) * 100}%`, top: `${(y / scene.height) * 100}%`, '--size': (size * (held?.scale ?? 1)) / scene.width, '--pull': PULL[l.align ?? 'middle'], maxWidth: l.fit && `${(l.fit / scene.width) * 100}%`, color: l.colour, '--tone': l.tone } as CSSProperties}
     >
       {l.text}
     </span>

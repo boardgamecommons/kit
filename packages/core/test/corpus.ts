@@ -31,6 +31,7 @@ const SETUPS: [game: string, seats: number, options?: OptionValues][] = [
   ['hearts', 4], ['hearts', 4, { passing: false }], ['hex', 2], ['hex', 2, { size: 7 }], ['terraces', 2], ['terraces', 3], ['terraces', 4], ['go', 2], ['reversi', 2],
   ['backgammon', 2, { length: 'to3', cube: true }],
   ['spades', 4], ['cribbage', 2], ['cribbage', 3], ['cribbage', 4], ['cribbage', 2, { muggins: true }],
+  ['euchre', 4], ['euchre', 4, { stick: true, target: 'five' }], ['crokinole', 2, { rounds: 2 }], ['crokinole', 3, { rounds: 2 }], ['crokinole', 4, { rounds: 2 }],
   ['oh-hell', 3], ['oh-hell', 7], ['oh-hell', 5, { order: 'up', most: 'five', scoring: 'misses', hook: false }],
 ];
 const MOVES = 260;

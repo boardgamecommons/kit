@@ -28,6 +28,7 @@ body { font-family: var(--bgc-font); background: var(--bgc-surface); color: var(
 /* Words on the stage, placed in scene units, never under 12 px, and as many times larger as the player's text setting says. */
 .labels { position: absolute; inset: 0; pointer-events: none; container-type: inline-size; color: var(--bgc-ink); }
 .label { position: absolute; transform: translate(var(--pull), -50%); font-size: max(calc(var(--size) * 100cqw), 0.75rem); line-height: 1.2; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+.table[data-surface] .label { color: var(--tone, inherit); }
 .label[data-look=strong] { font-weight: 750; }
 .label[data-look=badge] { font-weight: 700; padding: 0.1em 0.6em; border-radius: 999px; background: var(--bgc-surface); }
 .hud-strip { display: flex; flex-wrap: wrap; align-items: center; gap: var(--bgc-space-2); flex: none; min-width: 0; max-width: 100%; }

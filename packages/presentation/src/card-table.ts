@@ -1,7 +1,7 @@
 // A card table for three to seven, such as Hearts, Spades or Oh Hell: where the players' hands, names, tricks and your own cards go, on a wide table and on
 // a phone, with an auction's bids and a hand laid face up; how those pieces are painted, and the pause that lets everyone see a finished trick.
 import { canonicalJson, SEAT_SHAPES, type Frame, type Json, type SeatId, type ToGame } from '@boardgamecommons/core';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { sceneTouch, type TouchTable } from './hands/touch.ts';
 import { handLayout, type Place } from './layout.ts';
 import type { G, Paint, TableArt } from './paint.ts';
@@ -36,6 +36,8 @@ export type CardThing =
   | (Item & { kind: 'call'; state: 'open' | 'gone' | 'stands' })
   /** Where a dragged card may be let go: the cloth, or your hand for taking one back. */
   | (Item & { kind: 'zone' })
+  /** The score plate of a pair, with `of` studs, `lit` of them filled. */
+  | (Item & { kind: 'pair'; ink: string; lit: number; of: number })
   | (Item & { kind: 'sheet' });
 
 export interface CardScene<T extends Item = CardThing> extends Scene<T> {
@@ -350,6 +352,47 @@ export function scoreSheet(table: CardTable, rows: { id: string; name: string; t
   };
 }
 
+/** The two pairs' scores on plates at the top corners, yours first. Studs count something small towards a mark: bags, or points to win. */
+export function pairPlates(table: CardTable, pairs: { name: string; ink: string; total: string; lit?: number; of?: number; label: string }[]): { items: (CardThing & { kind: 'pair' })[]; labels: Label[] } {
+  const { narrow, width } = table;
+  const plate = narrow ? { w: 150, h: 42, y: 2 } : { w: 236, h: 84, y: 28 };
+  const edge = narrow ? 4 : 28;
+  const at = pairs.map((p, i) => ({ ...p, x: i ? width - plate.w - edge : edge, y: plate.y + plate.h * (p.of ? 0.37 : 0.52) }));
+  return {
+    items: at.map(({ name, x, ink, lit = 0, of = 0, label }) => ({ id: `pair:${name}`, kind: 'pair', ...plate, x, ink, lit, of, label })),
+    labels: at.flatMap(({ name, x, y, ink, total }): Label[] => [
+      { id: `plate:${name}`, x: x + (narrow ? 18 : 26), y, text: name, size: narrow ? 15 : 22, align: 'start', tone: ink },
+      { id: `points:${name}`, x: x + plate.w - (narrow ? 10 : 18), y, text: total, size: narrow ? 20 : 34, align: 'end', look: 'strong' },
+    ]),
+  };
+}
+
+function paintPlate(g: G, t: CardThing & { kind: 'pair' }, p: Paint): void {
+  const ink = p.contrast ? (p.dark ? '#ffffff' : '#000000') : t.ink;
+  g.beginPath();
+  g.roundRect(0, 0, t.w, t.h, 10);
+  g.fillStyle = p.contrast ? (p.dark ? '#000000' : '#ffffff') : 'rgba(0, 0, 0, 0.34)';
+  g.fill();
+  [g.lineWidth, g.strokeStyle] = [p.contrast ? 2 : 1.25, ink];
+  g.stroke();
+  g.beginPath();
+  g.roundRect(6, 7, 4, t.h - 14, 2);
+  g.fillStyle = ink;
+  g.fill();
+  // Ten studs fill the plate, and fewer keep the same spacing.
+  const [from, step, r] = [t.w > 200 ? 32 : 24, (t.w - (t.w > 200 ? 56 : 40)) / 9, t.w > 200 ? 4.5 : 3];
+  for (let i = 0; i < t.of; i++) {
+    g.beginPath();
+    g.arc(from + i * step, t.h * 0.8, r, 0, Math.PI * 2);
+    g.fillStyle = ink;
+    if (i < t.lit) g.fill();
+    g.globalAlpha = i < t.lit || p.contrast ? 1 : 0.55;
+    g.lineWidth = 1.25;
+    g.stroke();
+    g.globalAlpha = 1;
+  }
+}
+
 const GOLD = '#d9b56a';
 
 /** How those pieces are painted: ivory cards, engraved backs, gold thread sewn into the cloth. A game with kinds of its own paints them first and
@@ -394,6 +437,7 @@ export const cardArt = {
   /** `back` paints a card's back. Default: the Kit's burgundy one. */
   piece(g: G, t: CardThing, p: Paint, back: (g: G, w: number, h: number, p: Paint) => void = (g, w, h, p) => cardBack(g, w, h, {}, p)): void {
     if (t.kind === 'zone') return;
+    if (t.kind === 'pair') return paintPlate(g, t, p);
     if (t.kind === 'card') {
       playingCard(g, t.w, t.h, { rank: cardRank(t.card), suit: cardSuit(t.card) }, p);
       const radius = t.w * 0.09;
@@ -476,6 +520,7 @@ export const cardArt = {
   look(t: CardThing): string {
     if (t.kind === 'card') return `card:${t.card}:${t.w}:${t.shade}:${Boolean(t.selected || t.won)}:${t.moveIndex !== undefined}`;
     if (t.kind === 'zone') return 'zone';
+    if (t.kind === 'pair') return `pair:${t.ink}:${t.w}:${t.lit}:${t.of}`;
     if (t.kind === 'call') return `call:${t.w}:${t.h}:${t.state}:${Boolean(t.selected)}:${t.moveIndex !== undefined}`;
     if (t.kind === 'kitty') return `kitty:${t.w}:${t.count}`;
     if (t.kind === 'taken') return `taken:${t.w}:${t.tricks}`;
@@ -489,41 +534,17 @@ export const cardArt = {
  * `phase` ('play' while tricks are played), `tricksDone` and `lastTrick`. */
 export function useTrickHold(msg: ToGame): boolean {
   const v = msg.frame.view as { handNo: number; phase: string; tricksDone: number; lastTrick: unknown };
-  const [holding, setHolding] = useState(false);
-  const prev = useRef<{ handNo: number; tricksDone: number } | null>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
-
+  const count = v.handNo * 100 + v.tricksDone;
+  /** The tricks that need no showing any more. */
+  const [shown, setShown] = useState(count);
+  const { motion } = document.documentElement.dataset;
+  // Worked out while drawing, so the table never flashes past the trick first.
+  const holding = count > shown && v.phase === 'play' && Boolean(v.lastTrick) && msg.pending === null && motion !== 'off';
   useEffect(() => {
-    const clear = () => {
-      if (timer.current !== null) {
-        clearTimeout(timer.current);
-        timer.current = null;
-      }
-    };
-    const p = prev.current;
-    prev.current = { handNo: v.handNo, tricksDone: v.tricksDone };
-    if (msg.pending !== null || v.phase !== 'play' || !v.lastTrick) {
-      clear();
-      setHolding(false);
-      return;
-    }
-    if (p && p.handNo === v.handNo && v.tricksDone > p.tricksDone) {
-      const motion = document.documentElement.dataset.motion;
-      if (motion === 'off') {
-        clear();
-        setHolding(false);
-        return;
-      }
-      clear();
-      setHolding(true);
-      timer.current = setTimeout(() => {
-        timer.current = null;
-        setHolding(false);
-      }, motion === '2x' ? 600 : 1200);
-    }
-    return clear;
-  }, [v.handNo, v.tricksDone, v.phase, v.lastTrick, msg.pending]);
-
+    if (!holding) return setShown(count);
+    const timer = setTimeout(() => setShown(count), motion === '2x' ? 600 : 1200);
+    return () => clearTimeout(timer);
+  }, [holding, count]);
   return holding;
 }
 

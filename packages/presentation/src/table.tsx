@@ -60,6 +60,10 @@ export interface GameUi<S extends Scene> {
   /** The thumb-zone tray under the stage: actions that are not a place on the board, such as Draw or Swap.
    * Give each action button data-move-index={legal index}, like the mirror's. */
   Tray?(props: { scene: S; msg: ToGame; propose: (m: Json) => void }): ReactNode;
+  /** Laid over the whole stage, on every renderer, for a game that is played with more than taps and drags: a flick that is pulled back and let
+   * go, with its guide and its keyboard controls. `choose` hands the model its next `local`, as tapping a `select` does. Mark what takes the
+   * finger with data-play, so that the table does not take it for a wave. */
+  Over?(props: { scene: S; msg: ToGame; propose: (m: Json) => void; choose: (local: string | null) => void; contrast: boolean }): ReactNode;
   /** Called after each new frame is shown, with the one before: play sounds here. */
   onFrame?(next: ToGame, prev: ToGame | null): void;
   /** Optional plain-text formatter for a visible log event. Return null to fall back to the shell's default. */
@@ -344,8 +348,8 @@ function Table<S extends Scene>({
   }, [ui, msg.frame]);
   // Status, badge, confirmLabel, and Display tool all live in the shell's single top chrome row.
   useEffect(
-    () => hud({ status: scene.status, badge: scene.badge, confirmLabel: scene.confirmLabel, tools: DISPLAY_TOOLS, ...(logSummaries ? { logSummaries } : {}) }),
-    [scene.status, scene.badge, scene.confirmLabel, logSummaries, hud],
+    () => hud({ status: scene.status, badge: scene.badge, confirmLabel: scene.confirmLabel, tools: DISPLAY_TOOLS, ...(scene.shownTo === undefined ? {} : { shownTo: scene.shownTo }), ...(logSummaries ? { logSummaries } : {}) }),
+    [scene.status, scene.badge, scene.confirmLabel, scene.shownTo, logSummaries, hud],
   );
   const pick = (i: Item) => {
     // A drop the shell never took must not confirm a later tap on the same move.
@@ -410,6 +414,7 @@ function Table<S extends Scene>({
             {scene.figures && <Suspense fallback={null}><Figures scene={scene} frame={msg.frame} /></Suspense>}
             {scene.labels && <Labels scene={scene} labels={scene.labels} pointer={pointer} hand={hand} textScale={textScale} />}
             <Mirror scene={scene} label={ui.board} onPick={pick} onConfirm={msg.pending === null ? undefined : confirm} hand={hand} onDrop={dropOn} onAim={setAim} pointer={pointer} />
+            {ui.Over && <ui.Over scene={scene} msg={msg} propose={propose} choose={setLocal} contrast={contrast} />}
             {hands && touch && (
               <HandsLayer table={touch} width={scene.width} height={scene.height} seats={msg.frame.seats} me={msg.frame.seat} hidden={hands.hidden} feed={hands.feed} send={hands.send} nameOf={(seat) => names[seat] ?? seat} contrast={contrast} held={() => performance.now() < steady.current} />
             )}

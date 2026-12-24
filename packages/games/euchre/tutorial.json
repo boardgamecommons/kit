@@ -1,0 +1,82 @@
+{
+  "seats": 4,
+  "seed": "learn-euchre-424186",
+  "steps": [
+    {
+      "text": "Euchre is played in pairs. Bot 2, across from you, is your partner, and you two are Gold. Everyone has just five cards.",
+      "point": ["seat:s2", "pair:Gold"]
+    },
+    {
+      "text": "Bot 3 dealt and turned up a heart, which offers hearts as trumps. Trumps beat every other suit, and their highest card is the Jack, the right bower.",
+      "point": ["turned", "hand:JH"]
+    },
+    {
+      "text": "Next is the left bower, the other Jack of that colour. With hearts as trumps, your Jack of diamonds becomes a heart. You hold both bowers, so order it up.",
+      "point": ["call:order", "hand:JH", "hand:JD"],
+      "moves": [{ "kind": "call", "call": "order" }],
+      "instead": "Order it up: you hold the two highest hearts, and your partner can help."
+    },
+    {
+      "text": "The dealer took the Ace and laid a card away. You called trumps, so your pair must take three of the five tricks. You lead. Start with the right bower.",
+      "others": [{ "seat": "s3", "move": { "kind": "discard", "card": "10C" } }],
+      "point": ["hand:JH"],
+      "moves": [{ "kind": "play", "card": "JH" }],
+      "instead": "Lead the Jack of hearts: nothing can beat it."
+    },
+    {
+      "text": "Everyone must follow the suit led if they can, so three hearts fell, even the Ace. That is one trick. Now lead your Ace of clubs.",
+      "others": [
+        { "seat": "s1", "move": { "kind": "play", "card": "QH" } },
+        { "seat": "s2", "move": { "kind": "play", "card": "9H" } },
+        { "seat": "s3", "move": { "kind": "play", "card": "AH" } }
+      ],
+      "point": ["hand:AC"],
+      "moves": [{ "kind": "play", "card": "AC" }],
+      "instead": "Lead the Ace of clubs: only a trump could beat it."
+    },
+    {
+      "text": "Two tricks. Keep the left bower for now. Lead your Ten of diamonds, and see whether your partner can win it.",
+      "others": [
+        { "seat": "s1", "move": { "kind": "play", "card": "9C" } },
+        { "seat": "s2", "move": { "kind": "play", "card": "QC" } },
+        { "seat": "s3", "move": { "kind": "play", "card": "9S" } }
+      ],
+      "point": ["hand:10D"],
+      "moves": [{ "kind": "play", "card": "10D" }],
+      "instead": "Lead the Ten of diamonds, and give your partner a chance."
+    },
+    {
+      "text": "Your partner’s Ace makes three. Now they lead a heart. You must follow with the Jack of diamonds, because the left bower belongs to trumps.",
+      "others": [
+        { "seat": "s1", "move": { "kind": "play", "card": "10S" } },
+        { "seat": "s2", "move": { "kind": "play", "card": "AD" } },
+        { "seat": "s3", "move": { "kind": "play", "card": "9D" } },
+        { "seat": "s2", "move": { "kind": "play", "card": "KH" } },
+        { "seat": "s3", "move": { "kind": "play", "card": "QD" } }
+      ],
+      "point": ["trick:s2", "hand:JD"],
+      "moves": [{ "kind": "play", "card": "JD" }],
+      "instead": "Play the Jack of diamonds: it counts as a heart."
+    },
+    {
+      "text": "The left bower beat the King, so you have four. The Ace of clubs has gone, so your King is the highest club left. Lead it.",
+      "others": [{ "seat": "s1", "move": { "kind": "play", "card": "JS" } }],
+      "point": ["hand:KC"],
+      "moves": [{ "kind": "play", "card": "KC" }],
+      "instead": "Lead the King of clubs."
+    },
+    {
+      "text": "All five tricks score 2 points. Three or four score 1. Take fewer than three and you are euchred: the other pair scores 2.",
+      "others": [
+        { "seat": "s1", "move": { "kind": "play", "card": "JC" } },
+        { "seat": "s2", "move": { "kind": "play", "card": "QS" } },
+        { "seat": "s3", "move": { "kind": "play", "card": "KS" } }
+      ],
+      "point": ["pair:Gold", "pair:Silver"]
+    },
+    {
+      "text": "With a very strong hand you may go alone. Your partner sits out, and all five tricks score 4. The first pair to 10 points wins.",
+      "point": ["seat:s2", "pair:Gold", "pair:Silver"]
+    }
+  ]
+}

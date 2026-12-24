@@ -2,7 +2,7 @@
 // generic game UI into dist/generic-game (served at the sandbox origin for games without a UI of their own).
 // Usage: node apps/web/build.ts
 import { build, transform, type BuildOptions, type Plugin } from 'esbuild';
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { TOKENS_CSS } from '@boardgamecommons/core';
 
@@ -21,7 +21,7 @@ const common = {
 } as const;
 
 // Test files build the shell side by side, so nothing is ever missing or half written: each file is replaced whole, and the folder is never cleared.
-for (const dir of ['generic-game', 'voice']) mkdirSync(join(dist, dir), { recursive: true });
+for (const dir of ['generic-game', 'voice/screams']) mkdirSync(join(dist, dir), { recursive: true });
 function put(path: string, data: string | Uint8Array) {
   const part = `${path}.${process.pid}`;
   writeFileSync(part, data);
@@ -49,6 +49,9 @@ const borrowed: Plugin = {
 await bundle({ entryPoints: { 'voice-kit': join(src, 'voice-kit.ts') }, outdir: dist, format: 'esm', jsx: 'automatic', plugins: [later, borrowed] });
 // Character voices run in a worker of their own. A page asks for it by address, and only once the player has turned them on.
 await bundle({ entryPoints: [join(src, 'voice/worker.ts')], outfile: join(dist, 'voice/worker.js'), format: 'esm' });
+// What a voice note plays where a word was refused, two for each figure.
+const screams = join(here, 'voice/screams');
+for (const f of readdirSync(screams)) put(join(dist, 'voice/screams', f), readFileSync(join(screams, f)));
 const css = await transform(TOKENS_CSS + readFileSync(join(src, 'app.css'), 'utf8'), { loader: 'css', minify: true });
 put(join(dist, 'app.css'), css.code);
 put(

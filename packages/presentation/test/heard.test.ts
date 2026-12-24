@@ -50,6 +50,7 @@ const GAMES = [
   { game: 'reversi', seats: 2, moves: 4, said: /^Bot 1 placed at [a-h][1-8] and turned \d+\.$/ },
   { game: 'hearts', seats: 4, moves: 5, said: /Bot \d played \w+ of (clubs|diamonds|spades|hearts)\./ },
   { game: 'spades', seats: 4, moves: 4, said: /Bot \d played \w+ of (clubs|diamonds|spades|hearts)/ },
+  { game: 'euchre', seats: 4, moves: 4, said: /Bot \d (passed|ordered up|named|played \w+ of) ?(clubs|diamonds|spades|hearts)?/ },
   { game: 'cribbage', seats: 2, moves: 4, said: /Bot 1 played \w+ of (clubs|diamonds|spades|hearts)/ },
   { game: 'oh-hell', seats: 7, moves: 4, said: /Bot \d played \w+ of (clubs|diamonds|spades|hearts)/ },
 ] as const;
@@ -81,6 +82,8 @@ test('every Reference game plays by keyboard alone, keeps the keyboard on the bo
           const played = async () => (await api(stack, 'GET', `/api/v1/tables/${tableId}/log`)).body.log.filter((e: { seat: string }) => e.seat === 's0').length;
           for (let n = 1; n <= moves; n++) {
             await waitYourTurn(page);
+            // A trick just won stays on show for a moment, and no card can be played until it has gone.
+            await game.locator('.mirror [data-move-index]').first().waitFor();
             const seq = Number(await page.locator('[data-testid=seat-view]').getAttribute('data-seq'));
             const tried: string[] = [];
             // Hearts asks for three cards first.
