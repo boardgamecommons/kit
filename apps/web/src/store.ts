@@ -273,6 +273,13 @@ export function request(path: string, init: RequestInit = {}): Promise<Response>
 export const openSocket = (tableId: string, token: string | null): TableSocket =>
   isLocal(tableId) ? new LocalSocket(tableId) : (new WebSocket(wsUrl(tableId, token)) as TableSocket);
 
+/** Closes a socket nobody listens to any more. One still connecting closes once it has opened: Firefox reports the other way as a failed connection. */
+export function hangUp(ws: TableSocket) {
+  ws.onmessage = ws.onclose = null;
+  if (ws.readyState === 0 && !(ws instanceof LocalSocket)) ws.onopen = () => ws.close();
+  else ws.close();
+}
+
 /** JSON from the runtime API, or `{error, status, code?, resetsAt?, openTableId?}` with a sentence a player can read. */
 export async function api(method: string, path: string, body?: unknown, headers: Record<string, string> = {}): Promise<any> {
   try {
