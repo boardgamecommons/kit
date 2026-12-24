@@ -1,6 +1,7 @@
 // The control plane's catalog: versions, the one private link per game, tables, the seats testers took, and
 // revocations. Bundle bytes live in R2, not here. The SQL runs on a `Db`: node:sqlite in the Reference host
 // (catalog-node.ts), a Catalog Durable Object's SQLite in the hosted host (ticket 58). Both are synchronous.
+import { fault, log, type Counter, type Counts } from './log.ts';
 
 export type Arg = string | number | null;
 /** The synchronous SQL a catalogue needs. */
@@ -37,6 +38,8 @@ export type IssueReport = { id: number; table_id: string; seat: string; category
 export type MessageReport = { id: number; table_id: string; seat: string; reported_seat: string; message_id: string; /** `ChatMessage[]` (JSON), the reported one last. */ messages: string; /** The board position when it was sent in. */ seq: number; submitted: number };
 export type PushSubscriptionRow = { table_id: string; seat: string; endpoint: string; p256dh: string; auth: string; warn_low_time: number; updated: number };
 
+const COUNTER_DAYS = 30;
+const dayOf = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 const RECLAIM_ATTEMPT_WINDOW_MS = 15 * 60 * 1000;
 
 /** A table with one human or none starts as it is made. With more it waits for them, as the room does. */
@@ -77,6 +80,7 @@ export function catalogOn(db: Db) {
       created INTEGER NOT NULL, UNIQUE (blocker, blocked));
     CREATE TABLE IF NOT EXISTS message_reports (id INTEGER PRIMARY KEY AUTOINCREMENT, table_id TEXT NOT NULL, seat TEXT NOT NULL, reported_seat TEXT NOT NULL,
       message_id TEXT NOT NULL, messages TEXT NOT NULL, seq INTEGER NOT NULL, submitted INTEGER NOT NULL, UNIQUE (table_id, seat, message_id));
+    CREATE TABLE IF NOT EXISTS counters (day TEXT NOT NULL, name TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (day, name));
     CREATE TABLE IF NOT EXISTS visits (k TEXT PRIMARY KEY, n INTEGER NOT NULL, resets INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS idx_visits_resets ON visits(resets);
     CREATE INDEX IF NOT EXISTS idx_versions_game_created ON versions(game_id, created);
@@ -178,6 +182,17 @@ export function catalogOn(db: Db) {
     liveProtocols: () => all<{ p: number }>('SELECT DISTINCT host_protocol AS p FROM versions WHERE revoked IS NULL ORDER BY p').map((r) => r.p),
     setting: (k: string) => one<{ v: string }>('SELECT v FROM settings WHERE k = ?', k)?.v,
     setSetting: (k: string, v: string) => run('INSERT INTO settings (k, v) VALUES (?, ?) ON CONFLICT (k) DO UPDATE SET v = excluded.v', k, v),
+    /** Adds to today's counts (log.ts), and drops those over a month old. They say how the host is doing and hold nothing about a player. */
+    count(counts: Counts, now = Date.now()) {
+      try {
+        for (const [name, n] of Object.entries(counts) as [Counter, number][]) run('INSERT INTO counters (day, name, n) VALUES (?, ?, ?) ON CONFLICT (day, name) DO UPDATE SET n = n + excluded.n', dayOf(now), name, n);
+        run('DELETE FROM counters WHERE day <= ?', dayOf(now - COUNTER_DAYS * 86_400_000));
+      } catch (e) {
+        log('report-failed', { op: 'counts', ...fault(e) }); // never at the cost of the answer it counts
+      }
+    },
+    /** By UTC day, newest first. A day on which nothing was counted is not there. */
+    counters: (now = Date.now()) => all<{ day: string; name: Counter; n: number }>('SELECT day, name, n FROM counters WHERE day > ? ORDER BY day DESC, name', dayOf(now - COUNTER_DAYS * 86_400_000)),
     /** Counts one call under every key, or, when any key is at its limit, counts nothing and returns the milliseconds until
      * all of them have room (limits.ts). */
     countVisit(counts: { key: string; limit: number }[], windowMs: number, now: number): number | null {
