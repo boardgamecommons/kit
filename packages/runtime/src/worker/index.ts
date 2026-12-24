@@ -4,8 +4,8 @@
 // rules through env.SANDBOX (a Node function in the control plane). No timers: the turn clock is an alarm.
 import { DurableObject } from 'cloudflare:workers';
 import { CHAT_HISTORY_LIMIT, CHAT_MAX_LENGTH, REACTION_IDS, act, botMove, frameFor, frameFromView, isFigureId, startMatch, stateHash } from '@boardgamecommons/core';
-import type { Absence, Action, BotDifficulty, ChatMessage, ChatSettings, ClientMessage, FigureId, Frame, GameEvent, GameHost, Json, LobbyState, MatchRecord, OptionValues, ReactionId, SeatId, ServerMessage, Status } from '@boardgamecommons/core';
-import { createRoomReplay, isHand, passedFrame, playBotsInSteps, readHand, type RoomReplay } from '@boardgamecommons/core/room';
+import type { Absence, Action, BotDifficulty, ChatMessage, ChatSettings, ClientMessage, FigureId, Frame, GameEvent, GameHost, HandMoment, HandShown, Json, LobbyState, MatchRecord, OptionValues, ReactionId, SeatId, ServerMessage, Status } from '@boardgamecommons/core';
+import { createRoomReplay, NUDGE_AFTER_MS, RAISE_MS, SHAKE_REST_MS, TABLE_REST_MS, isHand, passedFrame, playBotsInSteps, readHand, type RoomReplay } from '@boardgamecommons/core/room';
 import { seatLabel } from '../catalog.ts';
 import { ChatCheckError, chatCheckerFrom, type ChatCheckEnv } from '../chat-check.ts';
 import { isRefused } from '../filter.ts';
@@ -43,8 +43,12 @@ type Meta = {
   chat?: RoomChat;
   /** The game ended long ago and its chat was deleted (retention.ts), so nobody can start it again. */
   chatClosed?: boolean;
-  /** Since when each seat has been due to move on a turn with no clock, for `stalled`. */
+  /** Since when each seat has been due to move, for `stalled` and for nudges. */
   dueSince?: Record<SeatId, number>;
+  /** The turns somebody has been nudged on, by when they began. Saved, like the last shakes, so that a room that sleeps doesn't forget and
+   * let a player be pestered. Only times are kept, never who did it to whom. */
+  nudged?: Record<SeatId, number>;
+  shaken?: { at: number; by: Record<SeatId, number> };
   /** The last chat row from before the host passed a seat on. Whoever has the seat now can't take that chat back. */
   passedOn?: Record<SeatId, number>;
   /** The last chat row from before the filter was last turned on. The chat checker is never sent what was said before it. */
@@ -104,8 +108,9 @@ const REACTION_SET = new Set<string>(REACTION_IDS);
 // a few thousand hands a second before moves wait.
 const MAX_HAND_BYTES = 256;
 const TOUCH_LIMIT = { count: 20, ms: 2_000 };
-/** Knocks and waves together. */
+/** Everything a hand does but touch, together. */
 const CALL_LIMIT = { count: 5, ms: 4_000 };
+const RAISE_LIMIT = { count: 2, ms: 10_000 };
 const FIGURE_LIMIT = { count: 5, ms: 10_000 };
 /** How often one seat's coming and going is told. Past this, the table hears how it stands with the first message from anyone once there is
  * room again: a page says its own no more than every two seconds, so only a flood waits. */
@@ -136,6 +141,8 @@ export class MatchRoom extends DurableObject<Env> {
   reactionTimes = new Map<SeatId, number>();
   private recentTimes = new Map<string, number[]>();
   private handsUp = new Set<SeatId>();
+  /** Until when each hand is up for a high five. */
+  private raised = new Map<SeatId, number>();
   /** The seat whose last change the table has not been told. */
   private presenceOwed: SeatId | null = null;
   private checker = chatCheckerFrom(this.env as Env);
@@ -361,7 +368,7 @@ export class MatchRoom extends DurableObject<Env> {
   }
 
   /** Passes a hand on to everyone else, at once: it never waits behind a move, or holds one up. It is not kept or logged anywhere. */
-  private handSent(ws: WebSocket, seat: SeatId, msg: { t: 'touch' | 'knock' | 'wave' }) {
+  private handSent(ws: WebSocket, seat: SeatId, msg: { t: HandMoment['t'] }) {
     const table = this.load() ?? this.lobby;
     if (!table || this.meta!.revoked || !table.seats.includes(seat) || table.bots.includes(seat)) return;
     const hand = readHand(msg);
@@ -371,13 +378,57 @@ export class MatchRoom extends DurableObject<Env> {
     } else if (!(msg.t === 'touch' ? this.within('touch', seat, TOUCH_LIMIT) : this.within('call', seat, CALL_LIMIT))) return;
     if (!hand) return this.send(ws, { t: 'error', error: BAD_HAND });
     if (hand.t === 'touch' && hand.at) this.handsUp.add(seat);
-    const payload = JSON.stringify({ t: 'hand', seat, hand } satisfies ServerMessage);
+    let shown: HandShown;
+    if (hand.t === 'raise' || hand.t === 'shake' || hand.t === 'nudge') {
+      const does = hand.t === 'raise' ? this.raise(seat) : hand.t === 'shake' ? this.shake(seat, hand.power) : this.nudge(seat, hand.to);
+      if (typeof does === 'number') return this.send(ws, { t: 'rest', what: hand.t, ms: does });
+      shown = does;
+    } else shown = hand;
+    const all = shown !== hand || hand.t === 'raise' || hand.t === 'nudge';
+    const payload = JSON.stringify({ t: 'hand', seat, hand: shown } satisfies ServerMessage);
     for (const other of this.ctx.getWebSockets() as WebSocket[]) {
-      if (other === ws) continue;
+      if (other === ws && !all) continue;
       try {
         other.send(payload);
       } catch {}
     }
+  }
+
+  // Each of these gives what the table sees, or how long until this player may try again.
+
+  private raise(seat: SeatId): HandShown | number {
+    const now = Date.now();
+    if (!this.within('raise', seat, RAISE_LIMIT)) return this.recentTimes.get(`raise:${seat}`)![0] + RAISE_LIMIT.ms - now;
+    const bots = (this.rec ?? this.lobby)!.bots;
+    const other = [...this.raised].find(([s, until]) => s !== seat && until > now && !bots.includes(s))?.[0];
+    if (other === undefined) {
+      this.raised.set(seat, now + RAISE_MS);
+      return { t: 'raise' };
+    }
+    this.raised.delete(other);
+    this.raised.delete(seat);
+    return { t: 'five', with: other };
+  }
+
+  private shake(seat: SeatId, power: number): HandShown | number {
+    const now = Date.now();
+    const { at = -Infinity, by = {} } = this.meta!.shaken ?? {};
+    const wait = Math.max(at + TABLE_REST_MS, (by[seat] ?? -Infinity) + SHAKE_REST_MS) - now;
+    if (wait > 0) return wait;
+    this.meta = { ...this.meta, shaken: { at: now, by: { ...by, [seat]: now } } };
+    this.put('meta', this.meta);
+    return { t: 'shake', power, seed: Math.floor(Math.random() * 1e6) };
+  }
+
+  private nudge(seat: SeatId, to: SeatId): HandShown | number {
+    const { dueSince = {}, nudged = {} } = this.meta!;
+    const since = this.rec && to !== seat && !this.rec.bots.includes(to) ? dueSince[to] : undefined;
+    if (since === undefined || nudged[to] === since) return 0;
+    const wait = since + NUDGE_AFTER_MS - Date.now();
+    if (wait > 0) return wait;
+    this.meta = { ...this.meta, nudged: { ...nudged, [to]: since } };
+    this.put('meta', this.meta);
+    return { t: 'nudge', to };
   }
 
   /** A page came on show or was hidden. Kept with the socket, so it lasts as long as the connection and no longer. */
@@ -543,7 +594,7 @@ export class MatchRoom extends DurableObject<Env> {
     const moved = new Set(next.log.slice(k).map((e) => e.seat));
     const now = Date.now();
     const effectiveTurnSeconds = status.turnSeconds !== undefined ? status.turnSeconds : (this.meta!.turnSeconds ?? null);
-    const due = over || effectiveTurnSeconds ? [] : status.activeSeats.filter((s) => !next.bots.includes(s));
+    const due = over ? [] : status.activeSeats.filter((s) => !next.bots.includes(s));
     this.meta = { ...this.meta, dueSince: Object.fromEntries(due.map((s) => [s, moved.has(s) || undone ? now : (this.meta!.dueSince?.[s] ?? now)])) };
     // Saved with the match, before any wait: a room that stops here still owes this report when it wakes.
     const report = JSON.stringify({ tableId: this.meta!.tableId, moves: next.log.length, winners: outcome?.winners ?? null, scores: outcome?.scores ?? null, bots: next.bots });
@@ -681,9 +732,9 @@ export class MatchRoom extends DurableObject<Env> {
   }
 
   timedOutSeats(rec: MatchRecord): SeatId[] {
-    const { timeouts = {}, dueSince = {} } = this.meta ?? {};
+    const { timeouts = {}, dueSince = {}, turnDeadlineMs } = this.meta ?? {};
     const stalled = Date.now() - STALLED_MS;
-    return rec.seats.filter((s) => !rec.bots.includes(s) && (timeouts[s] > 0 || dueSince[s] <= stalled));
+    return rec.seats.filter((s) => !rec.bots.includes(s) && (timeouts[s] > 0 || (turnDeadlineMs === undefined && dueSince[s] <= stalled)));
   }
 
   private applyTimeoutUpdates(updates: { clear?: SeatId[]; record?: SeatId[] }): boolean {

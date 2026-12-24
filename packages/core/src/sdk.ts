@@ -1,7 +1,7 @@
 // Shell <-> game frame protocol. The game UI runs in a cross-origin sandboxed iframe with no network;
 // it only ever sees Frames (already projected for its seat) and can only propose moves.
 import type { GameStory } from './story.ts';
-import type { Frame, HandMoment, Json, SeatId } from './types.ts';
+import type { Frame, HandMoment, HandShown, Json, SeatId } from './types.ts';
 
 /** Host OS family used only to tune HUD material tokens; layouts follow window width and input type (ADR 0007). */
 export type Platform = 'ios' | 'macos' | 'windows' | 'android' | 'other';
@@ -53,7 +53,7 @@ export type Settings = {
 export type AudioSettings = Pick<Settings, 'muted' | 'ambient' | 'volume'>;
 /** Other players' hands. `hands` comes first, and again on each change: whose are hidden here, and whether this player's may be sent. Until it
  * has come, the table shows no hands and sends none. */
-export type ToHands = { t: 'hands'; hidden: SeatId[]; share: boolean } | { t: 'hand'; seat: SeatId; hand: HandMoment };
+export type ToHands = { t: 'hands'; hidden: SeatId[]; share: boolean } | { t: 'hand'; seat: SeatId; hand: HandShown };
 /** Everything the shell sends on the port. connectToShell applies `settings`, `platform` and `panel-open` itself; the game UI sees only ToGame. */
 export type ToFrame =
   | ToGame

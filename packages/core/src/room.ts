@@ -25,18 +25,28 @@ function readTouch(at: unknown): Touch | null {
 
 /** Whether a message is about a hand on the table, well made or not. */
 export const isHand = (msg: unknown): msg is { t: HandMoment['t'] } =>
-  typeof msg === 'object' && msg !== null && ['touch', 'knock', 'wave'].includes((msg as { t?: unknown }).t as string);
+  typeof msg === 'object' && msg !== null && ['touch', 'knock', 'wave', 'raise', 'shake', 'nudge'].includes((msg as { t?: unknown }).t as string);
 
 /** What a room passes on of a hand message, built again field by field so that nothing else a client put in it reaches anyone. Null when
  * it isn't well made. */
 export function readHand(msg: unknown): HandMoment | null {
   if (!isHand(msg)) return null;
-  if (msg.t === 'wave') return { t: 'wave' };
-  const { at } = msg as { at?: unknown };
+  const { at, power, to } = msg as { at?: unknown; power?: unknown; to?: unknown };
+  if (msg.t === 'wave' || msg.t === 'raise') return { t: msg.t };
+  if (msg.t === 'shake') return typeof power === 'number' && power >= 0 ? { t: 'shake', power: Math.round(Math.min(1, Math.max(0.35, power)) * 100) / 100 } : null;
+  if (msg.t === 'nudge') return typeof to === 'string' && /^s\d{1,2}$/.test(to) ? { t: 'nudge', to } : null;
   if (msg.t === 'touch' && at === null) return { t: 'touch', at };
   const touch = readTouch(at);
   return touch && { t: msg.t, at: touch };
 }
+
+/** The table rests this long after any shake, and each player this long after their own. */
+export const TABLE_REST_MS = 8_000;
+export const SHAKE_REST_MS = 20_000;
+/** A player has had their turn this long before anyone may nudge them, and that once. */
+export const NUDGE_AFTER_MS = 8_000;
+/** How long a hand stays up for a high five. */
+export const RAISE_MS = 6_000;
 
 /** A long run of bot moves, such as a table everyone has left, is not worth watching move by move. */
 const MAX_STEPS = 12;

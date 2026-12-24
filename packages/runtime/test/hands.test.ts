@@ -288,3 +288,87 @@ test('a hand too long to be one is refused as a hand', async () => {
   a.say({ t: 'knock', at: { x: 0, y: 0 }, more: 'x'.repeat(300) });
   assert.match((await a.next('error')).error, /touch/);
 });
+
+const at = (hand: string) => (m: Extract<ServerMessage, { t: 'hand' }>) => m.hand.t === hand;
+const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
+
+test('two hands up at once are a high five, and one alone is not', async () => {
+  const { a, b } = await seated();
+  a.say({ t: 'raise' });
+  for (const p of [a, b]) assert.deepEqual(await p.next('hand'), { t: 'hand', seat: 's0', hand: { t: 'raise' } });
+  b.say({ t: 'raise' });
+  for (const p of [a, b]) assert.deepEqual(await p.next('hand'), { t: 'hand', seat: 's1', hand: { t: 'five', with: 's0' } });
+  a.say({ t: 'raise' });
+  assert.deepEqual((await b.next('hand')).hand, { t: 'raise' }, 'both hands came down');
+  a.say({ t: 'raise' });
+  const { what, ms } = await a.next('rest');
+  assert.ok(what === 'raise' && ms > 5000 && ms <= 10_000, `${what} ${ms}`);
+});
+
+test('everyone feels the same shake, the table then rests, and a restart doesn’t end the rest', async () => {
+  const { tableId, seats, a, b } = await seated();
+  const watcher = page(tableId);
+  await watcher.next('frame');
+  a.say({ t: 'sync' });
+  const { frame: before } = await a.next('frame');
+  a.say({ t: 'shake', power: 0.8 });
+  const felt = await a.next('hand', at('shake'));
+  assert.ok(felt.seat === 's0' && felt.hand.t === 'shake' && felt.hand.power === 0.8 && Number.isInteger(felt.hand.seed));
+  for (const p of [b, watcher]) assert.deepEqual(await p.next('hand', at('shake')), felt);
+  b.say({ t: 'shake', power: 1 });
+  const table = await b.next('rest');
+  assert.ok(table.what === 'shake' && table.ms > 5000 && table.ms <= 8000, `the table rests ${table.ms}`);
+  a.say({ t: 'shake', power: 1 });
+  assert.ok((await a.next('rest')).ms > 15_000, 'whoever shook it waits longer');
+  await a.settled();
+  await b.settled();
+  assert.deepEqual([...a.inbox, ...b.inbox].filter((m) => m.t === 'hand'), [], 'a refused shake reaches nobody');
+  a.say({ t: 'sync' });
+  const { frame: after } = await a.next('frame', (m) => m.frame.seq >= 0);
+  assert.deepEqual([after.view, after.seq, after.legalMoves], [before.view, before.seq, before.legalMoves]);
+
+  await stack.restart();
+  const again = page(tableId, seats[0].token);
+  await again.next('frame');
+  again.say({ t: 'shake', power: 1 });
+  assert.equal((await again.next('rest')).what, 'shake');
+  await wait(8000);
+  const other = page(tableId, seats[1].token);
+  await other.next('frame');
+  other.say({ t: 'shake', power: 1 });
+  assert.equal((await again.next('hand', at('shake'))).seat, 's1', 'the table has rested');
+});
+
+test('only the player due to move is nudged, after a while, and once a turn', async () => {
+  const { tableId, seats, a, b } = await seated();
+  a.say({ t: 'sync' });
+  const due = (await a.next('frame')).frame.activeSeats[0];
+  const [mover, waiting] = due === 's0' ? [a, b] : [b, a];
+  const other = due === 's0' ? 's1' : 's0';
+  waiting.say({ t: 'nudge', to: due });
+  const early = await waiting.next('rest');
+  assert.ok(early.what === 'nudge' && early.ms > 0 && early.ms <= 8000, `${early.ms}`);
+  await wait(early.ms + 50);
+  mover.say({ t: 'nudge', to: other });
+  assert.deepEqual(await mover.next('rest'), { t: 'rest', what: 'nudge', ms: 0 }, 'it is not their turn');
+  mover.say({ t: 'nudge', to: due });
+  assert.deepEqual(await mover.next('rest'), { t: 'rest', what: 'nudge', ms: 0 }, 'nobody nudges themselves');
+  waiting.say({ t: 'nudge', to: due });
+  assert.deepEqual(await mover.next('hand'), { t: 'hand', seat: other, hand: { t: 'nudge', to: due } });
+  waiting.say({ t: 'nudge', to: due });
+  assert.deepEqual(await waiting.next('rest'), { t: 'rest', what: 'nudge', ms: 0 });
+  await stack.restart();
+  const back = page(tableId, seats[Number(other[1])].token);
+  await back.next('frame');
+  back.say({ t: 'nudge', to: due });
+  assert.deepEqual(await back.next('rest'), { t: 'rest', what: 'nudge', ms: 0 }, 'the room remembers');
+});
+
+test('a flood of shakes, raised hands and nudges gets few answers', async () => {
+  const { a, b } = await seated();
+  for (let i = 0; i < 100; i++) for (const m of [{ t: 'shake', power: 1 }, { t: 'raise' }, { t: 'nudge', to: 's1' }]) a.say(m);
+  await a.settled();
+  await b.settled();
+  assert.ok(a.inbox.filter((m) => m.t === 'rest' || m.t === 'hand').length <= 10);
+  assert.ok(b.inbox.filter((m) => m.t === 'hand').length <= 3);
+});

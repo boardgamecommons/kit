@@ -20,3 +20,13 @@ test('anything else is refused', () => {
   assert.equal(readHand({ t: 'knock', at: null }), null, 'a knock lands somewhere');
   for (const msg of [null, 'wave', { t: 'move' }, { t: ['wave'] }, {}]) assert.equal(isHand(msg), false);
 });
+
+test('a shake says only how hard, a nudge only whom, and a raised hand nothing', () => {
+  assert.deepEqual(readHand({ t: 'raise', with: 's1' }), { t: 'raise' });
+  assert.deepEqual(readHand({ t: 'shake', power: 0.501, seed: 4 }), { t: 'shake', power: 0.5 });
+  assert.deepEqual(readHand({ t: 'shake', power: 900 }), { t: 'shake', power: 1 });
+  assert.deepEqual(readHand({ t: 'shake', power: 0 }), { t: 'shake', power: 0.35 });
+  assert.deepEqual(readHand({ t: 'nudge', to: 's1', say: 'x' }), { t: 'nudge', to: 's1' });
+  for (const power of [undefined, null, '1', NaN, -1]) assert.equal(readHand({ t: 'shake', power }), null, String(power));
+  for (const to of [undefined, null, 1, 'Sam', 's1 hurry up', '__proto__']) assert.equal(readHand({ t: 'nudge', to }), null, String(to));
+});
