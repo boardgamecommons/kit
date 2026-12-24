@@ -248,6 +248,30 @@ export const SHELL_RULEBOOKS: Record<string, GameRulebook> = {
       { id: 'win-conditions', label: 'Win Conditions', badge: 'Core', summary: 'The game ends when neither player can move. Most discs wins, and equal discs is a draw.' },
     ],
   },
+  'loaded-words': {
+    gameId: 'loaded-words',
+    title: 'Loaded Words',
+    seats: '4–10 players',
+    listed: false,
+    sections: [
+      { id: 'overview', label: 'Overview', badge: '4–10P', summary: 'Two teams race to find secret words. Your weigher knows yours, and the other team chooses half of every clue.' },
+      { id: 'roles-setup', label: 'Roles & Setup', summary: 'Nine words lie on the table. Each team has a tray of six words only it can see, and a secret word from the table that only its weigher knows.' },
+      {
+        id: 'turn-phases',
+        label: 'Turn Phases',
+        summary: 'Both teams play every step at the same time.',
+        steps: ['Load: one player on each team puts a tray word on the other team’s scales.', 'Weigh: each weigher adds a word from their own tray, then tips the scales to the word their secret has more to do with.', 'Name: everyone else names a word on the table. The most named is the team’s, and the loader’s settles a tie.'],
+        footnote: 'After three wrong names the secret is shown, nobody scores, and the scales pass on.',
+      },
+      {
+        id: 'actions',
+        label: 'Actions',
+        summary: 'Load, weigh or name, one job each round.',
+        bullets: [{ term: 'Weigher', text: 'Say nothing about the word. A word on the scales can’t be taken back.' }],
+      },
+      { id: 'win-conditions', label: 'Win Conditions', badge: 'Core', summary: 'A right name scores 3 points after one weighing, 2 after two and 1 after three. The first team to 15 wins once the round is finished. If both pass 15 the higher score wins, and level scores play on.' },
+    ],
+  },
   terraces: {
     gameId: 'terraces',
     title: 'Terraces',
