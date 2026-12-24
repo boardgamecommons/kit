@@ -49,6 +49,8 @@ export function readTesterId(raw: unknown): string | null {
 export const opensNothing = (why: 'linked' | 'revoked') => `${why}:${crypto.randomUUID()}`;
 const PLAYER = 'player:';
 const asPlayer = (playerId: string) => PLAYER + playerId;
+/** Stands for whoever is connected at a seat when it is linked. They all connect again, and only those whose token still opens the seat get in. */
+const EVERYONE = '';
 /** What a blocked player is called once their account is gone. */
 const FORGOTTEN = 'A player';
 
@@ -85,9 +87,12 @@ export function playersOn(db: Db) {
     run(`UPDATE seat_devices SET ended = ? WHERE ended IS NULL AND ${where}`, now, ...args);
   };
   const giveToken = (tableId: string, seat: string, deviceId: string, token: string, now: number) => {
-    // The token may be one this browser had under an earlier sign-in.
-    run('DELETE FROM seat_devices WHERE token_hash = ? OR (table_id = ? AND seat = ? AND device_id = ?)', sha256Hex(token), tableId, seat, deviceId);
-    run('INSERT INTO seat_devices (token_hash, table_id, seat, device_id, created) VALUES (?, ?, ?, ?, ?)', sha256Hex(token), tableId, seat, deviceId, now);
+    // The token may be one this browser had under an earlier sign-in, which ends here with its alerts and connections.
+    const hash = sha256Hex(token);
+    endWhere('token_hash = ? AND device_id <> ?', now, hash, deviceId);
+    run('UPDATE seat_devices SET token_hash = ? WHERE token_hash = ? AND device_id <> ?', opensNothing('revoked'), hash, deviceId);
+    run('DELETE FROM seat_devices WHERE table_id = ? AND seat = ? AND device_id = ?', tableId, seat, deviceId);
+    run('INSERT INTO seat_devices (token_hash, table_id, seat, device_id, created) VALUES (?, ?, ?, ?, ?)', hash, tableId, seat, deviceId, now);
     endWhere('rowid IN (SELECT rowid FROM seat_devices WHERE table_id = ? AND seat = ? AND ended IS NULL ORDER BY created DESC, rowid DESC LIMIT -1 OFFSET ?)', now, tableId, seat, MAX_BROWSERS);
   };
   /** Whose seat this token opens: the seat's own token for a guest, or one browser's for a player with an account. */
@@ -116,6 +121,8 @@ export function playersOn(db: Db) {
         run('DELETE FROM reclaim_tokens WHERE table_id = ? AND seat = ? AND redeemed IS NULL', tableId, held.seat);
         run('UPDATE push_subscriptions SET device_id = ? WHERE table_id = ? AND seat = ?', browser.deviceId, tableId, held.seat);
         giveToken(tableId, held.seat, browser.deviceId, token, now);
+        // A connection opened before says nothing of its browser, so ending one could not close it.
+        run('INSERT OR REPLACE INTO seat_devices (token_hash, table_id, seat, device_id, created, ended) VALUES (?, ?, ?, ?, ?, ?)', opensNothing('linked'), tableId, held.seat, EVERYONE, now, now);
         return 'linked';
       });
     },
@@ -162,7 +169,7 @@ export function playersOn(db: Db) {
       }),
     endAllDevices: (now: number) =>
       db.transaction(() => {
-        run("INSERT OR IGNORE INTO ended_ids (kind, id, ended) SELECT 'device', device_id, ? FROM (SELECT device_id FROM seat_devices UNION SELECT device_id FROM player_browsers)", now);
+        run("INSERT OR IGNORE INTO ended_ids (kind, id, ended) SELECT 'device', device_id, ? FROM (SELECT device_id FROM seat_devices WHERE device_id <> ? UNION SELECT device_id FROM player_browsers)", now, EVERYONE);
         endWhere('1 = 1', now);
         run('DELETE FROM player_browsers');
       }),
@@ -180,7 +187,8 @@ export function playersOn(db: Db) {
         endWhere('EXISTS (SELECT 1 FROM seats s WHERE s.table_id = seat_devices.table_id AND s.seat = seat_devices.seat AND s.player_id = ?)', now, playerId);
         run('DELETE FROM player_browsers WHERE player_id = ?', playerId);
         run('DELETE FROM blocks WHERE blocker = ?', asPlayer(playerId));
-        run('UPDATE blocks SET nickname = ? WHERE blocked = ?', FORGOTTEN, asPlayer(playerId));
+        // The block still covers the browser it was made against. The player's own number is never used again, so it goes.
+        run("UPDATE blocks SET nickname = ?, blocked = 'gone:' || lower(hex(randomblob(16))) WHERE blocked = ?", FORGOTTEN, asPlayer(playerId));
       }),
     /** The player's seats after row `after`, so that one table that fails doesn't hold up the rest. */
     seatsToForget: (playerId: string, after: number, limit: number) =>
@@ -270,7 +278,7 @@ export function playerCalls({ catalog, room }: PlayersCtx) {
       for (const { tableId, token } of seats.slice(0, PAGE)) {
         const claim = { tableId: String(tableId), token: String(token) };
         results.push({ tableId: claim.tableId, result: (await settle(claim.tableId)) ? players.claim(playerId, browser, claim, Date.now()) : 'not-held' });
-        await close(players.toCloseAt(claim.tableId)); // a browser that gave way; the sweep tries again if this fails
+        await close(players.toCloseAt(claim.tableId)); // connections from before, and a browser that gave way; the sweep tries again if this fails
       }
       return results;
     },

@@ -62,7 +62,7 @@ test('two browsers hold one seat, and ending one leaves the other its token', as
   assert.equal(catalog.seatFor('t1', token), undefined);
   assert.equal(catalog.seatFor('t1', opened.token), 's0', 'the phone keeps the seat');
   assert.deepEqual(catalog.pushSubscriptionsForSeat('t1', 's0').map((s) => s.endpoint), ['https://push/phone']);
-  assert.deepEqual(asked.filter((c) => c.op === 'disconnect').map((c) => c.body), [{ seat: 's0', device: laptop }]);
+  assert.deepEqual(asked.filter((c) => c.op === 'disconnect').map((c) => c.body), [{ seat: 's0', device: '' }, { seat: 's0', device: laptop }], 'whoever was connected before the link connects again');
   assert.deepEqual(catalog.seatsAt('t1').map((s) => ({ ...s })), [{ seat: 's0', nickname: 'Sam' }]);
 });
 
@@ -83,11 +83,14 @@ test('a claim says why a seat did not move', async () => {
 });
 
 test('a token the same player sends from a new sign-in moves to it', async () => {
-  const { catalog, sit, calls } = host();
+  const { catalog, sit, asked, calls } = host();
   const [sam, before, later] = [id(), id(), id()];
   const token = sit('t1', 's0', 'Sam');
   await calls.claimSeats(sam, before, [{ tableId: 't1', token }]);
+  catalog.upsertPushSubscription({ table_id: 't1', seat: 's0', endpoint: 'https://push/laptop', p256dh: 'p', auth: 'a', device_id: before });
   assert.equal(await result(calls.claimSeats(sam, later, [{ tableId: 't1', token }])), 'linked');
+  assert.deepEqual(asked.filter((c) => c.op === 'disconnect').map((c) => c.body.device), ['', before], 'the earlier sign-in keeps no connection');
+  assert.deepEqual(catalog.pushSubscriptionsForSeat('t1', 's0'), [], 'and no alerts');
   await calls.endDevice(before);
   assert.equal(catalog.seatFor('t1', token), 's0');
   await calls.endDevice(later);
@@ -137,7 +140,7 @@ test('the browser that opened the seat longest ago gives way', async () => {
   assert.equal(catalog.seatFor('t1', token), 's0');
   await calls.openSeat(sam, id(), 't1');
   assert.equal(catalog.seatFor('t1', token), undefined);
-  assert.deepEqual(asked.filter((c) => c.op === 'disconnect').map((c) => c.body.device), [first]);
+  assert.deepEqual(asked.filter((c) => c.op === 'disconnect').map((c) => c.body.device), ['', first]);
 });
 
 test('a released seat is a guest seat in the browser that asked, and nowhere else', async () => {
@@ -211,6 +214,19 @@ test('a block follows the account, and signing out is no way round it', async ()
   assert.equal(catalog.unblock('kit-laptop', 'b1'), true);
   assert.equal(catalog.keptApart('sam-phone', 't3'), null);
   assert.equal(readTesterId(`player:${sam}`), null, 'no browser may call itself a player');
+});
+
+test('a block outlives the account it was about, and keeps no number of it', async () => {
+  const { sqlite, catalog, sit, calls } = host();
+  const [sam, kit] = [id(), id()];
+  await calls.claimSeats(sam, id(), [{ tableId: 't1', token: sit('t1', 's0', 'Sam', 'sam-laptop') }], 'sam-laptop');
+  await calls.claimSeats(kit, id(), [{ tableId: 't1', token: sit('t1', 's1', 'Kit', 'kit-laptop') }], 'kit-laptop');
+  const { players } = catalog;
+  catalog.block(players.blockIdentity('t1', 's1')!.id, players.blockIdentity('t1', 's0')!.id, 'Sam', 'b1', 'sam-laptop');
+  await calls.forgetPlayer(sam);
+  assert.ok(!JSON.stringify(sqlite.prepare('SELECT * FROM blocks').all()).includes(sam));
+  assert.deepEqual(catalog.blocksBy('kit-laptop').map((b) => b.nickname), ['A player']);
+  assert.equal(catalog.unblock('kit-laptop', 'b1'), true);
 });
 
 test('My Table lists the newest seat first, a page at a time', async () => {

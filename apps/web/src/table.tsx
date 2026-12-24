@@ -193,7 +193,7 @@ function useSeat(
         setOnline(false);
         if (ev.code === 4403) {
           stopped = true;
-          setMessage(ev.reason === 'signed-out' ? 'You signed out of this browser.' : 'Your seat link was rotated on another device. Use a recovery link to rejoin.');
+          setMessage(ev.reason === 'signed-out' ? 'Your seat was closed in this browser.' : 'Your seat link was rotated on another device. Use a recovery link to rejoin.');
           return;
         }
         const again = () => {
@@ -1968,7 +1968,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
                         {isOther && openPerson === personKey && <PersonActions id={`person-${personKey}`} name={seatLabel} seat={seat} people={people} />}
                         {canExpelSeat && (
                           <div className="seat-expel">
-                            <p className="seat-note">{info?.turnSeconds ? 'Missed turn clock' : 'No move for 7 days'}. Any player can hand this seat to a bot.</p>
+                            <p className="seat-note">No move in time. Any player can hand this seat to a bot.</p>
                             {expelConfirm === seat ? (
                               <div className="expel-actions">
                                 <button

@@ -42,7 +42,7 @@ type Meta = {
   chat?: RoomChat;
   /** The game ended long ago and its chat was deleted (retention.ts), so nobody can start it again. */
   chatClosed?: boolean;
-  /** Since when each seat has been due to move, for `stalled`. */
+  /** Since when each seat has been due to move on a turn with no clock, for `stalled`. */
   dueSince?: Record<SeatId, number>;
   /** The last chat row from before the host passed a seat on. Whoever has the seat now can't take that chat back. */
   passedOn?: Record<SeatId, number>;
@@ -68,7 +68,7 @@ const BOT_CPU_MS = 1000;
 const SLOW_MOVE_MS = 2000;
 /** Counts go to the catalogue together, at most this often. */
 const COUNTS_EVERY_MS = 10_000;
-/** Due this long with no move, a seat may be handed to a bot, whether or not the table has a clock (ADR 0009). */
+/** Due this long with no move on a turn with no clock, a seat may be handed to a bot (ADR 0009). A clock says for itself when a turn is over. */
 const STALLED_MS = 7 * 86_400_000;
 const BOT_HOLDS_SEAT = 'The match started without you, and a bot has that seat.';
 // One room action may chain this many bot moves; a game whose bots never yield stalls instead of hogging the room.
@@ -541,7 +541,8 @@ export class MatchRoom extends DurableObject<Env> {
     if (timeoutUpdates) this.applyTimeoutUpdates(timeoutUpdates);
     const moved = new Set(next.log.slice(k).map((e) => e.seat));
     const now = Date.now();
-    const due = over ? [] : status.activeSeats.filter((s) => !next.bots.includes(s));
+    const effectiveTurnSeconds = status.turnSeconds !== undefined ? status.turnSeconds : (this.meta!.turnSeconds ?? null);
+    const due = over || effectiveTurnSeconds ? [] : status.activeSeats.filter((s) => !next.bots.includes(s));
     this.meta = { ...this.meta, dueSince: Object.fromEntries(due.map((s) => [s, moved.has(s) || undone ? now : (this.meta!.dueSince?.[s] ?? now)])) };
     // Saved with the match, before any wait: a room that stops here still owes this report when it wakes.
     const report = JSON.stringify({ tableId: this.meta!.tableId, moves: next.log.length, winners: outcome?.winners ?? null, scores: outcome?.scores ?? null, bots: next.bots });
@@ -549,7 +550,6 @@ export class MatchRoom extends DurableObject<Env> {
     this.put('meta', this.meta);
     this.rec = next;
     this.invalidatePublicFrame();
-    const effectiveTurnSeconds = status.turnSeconds !== undefined ? status.turnSeconds : (this.meta!.turnSeconds ?? null);
     const nextPhase = status.phaseKey;
     const nowMs = Date.now();
     let priorStatusResolved = prevStatus;
@@ -921,14 +921,15 @@ export class MatchRoom extends DurableObject<Env> {
     let from = prev;
     for (const step of steps.slice(0, -1)) {
       try {
-        await this.broadcast(host, from, step, true);
+        await this.broadcast(host, from, step, steps.at(-1)!);
       } catch {}
       from = step;
     }
     await this.broadcast(host, from, steps.at(-1)!);
   }
 
-  async broadcast(host: GameHost, prev: MatchRecord | null, next: MatchRecord, passed = false) {
+  /** `saved` is the match as it stands, when it has already moved past `next`. */
+  async broadcast(host: GameHost, prev: MatchRecord | null, next: MatchRecord, saved?: MatchRecord) {
     const bySeat = new Map<SeatId | null, WebSocket[]>();
     for (const ws of this.ctx.getWebSockets() as WebSocket[]) {
       const { seat } = (ws as any).deserializeAttachment() as { seat: SeatId | null };
@@ -947,7 +948,9 @@ export class MatchRoom extends DurableObject<Env> {
     const results = await Promise.allSettled(
       Array.from(bySeat, async ([seat, sockets]) => {
         const made = await this.makeFrame(host, next, seat, serverNowMs, delta ? { logAfterSeq: prev!.seq } : undefined);
-        const frame = passed ? passedFrame(made) : made;
+        const frame = saved ? passedFrame(made) : made;
+        // Each log entry since is one action, so a move made on this board is judged by what this board showed.
+        if (saved && frame.rev !== undefined) frame.rev -= saved.log.length - next.log.length;
         const msg: ServerMessage = delta ? { t: 'frame', frame, logFromSeq: prev!.seq } : { t: 'frame', frame };
         return { sockets, payload: JSON.stringify(msg) };
       }),
@@ -1195,16 +1198,16 @@ export class MatchRoom extends DurableObject<Env> {
         return Response.json({ ok: true });
       }
       if (op === 'disconnect') {
-        // With `device`, only that browser's connections: the player's others play on.
+        // With `device`, only that browser's connections: the player's others play on. An empty one asks everybody at the seat to connect again.
         const { seat, passedOn, device, reason } = (await req.json()) as { seat: SeatId; passedOn?: boolean; device?: string; reason?: 'signed-out' };
-        if (!device) this.chatOwner.set(seat, (this.chatOwner.get(seat) ?? 0) + 1);
+        if (device === undefined) this.chatOwner.set(seat, (this.chatOwner.get(seat) ?? 0) + 1);
         const before = this.absent(this.openSockets());
         let closed = 0;
         for (const ws of this.ctx.getWebSockets() as WebSocket[]) {
           const att = (ws as any).deserializeAttachment() as Attachment | null;
           if (att?.seat !== seat || (device && att.device && att.device !== device)) continue;
           // One opened before the seat was linked says nothing of its browser. It may connect again, if its token still works.
-          if (device && !att.device) this.letGo(ws, 1012, 'reconnect');
+          if (device === '' || (device && !att.device)) this.letGo(ws, 1012, 'reconnect');
           else this.letGo(ws, 4403, device ? 'signed-out' : (reason ?? 'seat-rotated'));
           closed++;
         }

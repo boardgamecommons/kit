@@ -1,9 +1,9 @@
 // What an invited guest meets at /t/:tableId: the game, who is at the table and one question, beside the table itself.
 // The table is already loading behind it (table.tsx), so taking a seat never waits for a download.
-import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { useContext, useEffect, useRef, useState, type FormEvent } from 'react';
 import { ChangedOptions } from './options.tsx';
 import { RecoveryPanel, isCapError } from './recovery.tsx';
-import { useSeating } from './account.tsx';
+import { AccountContext, useSeating } from './account.tsx';
 import { api, saveSeat, testerId, type ApiError, type LocalSeat } from './store.ts';
 import type { TableInfo } from './table.tsx';
 
@@ -25,6 +25,7 @@ export function Arrival({ tableId, info, onSeated, onWatch, initialError = '', l
   looking?: null | { failed: boolean; again(): void; asGuest(): void };
 }) {
   const seating = useSeating();
+  const signedIn = useContext(AccountContext) !== null;
   const [error, setError] = useState<ApiError | null>(initialError ? { error: initialError, status: 0 } : null);
   const [busy, setBusy] = useState<'join' | 'reclaim' | null>(null);
   const nameRef = useRef<HTMLInputElement>(null);
@@ -33,13 +34,14 @@ export function Arrival({ tableId, info, onSeated, onWatch, initialError = '', l
     if (matchMedia('(pointer: fine)').matches) nameRef.current?.focus({ preventScroll: true });
   }, []);
 
+  // A recovered seat may be anybody's, on anybody's computer, so it stays a guest's until the player puts it in their account.
   const send = async (kind: 'join' | 'reclaim', body: Record<string, string>) => {
     setBusy(kind);
     setError(null);
     const r = await api('POST', `/tables/${tableId}/${kind}`, body);
     setBusy(null);
     if (r.error) setError(r);
-    else onSeated(saveSeat(tableId, r.token, r.nickname ?? body.nickname, r.gameName, { remember: !seating.name, guest: seating.guest }));
+    else onSeated(saveSeat(tableId, r.token, r.nickname ?? body.nickname, r.gameName, { remember: !seating.name, guest: seating.guest || (kind === 'reclaim' && signedIn) }));
   };
   const onSubmit = (kind: 'join' | 'reclaim') => (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
@@ -72,7 +74,7 @@ export function Arrival({ tableId, info, onSeated, onWatch, initialError = '', l
             <>
               <p className="msg" data-testid="message" role="alert">Your account can’t be reached</p>
               <button type="button" className="primary" onClick={looking.again}>Try again</button>
-              <button type="button" className="quiet" data-testid="play-as-other" onClick={looking.asGuest}>Play as guest</button>
+              <button type="button" className="quiet" data-testid="play-as-other" onClick={() => (seating.playAsGuest(), looking.asGuest())}>Play as guest</button>
             </>
           )}
         </div>

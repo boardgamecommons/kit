@@ -118,7 +118,7 @@ All commands take `--json` and then print one JSON line last.
 | `POST /api/v1/tables/:id/start` `{token}` (or `Authorization: Bearer`) | `{seq, bots}`; the host of a waiting table starts it now, with bots in its open seats. The host is whoever holds the first seat no bot has; 403 for anyone else, 409 once the match has started, 410 if revoked |
 | `POST /api/v1/tables/:id/rematch` `{token}` | `{tableId, joinUrl}`; finished tables only, creates or joins the linked rematch table and broadcasts `{t: 'rematch', tableId, initiatedBy}`; 403 for non-seat, 409 while unfinished, 410 if revoked, 429 on room or monthly cap |
 | `POST /api/v1/tables/:id/leave` `{token}` | seated player leaves the table and hands their seat to a bot; 403 for non-seat, 410 if revoked |
-| `POST /api/v1/tables/:id/expel` `{token, seat}` | seated player expels a timed-out opponent seat into a bot, or one that has been due to move for 7 days; 400 if `seat` missing, 403 for non-seat, 410 if revoked |
+| `POST /api/v1/tables/:id/expel` `{token, seat}` | seated player expels a timed-out opponent seat into a bot, or one that has been due to move for 7 days on a turn with no clock; 400 if `seat` missing, 403 for non-seat, 410 if revoked |
 | `POST /api/v1/tables/:id/reclaim-token` `{token}` (or `Authorization: Bearer`) | `{seat, reclaimToken, code, reclaimUrl, expiresAt}`; 15-minute single-use seat recovery link and 6-character code; 403 for non-seat, 409 (`SEAT_LINKED`) for a seat in a player's account, 410 if revoked |
 | `POST /api/v1/tables/:id/reclaim` `{token, testerId?}` or `{code, testerId?}` | `{seat, token, nickname}`; redeems a recovery token or 6-character code and disconnects the prior session; the seat then belongs to the browser `testerId` names; 400 if both missing, 403 if invalid, used or expired, 410 if revoked |
 | `POST /api/v1/tables/:id/seats/:seat/reissue` `{token}` (or `Authorization: Bearer`) | `{seat, nickname, reclaimToken, code, reclaimUrl, expiresAt}`; table host (`s0`) rotates another human seat's token, disconnects them and issues a recovery link; 400 for bot seat, 403 if not `s0`, 404 if unoccupied, 409 (`SEAT_LINKED`) for a seat in a player's account, 410 if revoked |
@@ -159,13 +159,13 @@ leads there. Every id is the platform's own, random, 16 to 128 letters, digits, 
 | `endedIds(kind, cursor?)`, `linkedPlayers(cursor?)`, `endAllDevices()` | For a restore: see `docs/runbook.md` |
 
 - Up to 10 browsers hold one seat, each with its own token. The host keeps only the hash of each. Ending one closes its sockets with 4403
-  `signed-out`. A socket opened before the seat was linked is closed with 1012, and may connect again.
+  `signed-out`. Linking a seat closes every socket at it with 1012, and those whose token still opens the seat connect again.
 - A player's frame carries `rev`, the number of the room's last action, which only goes up. A `move` or `undo` may name the `rev` it was made
   on. If that seat has acted since, nothing is applied and the answer is the board as it is now, `{t: 'frame', frame, dropped: clientMoveId}`,
   with no error. Without `rev` it is judged as before.
 - `<Shell account={{name, openSeat}}>` offers `Playing as <name>` and `Play as guest`, and asks `openSeat(tableId)` before it asks a player to sit
   down. `account="checking"` waits. The shell never links a seat itself: it dispatches `bgc:seat-saved` with `{tableId, token, guest, linked}`, and
-  the platform claims the seat unless `guest` or `linked` is set.
+  the platform claims the seat unless `guest` or `linked` is set. A signed-in player's recovered seat has `guest`.
 
 **Hands.** A seat sends `{t: 'touch', at}`, `{t: 'knock', at}` or `{t: 'wave'}`, and every other socket gets `{t: 'hand', seat, hand}`. `at` is `{on}`,
 the name of a thing on the table (its kind, then a number, a place or a seat: `bag`, `crate:3`, `cell:6,-3`, `trick:s1`), or `{x, y}` on the bare table from that player's own side, where 1 is the

@@ -124,8 +124,37 @@ test('a signed-in player may sit down as a guest, and is not given a second seat
       // The same browser, once its session has been ended from another.
       await page.routeWebSocket(/\/ws/, (ws) => ws.close({ code: 4403, reason: 'signed-out' }));
       await page.reload();
-      await page.getByText('You signed out of this browser.').waitFor();
+      await page.getByText('Your seat was closed in this browser.').waitFor();
       await drawn(page);
+    } finally {
+      await b.close();
+    }
+  });
+});
+
+test('a guest’s choice holds while the account can’t be reached, and a recovered seat stays out of the account', async () => {
+  await withStack(async (stack) => {
+    const { linkToken } = await push(stack, `${root}/packages/games/hex`);
+    const { tableId, joinUrl } = await createTable(stack, linkToken, 2);
+    const b = await browser();
+    try {
+      const { signIn } = accountOn(stack, b);
+      const { page, saved, down } = await signIn();
+      down.now = true;
+      await page.goto(joinUrl);
+      await page.getByRole('button', { name: 'Play as guest' }).click();
+      await page.getByRole('textbox', { name: 'Your name' }).fill('Someone else');
+      await page.getByTestId('join').click();
+      await page.getByTestId('seated').waitFor();
+      assert.deepEqual(saved.map((s) => s.guest), [true]);
+
+      const recover = async () => (await api<{ code: string; reclaimToken: string }>(stack, 'POST', `/api/v1/tables/${tableId}/reclaim-token`, { token: kit })).body;
+      const kit = (await join(stack, tableId, 'Kit')).token;
+      const byLink = await signIn();
+      const { reclaimToken } = await recover();
+      await byLink.page.goto(`${joinUrl}?seat=${reclaimToken}`);
+      await byLink.page.getByTestId('seated').waitFor();
+      assert.deepEqual(byLink.saved.map((s) => s.guest), [true]);
     } finally {
       await b.close();
     }
