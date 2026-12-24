@@ -25,7 +25,7 @@ Use once `bgc rules check <game folder>` passes. `src/index.ts` must default-exp
   - each `action` is a move `{ kind, ...params }`; `getLegalMoves` lists them only in their phases, and
     `applyMove(state, seat, move, rng)` returns `{ ok: false, error: <illegalReason> }` for anything illegal;
   - set `reveal: true` on a move result when the action has `revealsHidden: true`;
-  - a move that rolls `dice` sets `reveal: true` too, so undo never crosses a roll. Log the values as numbers, `{ type: 'rolled', dice: [3, 5] }`,
+  - undo never crosses a move that used `rng`, so a roll needs no `reveal`. Log the values as numbers, `{ type: 'rolled', dice: [3, 5] }`,
     and let the table's `describeEvent` put them into words: `fuzz` reads a `summary` that names a roll as a leak;
   - `owner` state goes only to its seat in `projectView`; `secret` state goes to nobody;
   - `secretsFor(state, viewer)` returns every value that seat must not see (other hands, deck order): the leak
@@ -43,7 +43,16 @@ Use once `bgc rules check <game folder>` passes. `src/index.ts` must default-exp
   - `phaseKey?(state)` returns an optional phase key (`string | null`) for the turn clock so partial simultaneous moves with the same key keep the running deadline;
   - `handleAbandon(state, seat)` returns the state after `seat` leaves for good (a bot takes over or the seat is skipped);
   - `activeSeats` follows the phase's `active`; `outcome` returns null until the end, then `{ winners, scores }`.
-- Use `@boardgamecommons/tabletop` (`deck`, `hand`, `zones`, `counters`, `dice`, `squareGrid`, `hexGrid`, `graphMap`) before writing your own helpers.
+- Teams, only in a game that has them:
+  - `teams?(state)` returns each seat's team by the name players read, `{ s0: 'Red', s1: 'Blue' }`. Everyone sees it, so leave out sides
+    that are still secret;
+  - `teamChat?(state)` lists the seats that may write to their team alone now. Omit it where the rules forbid partners to talk, and leave
+    out a seat that must keep quiet, such as a clue-giver;
+  - what partners share goes in `secretAudiences`, with `visibleTo: teams.side(t, seat)` on its events. Never give a rival's seat;
+  - end with `teams.outcome(t, ['Red'], { Red: 12, Blue: 9 })`: every seat of the team wins.
+- A game the whole table plays against ends with `{ winners: seats, together: { won: true, level: 3, levels: 5 } }`, or with `winners: []` and
+  `won: false`. Leave the levels out if it has none.
+- Use `@boardgamecommons/tabletop` (`deck`, `hand`, `zones`, `counters`, `dice`, `teams`, `squareGrid`, `hexGrid`, `graphMap`) before writing your own helpers.
 
 ## Check as you go
 

@@ -11,11 +11,11 @@ and in the checks in the same commit, and say why in the commit message.
 | ---- | ------- |
 | `packages/core/src/types.ts` | `Game`, `MatchRecord`, `Frame`, `LogEntry`, `Action`, wire messages. Package subpath `./room` (`src/room.ts`): replay frames and what is run before a game's rules, for any code that holds a table |
 | `packages/core/src/index.ts` | the types, plus `createRng(seed)`, `stateHash(json)` (SHA-256 of canonical JSON), `hostOf(game)`, `startMatch(host, {version, seats, bots, seed})`, `act(host, rec, seat, action)` → `{ok: true, rec}` or `{ok: false, error}`, `frameFor(host, rec, seat \| null)`, `playBots(host, rec)` (bot seats move until a human must act or the game ends), `replay(host, {version, seats, bots, seed}, log)` → `{state, hash}` (a move that no longer applies throws, with its `seq`), `admit(host, seats, {matches, moves, first})` → `{problems}`, each `{kind, message, seed, seq}`, and `describeProblem(p)`. A game made by `bgc init` has `test/game.test.ts`, an example `node:test` file using these |
-| `packages/tabletop/src/index.ts` | `deck`, `hand`, `zones`, `counters`, `dice`, `squareGrid`, `hexGrid`, `graphMap`, `importComponents({csv, images})` → `{components: [{id, image, fields}]}`; tests in `packages/tabletop/test/` |
+| `packages/tabletop/src/index.ts` | `deck`, `hand`, `zones`, `counters`, `dice`, `teams`, `squareGrid`, `hexGrid`, `graphMap`, `importComponents({csv, images})` → `{components: [{id, image, fields}]}`; tests in `packages/tabletop/test/` |
 | `packages/games/<hearts\|hex\|terraces\|go\|reversi>/src/index.ts` | default export: a `Game` |
 | `packages/sandbox/src/index.ts` | `@boardgamecommons/sandbox`: QuickJS-Wasm worker pool that runs a game's rules with no I/O. Subpath `./realm` (`src/realm.ts`) is the same engine inside one thread, for hosts without worker threads |
 | `packages/presentation/src/index.ts` | `@boardgamecommons/presentation`: shared table UI (`mount`, mirror, PixiJS stage, Adaptive Quality, sound). Subpath `./figures` (`src/figures/index.ts`): the figures alone, for a page around the game |
-| `packages/runtime/src/stack.ts` | `@boardgamecommons/runtime`: `startStack({dataDir, budget?: {maxRooms, maxBundleBytes}, keepDays?, logLevel?})` → `{apiUrl, shellUrl, sandboxUrl, dataDir, sweep(), restart(), stop()}`; `restart()` keeps ports and storage, and a folder takes one host at a time. `exportHost(dataDir, file)` and `importHost(file, dataDir)` are `bgc host` (below). Subpaths `./api`, `./catalog`, `./health`, `./limits`, `./log`, `./players`, `./push`, `./retention`, `./room`, `./security` ship source for Worker bundlers; `./local`: what `local.json` holds |
+| `packages/runtime/src/stack.ts` | `@boardgamecommons/runtime`: `startStack({dataDir, budget?: {maxRooms, maxBundleBytes}, keepDays?, logLevel?})` → `{apiUrl, shellUrl, sandboxUrl, dataDir, sweep(), restart(), stop()}`; `restart()` keeps ports and storage, and a folder takes one host at a time. `exportHost(dataDir, file)` and `importHost(file, dataDir)` are `bgc host` (below). Subpaths `./api`, `./catalog`, `./health`, `./limits`, `./log`, `./players`, `./push`, `./quick-match`, `./retention`, `./room`, `./security` ship source for Worker bundlers; `./local`: what `local.json` holds |
 | `packages/runtime/src/worker/` | all code that runs inside workerd (rooms); no `setTimeout`/`setInterval` |
 | `packages/host` | `@boardgamecommons/host`: hosted Cloudflare Workers (`./api`, `./frames`), shipped as source. The API Worker runs rules itself (`src/rules.ts`): it needs `limits.cpu_ms`, and no sandbox binding |
 | `apps/web` | `@boardgamecommons/shell`: `<Shell apiBase gameArt table localPlay account>` component (`.`): `account` is who is signed in (see *Players*), `gameArt(gameId)` is the picture shown until a game has drawn, `table` is a `TableInfo` the host already fetched and built stylesheet (`./shell.css`), and tables on this device (`./local`): see below |
@@ -26,6 +26,20 @@ tests) and against the sandbox (rooms). The kernel validates the actor and seat 
 and always calls the game's `applyMove` for an illegal move so the game's own reason reaches the player.
 Undo replays the log without its last entry; it is allowed only while the match has no `outcome`, only for the seat
 that made that entry, never on an `abandon` entry, and only when the entry's `seq` is above `revealBarrierSeq`.
+That number rises with each move that sets `reveal: true`, and with each one whose `applyMove` used `rng` (its log entry has `drew`), so no
+undo crosses a roll or a draw. A version built with an older Kit never says `drew`, so its rolls can still be undone unless they set
+`reveal: true`: publish it again with this Kit.
+
+**Teams and shared wins.** Each is optional, and a game without them has the frames, log and state hash it always had.
+
+- `teams(state)` returns `{seat: name}`. It is public: every frame carries it as `frame.teams`, so a game with hidden sides leaves them out.
+- What a team knows goes through `visibleTo`, `secretsFor` and `secretAudiences`, as any shared secret does, and the leak fuzzer checks it.
+- `teamChat(state)` returns the seats that may write to their team alone now. Their frames have `teamChat: true`.
+- A team that wins has all its seats in `outcome.winners`; `outcome.teamScores` is `{team: number}`.
+- `outcome.together` is `{won, level?, levels?}`, for a table that plays against the game: every seat is in `winners`, or none. Admission refuses anything between.
+- `teams.split`, `teams.side` and `teams.outcome` in `packages/tabletop` build these.
+- `packages/core/test/corpus.json` holds whole matches of the reference games, recorded before this. `replay-corpus.test.ts` replays them to
+  the same hashes and frames, so a change to the contract can't change a game that is already out. Add to it; never record it again.
 
 ## Game package
 
@@ -106,22 +120,23 @@ All commands take `--json` and then print one JSON line last.
 | `GET /api/v1/tables?visibility=public[&gameId=]` | leaves out tables a block keeps the caller from (see Blocks); `{tables: [{tableId, gameId, gameName, seats, humanSeatsTaken, botCount, openHumanSeats, hostNickname, turnSeconds, changedOptions, created, joinUrl}]}`: open, unfinished, unrevoked public tables for games cleared under their current name, newest first; a table appears once its host is seated, for 24 hours; 404 without `visibility=public` |
 | `POST /api/v1/games/:id/listing` `{listed}` | host admin only: `{gameId, listedName}`; clears the game for public tables under its current name, or takes it off. A later version with another name is not listed |
 | `POST /api/v1/tables` `{linkToken, seats, bots: [seatIndex], botDifficulty?, options?, turnSeconds?, visibility?, nickname?}` | 400 (`NAME_REFUSED`) for a `nickname` the join would refuse, before a table is made; `{tableId, joinUrl, visibility, botDifficulty}`; `normal` for a game without `botDifficulty`; `options` is `{id: value}`, holds only what to change, and gets 400 naming an unknown option, a value out of range or one that seat count can't change; `visibility` defaults to `private`, 403 (`PUBLIC_LISTING_NOT_ALLOWED`) if `public` on an unlisted game; uses the link's latest version; 400 outside the game's seat range; 429 past `maxRooms` |
-| `GET /api/v1/links/:linkToken` | `{name, versionId, minSeats, maxSeats, botDifficulty, options, publicListed, openTables}` for the game landing page; 404 for an unknown link |
-| `GET /api/v1/tables/:id` | `{tableId, versionId, phase, ranked: false, visibility, seats, changedOptions, openTableId}`; `linkToken` too unless the table is public or a rematch of a public one, and then `rematchTableId` is only for its players; `openTableId` is another table with room when this one is full; `phase` is `waiting` (two or more human seats, not all joined), `live` or `ended`; `rematchOf` is the first 8 characters of the id of the table this is a rematch of, enough for a browser to know its own seat there and not to open that table, or `null`; `session` is `{games, wins}`, the games finished in this row of rematches and each seat's wins, or `null` before the first ends; an ended table adds `{winners, scores, moves, endedAt, durationMs}`; with a seat token as `Authorization: Bearer`, also `seat`, the seat it holds, or `null` once a bot or another device has it, and `linked: true` when that seat is in a player's account |
-| `POST /api/v1/tables/:id/join` `{nickname, figure?, from?, guest?}` | `{seat, token}`; at a rematch, `from` is the player's seat token at the finished table, and gives them the seat kept for them; a seat in a player's account stays in it, and each of that player's browsers gets its own token this way, unless `guest: true` leaves the new seat out of the account; 409 (`ALREADY_SEATED`) when a guest has it already; 409 (`SEATS_KEPT`) for anyone else while the only seats left are kept, which is for ten minutes after the rematch opens; `figure` is one of core's `FIGURE_IDS`, and any other is passed over, so that a newer browser can still sit down; 400 (`NAME_REFUSED`) for a name the filter refuses; 403 (`TABLE_UNAVAILABLE`) when a block keeps this player from someone at the table; the last player to join starts the match; 403 once the link has all its testers (50 unless the host admin set another number); 409 if the table is full or the host just started it with bots; 410 if revoked; 422 if the match could not start, which leaves the seat open |
+| `GET /api/v1/links/:linkToken` | `{name, versionId, minSeats, maxSeats, botDifficulty, options, publicListed, playing, openTables}` for the game landing page; `playing` is how many people had a public table of this game on show at its last move, over tables with a move in the last five minutes, or `null` below three; 404 for an unknown link |
+| `POST /api/v1/links/:linkToken/play` `{nickname, testerId, pace, figure?}` | "Play with people". `{tableId, seat, token, nickname, gameName, opened, again?}`: a seat at the oldest public table that waits at this pace, or at a new one (`opened`). See "Play with people" below. 400 without a `testerId` or with a `pace` other than `live` or `slow`; 403 (`PUBLIC_LISTING_NOT_ALLOWED`) for a game not cleared; 409 (`ALREADY_SEATED`, with `openTableId`) when the player waits at a table through their account; the refusals of `POST tables` and of `join`, except the limit on testers |
+| `GET /api/v1/tables/:id` | `{tableId, versionId, phase, ranked: false, visibility, seats, changedOptions, openTableId}`; `linkToken` too unless the table is public or a rematch of a public one, and then `rematchTableId` is only for its players; `openTableId` is another table with room when this one is full; `pace` is `live` or `slow` at a public table for two people or more, else `null`; `phase` is `waiting` (two or more human seats, not all joined), `live` or `ended`; `rematchOf` is the first 8 characters of the id of the table this is a rematch of, enough for a browser to know its own seat there and not to open that table, or `null`; `session` is `{games, wins}`, the games finished in this row of rematches and each seat's wins, or `null` before the first ends; an ended table adds `{winners, scores, moves, endedAt, durationMs}`; with a seat token as `Authorization: Bearer`, also `seat`, the seat it holds, or `null` once a bot or another device has it, and `linked: true` when that seat is in a player's account |
+| `POST /api/v1/tables/:id/join` `{nickname, figure?, from?, guest?}` | `{seat, token}`; at a rematch, `from` is the player's seat token at the finished table, and gives them the seat kept for them; a seat in a player's account stays in it, and each of that player's browsers gets its own token this way, unless `guest: true` leaves the new seat out of the account; 409 (`ALREADY_SEATED`) when a guest has it already; 409 (`SEATS_KEPT`) for anyone else while the only seats left are kept, which is for ten minutes after the rematch opens; `figure` is one of core's `FIGURE_IDS`, and any other is passed over, so that a newer browser can still sit down; 400 (`NAME_REFUSED`) for a name the filter refuses; 403 (`TABLE_UNAVAILABLE`) when a block keeps this player from someone at the table; the last player to join starts the match; 403 once the link has all its testers (50 unless the host admin set another number), which counts private tables only and refuses nobody at a public one; 409 if the table is full or the host just started it with bots; 410 if revoked; 422 if the match could not start, which leaves the seat open |
 | `POST /api/v1/tables/:id/chat-settings` `{token, filter?, reactionsOnly?}` | the new `{filter, filterLocked, reactionsOnly}`, also sent to every socket; 403 for anyone but the table's host, 409 for `filter: false` at a public table or its rematch |
-| `POST /api/v1/tables/:id/block` `{token, seat, testerId}` | `{id, seat}`; blocks the player who took that seat, for the browser `testerId` names; 400 for your own seat, 403 for non-seat, 404 for a seat nobody took, 409 if that player's browser sent no id |
+| `POST /api/v1/tables/:id/block` `{token, seat, testerId}` | `{id, seat, released?}`; blocks the player who took that seat, for the browser `testerId` names; `released: true` when this table still waited, so the blocker's seat was given up; 400 for your own seat, 403 for non-seat, 404 for a seat nobody took, 409 if that player's browser sent no id |
 | `GET /api/v1/blocks` with `x-bgc-tester` | `{blocks: [{id, nickname, created}]}`, newest first |
 | `DELETE /api/v1/blocks/:id` with `x-bgc-tester` | `{id, removed: true}`; 404 unless that browser made the block |
-| `POST /api/v1/tables/:id/message-reports` `{token, messageId}` | 201 `{messageId, sent}`; the host keeps its own copy of that chat message and up to ten before it; 400 for your own message, 403 for non-seat, 404 once the message is gone, 429 after 5 in 10 minutes |
+| `POST /api/v1/tables/:id/message-reports` `{token, messageId}` | 201 `{messageId, sent}`; the host keeps its own copy of that chat message and up to ten before it, only ones the caller was sent; 400 for your own message, 403 for non-seat, 404 once the message is gone, 429 after 5 in 10 minutes |
 | Hosted host only, admin: `GET /api/v1/message-reports` (`?before=<id>` for older ones) | `{reports: [{id, tableId, by, reported, messageId, messages, seatNames, seq, submitted}]}`, newest first, 100 at a time. Not shown to the game's creator |
 | `POST /api/v1/tables/:id/start` `{token}` (or `Authorization: Bearer`) | `{seq, bots}`; the host of a waiting table starts it now, with bots in its open seats. The host is whoever holds the first seat no bot has; 403 for anyone else, 409 once the match has started, 410 if revoked |
 | `POST /api/v1/tables/:id/rematch` `{token, swap?}` | `{tableId, joinUrl, swapped}`; keeps each player's seat for them, or with `swap: true` moves everyone round one seat, bots too (whoever opens the rematch first decides); finished tables only, creates or joins the linked rematch table and broadcasts `{t: 'rematch', tableId, initiatedBy, swapped?}`; 403 for non-seat, 409 while unfinished, 410 if revoked, 429 on room or monthly cap |
-| `POST /api/v1/tables/:id/leave` `{token}` | seated player leaves the table and hands their seat to a bot; 403 for non-seat, 410 if revoked |
+| `POST /api/v1/tables/:id/leave` `{token}` | seated player leaves the table and hands their seat to a bot, or opens it again at a public table that still waits (`released: true`); 403 for non-seat, 410 if revoked |
 | `POST /api/v1/tables/:id/expel` `{token, seat}` | seated player expels a timed-out opponent seat into a bot, or one that has been due to move for 7 days on a turn with no clock; 400 if `seat` missing, 403 for non-seat, 410 if revoked |
 | `POST /api/v1/tables/:id/reclaim-token` `{token}` (or `Authorization: Bearer`) | `{seat, reclaimToken, code, reclaimUrl, expiresAt}`; 15-minute single-use seat recovery link and 6-character code; 403 for non-seat, 409 (`SEAT_LINKED`) for a seat in a player's account, 410 if revoked |
 | `POST /api/v1/tables/:id/reclaim` `{token, testerId?}` or `{code, testerId?}` | `{seat, token, nickname}`; redeems a recovery token or 6-character code and disconnects the prior session; the seat then belongs to the browser `testerId` names; 400 if both missing, 403 if invalid, used or expired, 410 if revoked |
-| `POST /api/v1/tables/:id/seats/:seat/reissue` `{token}` (or `Authorization: Bearer`) | `{seat, nickname, reclaimToken, code, reclaimUrl, expiresAt}`; table host (`s0`) rotates another human seat's token, disconnects them and issues a recovery link; 400 for bot seat, 403 if not `s0`, 404 if unoccupied, 409 (`SEAT_LINKED`) for a seat in a player's account, 410 if revoked |
+| `POST /api/v1/tables/:id/seats/:seat/reissue` `{token}` (or `Authorization: Bearer`) | `{seat, nickname, reclaimToken, code, reclaimUrl, expiresAt}`; table host (`s0`) rotates another human seat's token, disconnects them and issues a recovery link; 400 for bot seat, 403 if not `s0`, or for anyone at a public table or its rematch (`PUBLIC_TABLE`), 404 if unoccupied, 409 (`SEAT_LINKED`) for a seat in a player's account, 410 if revoked |
 | `POST /api/v1/tables/:id/abandon` `{token}` | marks the caller's seat as abandoned (`handleAbandon`); 403 for non-seat, 410 if revoked |
 | `POST /api/v1/tables/:id/forget` `{token}` (or `Authorization: Bearer`) | `{seat, name, messages, subscriptions}`; at any table, in play or over: the caller's name becomes `name` (`Seat 1`), and their chat there disappears for everyone and their push subscriptions are deleted, at once. The chat can still be reported for 7 days, then it is deleted. After the host reissues a seat, its new holder can't remove what was said before. The seat and its token go on working. Blocks and message reports stay for their own period; 403 for non-seat |
 | `GET /api/v1/push/vapid-public-key` | `{publicKey}` for browser `PushManager.subscribe` |
@@ -140,8 +155,34 @@ All commands take `--json` and then print one JSON line last.
 | `GET /api/v1/qr?data=<text>` | SVG QR code (`image/svg+xml`) for `data`; 400 if `data` is missing or over 2000 characters |
 | `GET /api/v1/games` | 404: there is no public index in Phase 1 |
 
+**Play with people.** The Catalog finds the seat, or adds a table and takes its first seat, in one step with nothing awaited in between, so
+people who arrive together share tables. It passes over private tables, changed options, tables a block keeps the player from, and one made
+by hand less than a minute ago whose maker has yet to sit. A second press gives the same seat and token back (`again`), also when the match
+has started since, until the player has opened it. A table whose room was never made, because the host stopped, is dropped on the way.
+
+Every public table for two people or more has a `pace`, in `GET tables/:id` and in `LobbyState`. One made by hand keeps its own seats and turn
+clock, and counts as `slow` from a clock of an hour up. One opened here has the fewest seats the game plays with (two at least) and the turn
+clock below. All of them have the other rules (`packages/runtime/src/quick-match.ts`):
+
+| | `live` | `slow` |
+| - | ------ | ------ |
+| Turn clock | 2 minutes | 1 day |
+| First move, for a player who isn't at the table | 1 minute | 1 day |
+| While it waits, a player whose page has been gone this long gives way to the next arrival | 2 minutes, or 15 with alerts on | never |
+
+- While it waits, `leave` opens the seat again and answers `released: true`; no bot takes it. A page still open there gets
+  `{t: 'revoked', kind: 'released'}`. Chat is refused until the match starts, or what one player said would seem the next one's.
+- `LobbyState.host` is the first player seated, who may `start` the match with bots. They can't remove anyone who hasn't timed out, or make a
+  link to anyone's seat.
+- A block made by somebody who waits gives up their seat at every table where they wait with that person.
+- When a clock runs out on somebody who has made no move and has no page on show, a bot has the seat from then on. Somebody who is there gets
+  the ordinary clock, and the ordinary timeout.
+- While it waits, players with alerts on and no page on show get a push of kind `seated` when more people sit there than they were told of
+  since they last looked, and `started`, or `turn` if they are due, when the match begins.
+
 **Blocks.** A block is between two browser ids (`testerId`), which is all the host knows a guest by: clearing
 the browser's storage escapes it, and so does joining with no `testerId`. It works both ways and covers tables strangers can find and their rematches, never a private link.
+A browser stands for whoever is signed in there too, on both sides, so sitting down as a guest is no way round a block.
 `Catalog.keptApart(testerId, tableId)` is the one test; anything that seats people together must ask it. A `GET` names its browser in
 the `x-bgc-tester` header, never in the address. With it and the token of a seat at that table, `GET tables/:id` adds `blocked: {seat: block id}` for the caller's own blocks.
 No answer carries another player's id. Muting is not the host's business: the shell keeps it in the browser, for that table.
@@ -198,11 +239,16 @@ out when nobody has. `figureOf` gives the figure for any seat. A player chooses 
 in 10 seconds. The choice goes when a bot takes the seat, the host passes it on, or the player's name is removed.
 The shell keeps a player's choice in this browser (`bgc:figure`) and sends it at each table they join. A table on the device reads it from there.
 
+**Team chat.** `{t: 'chat', text, clientMessageId, to: 'team'}` goes to the sender's team alone, and arrives with `message.team`. The room asks the
+game whether that seat may, and refuses with an `error` if not: it never sends the message to everyone instead. It keeps who a message was sent
+to, so a rival's or a spectator's `chat-history` leaves it out. So does that of a player who opens a link the host made for a seat: what the
+team said before then was for the player who had it. No log, replay or push text holds any chat.
+
 **Word filter.** Names and chat holding a word in `packages/runtime/src/filter-words.ts` are refused, not starred out. It is on at every
 table; only the host of a private one can turn it off. It knows strong words in about 20 languages.
 
 **Chat checker.** Off unless the hosted host has a `CHAT_CHECK_KEY` secret (or `startStack` is given `chatCheck`). It then sends each chat
-message that passed the word filter, with the four before it and nothing about who wrote them, to TypeSafe, and refuses what that finds
+message that passed the word filter, with the four before it (for a message to everyone, only others to everyone) and nothing about who wrote them, to TypeSafe, and refuses what that finds
 hateful, threatening, cruel, sexual or obscene. It is never sent anything said while the filter was off, or by a seat's owner before
 this one. It follows the word filter's switch. If it fails, or takes more than 1.5 seconds, the
 message goes out. It never holds up a move. Names are checked by the word filter only. `packages/runtime/src/chat-check.ts` holds the
@@ -224,6 +270,7 @@ Playtest analytics (R-6, ADR 0003):
 - `POST /api/v1/tables/:id/feedback {token, rating 1-5, comment? (at most 1,000 chars)}` returns `201 {seat, rating}`. Errors: 403 for a bad seat token, 400 for a bad rating or comment, 409 while the match is unfinished, and 409 for a second rating from the same seat.
 - `GET /api/v1/games/:gameId/analytics` with `Authorization: Bearer <linkToken>` (404 otherwise) returns, newest version first:
   `{gameId, name, versions: [{versionId, semver, created, revoked, matches: {total, completed, abandoned, inProgress, revoked}, abandonmentRate, matchLength: {avgMoves, medianMoves, avgDurationSeconds, medianDurationSeconds}, winRateBySeat: [{seat, matches, wins, ties, winRate}], byOption: [{id, label, values: [{value, text, default, matches, medianMoves, winRateBySeat}]}], feedback: {count, avgRating, entries: [{seat, rating, comment, submitted}]}}]}`
+  `ties` counts every shared win: a tie, a team's win and a whole table's. Each winner's share of the rate is 1 divided by the winners.
 - `GET /api/v1/links/:token` also returns `gameId`.
 - Dashboard page `/g/:linkToken/dashboard`. Selectors:
   - `analytics-dashboard`, and `version-analytics` (with `data-version-id`, `data-semver`)
@@ -248,6 +295,7 @@ Playtest analytics (R-6, ADR 0003):
 | `[data-testid=seat]` | one per seat, `data-bot` `true`/`false`, bot seats show the word "Bot" |
 | `/queue`, `[data-testid=queue-item]` | the Your-turn queue: `data-table-id`, `data-your-turn` |
 | `[data-testid=person-<seat>]`, `[data-testid=chat-person]` | another player's name, in the seat list and on a message: opens `[data-testid=person-actions]` with `mute-player`, `block-player` and, on a message, `report-message` |
+| `[data-testid=chat-to-table]`, `[data-testid=chat-to-team]` | who the next message goes to, while the game has team chat; `chat-message-team` marks one that only a team was sent, and `team-<seat>` is a seat's side in the seat list |
 | `[data-testid=chat-settings-toggle]` | the host's chat switches: `chat-reactions-only`, and `chat-filter` at a private table |
 | `[data-testid=rematch]` | one-click rematch on a finished table |
 | `[data-testid=summary-swap]` | on the end screen: a rematch with everyone moved round one seat |

@@ -216,6 +216,23 @@ export async function removeSeatPushSubscription(tableId: string, token: string)
 }
 
 /** Deletes all local seats' push subscriptions for this device and unsubscribes PushManager. */
+/** Asks the browser for alerts and turns them on for every seat it holds. `hint` says what is missing. */
+export async function enableAlerts(): Promise<{ on: boolean; subscribed: boolean; hint: string }> {
+  const support = getPushSupport();
+  if (support === 'ios-home-screen-required' || support === 'unsupported' || support === 'denied') return { on: false, subscribed: false, hint: pushSupportMessage(support) };
+  try {
+    const permission = Notification.permission === 'granted' ? 'granted' : await Notification.requestPermission();
+    if (permission !== 'granted') return { on: false, subscribed: false, hint: 'Browser notification permission was not granted.' };
+    if (support === 'push-unsupported') return { on: true, subscribed: false, hint: pushSupportMessage(support) };
+    const { subscription, error } = await ensurePushSubscription();
+    if (!subscription) return { on: true, subscribed: false, hint: error ?? 'Could not subscribe to background push; tab alerts remain enabled.' };
+    await syncAllSeatPushSubscriptions({ subscription, warnLowTime: pushWarnLowTime() });
+    return { on: true, subscribed: true, hint: '' };
+  } catch {
+    return { on: false, subscribed: false, hint: 'Could not enable push alerts.' };
+  }
+}
+
 export async function disablePushSubscriptions(): Promise<void> {
   let sub: PushSubscription | null = null;
   let endpoint = activeEndpoint;

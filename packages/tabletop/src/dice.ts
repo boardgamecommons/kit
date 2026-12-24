@@ -1,5 +1,5 @@
 // Dice: plain-JSON values and pure functions that return new ones, rolled from the `rng` the kernel hands to `setup` and `applyMove`.
-// A move that rolls returns `reveal: true`, so nobody can undo a roll they don't like.
+// Undo never crosses a move that used `rng`, so nobody can take back a roll they don't like.
 import type { Rng } from '@boardgamecommons/core';
 
 export type Die = {

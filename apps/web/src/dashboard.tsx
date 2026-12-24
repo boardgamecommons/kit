@@ -139,7 +139,7 @@ export function Dashboard({ linkToken, onGameName }: { linkToken: string; onGame
             </dl>
             <table className="seat-rates">
               <caption>Win rate by seat, finished matches; a shared win counts as a fraction</caption>
-              <thead><tr><th scope="col">Seat</th><th scope="col">Wins</th><th scope="col">Ties</th><th scope="col">Win rate</th></tr></thead>
+              <thead><tr><th scope="col">Seat</th><th scope="col">Wins</th><th scope="col">Shared wins</th><th scope="col">Win rate</th></tr></thead>
               <tbody>
                 {v.winRateBySeat.map((w) => (
                   <tr key={w.seat} data-testid="seat-win-rate" data-seat={w.seat} data-matches={w.matches} data-wins={w.wins} data-ties={w.ties} data-win-rate={w.winRate}>
