@@ -601,6 +601,8 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
   const drawerOpen = drawer ?? (!shared && Boolean(frame) && !arriving && openSeats > 0);
   const overlayDrawer = drawerOpen && !wideDrawer;
   const revokedReason = revoked || info?.revoked || '';
+  // A finished game keeps its last board, if the page still has it.
+  const withdrawn = Boolean(revokedReason) && revokedKind !== 'bot_takeover' && !docked && !(frame?.outcome && ready);
   const summaryOpen = Boolean(frame?.outcome && !revokedReason && !summaryDismissed && !drawerOpen && !replayMode && !arriving && !lesson);
   chatViewStateRef.current = { isHidden: people.isHidden, drawerOpen, drawerTab, chatMuted, mySeat: frame?.seat ?? lobby?.seat ?? null, canReadChat: token !== null };
   useEffect(() => {
@@ -1359,7 +1361,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
   const canRate = !!frame?.outcome && !revokedReason && token !== null && !local;
   const canRematch = !lesson && !!frame?.outcome && (token !== null || Boolean(shared));
   const canReplay = !lesson && !!frame?.outcome && !revokedReason;
-  const showTurnControls = !lobby && (token !== null || canRematch || canReplay);
+  const showTurnControls = !lobby && !revokedReason && (token !== null || canRematch || canReplay);
   const visibleUnread = token !== null && !chatMuted ? unreadCount : 0;
   const drawerLabel = drawerOpen
     ? 'Close table menu'
@@ -2477,7 +2479,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
         {info ? (
           <GameFrame frameRef={frameEl} src={info.frameUrl} page={info.page} onLoad={onFrameLoad}
             loading={waiting ? 'waiting' : ready ? undefined : 'game'}
-            inert={overlayDrawer || summaryOpen || waiting || !ready}
+            inert={overlayDrawer || summaryOpen || waiting || !ready || withdrawn}
             style={fits ? undefined : { height: content }} />
         ) : loadError ? (
           <div className="load-error-wrap" inert={overlayDrawer || summaryOpen}>
@@ -2499,7 +2501,18 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
             </section>
           </div>
         ) : null}
-        {arrival?.(info)}
+        {withdrawn && (
+          <div className="load-error-wrap" inert={overlayDrawer}>
+            <section className="card load-error" data-testid="table-withdrawn" aria-labelledby="withdrawn-title">
+              <h2 id="withdrawn-title">This game was withdrawn</h2>
+              <p>{revokedReason}</p>
+              <div className="load-error-actions">
+                <a className="btn secondary" href="/queue">Your turn queue</a>
+              </div>
+            </section>
+          </div>
+        )}
+        {(info || !loadError) && arrival?.(info)}
         {lesson && !revokedReason && <LessonPanel tableId={tableId} linkToken={info?.linkToken} gameTitle={gameTitle} onPoint={pointAt} inert={overlayDrawer} />}
         <div className="live" aria-live="assertive" inert={overlayDrawer}>
           {rematchError ? (
