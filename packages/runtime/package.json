@@ -11,6 +11,7 @@
     "./limits": "./src/limits.ts",
     "./local": "./src/local.ts",
     "./log": "./src/log.ts",
+    "./players": "./src/players.ts",
     "./push": "./src/push.ts",
     "./retention": "./src/retention.ts",
     "./room": "./src/worker/index.ts",

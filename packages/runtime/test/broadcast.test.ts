@@ -356,6 +356,7 @@ test('an undo followed by two bot moves sends a full frame, then one frame for e
     const [undone, first, second] = [await next(), await next(), await next()];
     assert.equal(undone.logFromSeq, undefined, 'an undo sends a full frame');
     assert.deepEqual(undone.frame.log.map((e: any) => e.seq), [1]);
+    assert.deepEqual([first, second].map((m) => m.frame.rev - undone.frame.rev), [1, 2], 'each board has the number it had when it was the newest');
     for (const [msg, seq, seat] of [[first, 2, 's1'], [second, 3, 's2']] as const) {
       assert.equal(msg.logFromSeq, seq - 1);
       assert.equal(msg.frame.seq, seq);
