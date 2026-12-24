@@ -17,6 +17,25 @@ export interface Preview {
 /** The lift of a chosen piece, unless its item says otherwise. */
 export const LIFT = 14;
 
+/** A path worked out beforehand, such as a disc's across a board. */
+export interface Track {
+  /** Another key is another path, to be followed from its start. */
+  key: string;
+  /** Points on the way, by the piece's middle: the time in milliseconds from the start, then x and y. In order of time, and at least one. */
+  at: [ms: number, x: number, y: number][];
+}
+
+/** Where a track has got to after `ms`. */
+export function along({ at }: Track, ms: number): { x: number; y: number } {
+  let i = at.findIndex((p) => p[0] >= ms);
+  if (i < 0) i = at.length - 1;
+  const [t, x, y] = at[i];
+  if (i === 0 || t <= ms) return { x, y };
+  const [t0, x0, y0] = at[i - 1];
+  const p = (ms - t0) / (t - t0);
+  return { x: x0 + (x - x0) * p, y: y0 + (y - y0) * p };
+}
+
 export interface Item {
   id: string;
   /** Kind of thing, for the renderers: 'card', 'cell', 'zone'... */
@@ -73,6 +92,9 @@ export interface Item {
   from?: string;
   /** Id of the item this piece goes to when it leaves the Scene. */
   to?: string;
+  /** The exact way it goes to where it lies, for a thing that slides or is knocked about. It is followed once for each `key`, then the piece
+   * is at rest where the item is. */
+  track?: Track;
   /** Which way up it is, such as 'back' or 'face'. The piece turns over when this changes. */
   side?: string;
   /** The side of a die that is up, from 1. */
@@ -140,6 +162,9 @@ export interface Scene<I extends Item = Item> {
   /** Optional override for the narrowest the stage may draw on a fine pointer, in CSS px, so every target stays
    * at least 24 px without overlapping; when omitted, Table computes it from interactive items. */
   minWidthFine?: number;
+  /** For a table that takes its time to show a move, with `useShown`: the `seq` of the newest move it has shown to the end. The shell keeps the
+   * result back until the last one is. */
+  shownTo?: number;
   /** One line that answers "whose turn, and what can I do". */
   status: string;
   /** Action-specific label for the shell confirm button (e.g. "Pass 3 cards left", "Play Q♠"). */

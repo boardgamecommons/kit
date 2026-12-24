@@ -1,0 +1,31 @@
+{
+  "seats": 2,
+  "you": "s1",
+  "seed": "learn-crokinole",
+  "steps": [
+    {
+      "others": [{ "seat": "s0", "move": { "kind": "flick", "from": 0, "angle": 200, "power": 16 } }],
+      "text": "Dark has a disc in the 15 ring, and yours must hit it. Pull back from your disc and let go, as with a sling. Or press Dark’s disc to aim, then your own to flick it.",
+      "point": ["disc:0", "disc:1"],
+      "moves": [{ "kind": "flick" }]
+    },
+    {
+      "text": "Hit it, and your disc stays where it stops: 15, 10 or 5 by the ring, and the lower of two when it touches a line. Miss, and it goes in the ditch. So does every disc on the outer line.",
+      "point": ["disc:0", "disc:1"]
+    },
+    {
+      "text": "The hole is worth 20. A disc that drops in is set aside, so nobody can knock it out again.",
+      "point": ["hole"]
+    },
+    {
+      "others": [{ "seat": "s0", "move": { "kind": "flick", "from": 0, "angle": 0, "power": 13 } }],
+      "text": "With no rival disc on the board, yours must reach the 15 ring instead, or go in the hole. Dark has flicked again. Look at the board and flick: hit a disc, or go for the hole.",
+      "point": ["hole", "disc:3"],
+      "show": ["disc:3"],
+      "moves": [{ "kind": "flick" }]
+    },
+    {
+      "text": "A round is 24 flicks. The better score takes 2 points and a level round gives 1 each. After the last round, the most points wins."
+    }
+  ]
+}

@@ -229,6 +229,44 @@ export const SHELL_RULEBOOKS: Record<string, GameRulebook> = {
       },
     ],
   },
+  crokinole: {
+    gameId: 'crokinole',
+    title: 'Crokinole',
+    seats: '2 to 4 players',
+    listed: false,
+    sections: [
+      { id: 'overview', label: 'Overview', badge: '2–4P', summary: 'Flick wooden discs at a hole in the middle of a round board, and knock your rivals’ discs off it.' },
+      {
+        id: 'roles-setup',
+        label: 'Roles & Setup',
+        summary: 'Two sit opposite with 12 discs each, three have 8 each, and four play in pairs, partners opposite, with 6 each.',
+        bullets: [
+          { term: 'Rings', text: '15 inside the pegs, then 10, then 5. The hole is worth 20.' },
+          { term: 'Rounds', text: 'Two, four, six or eight. The start passes to the left each round.' },
+        ],
+      },
+      {
+        id: 'turn-phases',
+        label: 'Turn Phases',
+        summary: 'Put a disc on the outer line in the quarter in front of you, and flick it.',
+        steps: ['With a rival disc on the board, a disc of yours must hit one.', 'With none, yours must reach the 15 ring or drop in the hole.', 'Otherwise the disc you flicked and every disc of yours it moved come off.'],
+        footnote: 'A disc in the hole is a twenty, and is set aside. One in the ditch or on the outer line is out of the round.',
+      },
+      {
+        id: 'actions',
+        label: 'Actions',
+        summary: 'Pull back and let go, harder for a longer pull. Or press where to aim, set the strength, and press your disc.',
+        bullets: [{ term: 'Wobble', text: 'A disc leaves a little off your aim, and further off the harder you flick. It is the same for everybody.' }],
+      },
+      {
+        id: 'win-conditions',
+        label: 'Win Conditions',
+        badge: 'Core',
+        summary: 'After 24 flicks the best score takes 2 points, and sides that share it take 1 each. The most points after the last round wins.',
+        bullets: [{ term: 'On a line', text: 'A disc that touches a line counts for the lower ring.' }],
+      },
+    ],
+  },
   reversi: {
     gameId: 'reversi',
     title: 'Reversi',

@@ -29,6 +29,8 @@ export type HudInfo = {
   seatNames?: Record<string, string>;
   /** Optional game-formatted plain-text log summaries per log entry `seq` (one entry per visible event). */
   logSummaries?: Record<number, (string | null)[]>;
+  /** For a game that takes its time to show a move: the `seq` of the newest one it has shown to the end. The result waits for the last. */
+  shownTo?: number;
 };
 /** Shell to game frame. `pending` is a chosen legal move awaiting the player's confirm. `lapsed` was chosen on an earlier frame and is still
  * legal: a game that knows the question has not changed answers `keep`, and it waits again. */

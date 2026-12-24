@@ -24,7 +24,8 @@ function highSeats(n: number, i: number, partners: boolean): number[] {
 async function play({ name, seats: n, high, low, from, to }: Job): Promise<Tally> {
   const game = (await import(join(root, 'packages/games', name, 'src/index.ts'))).default as Game;
   const seats = Array.from({ length: n }, (_, i) => `s${i}`);
-  const partners = Boolean(game.teams?.(game.setup({ seats, rng: createRng('teams') })));
+  // A game for pairs at one table size says {} at the others.
+  const partners = Object.keys(game.teams?.(game.setup({ seats, rng: createRng('teams') })) ?? {}).length > 0;
   let [won, slowest] = [0, 0];
   for (let i = from; i < to; i++) {
     const strong = highSeats(n, i, partners).map((x) => seats[x]);
@@ -51,7 +52,7 @@ if (!isMainThread) {
   const { values, positionals } = parseArgs({ allowPositionals: true, options: { games: { type: 'string', default: '1000' }, seats: { type: 'string' } } });
   const games = Number(values.games);
   const cores = availableParallelism();
-  for (const name of positionals.length ? positionals : ['hearts', 'hex', 'terraces', 'go', 'reversi', 'backgammon', 'spades', 'cribbage', 'euchre']) {
+  for (const name of positionals.length ? positionals : ['hearts', 'hex', 'terraces', 'go', 'reversi', 'backgammon', 'spades', 'cribbage', 'euchre', 'crokinole']) {
     const seats = Number(values.seats ?? (['hearts', 'spades', 'euchre'].includes(name) ? 4 : 2));
     const fair = highSeats(seats, 0, false).length / seats;
     for (const [high, low] of STEPS) {
