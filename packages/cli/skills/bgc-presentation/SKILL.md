@@ -66,6 +66,11 @@ animation code and no PixiJS code.
 - **Men and marks**: `chessman` and `draughtsman` paint them, with pictures from `@boardgamecommons/presentation/men/chess` and `/men/draughts`. A chessman's item
   goes in `standing(square)`. `squareMark` shows the last move, the man in hand, where it may go, what it would take and a check.
 - **`squareBoard({ turned })`** seats the player at the other side of the board, `rows` makes it taller than it is wide, and `inTray` sets out taken pieces.
+- **Mahjong tiles**: `mahjongTile` paints one, `rackLayout` stands up to 14 where a finger can hit each, and `wallLayout` stacks a wall. Pass `mahjongFaces` from
+  `@boardgamecommons/presentation/faces/mahjong`, and offer `corner` for players who don't read Chinese. A hidden tile has `face: null` and an `id` made from its
+  place. Test it: swap every hidden tile in the state, and the Scene must come out the same.
+- **Dominoes**: `domino` paints one, and `chainLayout` lays the line, which turns at the edges and always fits its box. Its `ends` are the drop targets.
+- **Chips**: `chipStacks` makes up an amount, `chipRow` sets the stacks out, `chips` paints one, and `chipWords` counts them for the label.
 - **`choose(msg, local, ['card', 'wreck'])`** makes a move in several taps. It narrows `legalMoves` a field at a time, so
   the table never offers a step that leads nowhere. Spread `c.tap(field, value)` into the item. `settle` proposes one of the
   moves left, so the last field is optional. Where players choose at once, pass the round as `turn`,
