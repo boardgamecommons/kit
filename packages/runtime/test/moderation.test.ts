@@ -10,8 +10,8 @@ const as = async (stack: Stack, method: string, path: string, tester: string, to
   return { status: res.status, body: (await res.json()) as any };
 };
 const post = (stack: Stack, path: string, body: object) => api(stack, 'POST', `/api/v1${path}`, body);
-const sit = async (stack: Stack, tableId: string, nickname: string, testerId: string) => {
-  const r = await post(stack, `/tables/${tableId}/join`, { nickname, testerId });
+const sit = async (stack: Stack, tableId: string, nickname: string, testerId: string, from?: string) => {
+  const r = await post(stack, `/tables/${tableId}/join`, { nickname, testerId, from });
   assert.equal(r.status, 200, JSON.stringify(r.body));
   return r.body as { seat: string; token: string };
 };
@@ -79,8 +79,8 @@ test('a block keeps two browsers apart on public tables and their rematches, bot
     seat.close();
     const again = await post(stack, `/tables/${first}/rematch`, { token: ana.token });
     assert.equal(again.status, 200, JSON.stringify(again.body));
-    await sit(stack, again.body.tableId, 'Ana', 'ana');
-    assert.equal((await post(stack, `/tables/${again.body.tableId}/join`, { nickname: 'Ben', testerId: 'ben' })).body.code, 'TABLE_UNAVAILABLE');
+    await sit(stack, again.body.tableId, 'Ana', 'ana', ana.token);
+    assert.equal((await post(stack, `/tables/${again.body.tableId}/join`, { nickname: 'Ben', testerId: 'ben', from: ben.token })).body.code, 'TABLE_UNAVAILABLE', 'nor does a kept seat get round it');
 
     // Only its maker can lift it.
     assert.equal((await as(stack, 'DELETE', `/blocks/${made.body.id}`, 'ben')).status, 404);
@@ -127,15 +127,15 @@ test('the host of the chat is the first player who is not a bot, and a rematch k
 
     const { tableId } = (await post(stack, '/tables', { linkToken, seats: 2, testerId: 'ana' })).body;
     const host = await sit(stack, tableId, 'Ana', 'ana');
-    await sit(stack, tableId, 'Ben', 'ben');
+    const guest = await sit(stack, tableId, 'Ben', 'ben');
     const set = { filter: false, filterLocked: false, reactionsOnly: true };
     assert.deepEqual((await post(stack, `/tables/${tableId}/chat-settings`, { token: host.token, filter: false, reactionsOnly: true })).body, set);
     const db = openCatalog(pathJoin(stack.dataDir, 'catalog.sqlite'));
     db.recordMoves(tableId, 1, ['s0'], Date.now());
     db.close();
     const next = (await post(stack, `/tables/${tableId}/rematch`, { token: host.token })).body.tableId;
-    const back = await sit(stack, next, 'Ana', 'ana');
-    await sit(stack, next, 'Ben', 'ben');
+    const back = await sit(stack, next, 'Ana', 'ana', host.token);
+    await sit(stack, next, 'Ben', 'ben', guest.token);
     const again = new Seat(stack, next, back.token);
     const told = again.next((m) => m.t === 'chat-settings');
     await again.connect();
