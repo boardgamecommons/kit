@@ -107,6 +107,11 @@ test('two people at each game see each other point, knock and wave, and see who 
         if (shots) await ben.screenshot({ path: `${shots}/away.png` });
         await ana.evaluate(() => (window as any).hide(false));
         await absent.waitFor({ state: 'detached' });
+        // Flicking between pages ends on what is true.
+        for (let i = 0; i < 21; i++) await ana.evaluate((on) => (window as any).hide(on), i % 2 === 0);
+        await absent.getByText('Away').waitFor({ timeout: 6000 });
+        await ana.evaluate(() => (window as any).hide(false));
+        await absent.waitFor({ state: 'detached' });
         await ana.close();
         await absent.getByText('Offline').waitFor({ timeout: 6000 });
       }

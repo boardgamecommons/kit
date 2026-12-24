@@ -32,6 +32,8 @@ const newId = () => `${Date.now().toString(36)}-${Math.random().toString(36).sli
 const REACTION_TOAST_MS = 3000;
 /** A game's own words beside the rules' reason stay a sentence. */
 const ABOUT_MAX = 160;
+/** The room drops a seat's presence past 6 changes in 5 seconds. */
+const BACK_EVERY_MS = 2000;
 const CHAT_MUTE_STORAGE_KEY = 'bgc:chat-muted';
 
 const QUICK_REACTIONS: readonly { id: ReactionId; label: string; phrase: string; tone?: 'warn' }[] = [
@@ -117,15 +119,29 @@ function useSeat(
   const tell = useCallback((msg: ClientMessage) => {
     if (token !== null && !isLocal(tableId) && s.current.ws?.readyState === WebSocket.OPEN) s.current.ws.send(JSON.stringify(msg));
   }, [tableId, token]);
+  const said = useRef({ status: 'here' as 'here' | 'away', back: 0, timer: undefined as ReturnType<typeof setTimeout> | undefined });
+  /** Away is said at once, because a phone may stop a hidden page. Being back waits its turn, so flicking between pages never floods the room. */
+  const sayPresence = useCallback(() => {
+    const last = said.current;
+    clearTimeout(last.timer);
+    const status = document.hidden ? 'away' : 'here';
+    if (status === last.status) return;
+    const wait = status === 'here' ? last.back + BACK_EVERY_MS - Date.now() : 0;
+    if (wait > 0) return void (last.timer = setTimeout(sayPresence, wait));
+    last.status = status;
+    if (status === 'here') last.back = Date.now();
+    tell({ t: 'presence', status });
+  }, [tell]);
+  useEffect(() => () => clearTimeout(said.current.timer), []);
   const isBehind = (on: Frame | null) => on !== null && on.seq !== s.current.frame?.seq;
   useEffect(() => {
     const hidden = () => {
       if (document.hidden) pace.current!.catchUp();
-      tell({ t: 'presence', status: document.hidden ? 'away' : 'here' });
+      sayPresence();
     };
     document.addEventListener('visibilitychange', hidden);
     return () => document.removeEventListener('visibilitychange', hidden);
-  }, [tell]);
+  }, [sayPresence]);
 
   useEffect(() => {
     setRematch(null);
@@ -152,7 +168,8 @@ function useSeat(
         setOnline(true);
         setChatSettings(USUAL_CHAT); // the room says so next if they are not
         setAbsent({}); // and who is absent, if anybody is
-        if (document.hidden) tell({ t: 'presence', status: 'away' });
+        said.current.status = 'here'; // what the room takes a new connection to be
+        sayPresence();
         if (st.unacked) ws.send(JSON.stringify(st.unacked.msg));
       };
       ws.onmessage = (e) => {
