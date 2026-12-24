@@ -1,0 +1,200 @@
+{
+  "seats": 2,
+  "you": "s0",
+  "seed": "learn-go",
+  "options": {
+    "size": "small"
+  },
+  "steps": [
+    {
+      "text": "Go is about surrounding. Black and White take turns to place a stone on a crossing of the lines, and stones never move. You are Black. Start in the middle.",
+      "point": [
+        "point:4,4"
+      ],
+      "moves": [
+        {
+          "kind": "place",
+          "x": 4,
+          "y": 4
+        }
+      ],
+      "instead": "A fine move, but this lesson starts in the middle. Place it on E5."
+    },
+    {
+      "others": [
+        {
+          "seat": "s1",
+          "move": {
+            "kind": "place",
+            "x": 4,
+            "y": 3
+          }
+        }
+      ],
+      "text": "White came right up to you. A stone lives by its liberties, the empty points next to it along the lines. White’s has three left: D6, E7 and F6.",
+      "point": [
+        "point:3,3",
+        "point:4,2",
+        "point:5,3"
+      ]
+    },
+    {
+      "text": "Fill a stone’s last liberty and you take it. Begin with D6.",
+      "point": [
+        "point:3,3"
+      ],
+      "moves": [
+        {
+          "kind": "place",
+          "x": 3,
+          "y": 3
+        }
+      ],
+      "instead": "Stay on White’s stone. Take its liberty at D6."
+    },
+    {
+      "others": [
+        {
+          "seat": "s1",
+          "move": {
+            "kind": "place",
+            "x": 2,
+            "y": 6
+          }
+        }
+      ],
+      "text": "White played somewhere else. Carry on: take F6.",
+      "point": [
+        "point:5,3"
+      ],
+      "moves": [
+        {
+          "kind": "place",
+          "x": 5,
+          "y": 3
+        }
+      ],
+      "instead": "White’s stone is nearly caught. Take its liberty at F6."
+    },
+    {
+      "others": [
+        {
+          "seat": "s1",
+          "move": {
+            "kind": "place",
+            "x": 6,
+            "y": 6
+          }
+        }
+      ],
+      "text": "One liberty is left. Where is it?",
+      "point": [
+        "point:4,3"
+      ],
+      "show": [
+        "point:4,2"
+      ],
+      "moves": [
+        {
+          "kind": "place",
+          "x": 4,
+          "y": 2
+        }
+      ],
+      "instead": "White’s stone can still get away. Fill its last liberty at E7."
+    },
+    {
+      "text": "You took it. Now E6 is empty, and White may not play there: a stone needs a liberty, or has to take something. An empty point like this is called an eye.",
+      "point": [
+        "point:4,3"
+      ]
+    },
+    {
+      "text": "A group with two separate eyes can never be taken, because White can’t fill both at once. That is how groups live.",
+      "point": [
+        "point:4,2",
+        "point:3,3",
+        "point:5,3",
+        "point:4,4"
+      ]
+    },
+    {
+      "others": [
+        {
+          "seat": "s1",
+          "move": {
+            "kind": "pass"
+          }
+        }
+      ],
+      "text": "White passed. A real game goes on much longer, but pass too and see how one ends.",
+      "point": [
+        "tag:pass"
+      ],
+      "moves": [
+        {
+          "kind": "pass"
+        }
+      ],
+      "instead": "In a real game you would play on. Here, pass."
+    },
+    {
+      "text": "Now you both say which stones are dead: the ones that could not get away if play went on. White gives up on C3. Mark it.",
+      "point": [
+        "point:2,6"
+      ],
+      "moves": [
+        {
+          "kind": "mark",
+          "x": 2,
+          "y": 6
+        }
+      ],
+      "instead": "Mark White’s stone on C3 first."
+    },
+    {
+      "text": "G3 is lost as well.",
+      "point": [
+        "point:6,6"
+      ],
+      "moves": [
+        {
+          "kind": "mark",
+          "x": 6,
+          "y": 6
+        }
+      ],
+      "instead": "Mark White’s other stone, on G3."
+    },
+    {
+      "text": "You score a point for every stone of yours and every empty point only you surround. That is the whole board: 81. White gets 7½ points, called komi, for going second.",
+      "point": [
+        "seat:0",
+        "seat:1"
+      ]
+    },
+    {
+      "others": [
+        {
+          "seat": "s1",
+          "move": {
+            "kind": "agree"
+          }
+        }
+      ],
+      "text": "White agrees with the marks. If you ever don’t, choose Play on and settle it with stones. This time, agree.",
+      "point": [
+        "tag:agree"
+      ],
+      "moves": [
+        {
+          "kind": "agree"
+        }
+      ],
+      "instead": "The marks are right, so agree."
+    },
+    {
+      "text": "You win, 81 to 7½. Play on 9×9 first. Against a stronger player, take a handicap: a few black stones before White’s first move."
+    }
+  ]
+}

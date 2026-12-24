@@ -6,8 +6,8 @@ import { spawn } from 'node:child_process';
 import { availableParallelism } from 'node:os';
 import { parseArgs } from 'node:util';
 import { createRng, type BotDifficulty, type Game } from '@boardgamecommons/core';
-import { area } from '../packages/games/go/src/board.ts';
-import rules, { cellsOf, type State } from '../packages/games/go/src/index.ts';
+import { area, cellsOf } from '../packages/games/go/src/board.ts';
+import rules, { type State } from '../packages/games/go/src/index.ts';
 
 const go = rules as unknown as Game<any, any, any>;
 const { values: o } = parseArgs({ options: { size: { type: 'string', default: 'small' }, level: { type: 'string', default: 'hard' }, handicap: { type: 'string', default: 'none' }, games: { type: 'string', default: '100' }, gnugo: { type: 'string', default: '1' } } });

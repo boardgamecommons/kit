@@ -1,7 +1,7 @@
 // Reversi (public domain): 8×8, four discs crossed in the middle, Black first. Rules in ../RULES.md. s0 is Black.
 import type { BotDifficulty, Game, GameEvent, Json, MoveResult, SeatId } from '@boardgamecommons/core';
 import { squareGrid, type SquareGrid } from '@boardgamecommons/tabletop';
-import { flips, N, openSquares, type Cells, type Side } from './board.ts';
+import { cellsOf, flips, N, openSquares, type Side } from './board.ts';
 import { chooseSquare } from './bot.ts';
 
 export type State = {
@@ -16,7 +16,6 @@ export type State = {
 export type Move = { kind: 'place'; x: number; y: number };
 
 const sideOf = (s: State, seat: SeatId): Side => (seat === s.seats[0] ? 1 : 2);
-export const cellsOf = (board: SquareGrid, seats: SeatId[]): Cells => Int8Array.from(board.cells, (c) => (c === null ? 0 : c === seats[0] ? 1 : 2));
 const discs = (s: State, seat: SeatId) => s.board.cells.filter((c) => c === seat).length;
 
 const reversi: Game<State, Move, State> = {

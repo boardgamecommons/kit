@@ -328,6 +328,8 @@ function Table<S extends Scene>({
     if (to) tableRef.current!.querySelector<HTMLElement>(`[data-item="${CSS.escape(to.id)}"]`)?.focus();
   }, [point.focus]);
   const fineMinWidth = minWidthFine(scene);
+  // The lens picks the nearest place, so a finger can use a board drawn at any size.
+  const aimed = scene.aim ? '0px' : undefined;
   return (
     <LiveAnnouncerProvider>
       <div ref={tableRef} className="table" data-surface={ui.surface && !contrast ? (isDarkSurface(ui.surface) ? 'dark' : 'light') : undefined} style={ui.surface && !contrast ? { backgroundColor: surfaceColour(ui.surface) } : undefined}>
@@ -338,7 +340,7 @@ function Table<S extends Scene>({
           </div>
         )}
         <div className="stage-area" ref={area} data-scroll-x>
-          <div className="stage" data-renderer={tier === 'compatibility' ? 'compat' : 'pixi'} data-tier={tier} style={{ '--aspect': scene.width / scene.height, '--min-width': scene.minWidth && `${scene.minWidth}px`, '--min-width-fine': fineMinWidth !== undefined ? `${fineMinWidth}px` : undefined } as CSSProperties}>
+          <div className="stage" data-renderer={tier === 'compatibility' ? 'compat' : 'pixi'} data-tier={tier} style={{ '--aspect': scene.width / scene.height, '--min-width': scene.minWidth ? `${scene.minWidth}px` : aimed, '--min-width-fine': fineMinWidth !== undefined ? `${fineMinWidth}px` : undefined } as CSSProperties}>
             {tier === 'compatibility' ? (
               <Holding hand={hand}>{(drag) => <ui.Compat scene={scene} drag={drag} contrast={contrast} pointer={pointer} textScale={textScale} />}</Holding>
             ) : (

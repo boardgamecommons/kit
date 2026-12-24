@@ -2,7 +2,7 @@
 // Rules in ../RULES.md. s0 is Black.
 import type { BotDifficulty, Game, GameEvent, Json, MoveResult, OptionValues, SeatId } from '@boardgamecommons/core';
 import { squareGrid, type SquareGrid } from '@boardgamecommons/tabletop';
-import { area, attempt, handicapPoints, keyOf, openPoints, read, type Cells, type Position, type Side } from './board.ts';
+import { area, attempt, cellsOf, coord, handicapPoints, keyOf, openPoints, read, type Position, type Side } from './board.ts';
 import { chooseMove } from './bot.ts';
 
 export type Phase = 'play' | 'count' | 'over';
@@ -37,7 +37,6 @@ export type View = Omit<State, 'history' | 'marked'> & { area?: (SeatId | null)[
 
 const sideOf = (s: State, seat: SeatId): Side => (seat === s.seats[0] ? 1 : 2);
 const other = (s: State, seat: SeatId) => (seat === s.seats[0] ? s.seats[1] : s.seats[0]);
-export const cellsOf = (board: SquareGrid, seats: SeatId[]): Cells => Int8Array.from(board.cells, (c) => (c === null ? 0 : c === seats[0] ? 1 : 2));
 const position = (s: State): Position => read(cellsOf(s.board, s.seats), s.board.w);
 /** No real game comes near this: 243 moves at 9×9 and 1,083 at 19×19. It bounds a game that never settles. */
 const moveLimit = (s: State) => 3 * s.board.w * s.board.h;
@@ -155,7 +154,7 @@ const go: Game<State, Move, View> = {
       return {
         ok: true,
         state: { ...s, dead: marks, marked: s.marked.includes(stones[0]) ? s.marked : [...s.marked, stones[0]], agreed: [] },
-        events: [{ type: 'marked', seat, x, y, stones: stones.length, dead }],
+        events: [{ type: 'marked', seat, x, y, at: coord(n, x, y), stones: stones.length, dead }],
       };
     }
     const tried = attempt(p, i, sideOf(s, seat), new Set(s.history));
@@ -167,7 +166,7 @@ const go: Game<State, Move, View> = {
     return turn(
       { ...s, board: { ...s.board, cells }, passes: 0, taken: { ...s.taken, [seat]: s.taken[seat] + taken }, history: [...s.history, tried.key] },
       seat,
-      [{ type: 'placed', seat, x, y, taken }],
+      [{ type: 'placed', seat, x, y, at: coord(n, x, y), taken }],
     );
   },
 

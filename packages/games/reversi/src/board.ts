@@ -42,3 +42,6 @@ export function after(cells: Cells, i: number, side: Side, turned: readonly numb
   for (const j of turned) next[j] = side;
   return next;
 }
+
+/** The board of the game's state as numbers. `seats` is Black, then White. */
+export const cellsOf = (board: { cells: unknown[] }, seats: string[]): Cells => Int8Array.from(board.cells, (c) => (c === null ? 0 : c === seats[0] ? 1 : 2));

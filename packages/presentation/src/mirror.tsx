@@ -2,7 +2,7 @@
 // least 44 px, in reading order, with keyboard focus. The canvas and the compat SVG are aria-hidden; this is
 // what screen readers, keyboards and the checks use; items with nothing to press become the group's description. Dragging (@dnd-kit) is an extra: every drag has a tap.
 import { DndContext, PointerSensor, useDraggable, useSensor, useSensors, type DragStartEvent } from '@dnd-kit/core';
-import { useEffect, useRef, useSyncExternalStore, type CSSProperties, type MouseEvent, type PointerEvent } from 'react';
+import { useEffect, useRef, useSyncExternalStore, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent, type PointerEvent } from 'react';
 import { restOn, targetsOf, type Hand } from './hand.ts';
 import { motionOff } from './paint.ts';
 import { pressable } from './point.ts';
@@ -63,6 +63,25 @@ function Target({ scene, item, onPick, onConfirm, pointer }: { scene: Scene; ite
 
 /** A tap on it chooses something, and does not yet play it. */
 const onlyChoice = (i: Item) => i.select !== undefined && i.move === undefined;
+
+const ARROWS: Record<string, [number, number]> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
+
+/** The thing an arrow key goes to from `from`: the nearest one that way, straight ahead before off to a side. Tab still visits every one. */
+export function towards(items: Item[], from: Item, key: string): Item | null {
+  const way = ARROWS[key];
+  if (!way) return null;
+  const [x, y] = [from.x + from.w / 2, from.y + from.h / 2];
+  let [found, best]: [Item | null, number] = [null, Infinity];
+  for (const i of items) {
+    if (i.id === from.id || !pressable(i)) continue;
+    const [dx, dy] = [i.x + i.w / 2 - x, i.y + i.h / 2 - y];
+    const ahead = dx * way[0] + dy * way[1];
+    const aside = Math.abs(dx * way[1]) + Math.abs(dy * way[0]);
+    if (ahead <= 1 || aside > ahead * 2) continue;
+    if (ahead + aside * 2 < best) [found, best] = [i, ahead + aside * 2];
+  }
+  return found;
+}
 
 /** The status line already says what a drag did, so the drag library adds nothing for a screen reader. */
 const QUIET = { onDragStart: () => undefined, onDragOver: () => undefined, onDragEnd: () => undefined, onDragCancel: () => undefined };
@@ -212,9 +231,17 @@ export function Mirror({ scene, label, hand, onPick, onConfirm, onDrop, onAim, p
     onClickCapture: (e: MouseEvent<HTMLElement>) => e.detail > 0 && performance.now() - lifted.current < 500 && e.stopPropagation(),
   };
   const facts = scene.items.filter((i) => !pressable(i));
+  const onArrow = (e: ReactKeyboardEvent<HTMLElement>) => {
+    if (!(e.key in ARROWS) || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return;
+    const from = scene.items.find((i) => i.id === (e.target as HTMLElement).dataset.item);
+    if (!from) return;
+    e.preventDefault();
+    const to = towards(scene.items, from, e.key);
+    if (to) root.current!.querySelector<HTMLElement>(`[data-item="${CSS.escape(to.id)}"]`)?.focus();
+  };
   return (
     <DndContext sensors={sensors} onDragStart={start} onDragEnd={end} onDragCancel={() => letGoOf.current?.()} accessibility={{ restoreFocus: true, announcements: QUIET, screenReaderInstructions: { draggable: 'Press to choose it, or drag it onto the table.' } }}>
-      <div ref={root} className="mirror" role="group" data-aim={scene.aim || undefined} {...aim} aria-label={label} aria-describedby="board-facts">
+      <div ref={root} className="mirror" role="group" data-aim={scene.aim || undefined} onKeyDown={onArrow} {...aim} aria-label={label} aria-describedby="board-facts">
         <p id="board-facts" hidden>
           {facts.map((i) => i.label).filter(Boolean).join('. ')}
         </p>
