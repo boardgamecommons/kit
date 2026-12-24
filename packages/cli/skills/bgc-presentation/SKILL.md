@@ -52,6 +52,10 @@ animation code and no PixiJS code.
   clear of every face-up card, space, score and name. `perform(seat, 'laugh')` asks for something more. A game whose seats have
   portraits of their own leaves `figures` out.
 - Lay hands out with `handLayout`, boards with `hexLayout`.
+- **A card game for three or four** starts from `cardTable(narrow, { players, auction, open })` with `trickItems` and `cardArt`. `bidBox` lays out an
+  auction, up to seven bids across and five down, `wonBid` keeps the winning bid by its bidder, `kittyItem` is the kitty face down, and `openHand` a
+  hand laid face up. In a doubled pack, name the cards of a hand with `copies` and give `trickItems` its `left`.
+- Words printed on a small piece take `within`, the room they have: enlarged text then grows only that far and stays on its piece.
 
 ## Help the player decide
 
