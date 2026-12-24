@@ -1,7 +1,7 @@
 // Shell <-> game frame protocol. The game UI runs in a cross-origin sandboxed iframe with no network;
 // it only ever sees Frames (already projected for its seat) and can only propose moves.
 import type { GameStory } from './story.ts';
-import type { Frame, HandMoment, HandShown, Json, SeatId } from './types.ts';
+import type { Frame, HandMoment, HandShown, Json, ReactionId, SeatId } from './types.ts';
 
 /** Host OS family used only to tune HUD material tokens; layouts follow window width and input type (ADR 0007). */
 export type Platform = 'ios' | 'macos' | 'windows' | 'android' | 'other';
@@ -64,7 +64,9 @@ export const RAISE_MS = 6_000;
 export type ToHands = { t: 'hands'; hidden: SeatId[]; share: boolean } | { t: 'hand'; seat: SeatId; hand: HandShown }
   /** How loud a player's own voice is right now, 0 to 1, while a note plays here. 0 ends it. For
    * the player's own seat it says only that they are recording, always as the same number. */
-  | { t: 'talk'; seat: SeatId; level: number };
+  | { t: 'talk'; seat: SeatId; level: number }
+  /** A quick reaction from someone this player hasn't muted. The shell writes it out and says it, so a game shows it at that seat or not at all. */
+  | { t: 'reaction'; seat: SeatId; reaction: ReactionId };
 /** Everything the shell sends on the port. connectToShell applies `settings`, `platform` and `panel-open` itself; the game UI sees only ToGame. */
 export type ToFrame =
   | ToGame
@@ -176,7 +178,7 @@ export function connectToShell(onFrame: (msg: ToGame) => void): Promise<ShellBri
         } else if (msg?.t === 'point') {
           pointed = msg.ids;
           for (const listener of pointListeners) listener(pointed, msg.focus === true);
-        } else if (msg?.t === 'hands' || msg?.t === 'hand' || msg?.t === 'talk') {
+        } else if (msg?.t === 'hands' || msg?.t === 'hand' || msg?.t === 'talk' || msg?.t === 'reaction') {
           return hands(msg); // nothing changes size, so nothing is measured
         } else if (msg?.t === 'story') {
           tell(msg.frame).then(

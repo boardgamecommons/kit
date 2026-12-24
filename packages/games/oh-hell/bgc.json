@@ -1,7 +1,7 @@
 {
   "id": "oh-hell",
   "name": "Oh Hell",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "rules": "src/index.ts",
   "ui": "ui/index.html",
   "ai": {
