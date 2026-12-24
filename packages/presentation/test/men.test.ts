@@ -57,8 +57,7 @@ test('men move, take, jump and are promoted by finger, mouse and keyboard', { ti
     const b = await browser();
     try {
       for (const [by, graphics, context] of [
-        // A full browser on a pretend sharp screen lays the game's frame out at half its size, so the phone here has a plain one.
-        ['finger', 'Compatibility', { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }],
+        ['finger', 'Compatibility', { viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 }],
         ['mouse', 'Ultra', { viewport: { width: 1440, height: 900 } }],
         ['keyboard', 'High contrast', { viewport: { width: 1024, height: 768 }, contrast: 'more' }],
       ] as const) {
