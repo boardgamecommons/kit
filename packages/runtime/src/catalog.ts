@@ -47,7 +47,7 @@ export type OpenPublicTableRow = Table & { game_id: string; game_name: string };
 export type IssueReport = { id: number; table_id: string; seat: string; category: string; note: string; seq: number; submitted: number };
 /** A reported chat message with the ones before it, copied by the host from the room. Only the host admin reads these: the creator of a
  * game has no business with its players' chat. */
-export type MessageReport = { id: number; table_id: string; seat: string; reported_seat: string; message_id: string; /** `ChatMessage[]` (JSON), the reported one last. */ messages: string; /** The board position when it was sent in. */ seq: number; submitted: number };
+export type MessageReport = { id: number; table_id: string; seat: string; reported_seat: string; message_id: string; /** `ChatMessage[]` (JSON), the reported one last. */ messages: string; /** The board position when it was sent in. */ seq: number; submitted: number; /** 1 when the reported message is a voice note whose recording is kept with it. */ recorded: number };
 export type PushSubscriptionRow = { table_id: string; seat: string; endpoint: string; p256dh: string; auth: string; warn_low_time: number; updated: number };
 
 const COUNTER_DAYS = 30;
@@ -70,8 +70,8 @@ const THEY_ARE = (who: 'blocker' | 'blocked') => `(b.${who} = s.tester_id OR b.$
 export const seatLabel = (seat: string) => `Seat ${Number(seat.slice(1)) + 1}`;
 
 /** What a table is due to lose. A finished one drops its chat and its names once each. */
-export type Due = { unfinished: boolean; chat: boolean; names: boolean; hidden: boolean; forgets: number };
-export type TableCutoffs = { chat: number; names: number; unfinishedTables: number; removedChat: number };
+export type Due = { unfinished: boolean; chat: boolean; names: boolean; hidden: boolean; /** Recordings sent up to this moment go; null when none are due. */ recordings: number | null; forgets: number };
+export type TableCutoffs = { chat: number; names: number; unfinishedTables: number; removedChat: number; recordings: number; recordingsInPlay: number };
 
 /** The catalogue's queries on any `Db`, creating and migrating its tables first. */
 export function catalogOn(db: Db) {
@@ -100,7 +100,7 @@ export function catalogOn(db: Db) {
     CREATE TABLE IF NOT EXISTS blocks (block_id TEXT PRIMARY KEY, blocker TEXT NOT NULL, blocked TEXT NOT NULL, nickname TEXT NOT NULL,
       created INTEGER NOT NULL, UNIQUE (blocker, blocked));
     CREATE TABLE IF NOT EXISTS message_reports (id INTEGER PRIMARY KEY AUTOINCREMENT, table_id TEXT NOT NULL, seat TEXT NOT NULL, reported_seat TEXT NOT NULL,
-      message_id TEXT NOT NULL, messages TEXT NOT NULL, seq INTEGER NOT NULL, submitted INTEGER NOT NULL, UNIQUE (table_id, seat, message_id));
+      message_id TEXT NOT NULL, messages TEXT NOT NULL, seq INTEGER NOT NULL, submitted INTEGER NOT NULL, recording TEXT, UNIQUE (table_id, seat, message_id));
     CREATE TABLE IF NOT EXISTS counters (day TEXT NOT NULL, name TEXT NOT NULL, n INTEGER NOT NULL, PRIMARY KEY (day, name));
     CREATE TABLE IF NOT EXISTS visits (k TEXT PRIMARY KEY, n INTEGER NOT NULL, resets INTEGER NOT NULL);
     CREATE INDEX IF NOT EXISTS idx_visits_resets ON visits(resets);
@@ -154,7 +154,8 @@ export function catalogOn(db: Db) {
     if (!db.all<{ name: string }>(`PRAGMA table_info(${name})`).some((c) => c.name === 'options')) db.exec(`ALTER TABLE ${name} ADD COLUMN options TEXT;`);
   // Issue 95: when a finished table's chat and names were cleared, and how many unfinished tables a version has lost.
   // `hidden_from` is when the oldest chat a player took back was hidden; `forgets` tells a sweep that more came while it was busy.
-  for (const column of ['chat_cleared INTEGER', 'names_cleared INTEGER', 'hidden_from INTEGER', 'forgets INTEGER NOT NULL DEFAULT 0'])
+  // `recordings_from` is when the oldest voice note whose recording the room may still have was sent (issue 178).
+  for (const column of ['chat_cleared INTEGER', 'names_cleared INTEGER', 'hidden_from INTEGER', 'recordings_from INTEGER', 'forgets INTEGER NOT NULL DEFAULT 0'])
     if (!db.all<{ name: string }>('PRAGMA table_info(tables)').some((c) => c.name === column.split(' ')[0])) db.exec(`ALTER TABLE tables ADD COLUMN ${column};`);
   if (!db.all<{ name: string }>('PRAGMA table_info(versions)').some((c) => c.name === 'lapsed'))
     db.exec('ALTER TABLE versions ADD COLUMN lapsed INTEGER NOT NULL DEFAULT 0;');
@@ -167,6 +168,8 @@ export function catalogOn(db: Db) {
   // Issue 117: tables made for whoever arrives next, and how many players were looking at the last move.
   for (const column of ['pace TEXT', 'here INTEGER'])
     if (!db.all<{ name: string }>('PRAGMA table_info(tables)').some((c) => c.name === column.split(' ')[0])) db.exec(`ALTER TABLE tables ADD COLUMN ${column};`);
+  // Issue 178: a reported voice note's recording, as base64, with its type before it.
+  if (!db.all<{ name: string }>('PRAGMA table_info(message_reports)').some((c) => c.name === 'recording')) db.exec('ALTER TABLE message_reports ADD COLUMN recording TEXT;');
   db.exec(PLAYERS_SCHEMA);
   db.exec('CREATE INDEX IF NOT EXISTS idx_tables_rematch ON tables(rematch_table_id);');
   // Waitlist deduplication: normalise existing contacts to lowercase, drop duplicates, and enforce UNIQUE(contact, tier).
@@ -188,6 +191,8 @@ export function catalogOn(db: Db) {
   const CHAT_DUE = '(ended <= ?2 AND chat_cleared IS NULL)';
   const NAMES_DUE = '(ended <= ?3 AND names_cleared IS NULL)';
   const HIDDEN_DUE = '(hidden_from <= ?4)';
+  /** The latest of the two moments that apply, or null. */
+  const RECORDINGS_DUE = '(CASE WHEN ended <= ?5 AND recordings_from <= ?5 THEN ?5 WHEN recordings_from <= ?6 THEN ?6 END)';
 
   /** Someone else has these seats now, so neither the place nor the wins of the player they were kept for go with them. */
   const passSeatsOn = (id: string, seats: string[]) => {
@@ -388,14 +393,15 @@ export function catalogOn(db: Db) {
       return blocks(me, them) ? 'by-me' : blocks(them, me) ? 'by-them' : null;
     },
     /** False when this seat has already reported the message. */
-    addMessageReport: (r: Omit<MessageReport, 'id' | 'submitted'>, now = Date.now()) =>
-      run('INSERT OR IGNORE INTO message_reports (table_id, seat, reported_seat, message_id, messages, seq, submitted) VALUES (?, ?, ?, ?, ?, ?, ?)',
-        r.table_id, r.seat, r.reported_seat, r.message_id, r.messages, r.seq, now).changes === 1,
+    addMessageReport: (r: Omit<MessageReport, 'id' | 'submitted' | 'recorded'> & { recording?: string | null }, now = Date.now()) =>
+      run('INSERT OR IGNORE INTO message_reports (table_id, seat, reported_seat, message_id, messages, seq, submitted, recording) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+        r.table_id, r.seat, r.reported_seat, r.message_id, r.messages, r.seq, now, r.recording ?? null).changes === 1,
     messageReportCountForSeat: (tableId: string, seat: string, since: number) =>
       one<{ n: number }>('SELECT COUNT(*) AS n FROM message_reports WHERE table_id = ? AND seat = ? AND submitted >= ?', tableId, seat, since)!.n,
     /** Newest first, a page at a time: `before` is the last id already seen. */
     messageReports: (before = Number.MAX_SAFE_INTEGER, limit = 100) =>
-      all<MessageReport>('SELECT * FROM message_reports WHERE id < ? ORDER BY id DESC LIMIT ?', before, limit),
+      all<MessageReport>('SELECT id, table_id, seat, reported_seat, message_id, messages, seq, submitted, recording IS NOT NULL AS recorded FROM message_reports WHERE id < ? ORDER BY id DESC LIMIT ?', before, limit),
+    reportedRecording: (id: number) => one<{ recording: string | null }>('SELECT recording FROM message_reports WHERE id = ?', id)?.recording ?? null,
     versionsOf: (gameId: string) => all<Version>('SELECT * FROM versions WHERE game_id = ? ORDER BY created DESC, rowid DESC', gameId),
     tablesFor: (versionId: string) => all<Table>('SELECT * FROM tables WHERE version_id = ? ORDER BY created', versionId),
     tablesForGame: (gameId: string) =>
@@ -585,6 +591,8 @@ export function catalogOn(db: Db) {
     /** Notes that chat at this table was hidden, for the sweep to delete. Called on both sides of the room's work, so a stop in
      * between leaves the note. */
     noteHidden: (tableId: string, now: number) => run('UPDATE tables SET hidden_from = COALESCE(hidden_from, ?), forgets = forgets + 1 WHERE table_id = ?', now, tableId),
+    /** Notes that this table's room may hold a recording, before it is given one. */
+    noteRecording: (tableId: string, now: number) => run('UPDATE tables SET recordings_from = COALESCE(recordings_from, ?), forgets = forgets + 1 WHERE table_id = ?', now, tableId),
     /** Deletes at most `limit` rows of each kind that stands on its own, and says how many. `before` holds the last moment
      * each kind is too old at. */
     deleteOldRows(before: { recoveryCodes: number; comments: number; issueReports: number; messageReports: number; blocks: number; waitlist: number; endedIds: number }, now: number, limit: number) {
@@ -607,22 +615,22 @@ export function catalogOn(db: Db) {
     /** The next tables with something to delete, after row `after`. */
     dueTables: (before: TableCutoffs, after: number, limit: number) =>
       all<{ n: number; table_id: string }>(
-        `SELECT rowid AS n, table_id FROM tables WHERE rowid > ?5 AND (${UNFINISHED} OR ${CHAT_DUE} OR ${NAMES_DUE} OR ${HIDDEN_DUE}) ORDER BY rowid LIMIT ?6`,
-        before.unfinishedTables, before.chat, before.names, before.removedChat, after, limit),
+        `SELECT rowid AS n, table_id FROM tables WHERE rowid > ?7 AND (${UNFINISHED} OR ${CHAT_DUE} OR ${NAMES_DUE} OR ${HIDDEN_DUE} OR ${RECORDINGS_DUE} IS NOT NULL) ORDER BY rowid LIMIT ?8`,
+        before.unfinishedTables, before.chat, before.names, before.removedChat, before.recordings, before.recordingsInPlay, after, limit),
     dueParts(id: string, before: TableCutoffs): Due | null {
-      const t = one<Record<'unfinished' | 'chat' | 'names' | 'hidden', number | null> & { forgets: number }>(
-        `SELECT ${UNFINISHED} AS unfinished, ${CHAT_DUE} AS chat, ${NAMES_DUE} AS names, ${HIDDEN_DUE} AS hidden, forgets FROM tables WHERE table_id = ?5`,
-        before.unfinishedTables, before.chat, before.names, before.removedChat, id);
-      return t ? { unfinished: !!t.unfinished, chat: !!t.chat, names: !!t.names, hidden: !!t.hidden, forgets: t.forgets } : null;
+      const t = one<Record<'unfinished' | 'chat' | 'names' | 'hidden' | 'recordings', number | null> & { forgets: number }>(
+        `SELECT ${UNFINISHED} AS unfinished, ${CHAT_DUE} AS chat, ${NAMES_DUE} AS names, ${HIDDEN_DUE} AS hidden, ${RECORDINGS_DUE} AS recordings, forgets FROM tables WHERE table_id = ?7`,
+        before.unfinishedTables, before.chat, before.names, before.removedChat, before.recordings, before.recordingsInPlay, id);
+      return t ? { unfinished: !!t.unfinished, chat: !!t.chat, names: !!t.names, hidden: !!t.hidden, recordings: t.recordings, forgets: t.forgets } : null;
     },
     /** A game the room says is over, whose end the catalogue never heard. It ended with its last move. */
     recordLostEnd: (id: string, end: { moves: number; winners: string[]; scores: Record<string, number> | null }) =>
       run('UPDATE tables SET moves = ?, ended = COALESCE(last_move, started, created), winners = ?, scores = ? WHERE table_id = ? AND ended IS NULL', end.moves, JSON.stringify(end.winners), end.scores && JSON.stringify(end.scores), id),
-    /** Records what a table's room has dropped, and drops the catalogue's own names. `hiddenFrom` is the oldest hidden chat the
-     * room still has. Returns how many names went. */
-    markCleared: (id: string, { chat, names, forgets }: Due, hiddenFrom: number | null, now: number) =>
+    /** Records what a table's room has dropped, and drops the catalogue's own names. `from` holds the oldest hidden chat and
+     * the oldest recording the room still has. Returns how many names went. */
+    markCleared: (id: string, { chat, names, forgets }: Due, from: { hidden: number | null; recordings: number | null }, now: number) =>
       db.transaction(() => {
-        run('UPDATE tables SET hidden_from = ? WHERE table_id = ? AND forgets = ?', hiddenFrom, id, forgets);
+        run('UPDATE tables SET hidden_from = ?, recordings_from = ? WHERE table_id = ? AND forgets = ?', from.hidden, from.recordings, id, forgets);
         if (chat) run('UPDATE tables SET chat_cleared = ? WHERE table_id = ?', now, id);
         if (!names) return 0;
         run('UPDATE tables SET names_cleared = ? WHERE table_id = ?', now, id);
