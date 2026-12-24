@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRng } from '@boardgamecommons/core';
 import { dice } from '@boardgamecommons/tabletop';
-import { BAR, keyOf, land, nextSteps, numbers, OFF, read, step, stepsOf, turned, turns, won, type Position } from '../src/board.ts';
+import { BAR, keyOf, land, many, nextSteps, numbers, OFF, read, step, stepsOf, turned, turns, won, type Position } from '../src/board.ts';
 import game, { type Places, type State } from '../src/index.ts';
 import { POSITIONS } from './positions.ts';
 
@@ -87,7 +87,7 @@ function slowly(p: Position, roll: number[]): string[] {
 test('in 3,000 rolls of random play the turns are those the rule gives when read slowly, and the table reaches every one', () => {
   const rng = createRng('slowly');
   const start = count('24:2 13:5 8:3 6:5');
-  let [seen, none, one] = [0, 0, 0];
+  let [seen, none, one, counted] = [0, 0, 0, 0];
   for (let p = read(start, start); seen < 3000; seen++) {
     const roll = [rng.int(6) + 1, rng.int(6) + 1];
     const ways = turns(p, numbers(roll));
@@ -95,10 +95,35 @@ test('in 3,000 rolls of random play the turns are those the rule gives when read
     // A double tries every checker four times over, so only one in ten is read slowly.
     if (roll[0] !== roll[1] || seen % 10 === 0) assert.deepEqual(ends, slowly(p, roll), `${[...p]} with ${roll}`);
     assert.deepEqual([...reached(p, numbers(roll))].sort(), ends, `${[...p]} with ${roll}, one at a time`);
+    if (roll[0] === roll[1] && ways[0]?.steps.length === 4) {
+      const said = many(p, roll[0]);
+      assert.ok(said >= ways.length && (said === ways.length || p.slice(7, BAR + 1).reduce((a, b) => a + b) < 4), `${[...p]} with ${roll}: ${said} ways counted, ${ways.length} found`);
+      counted++;
+    }
     if (!ways.length) none++;
     else if (ways[0].steps.length === 1) one++;
     if (ways.length) p = ways[rng.int(ways.length)].after;
     p = won(p) ? read(start, start) : turned(p);
   }
-  assert.ok(none > 50 && one > 50, `${none} rolls moved nothing, ${one} played one die`);
+  assert.ok(none > 50 && one > 50 && counted > 100, `${none} rolls moved nothing, ${one} played one die, ${counted} doubles were counted`);
+});
+
+test('two halves of a double end wherever the whole of it can, and nowhere else', () => {
+  const rng = createRng('halves');
+  for (let i = 0; i < 60; i++) {
+    const [me, them] = [Array<number>(26).fill(0), Array<number>(26).fill(0)];
+    const die = rng.int(6) + 1;
+    // Some spread out, some on the bar, and some with all but a few home.
+    const far = [24, 25, 9][i % 3];
+    for (let k = 0; k < 15; k++) me[1 + rng.int(far)]++;
+    for (let k = 0; k < 15; k++) {
+      const at = 1 + rng.int(24);
+      them[me[25 - at] ? 0 : at]++;
+    }
+    const p = read(me, them);
+    const whole = turns(p, [die, die, die, die]);
+    if (whole[0]?.steps.length !== 4) continue;
+    const halves = new Set(turns(p, [die, die]).flatMap(({ after }) => turns(after, [die, die]).map((t) => (assert.equal(t.steps.length, 2), keyOf(t.after)))));
+    assert.deepEqual([...halves].sort(), whole.map((t) => keyOf(t.after)).sort(), `${[...p]} with ${die}s`);
+  }
 });

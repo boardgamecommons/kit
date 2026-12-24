@@ -53,6 +53,24 @@ test('the higher of one die each goes first and plays both, never a double, and 
   assert.ok(Math.min(...first) > 160, String(first));
 });
 
+/** Every checker by itself, and nothing in the way: 2,140 ways to play double 1s, the most a search found. */
+const SPREAD = '3:1 4:1 5:1 7:1 8:1 10:1 11:1 13:1 14:1 16:1 17:1 19:1 20:1 22:1 23:1';
+
+test('a double with too many ways to play it at once is played two checkers at a time', () => {
+  const before = table('1:15', SPREAD, [2, 1]);
+  const { state: first } = act(before, 's0', game.getLegalMoves(before, 's0')[0], falls(1, 1));
+  assert.deepEqual([first.turn, first.half, first.dice[1].map((d) => d.value)], [1, 1, [1, 1]]);
+  assert.ok(game.getLegalMoves(first, 's1').length < 150);
+  assert.equal(refused(first, 's1', plays([23, 22], [22, 21], [21, 20], [20, 19])), 'You have played all your dice.');
+  const { state: second, events } = act(first, 's1', plays([23, 22], [22, 21]));
+  assert.deepEqual([second.turn, second.half, second.dice], [1, 2, first.dice], 'the same player goes on with the same dice');
+  assert.deepEqual([events.length, events[0].half], [1, 1]);
+  const { state: after, events: more } = act(second, 's1', plays([21, 20], [20, 19]));
+  assert.deepEqual([after.turn, 'half' in after, more[0].half], [0, false, 2]);
+  const usual = table('24:2 13:5 8:3 6:5', '24:2 13:5 8:3 6:5', [2, 1]);
+  assert.equal('half' in act(usual, 's0', plays([13, 11], [6, 5]), falls(1, 1)).state, false);
+});
+
 test('a refused turn says why', () => {
   const s = table('24:2 13:5 8:3 6:5', '24:2 13:5 8:3 6:5', [5, 3]);
   assert.equal(refused(s, 's1', plays([13, 8], [8, 5])), 'It is not your turn yet.');

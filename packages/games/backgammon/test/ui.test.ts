@@ -203,3 +203,18 @@ test('the move log is in plain words', () => {
   assert.equal(say({ type: 'won', seat: 's1', points: 2, how: 'gammon' }), 'Alex won 2 points with a gammon');
   assert.equal(say({ type: 'turn-timeout' }), null);
 });
+
+test('a double played in halves shows all four dice, and which of them are played', () => {
+  const spread = '3:1 4:1 5:1 7:1 8:1 10:1 11:1 13:1 14:1 16:1 17:1 19:1 20:1 22:1 23:1';
+  for (const [half, says, spent] of [[1, 'Your turn: play four 1s, two at a time.', []], [2, 'Your turn: play the other two 1s.', [0, 1]]] as const) {
+    const s = state(spread, '1:15', [1, 1], { half });
+    const p = player(frameOf(s));
+    const played = () => p.scene().items.filter((i: any) => i.id.startsWith('die:0:') && i.spent).map((i: any) => Number(i.id.at(-1)));
+    assert.equal(p.scene().status, says);
+    assert.deepEqual(played(), spent);
+    for (const id of ['point:23', 'point:22', 'point:20', 'point:19']) p.tap(id);
+    assert.equal(p.pending()?.steps, '23/22 20/19', 'two checkers are the whole move');
+    assert.equal(played().length, spent.length + 2);
+    if (half === 2) assert.equal(p.item('die:0:0').select, undefined, 'what was confirmed stays');
+  }
+});

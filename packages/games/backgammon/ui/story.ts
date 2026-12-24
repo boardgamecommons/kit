@@ -21,7 +21,7 @@ export function story(frame: Frame): GameStory {
         if (hits) moments.push({ seq: e.seq, seat, weight: lost, text: `hit ${hits > 1 ? `${hits} checkers` : 'a checker'} with ${notation(steps)}` });
         const [a, b] = ev.dice as number[];
         const gone = steps.reduce((sum, x) => sum + (x.from === BAR ? 25 : x.from) - x.to, 0);
-        if (a === b && !hits) moments.push({ seq: e.seq, seat, weight: gone / 3, text: `rolled double ${a}s and moved ${gone}` });
+        if (a === b && !hits && !ev.half) moments.push({ seq: e.seq, seat, weight: gone / 3, text: `rolled double ${a}s and moved ${gone}` });
       }
       if (ev.type === 'took') moments.push({ seq: e.seq, seat, weight: 12 + Number(ev.value), text: `took a double to ${ev.value}` });
       if (ev.type === 'won' && s.length > 1) moments.push({ seq: e.seq, seat, weight: 30 * Number(ev.points), text: `won ${points(Number(ev.points))}${ev.how === 'gammon' || ev.how === 'backgammon' ? ` with a ${ev.how}` : ev.how === 'dropped' ? ' when the double was dropped' : ''}` });

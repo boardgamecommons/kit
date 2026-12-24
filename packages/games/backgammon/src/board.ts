@@ -157,6 +157,32 @@ function doubled(at: Position, die: number, most: number, out: string[]): void {
   deeper(BAR, false, most, '');
 }
 
+/** How many ways there are to play a double four times, counted without listing them. It can say a few too many near the end of a game, when
+ * only some of the checkers may be taken off, and never too few. */
+export function many(p: Position, die: number): number {
+  const times = 4;
+  let away = 0;
+  for (let i = 7; i <= BAR; i++) away += p[i];
+  let total = [1, 0, 0, 0, 0];
+  // A checker only ever meets the points a whole number of `die` apart, so each such line of points is counted by itself.
+  for (let top = BAR; top > BAR - die; top--) {
+    /** Ways so far, by how many moved from the last point and how many in all. */
+    let ways = [[1, 0, 0, 0, 0]];
+    for (let i = top; i > 0; i -= die) {
+      const free = i > die ? p[THEIRS + 25 - (i - die)] < 2 : away < times;
+      const next = total.map(() => [0, 0, 0, 0, 0]);
+      ways.forEach((row, came) => row.forEach((n, used) => {
+        const most = n && free ? Math.min(p[i] + came, times - used) : 0;
+        if (n) for (let k = i === BAR ? Math.min(p[BAR], times) : 0; k <= most; k++) next[k][used + k] += n;
+      }));
+      ways = next;
+    }
+    const line = total.map((_, used) => ways.reduce((sum, row) => sum + row[used], 0));
+    total = total.map((_, used) => total.slice(0, used + 1).reduce((sum, n, k) => sum + n * line[used - k], 0));
+  }
+  return total[times];
+}
+
 /** Every way to play the numbers `left`, one for each position it can end in, with the rearmost checker first. As many numbers as can be
  * played must be, and when only one of two can, the larger if it can. Empty when nothing can be played. */
 export function ways(p: Position, left: readonly number[]): string[] {

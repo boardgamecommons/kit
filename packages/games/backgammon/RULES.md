@@ -24,7 +24,9 @@ in before its owner moves anything else. A 1 brings it in on their 24, a 2 on th
 You must play as many of your numbers as you can. If you can play either number but not both, you must
 play the larger. If you can't move at all, your turn passes.
 
-Move all your checkers first, then confirm the turn once. Until then you can put any of them back.
+Move all your checkers first, then confirm the turn once. Until then you can put any of them back. Very
+rarely a double can be played in more than 1,200 ways. You then play it two checkers at a time, and
+confirm twice.
 
 ## Taking off
 

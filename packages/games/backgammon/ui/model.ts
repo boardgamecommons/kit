@@ -2,9 +2,9 @@
 // art.ts) and the mirror read it. A player moves checkers one by one, by tap or by hand (turn.ts), and confirms the whole turn once.
 import { SEAT_SHAPES, type Frame, type Json, type ToGame } from '@boardgamecommons/core';
 import { formatSeat, indexOf, type FigureSpot, type Item, type Label, type Scene } from '@boardgamecommons/presentation';
-import { BAR, notation, OFF, pips, stepsOf, type Step } from '../src/board.ts';
+import { BAR, notation, numbers, OFF, pips, stepsOf, type Step } from '../src/board.ts';
 import type { Move, State } from '../src/index.ts';
-import { position, rolled, walk, type Side } from '../src/men.ts';
+import { position, walk, type Side } from '../src/men.ts';
 import { AS_THEY_ARE, type Shown } from './checkers.ts';
 import { layout, type Layout, type Who } from './layout.ts';
 import { turnOf, type Turn } from './turn.ts';
@@ -47,6 +47,7 @@ function status(f: Frame, s: State, turn: Turn | null, waiting: Move | null): st
   if (!yours) return `${stuck(f, s)}Waiting for ${formatSeat(f, f.activeSeats[0])}…`;
   if (s.phase === 'answer') return `${name(s.turn)} doubles to ${s.cube!.value * 2}: take it, or drop and lose ${s.cube!.value}.`;
   if (s.phase === 'roll') return `${stuck(f, s)}Your turn: roll, or double.`;
+  if (!turn!.steps.length && s.half) return `${stuck(f, s)}Your turn: play ${s.half === 1 ? `four ${turn!.left[0]}s, two at a time` : `the other two ${turn!.left[0]}s`}.`;
   if (!turn!.steps.length) return `${stuck(f, s)}Your turn: play ${spoken(turn!.left)}.`;
   return turn!.more ? `Your turn: ${spoken(turn!.left)} left to play.` : `Your turn: ${written(waiting?.kind === 'play' ? stepsOf(waiting.steps) : turn!.steps)}.`;
 }
@@ -133,21 +134,23 @@ export function model({ frame: f, pending }: ToGame, narrow = false, local: stri
   const gear: Thing[] = [];
   for (const side of [other(me), me]) {
     const mover = side === s.turn && (s.phase === 'move' || s.phase === 'roll');
-    const numbers = rolled(s, side);
+    const values = numbers(s.dice[side].map((d) => d.value));
     const rolling = s.phase === 'roll' && mover;
     // A double lies as four dice, one for each time it is played. Dice from before the last turn are put away.
-    const faces = rolling ? [0, 0] : numbers[0] ? numbers : [];
+    const faces = rolling ? [0, 0] : values[0] ? values : [];
+    /** Played in the first half of this turn, and confirmed. */
+    const gone = mover && s.half === 2 ? 2 : 0;
     const used = side === me && turn ? [...turn.used] : [];
     if (s.phase === 'answer' || s.phase === 'between' || s.phase === 'over') continue;
     faces.forEach((face, k) => {
-      const at = side === me && turn ? used.indexOf(face) : -1;
+      const at = side === me && turn && k >= gone ? used.indexOf(face) : -1;
       if (at >= 0) used[at] = 0;
       const roll: Json = { kind: 'roll' };
       const can = rolling && side === me && yours;
       gear.push({
         id: `die:${side}:${k}`, kind: 'die', ...l.die(who(side), k, faces.length), owner: side, face, rolled: s.dice[side][k % 2].rolls, tilt: [-5, 7, 4, -8][k],
-        label: can ? (k ? 'Second die, roll both' : 'Dice, roll both') : `${NAMES[side]} rolled ${face}${at >= 0 ? ', played, take it back' : ''}`,
-        spent: !mover || at >= 0, can, select: at >= 0 ? turn!.before(at) : undefined,
+        label: can ? (k ? 'Second die, roll both' : 'Dice, roll both') : `${NAMES[side]} rolled ${face}${at >= 0 ? ', played, take it back' : k < gone ? ', played' : ''}`,
+        spent: !mover || at >= 0 || k < gone, can, select: at >= 0 ? turn!.before(at) : undefined,
         ...(can ? { move: roll, moveIndex: indexOf(f.legalMoves, roll), selected: waiting?.kind === 'roll', draggable: true, onto: ['felt'], raise: 5 } : {}),
         data: { die: String(k), face: String(face) },
       });

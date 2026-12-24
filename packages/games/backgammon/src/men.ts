@@ -20,5 +20,5 @@ export function walk(men: readonly Places[], side: Side, steps: readonly Step[])
   return next;
 }
 
-/** The numbers a side has to play. */
-export const rolled = (s: { dice: Dice[] }, side: Side): number[] => numbers(s.dice[side].map((d) => d.value));
+/** The numbers a side has to play in one move: all of them, or two of a double that is played in halves. */
+export const rolled = (s: { dice: Dice[]; half?: 1 | 2 }, side: Side): number[] => numbers(s.dice[side].map((d) => d.value)).slice(0, s.half ? 2 : 4);

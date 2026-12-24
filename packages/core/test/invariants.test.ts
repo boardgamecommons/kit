@@ -97,7 +97,8 @@ test('undo barriers: randomized undo restores stateHash before reveals and is re
       assert.equal(replayed.hash, stateHash(rec.state), failCtx(game.id, seed, rec.seq, 'replay diverged after undo fuzzing'));
     }
 
-    // Every turn of Backgammon throws the next player's dice, so none can be undone.
+    // A turn of Backgammon throws the next player's dice, so it can't be undone. (Half a double could, but only a roll with over 1,200 ways
+    // to play it is played in halves.)
     if (game.id === 'backgammon') assert.equal(sawAcceptedUndo, false, failCtx(game.id, 0, 0, 'a roll was undone'));
     else assert.ok(sawAcceptedUndo, failCtx(game.id, 0, 0, 'never exercised an accepted undo'));
     // Hex, Go and Reversi hide nothing and have no dice.

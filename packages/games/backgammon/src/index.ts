@@ -2,7 +2,7 @@
 // ../RULES.md. A turn is one move, with every checker it plays. The next roll is thrown as a turn ends, unless that player may double first.
 import type { BotDifficulty, Game, GameEvent, Json, MoveResult, Rng, SeatId } from '@boardgamecommons/core';
 import { dice, type Dice } from '@boardgamecommons/tabletop';
-import { BAR, land, longest, mine, nextSteps, numbers, OFF, read, START, step, stepsOf, theirs, ways, won, worth, written, type Position } from './board.ts';
+import { BAR, land, longest, many, mine, nextSteps, numbers, OFF, read, START, step, stepsOf, theirs, ways, won, worth, written, type Position } from './board.ts';
 import { position, rolled, walk, type Places, type Side } from './men.ts';
 import { chooseTurn, wantsToDouble, wantsToTake, type Stakes } from './bot.ts';
 
@@ -29,6 +29,8 @@ export type State = {
   men: Places[];
   /** Each player's own two dice, as they last fell. */
   dice: Dice[];
+  /** Which half of a double is being played, when it has too many ways to play it all as one move. */
+  half?: 1 | 2;
   /** Null in a game without the cube. `owner` is null while it lies in the middle. */
   cube: { value: number; owner: Side | null } | null;
   /** The table plays with the cube, though this game may be the Crawford game. */
@@ -47,6 +49,9 @@ export type Move = { kind: 'play'; steps: string } | { kind: 'roll' } | { kind: 
 const other = (side: Side): Side => (side ? 0 : 1);
 const sideOf = (s: State, seat: SeatId): Side => (seat === s.seats[1] ? 1 : 0);
 const MOST = 64;
+/** The most ways to play a roll as one move. A host stops a move after 25 ms, which about 1,700 would use up, and the table would stick.
+ * 368,000 rolls of bot play never had more than 1,016, but one can have over 2,000. */
+const WAYS = 1200;
 
 const lined = (): Places => {
   const places: Places = Array.from({ length: 26 }, () => []);
@@ -66,7 +71,11 @@ const throwFor = (s: State, side: Side, rng: Rng): State => ({ ...s, turn: side,
 /** Rolls for `side`, who has nothing left to decide first. A roll that moves nothing passes the turn on. */
 function play(s: State, side: Side, rng: Rng, events: GameEvent[]): State {
   const next = throwFor(s, side, rng);
-  if (longest(position(next.men, side), rolled(next, side))) return next;
+  const board = position(next.men, side);
+  const [a, b] = rolled(next, side);
+  // The order of a double's four moves changes nothing, so two and then two can end wherever four at once can.
+  if (a === b && many(board, a) > WAYS) return { ...next, half: 1 };
+  if (longest(board, rolled(next, side))) return next;
   const passed: Passed = { type: 'stuck', seat: s.seats[side], dice: dice.values(next.dice[side]) };
   events.push(passed);
   return begin({ ...next, passed: [...next.passed, passed] }, other(side), rng, events);
@@ -211,9 +220,11 @@ const backgammon: Game<State, Move, State> = {
       p = step(p, from, to);
       return hit ? { from, to, hit } : { from, to };
     });
-    events.push({ type: 'moved', seat, dice: dice.values(s.dice[side]), steps: played });
-    const after: State = { ...s, men: walk(s.men, side, steps) };
+    const { half, ...whole } = s;
+    events.push({ type: 'moved', seat, dice: dice.values(s.dice[side]), steps: played, ...(half ? { half } : {}) });
+    const after: State = { ...whole, men: walk(s.men, side, steps) };
     if (won(p)) return done(finish(after, side, (['single', 'gammon', 'backgammon'] as const)[worth(p) - 1], events));
+    if (half === 1 && longest(p, rolled(s, side))) return done({ ...after, half: 2 });
     return done(begin(after, other(side), rng, events));
   },
 

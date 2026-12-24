@@ -26,8 +26,7 @@ export function judge(c: Chances, after: Position): number {
 }
 
 export function chooseTurn(p: Position, left: readonly number[], rng: Rng, difficulty: BotDifficulty): Step[] {
-  // None of 368,000 rolls had more turns than this, and a host stops a bot after a second.
-  const ways = turns(p, left).slice(0, 1200);
+  const ways = turns(p, left);
   if (ways.length === 1) return ways[0].steps;
   const w = net();
   const h = sums(w, p);

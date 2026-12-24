@@ -9,7 +9,7 @@ const points = (n: unknown) => `${n} point${n === 1 ? '' : 's'}`;
 const line = (event: GameEvent, names: Record<SeatId, string>, turn: (steps: Played) => string): string | null => {
   const who = names[String(event.seat)] ?? 'The other player';
   switch (event.type) {
-    case 'moved': return `rolled ${roll(event.dice)}: ${turn(event.steps as unknown as Played)}`;
+    case 'moved': return `${event.half === 2 ? 'went on' : `rolled ${roll(event.dice)}`}: ${turn(event.steps as unknown as Played)}`;
     case 'stuck': return `${who} rolled ${roll(event.dice)} and couldn’t move`;
     case 'rolled': return `rolled ${roll(event.dice)}`;
     case 'doubled': return `offered to double to ${event.to}`;
