@@ -54,7 +54,7 @@ export function Figures({ scene, frame }: { scene: Scene; frame: Frame }) {
   return (
     <div ref={ref} className="figures" aria-hidden="true">
       {spots.map((s) => (
-        <Seat key={s.seat} spot={s} scene={scene} id={figureOf(frame.seats, s.seat)} place={frame.seats.indexOf(s.seat)} bot={frame.bots.includes(s.seat)} state={stateOf(frame, s.seat)} towards={() => watched(s.seat)} />
+        <Seat key={s.seat} spot={s} scene={scene} id={figureOf(frame.seats, s.seat, frame.figures)} place={frame.seats.indexOf(s.seat)} bot={frame.bots.includes(s.seat)} state={stateOf(frame, s.seat)} towards={() => watched(s.seat)} />
       ))}
     </div>
   );
