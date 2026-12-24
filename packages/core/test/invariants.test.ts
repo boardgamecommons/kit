@@ -5,6 +5,7 @@ import hex from '@boardgamecommons/game-hex';
 import go from '@boardgamecommons/game-go';
 import backgammon from '@boardgamecommons/game-backgammon';
 import cribbage from '@boardgamecommons/game-cribbage';
+import loadedWords from '@boardgamecommons/game-loaded-words';
 import reversi from '@boardgamecommons/game-reversi';
 import spades from '@boardgamecommons/game-spades';
 import terraces from '@boardgamecommons/game-terraces';
@@ -13,7 +14,7 @@ import {
   type Game, type GameHost, type Json, type MatchInit, type SeatId,
 } from '../src/index.ts';
 
-const GAMES: Game[] = [hearts as unknown as Game, hex as unknown as Game, terraces as unknown as Game, go, reversi as unknown as Game, backgammon, spades as unknown as Game, cribbage as unknown as Game];
+const GAMES: Game[] = [hearts as unknown as Game, hex as unknown as Game, terraces as unknown as Game, go, reversi as unknown as Game, backgammon, spades as unknown as Game, cribbage as unknown as Game, loadedWords as unknown as Game];
 const seatsOf = (game: Game): SeatId[] => Array.from({ length: game.maxSeats }, (_, i) => `s${i}`);
 const seedHex = (suite: string, gameId: string, seed: number) => sha256Hex(`invariants:${suite}:${gameId}:${seed}`);
 const failCtx = (gameId: string, seed: number, seq: number, msg: string) => `[${gameId} seed=${seed} seq=${seq}] ${msg}`;
