@@ -193,3 +193,46 @@ test('a hidden page tells its player about their turn through the service worker
     }
   });
 });
+
+test('with the largest text, every header button stays on the screen of a phone held sideways', async () => {
+  await withStack(async (stack) => {
+    const b = await browser();
+    try {
+      const { linkToken } = await push(stack, `${root}/packages/games/hearts`);
+      const table = await createTable(stack, linkToken, 4, [1, 2, 3]);
+      const { token } = await join(stack, table.tableId, 'Ana');
+      const page = await (await b.newContext({ viewport: { width: 640, height: 360 }, hasTouch: true, isMobile: true })).newPage();
+      await page.addInitScript(([id, seat]) => {
+        if (origin === 'null') return;
+        localStorage.setItem('bgc:seats', JSON.stringify({ [id]: JSON.parse(seat) }));
+        localStorage.setItem('bgc:settings', JSON.stringify({ text: 200, motion: 'off' }));
+      }, [table.tableId, JSON.stringify({ token, nickname: 'Ana', game: 'hearts' })]);
+      await page.goto(table.joinUrl);
+      const confirm = page.locator('header.top .confirm-btn');
+      await confirm.waitFor();
+      const fits = async (when: string) => {
+        for (const width of [480, 560, 640, 720, 800]) {
+          await page.setViewportSize({ width, height: 360 });
+          await page.waitForTimeout(100);
+          const buttons = await page.locator('header.top :is(button, summary)').evaluateAll((all) =>
+            all.filter((el) => el.checkVisibility()).map((el) => ({ name: el.getAttribute('aria-label') ?? el.textContent, left: el.getBoundingClientRect().left, right: el.getBoundingClientRect().right })));
+          assert.ok(buttons.length >= 4, `${buttons.length} buttons`);
+          assert.deepEqual(buttons.filter(({ left, right }) => left < 0 || right > width), [], `${when}, ${width} px wide`);
+        }
+      };
+      await fits('before a move');
+      // A pass has the longest words a Reference game puts on the button.
+      const cards = page.frameLocator('iframe').locator('.mirror-target:not([disabled]):not([aria-disabled=true])');
+      await cards.first().waitFor();
+      for (let i = 0; i < (await cards.count()) && !(await confirm.getAttribute('data-ready')); i++) {
+        await cards.nth(i).focus();
+        await page.keyboard.press('Enter');
+        await page.waitForTimeout(120);
+      }
+      assert.match((await confirm.getAttribute('aria-label'))!, /^Pass 3 cards/);
+      await fits('with a pass chosen');
+    } finally {
+      await b.close();
+    }
+  });
+});
