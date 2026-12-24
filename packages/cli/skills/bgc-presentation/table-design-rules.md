@@ -74,7 +74,7 @@ with an ellipsis instead of squashing.
 - Text survives 200% zoom without clipping.
 - High Contrast replaces shadows and glows with 1–2 px structural borders. The Compatibility renderer shows the same
   pieces in the same places.
-- Keyboard: Esc closes or hides; digits pick from a hand; Enter confirms; ⌘Z or Ctrl+Z undoes. Shortcuts do nothing
+- Keyboard: arrow keys move across the board, and focus stays on it when a piece leaves; Esc closes or hides; digits pick from a hand; Enter confirms; ⌘Z or Ctrl+Z undoes. Shortcuts do nothing
   while focus is in a text field or while any panel or dialog is open. Key badges appear only for fine pointers.
 
 ## What enforces these rules

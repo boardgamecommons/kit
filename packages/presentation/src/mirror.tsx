@@ -3,6 +3,7 @@
 // what screen readers, keyboards and the checks use; items with nothing to press become the group's description. Dragging (@dnd-kit) is an extra: every drag has a tap.
 import { DndContext, PointerSensor, useDraggable, useDroppable, useSensor, useSensors, type DragEndEvent, type DragMoveEvent, type DragStartEvent } from '@dnd-kit/core';
 import { useRef, type CSSProperties, type MouseEvent, type PointerEvent } from 'react';
+import { useBoardKeys } from './keys.ts';
 import { pressable } from './point.ts';
 import type { Pointer } from './pointer.ts';
 import { LIFT, targetAriaLabel, type Item, type Scene } from './scene.ts';
@@ -135,10 +136,12 @@ export function Mirror({ scene, label, onPick, onConfirm, onDrag, onAim, pointer
     // The browser's own click follows a lift; the lens has already chosen. Enter and a screen reader's press have no click count.
     onClickCapture: (e: MouseEvent<HTMLElement>) => e.detail > 0 && performance.now() - lifted.current < 500 && e.stopPropagation(),
   };
+  const root = useRef<HTMLDivElement>(null);
+  const keys = useBoardKeys(root, scene.items);
   const facts = scene.items.filter((i) => !pressable(i));
   return (
     <DndContext sensors={sensors} onDragStart={start} onDragMove={(e) => (onDrag(unit(e)), pointer?.set(e.over ? String(e.over.id).slice('drop:'.length) : null))} onDragEnd={end} onDragCancel={() => (onDrag(null), pointer?.set(null))} accessibility={{ restoreFocus: true, screenReaderInstructions: { draggable: 'Press to choose it, or drag it onto the table.' } }}>
-      <div className="mirror" role="group" data-aim={scene.aim || undefined} {...aim} aria-label={label} aria-describedby="board-facts">
+      <div ref={root} className="mirror" role="group" {...keys} data-aim={scene.aim || undefined} {...aim} aria-label={label} aria-describedby="board-facts">
         <p id="board-facts" hidden>
           {facts.map((i) => i.label).filter(Boolean).join('. ')}
         </p>
