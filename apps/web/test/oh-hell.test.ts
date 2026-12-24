@@ -94,7 +94,7 @@ describe('a table of seven', { concurrency: 2 }, () => {
         await waitYourTurn(page);
         await legal.first().waitFor();
         const display = page.getByRole('button', { name: 'Display' });
-        if (!(await display.isVisible())) await page.locator('[aria-controls=game-tools-menu]').click();
+        if (!(await display.isVisible())) await page.locator('.settings summary').click();
         await display.click();
         await game.getByRole('radio', { name: graphics, exact: true }).click();
         await page.keyboard.press('Escape');
