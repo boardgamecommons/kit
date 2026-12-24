@@ -3,12 +3,14 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
-import { act, createRng, frameFor, hostOf, startMatch, type Frame, type Game, type MatchRecord } from '@boardgamecommons/core';
+import { act, createRng, frameFor, hostOf, startMatch, type Frame, type Game, type MatchRecord, type MoveResult } from '@boardgamecommons/core';
 import { finished } from '../../../core/test/finished.ts';
 import { touched } from '../../../presentation/test/touched.ts';
+import { touchAt } from '../../../presentation/src/hands/touch.ts';
 import { loadUi } from '../../hex/test/load-model.ts';
 import game, { packFor, type State } from '../src/index.ts';
-import { redealt } from './hidden.ts';
+import { BIDS } from '../src/score.ts';
+import { redealt, unseen } from './hidden.ts';
 
 const [{ model, lastTrickWords }, { touch }, { lastOfHand }] = await Promise.all(['model', 'touch', 'hold'].map((f) => loadUi(join(import.meta.dirname, `../ui/${f}.ts`))));
 const FOUR = ['s0', 's1', 's2', 's3'];
@@ -32,36 +34,81 @@ async function make(rec: MatchRecord, move: object): Promise<MatchRecord> {
 }
 const legal = async (rec: MatchRecord) => (await host.view(rec.state, (await host.status(rec.state)).activeSeats[0])).legalMoves;
 
-test('swapping every hidden card changes nothing a player is sent, may do or sees, spectators included', async () => {
-  let [swapped, held, open] = [0, 0, 0];
+/** What the bidder says first in each hand after the one a case starts with. Lost bids this high end the game in a few hands. */
+const LATER = ['7-D', '8-C', '9-H', '10-N'];
+/** Moves worth sending whether or not the rules allow them: every card, played, led as a suit or laid away with two from the hand, every bid and
+ * every suit for the joker. What comes back may not tell where a card is. */
+function probes(st: State, seat: string): object[] {
+  const pack = packFor(st.seats.length);
+  const [a, b] = st.zones[`hand:${seat}`];
+  return [
+    ...pack.flatMap((card) => [{ kind: 'play', card }, { kind: 'play', card, suit: 'D' }, { kind: 'lay', cards: [card, a, b] }]),
+    ...['pass', ...BIDS].map((call) => ({ kind: 'call', call })),
+    ...['S', 'C', 'D', 'H'].map((suit) => ({ kind: 'name', suit })),
+  ];
+}
+const told = (st: State, seat: string, move: object) => {
+  const res = game.applyMove(st, seat, move as never, createRng('same'));
+  return res.ok ? { events: res.events, reveal: res.reveal } : { error: res.error };
+};
+
+test('swapping every hidden card changes nothing a player is sent, told, may do or sees, spectators included, to the end of the game', async () => {
+  const n = { swapped: 0, held: 0, refused: 0, others: 0, open: 0, later: 0 };
   // Each contract that hides or shows cards in its own way, then a hand nobody bids on.
   for (const [seats, calls] of [[FOUR, ['7-H']], [FOUR, ['7-N']], [FOUR, ['7-S', 'misere']], [FOUR, ['open-misere']], [THREE, ['8-C']], [THREE, ['open-misere']], [FOUR, []], [THREE, []]] as [string[], string[]][]) {
     const seed = `hide-${calls.join('-')}-${seats.length}`;
     const rng = createRng(seed);
     const rec = await start(seed, seats);
+    const frameOf = (state: State, viewer: string | null) => frameFor(host, { ...rec, state } as unknown as MatchRecord, viewer);
     let st = rec.state as unknown as State;
-    for (let n = 0; n < 45 && !game.outcome(st); n++) {
+    for (let turn = 0; ; turn++) {
+      const over = game.outcome(st) !== null;
+      assert.ok(turn < 1000, `${seed}: the game doesn’t end`);
       const [seat] = game.activeSeats(st);
+      const options = over ? [] : game.getLegalMoves(st, seat);
+      const said = st.handNo ? (st.calls.length ? 'pass' : LATER[Math.min(st.handNo, LATER.length) - 1]) : (calls[st.calls.length] ?? 'pass');
+      const move = st.phase === 'bid' ? { kind: 'call' as const, call: said } : options[rng.int(options.length)];
       for (const viewer of [...seats, null]) {
-        const other = redealt(st, viewer, `${seed}:${n}`);
-        if (JSON.stringify(other.zones) !== JSON.stringify(st.zones)) swapped++;
-        const [a, b] = await Promise.all([st, other].map((state) => frameFor(host, { ...rec, state } as unknown as MatchRecord, viewer)));
-        assert.deepEqual(b, a, `${seed}, move ${n}, ${viewer}: the frame`);
-        if ((a.view as { shown: unknown }).shown) open++;
-        for (const narrow of [false, true]) assert.deepEqual(scene(b, narrow), scene(a, narrow), `${seed}, move ${n}, ${viewer}: the table`);
-        // What a move of theirs tells everyone may name only the card they moved. The last card of a hand deals the next, so its events are the same too.
-        const moves = viewer ? game.getLegalMoves(st, viewer) : [];
-        for (const move of moves.length > 40 ? moves.filter((_, i) => i % 13 === 0) : moves) {
-          const [x, y] = [st, other].map((s) => game.applyMove(s, viewer!, move, createRng('same')));
-          assert.ok(x.ok && y.ok);
-          assert.deepEqual(y.events, x.events);
-          assert.equal(y.reveal, x.reveal);
-          held++;
+        const at = `${seed}, move ${turn}, ${viewer}`;
+        assert.deepEqual([...game.secretsFor!(st, viewer)].sort(), unseen(st, viewer), `${at}: what the leak check looks for`);
+        // The first hand is looked at move by move, and those after it at every third.
+        if (st.handNo && turn % 3 && !over) continue;
+        const other = redealt(st, viewer, `${seed}:${turn}`);
+        if (JSON.stringify(other.zones) !== JSON.stringify(st.zones)) n.swapped++;
+        const [a, b] = await Promise.all([st, other].map((state) => frameOf(state, viewer)));
+        assert.deepEqual(b, a, `${at}: the frame`);
+        if ((a.view as { shown: unknown }).shown) n.open++;
+        if (st.handNo) n.later++;
+        for (const narrow of [false, true]) assert.deepEqual(scene(b, narrow), scene(a, narrow), `${at}: the table`);
+        // What a move of theirs tells everyone may name only the card they moved, and a refusal nothing they couldn't know. The last card of a
+        // hand deals the next, so its events are the same too.
+        if (viewer) {
+          const moves = game.getLegalMoves(st, viewer);
+          for (const m of [...(moves.length > 40 ? moves.filter((_, i) => i % 13 === 0) : moves), ...probes(st, viewer).filter((_, i) => i % 4 === turn % 4)]) {
+            const [x, y] = [st, other].map((s: State): ReturnType<typeof told> => told(s, viewer, m));
+            assert.deepEqual(y, x, `${at}: ${JSON.stringify(m)}`);
+            if ('error' in x) n.refused++;
+            else n.held++;
+          }
         }
+        // Somebody else's move tells them the card that was played and nothing of the rest of that hand. The three cards laid away differ.
+        if (over || viewer === seat) continue;
+        const x: MoveResult<State> = game.applyMove(st, seat, move, createRng('same'));
+        assert.ok(x.ok);
+        // Cards the move shows them stay where they are: the one played, the kitty for whoever won it with the last pass, an open hand.
+        const still = x.state.handNo === st.handNo ? unseen(x.state, viewer) : [];
+        const shown = still.length ? unseen(st, viewer).filter((c) => !still.includes(c)) : [];
+        const keep = [...shown, ...(move.kind === 'play' ? [move.card] : move.kind === 'name' ? ['X'] : [])];
+        const kept = redealt(st, viewer, `${seed}:${turn}:others`, keep);
+        const y = game.applyMove(kept, seat, move.kind === 'lay' ? game.getLegalMoves(kept, seat)[0] : move, createRng('same'));
+        // With other cards in hand they might have had to follow suit.
+        if (!y.ok) continue;
+        assert.deepEqual([y.events, y.reveal], [x.events, x.reveal], `${at}: ${JSON.stringify(move)} by ${seat}`);
+        assert.deepEqual(await frameOf(y.state, viewer), await frameOf(x.state, viewer), `${at}: after ${JSON.stringify(move)} by ${seat}`);
+        n.others++;
       }
-      const options = game.getLegalMoves(st, seat);
-      const next = st.handNo ? 'pass' : n < calls.length ? calls[n] : 'pass';
-      const res = game.applyMove(st, seat, st.phase === 'bid' ? { kind: 'call', call: next } : options[rng.int(options.length)], rng);
+      if (over) break;
+      const res = game.applyMove(st, seat, move, rng);
       assert.ok(res.ok);
       // A hand thrown in is never shown, not even as it goes.
       const thrown = res.events.find((e) => e.type === 'five-hundred.thrown-in');
@@ -69,24 +116,7 @@ test('swapping every hidden card changes nothing a player is sent, may do or see
       st = res.state;
     }
   }
-  assert.ok(swapped > 900 && held > 900 && open > 40, `${swapped} swaps, ${held} moves, ${open} with an open hand`);
-});
-
-test('every card a player may not see is a secret the leak check looks for', async () => {
-  for (const seats of [FOUR, THREE]) {
-    let rec = await after('secret', ['open-misere', ...seats.slice(1).map(() => 'pass')], seats);
-    const check = (shown: boolean) => {
-      const st = rec.state as unknown as State;
-      const gone = [...st.zones.trick, ...seats.flatMap((s) => st.zones[`won:${s}`])];
-      for (const viewer of [...seats, null]) {
-        const seen = [...gone, ...(viewer ? st.zones[`hand:${viewer}`] : []), ...(viewer === 's0' ? st.zones.laid : []), ...(shown && viewer !== 's0' ? st.zones['hand:s0'] : [])];
-        assert.deepEqual([...game.secretsFor!(st, viewer)].sort(), packFor(seats.length).filter((c) => !seen.includes(c)).sort(), `${viewer}`);
-      }
-    };
-    check(false);
-    rec = await make(rec, (await legal(rec))[0] as object);
-    check(false);
-  }
+  assert.ok(n.swapped > 1500 && n.held > 1500 && n.refused > 20_000 && n.others > 700 && n.open > 40 && n.later > 500, JSON.stringify(n));
 });
 
 test('no card in a hand, no bid tile and no kitty is ever shared by touching it', async () => {
@@ -95,6 +125,7 @@ test('no card in a hand, no bid tile and no kitty is ever shared by touching it'
     const t = await touched({ game, players, seed: `touch-${players}`, model, touch, secret: (i) => /^hand:/.test(i.id) || (i.kind === 'call' && i.id !== 'bid'), moves: 60 });
     assert.deepEqual(t.told.slice(0, 5), []);
     assert.ok(t.looked > 500, `only ${t.looked} things pressed`);
+    assert.deepEqual([...t.unread], [], 'a room passes on every name');
     for (const k of t.shared) shared.add(k);
   }
   assert.deepEqual([...shared].sort(), ['bid', 'dealer', 'kitty', 'pair', 'seat', 'taken', 'trick'].filter((k) => shared.has(k)));
@@ -119,6 +150,25 @@ test('every bid is a target of at least 44 px on a phone, upright and sideways, 
   }
   const watching = scene(await frameFor(host, await start('calls'), null), true);
   assert.ok(watching.items.every((i: any) => i.move === undefined), 'a spectator can press nothing');
+});
+
+test('a bid is dimmed by its place in the order, and the same for whoever watches', async () => {
+  const gone = async (calls: string[], viewer: string | null) => {
+    const s = scene(await frameFor(host, await after('dim', calls), viewer), false);
+    return BIDS.filter((b) => item(s, `call:${b}`).state === 'gone');
+  };
+  const below = (bid: string) => BIDS.slice(0, BIDS.indexOf(bid));
+  for (const [calls, dim] of [
+    [[], ['misere']],
+    [['6-H'], [...below('6-H'), 'misere']],
+    [['7-C'], below('7-C')],
+    [['8-S'], below('8-S')],
+    [['7-S', 'misere'], below('misere')],
+    [['10-D'], below('10-D')],
+    [['10-H'], below('10-H')],
+    [['open-misere'], below('open-misere')],
+  ] as [string[], string[]][])
+    for (const viewer of [...FOUR, null]) assert.deepEqual(await gone(calls, viewer), dim, `${calls.at(-1)} stands, seen by ${viewer}`);
 });
 
 test('three cards are staged one by one, put back, and laid away together', async () => {
@@ -166,6 +216,17 @@ test('a joker without trumps is given a suit, or led as one, from tiles a finger
     const some = tiles(scene(later, narrow, { local: item(scene(later, narrow), 'hand:X').select }));
     assert.deepEqual(some.filter((t: any) => t.moveIndex !== undefined).map((t: any) => t.move.suit), ['D', 'H']);
     for (const t of [...tiles(naming), ...some]) assert.ok(t.w * scale >= 44 && t.h * scale >= 44, `${t.id}: ${t.w} by ${t.h}`);
+  }
+  // Whoever holds the joker may be seen touching the cloth just as anyone else may, or a closed cloth would tell who has it.
+  for (const narrow of [true, false]) {
+    const without = scene(at({ hand: ['9C', 'AD', 'KD'] }, plays), narrow);
+    const [a, b] = [touch(without, first), touch(scene(first, narrow), first)];
+    assert.ok(b.top.rx > 100);
+    assert.deepEqual(b.top, a.top);
+    assert.ok(b.boxes.filter((x: any) => x.choice).every((box: any) => box.name === undefined), 'a tile itself is never shared');
+    const edge = { x: b.top.x + b.top.rx * 0.9, y: b.top.y };
+    assert.ok(touchAt(b, 's0', edge.x, edge.y));
+    assert.deepEqual(touchAt(b, 's0', edge.x, edge.y), touchAt(a, 's0', edge.x, edge.y));
   }
   const hearts = scene(at({ bid: '7-H', trump: 'H', hand: ['JS', 'AH', 'JD', 'JH', 'X'] }, []), false);
   assert.match(item(hearts, 'hand:JH').label, /^Jack of hearts, right bower/);

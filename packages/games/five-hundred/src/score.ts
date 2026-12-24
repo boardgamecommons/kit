@@ -17,6 +17,8 @@ export const BIDS: readonly string[] = LEVELS.flatMap((n) => STRAINS.flatMap((s)
 export const isMisere = (bid: string): boolean => bid === MISERE || bid === OPEN_MISERE;
 /** The tricks a bid promises. None for a misere. */
 export const levelOf = (bid: string): number => (isMisere(bid) ? 0 : Number(bid.slice(0, -2)));
+/** Whether a bid may be made over the one that stands, if any: only a higher one, and a misere only over a bid of seven. */
+export const mayFollow = (bid: string, stands: string | null): boolean => (stands === null || BIDS.indexOf(bid) > BIDS.indexOf(stands)) && (bid !== MISERE || (stands !== null && levelOf(stands) === 7));
 /** The suit it makes trumps, or null for no trumps and the miseres. */
 export const trumpOf = (bid: string): string | null => (isMisere(bid) || bid.endsWith('N') ? null : bid.slice(-1));
 

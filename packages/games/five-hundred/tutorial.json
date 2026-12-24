@@ -4,7 +4,7 @@
   "steps": [
     {
       "text": "500 is played in pairs. Bot 2, across from you, is your partner, and you two are Gold. Everyone has ten cards, and three more wait in the kitty.",
-      "point": ["seat:s2", "pair:Gold"]
+      "point": ["seat:s2", "pair:0"]
     },
     {
       "text": "First you bid how many of the ten tricks your pair will take, and which suit is trumps. The joker is the highest trump. Next come the two red Jacks if hearts are trumps.",
@@ -95,7 +95,7 @@
         { "seat": "s1", "move": { "kind": "play", "card": "6S" } },
         { "seat": "s2", "move": { "kind": "play", "card": "8S" } }
       ],
-      "point": ["pair:Gold", "pair:Silver"]
+      "point": ["pair:0", "pair:1"]
     },
     {
       "text": "You can also bid no trumps, or misère: a promise to take no tricks, played without your partner.",
@@ -103,7 +103,7 @@
     },
     {
       "text": "Reach 500 by making a bid and your pair wins. Fall to minus 500 and you lose.",
-      "point": ["pair:Gold", "pair:Silver"]
+      "point": ["pair:0", "pair:1"]
     }
   ]
 }

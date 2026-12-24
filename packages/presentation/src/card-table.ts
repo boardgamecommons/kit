@@ -313,14 +313,15 @@ export function scoreSheet(table: CardTable, rows: { id: string; name: string; t
   };
 }
 
-/** The two pairs' scores on plates at the top corners, yours first. Studs count something small towards a mark: bags, or points to win. */
-export function pairPlates(table: CardTable, pairs: { name: string; ink: string; total: string; lit?: number; of?: number; label: string }[]): { items: (CardThing & { kind: 'pair' })[]; labels: Label[] } {
+/** The two pairs' scores on plates at the top corners, yours first. `team` is the pair's number, the same on every player's screen, so that a finger
+ * on a plate can be shown to the others. Studs count something small towards a mark: bags, or points to win. */
+export function pairPlates(table: CardTable, pairs: { team: number; name: string; ink: string; total: string; lit?: number; of?: number; label: string }[]): { items: (CardThing & { kind: 'pair' })[]; labels: Label[] } {
   const { narrow, width } = table;
   const plate = narrow ? { w: 150, h: 42, y: 2 } : { w: 236, h: 84, y: 28 };
   const edge = narrow ? 4 : 28;
   const at = pairs.map((p, i) => ({ ...p, x: i ? width - plate.w - edge : edge, y: plate.y + plate.h * (p.of ? 0.37 : 0.52) }));
   return {
-    items: at.map(({ name, x, ink, lit = 0, of = 0, label }) => ({ id: `pair:${name}`, kind: 'pair', ...plate, x, ink, lit, of, label })),
+    items: at.map(({ team, x, ink, lit = 0, of = 0, label }) => ({ id: `pair:${team}`, kind: 'pair', ...plate, x, ink, lit, of, label })),
     labels: at.flatMap(({ name, x, y, ink, total }): Label[] => [
       { id: `plate:${name}`, x: x + (narrow ? 18 : 26), y, text: name, size: narrow ? 15 : 22, within: { w: plate.w * 0.36, h: plate.h * 0.8 }, align: 'start', tone: ink },
       { id: `points:${name}`, x: x + plate.w - (narrow ? 10 : 18), y, text: total, size: narrow ? 20 : 34, within: { w: plate.w * 0.4, h: plate.h * 0.8 }, align: 'end', look: 'strong' },
@@ -510,11 +511,12 @@ export function useTrickHold(msg: ToGame): boolean {
 }
 
 /** What a player at a card table may be seen touching: whatever `name` names, and the cloth above the hand. Name only what everyone sees, so never
- * a card in the hand, or one laid out and not yet played. A tile of the bid box never has a name here, and the cloth is closed while it is out. */
+ * a card in the hand, or one laid out and not yet played. A tile never has a name here, and the cloth is closed while the bid box is out. A tile only one player
+ * has, such as a suit for their joker, must not close it: the others could tell who has it. */
 export function cardTouch<T extends Item>(scene: Scene<T>, f: Frame, name: (item: T) => string | undefined): TouchTable {
   const narrow = scene.width < scene.height;
   const open = scene.items.some((t) => t.id.startsWith('open:'));
-  const calls = scene.items.some((t) => t.kind === 'call' && t.id !== 'bid');
+  const calls = scene.items.some((t) => t.id.startsWith('call:'));
   const at = (seat: SeatId) => {
     const i = scene.items.find((t) => t.id === `seat:${seat}`)!;
     return seat === (f.seat ?? f.seats[0]) ? { x: scene.width / 2, y: scene.height } : { x: i.x + i.w / 2, y: i.y + i.h / 2 };

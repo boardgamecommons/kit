@@ -316,7 +316,7 @@
         "Paint": "interface Paint { contrast: boolean; dark: boolean; textScale: number; material(m: Material, tint?: string): CanvasPattern | string; scale: number; image(src: string): HTMLImageElement | null; }",
         "painted": "<S extends Scene>(art: TableArt<S>) => Pick<GameUi<S>, \"Compat\" | \"Lens\" | \"picture\" | \"stage\" | \"surface\">",
         "paintSurface": "(canvas: HTMLCanvasElement, s: Surface, width: number, height: number, dpr: number) => void",
-        "pairPlates": "(table: CardTable, pairs: { name: string; ink: string; total: string; lit?: number | undefined; of?: number | undefined; label: string; }[]) => { items: (Item & { kind: \"pair\"; ink: string; lit: number; of: number; } & { kind: \"pair\"; })[]; labels: Label[]; }",
+        "pairPlates": "(table: CardTable, pairs: { team: number; name: string; ink: string; total: string; lit?: number | undefined; of?: number | undefined; label: string; }[]) => { items: (Item & { kind: \"pair\"; ink: string; lit: number; of: number; } & { kind: \"pair\"; })[]; labels: Label[]; }",
         "perform": "(seat: string, act: \"alert\" | \"clap\" | \"high-five\" | \"knock\" | \"laugh\" | \"lose\" | \"play\" | \"point\" | \"shrug\" | \"suspicious\" | \"thumbs-up\" | \"wave\" | \"win\" | \"wobble\", { towards }?: { towards?: Point | undefined; }) => void",
         "Pictures": "type Pictures<K extends string> = Record<Shade, Record<K, string>>;",
         "pip": "(g: CanvasRenderingContext2D, suit: Suit, cx: number, cy: number, size: number, colour?: string) => void",

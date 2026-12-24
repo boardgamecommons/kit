@@ -5,7 +5,7 @@ import type { BotDifficulty, Game, GameEvent, GameOption, MoveResult, Outcome, R
 import { bidding, deck, hand, kitty, playingCards, teams, tricks, trumps, zones } from '@boardgamecommons/tabletop';
 import type { BiddingRules, Call, Play, TrickCards, Zones } from '@boardgamecommons/tabletop';
 import { chooseMove } from './bot.ts';
-import { BIDS, MISERE, OPEN_MISERE, TARGET, TEAMS, TRICK, bidPoints, isMisere, levelOf, made, trumpOf } from './score.ts';
+import { BIDS, MISERE, OPEN_MISERE, TARGET, TEAMS, TRICK, bidPoints, isMisere, made, mayFollow, trumpOf } from './score.ts';
 
 const { name, suits, joker } = playingCards;
 const SUIT_WORD: Record<string, string> = { C: 'clubs', D: 'diamonds', S: 'spades', H: 'hearts' };
@@ -140,8 +140,8 @@ function deal(from: Pick<State, 'seats' | 'house' | 'handNo' | 'scores' | 'lastH
 /** Everything `seat` may say now. */
 function callsFor(st: State, seat: SeatId): string[] {
   if (st.phase !== 'bid') return [];
-  const stands = bidding.standing(st.calls)?.bid;
-  return bidding.legal(st.seats, firstOf(st), st.calls, RULES, seat).filter((c) => !isMisere(c) || (st.house.misere && (c === OPEN_MISERE || (stands !== undefined && levelOf(stands) === 7))));
+  const stands = bidding.standing(st.calls)?.bid ?? null;
+  return bidding.legal(st.seats, firstOf(st), st.calls, RULES, seat).filter((c) => c === 'pass' || (mayFollow(c, stands) && (st.house.misere || !isMisere(c))));
 }
 
 /** May the bidder still give the joker a suit? Only before the first card is led. */

@@ -3,7 +3,7 @@
 import { SEAT_SHAPES, type Frame, type Json, type ToGame } from '@boardgamecommons/core';
 import { bidBox, cardName, cardShort, cardSuit, cardTable, formatSeat, indexOf, kittyItem, openHand, pairPlates, scoreSheet, SUIT_WORD, trickItems, wonBid, type Bid, type CardScene, type CardThing, type FigureSpot, type Item, type Label } from '@boardgamecommons/presentation';
 import type { LastTrick, View } from '../src/index.ts';
-import { LEVELS, MISERE, OPEN_MISERE, STRAINS, TEAMS, bidValue, isMisere, levelOf } from '../src/score.ts';
+import { LEVELS, MISERE, OPEN_MISERE, STRAINS, TEAMS, bidValue, isMisere, levelOf, mayFollow } from '../src/score.ts';
 import { SIGN, bidName, bidSuit, bidText, capital, plural, score, spoken } from './words.ts';
 
 export type Thing =
@@ -91,7 +91,7 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean, local: str
     const plates = pairPlates(table, [v.sides[around[0]], v.sides[around[1]]].map((team) => {
       const seats = v.seats.filter((s) => v.sides[s] === team);
       const took = playing ? `, took ${plural(seats.reduce((sum, s) => sum + v.taken[s], 0), 'trick')}` : '';
-      return { name: team, ink: INK[team], total: score(v.scores[team]), label: `${team}, ${seats.map((s) => formatSeat(f, s)).join(' and ')}: ${plural(v.scores[team], 'point').replace('-', 'minus ')}${took}` };
+      return { team: TEAMS.indexOf(team as (typeof TEAMS)[number]), name: team, ink: INK[team], total: score(v.scores[team]), label: `${team}, ${seats.map((s) => formatSeat(f, s)).join(' and ')}: ${plural(v.scores[team], 'point').replace('-', 'minus ')}${took}` };
     }));
     items.push(...plates.items);
     labels.push(...plates.labels);
@@ -135,9 +135,8 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean, local: str
     labels.push(...sheet.labels);
   } else if (bidding) {
     // No trumps on top, as it ranks highest, and the miseres at the end of the rows where there is room.
-    const order = f.legalMoves.length ? new Set(f.legalMoves.map((m) => (m as { call?: string }).call)) : null;
-    const value = top ? bidValue(top) : 0;
-    const gone = (call: string) => (order ? !order.has(call) && call !== top : call !== top && value > bidValue(call));
+    // Dimmed by what may still be bid, whoever's turn it is, so that everyone sees the same box.
+    const gone = (call: string) => call !== top && !mayFollow(call, top);
     const rows = [...STRAINS].reverse().map((s) => LEVELS.map((l) => `${l}-${s}`));
     if (v.house.misere) rows[0].push(OPEN_MISERE), rows[1].push(MISERE);
     const box = bidBox(f, table, { rows: rows.map((r) => r.map((call) => ({ ...tileOf(call), gone: gone(call) }))), calls: [tileOf('pass')], made: v.calls, stands: top, move: (call) => ({ kind: 'call', call }), pending });
@@ -256,7 +255,7 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean, local: str
     places: laying ? slots : (held || playing) && !(live && playing && (naming || chosen.joker)) ? table.spots.filter((_, k) => around[k] !== v.out) : [],
     card,
     taken: held?.winner ?? null,
-    scored: r && { hand: r.hand, at: pairs && plated ? `pair:${r.side}` : `seat:${r.bidder}`, points: r.points[r.side] },
+    scored: r && { hand: r.hand, at: pairs && plated ? `pair:${TEAMS.indexOf(r.side as (typeof TEAMS)[number])}` : `seat:${r.bidder}`, points: r.points[r.side] },
   };
 }
 

@@ -15,7 +15,7 @@
     {
       "text": "You can’t say a thing. All you may do is weigh words, and the other team chooses half of every weighing. Slate has loaded your scales with pineapple.",
       "point": [
-        "scale:Brass:0"
+        "scale:0,0"
       ],
       "others": [
         {
@@ -51,8 +51,8 @@
     {
       "text": "Your partner named pillow after one weighing, so Brass scores 3. After two weighings it is 2 points, and after three it is 1. Slate named nail, and was wrong.",
       "point": [
-        "team:Brass",
-        "team:Slate"
+        "team:0",
+        "team:1"
       ],
       "others": [
         {
@@ -83,7 +83,7 @@
       "text": "The scales pass on with each new secret, so your partner weighs now and you don’t know the word. First, load Slate’s scales with carrot. A word that has nothing to do with the table tells them least.",
       "point": [
         "tray:carrot",
-        "scale:Slate:1"
+        "scale:1,1"
       ],
       "moves": [
         {
@@ -96,7 +96,7 @@
     {
       "text": "Slate loaded butter, and your partner tipped the scales hard to cloud. Which word is much more cloud than butter? A feather is light and floats, so name feather.",
       "point": [
-        "scale:Brass:0",
+        "scale:0,0",
         "word:5"
       ],
       "others": [
@@ -136,7 +136,7 @@
       "text": "It isn’t feather, so your weight on it is struck out, and your team can’t name it again. The first weighing stays, and you get another for 2 points.",
       "point": [
         "word:5",
-        "scale:Brass:1"
+        "scale:0,1"
       ],
       "others": [
         {
@@ -152,7 +152,7 @@
       "text": "Load Slate’s scales again. This time use mud.",
       "point": [
         "tray:mud",
-        "scale:Slate:2"
+        "scale:1,2"
       ],
       "moves": [
         {
@@ -165,8 +165,8 @@
     {
       "text": "Now it is also much more bicycle than mirror. Something that goes with a cloud, and that you ride. Name it.",
       "point": [
-        "scale:Brass:0",
-        "scale:Brass:1"
+        "scale:0,0",
+        "scale:0,1"
       ],
       "show": [
         "word:7"
@@ -207,7 +207,7 @@
     {
       "text": "Parachute, for 2 points: Brass has 5. The first team to 15 wins, once both teams have named a word that round. In a bigger team everyone but the weigher names one, and the most named counts.",
       "point": [
-        "team:Brass"
+        "team:0"
       ],
       "others": [
         {

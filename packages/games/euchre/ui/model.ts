@@ -92,7 +92,7 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean, _local: st
   const plates = pairPlates(table, [teamOf(around[0]), teamOf(around[1])].map((team) => {
     const seats = v.seats.filter((s) => teamOf(s) === team);
     const took = playing ? `, took ${plural(seats.reduce((n, s) => n + v.taken[s], 0), 'trick')}` : '';
-    return { name: team, ink: PAIR_INK[team], total: String(v.scores[team]), lit: v.scores[team], of: v.house.target, label: `${team}, ${seats.map((s) => formatSeat(f, s)).join(' and ')}: ${plural(v.scores[team], 'point')} of ${v.house.target}${took}` };
+    return { team: TEAMS.indexOf(team), name: team, ink: PAIR_INK[team], total: String(v.scores[team]), lit: v.scores[team], of: v.house.target, label: `${team}, ${seats.map((s) => formatSeat(f, s)).join(' and ')}: ${plural(v.scores[team], 'point')} of ${v.house.target}${took}` };
   }));
   items.push(...plates.items);
   labels.push(...plates.labels);
