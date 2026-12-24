@@ -2,7 +2,7 @@
 // the Compatibility (2D canvas) renderer and the accessibility mirror all read it, so the Compatibility renderer is
 // never a second game. Positions are in the scene's own units; renderers scale them to the screen.
 // Part of @boardgamecommons/presentation, which every Kit game's frame imports.
-import { canonicalJson, type Json } from '@boardgamecommons/core';
+import { canonicalJson, type Json, type SeatId } from '@boardgamecommons/core';
 import type { Stuff } from './pulses.ts';
 
 /** Explains a move on the board itself. The model works it out from the view; the Kit lights it up on every renderer. Say the same in the
@@ -102,6 +102,18 @@ export interface Label {
   colour?: string;
 }
 
+/** Where a player's figure stands, over the table and under the words. */
+export interface FigureSpot {
+  seat: SeatId;
+  /** The middle of its base. */
+  x: number;
+  y: number;
+  /** How wide its box is, in scene units. The figure fills most of it and stands up to one and a tenth times as tall. */
+  size: number;
+  /** The seat's colour in this game. Default: the Kit's colour for that seat. */
+  tone?: string;
+}
+
 /** An item's id (or its piece's), or a point in scene units. */
 export type Spot = string | { x: number; y: number };
 
@@ -122,6 +134,8 @@ export interface Scene<I extends Item = Item> {
   badge?: string;
   items: I[];
   labels?: Label[];
+  /** A figure for each seat. Seats nobody has taken stay empty. Leave it out in a game whose seats have art of their own. */
+  figures?: FigureSpot[];
   /** Where pieces that have left the table went, by piece: the seat that won the coins. For what only the new frame knows; it overrides
    * the `to` a piece had while it was here. */
   gone?: Record<string, string>;

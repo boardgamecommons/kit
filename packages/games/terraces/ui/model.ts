@@ -2,7 +2,7 @@
 // Both renderers (through art.ts) and the accessibility mirror read it. Which tile you are
 // about to place is a local choice (`local`), not a move, until you tap a square.
 import { SEAT_SHAPES, type Frame, type ToGame } from '@boardgamecommons/core';
-import { formatSeat, indexOf, type Item, type Label, type Scene } from '@boardgamecommons/presentation';
+import { formatSeat, indexOf, type FigureSpot, type Item, type Label, type Scene } from '@boardgamecommons/presentation';
 
 export type TileKind = 'herb' | 'bloom' | 'vine' | 'pond';
 export const KIND_LABEL: Record<TileKind, string> = { herb: 'Herb', bloom: 'Bloom', vine: 'Vine', pond: 'Pond' };
@@ -25,7 +25,7 @@ export type Thing =
   | (Item & { kind: 'bag'; count: number })
   /** Where a tile from the bag may be let go. */
   | (Item & { kind: 'zone' })
-  | (Item & { kind: 'seat'; tiles: number; active: boolean; back: number });
+  | (Item & { kind: 'seat'; tiles: number; active: boolean; back: number; aside: number });
 export type GardenScene = Scene<Thing> & {
   garden: { x: number; y: number; size: number; across: number; rail: number };
   rack: { x: number; y: number; w: number; h: number; lip: number };
@@ -92,6 +92,7 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean, local: str
 
   // Seats: down the left side of a wide table, across the top of a phone.
   const n = f.seats.length;
+  const figures: FigureSpot[] = [];
   const plate = wide ? { w: 226, h: 118 } : { w: (W - 16 - (n - 1) * 8) / n, h: 66 };
   f.seats.forEach((seat, i) => {
     const [x, y] = wide ? [18, 350 - (n * (plate.h + 18) - 18) / 2 + i * (plate.h + 18)] : [8 + i * (plate.w + 8), 8];
@@ -99,11 +100,16 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean, local: str
     const score = v.scores[seat] ?? 0;
     const tiles = v.handSizes[seat] ?? 0;
     const active = !f.outcome && f.activeSeats.includes(seat);
-    items.push({ id: `seat:${seat}`, kind: 'seat', x, y, ...plate, label: `${name}: ${score} points, ${tiles} tiles`, tiles: wide || n < 4 ? tiles : 0, active, back: wide ? 38 : 20 });
+    // Each player stands at the right of their plate, with the tiles they hold beside them. A phone's plate for three or four is too narrow
+    // for that, so its tiles are left to the seat's label and its name goes under the player.
+    const slim = !wide && n > 2;
+    const stand = wide ? 92 : slim ? 46 : 54;
+    items.push({ id: `seat:${seat}`, kind: 'seat', x, y, ...plate, label: `${name}: ${score} points, ${tiles} tiles`, tiles: slim ? 0 : tiles, active, back: wide ? 22 : 20, aside: stand * 0.86 });
+    figures.push({ seat, x: x + plate.w - stand / 2 - (wide ? 4 : 0), y: y + (slim ? 40 : plate.h - (wide ? 8 : 5)), size: stand });
     const ink = '#2a1c10';
     labels.push(
-      { id: `name:${seat}`, x: x + (wide ? 16 : 10), y: y + (wide ? 28 : 18), text: `${SEAT_SHAPES[i % SEAT_SHAPES.length]} ${name}`, size: wide ? 19 : 13, align: 'start', look: 'strong', colour: ink },
-      { id: `score:${seat}`, x: x + (wide ? 16 : 10), y: y + (wide ? 78 : 46), text: String(score), size: wide ? 46 : 26, align: 'start', look: 'strong', colour: ink },
+      { id: `name:${seat}`, x: x + (wide ? 16 : 10), y: y + (wide ? 28 : slim ? 54 : 18), text: `${SEAT_SHAPES[i % SEAT_SHAPES.length]} ${name}`, size: wide ? 19 : 13, align: 'start', look: 'strong', fit: plate.w - (wide ? 18 : 14) - (slim ? 0 : stand * 0.86), colour: ink },
+      { id: `score:${seat}`, x: x + (wide ? 16 : 10), y: y + (wide ? 78 : slim ? 25 : 46), text: String(score), size: wide ? 46 : 26, align: 'start', look: 'strong', colour: ink },
     );
   });
 
@@ -221,6 +227,7 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean, local: str
     confirmLabel: placing ? `Place ${KIND_LABEL[chosen!]} +${placing}` : p?.kind === 'draw' ? (v.bag > 0 ? 'Draw tile' : 'End turn') : undefined,
     items,
     labels,
+    figures,
     garden,
     rack,
   };

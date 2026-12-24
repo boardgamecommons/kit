@@ -270,7 +270,7 @@ export const art: TableArt<GardenScene> = {
       const s = t.back;
       for (let i = 0; i < t.tiles; i++) {
         g.save();
-        g.translate(t.w - (i + 1) * (s + 6) - 8, t.h - s - 10);
+        g.translate(t.w - t.aside - (i + 1) * (s + 5), t.h - s - 10);
         tile(g, s, s, { colour: '#a8683f', radius: s * 0.14, side: 3 }, p);
         g.restore();
       }

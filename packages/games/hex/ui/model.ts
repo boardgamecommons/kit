@@ -1,7 +1,7 @@
 // Hex's semantic presentation model: the rhombus board, edge goals and stones. Both renderers (through art.ts) and the mirror
 // read it. Every cell is a target, legal or not, so a tap on a taken cell is explained by the shell.
 import { SEAT_SHAPES, type Frame, type ToGame } from '@boardgamecommons/core';
-import { formatSeat, hexLayout, indexOf, type HexLayout, type Item, type Label, type Scene } from '@boardgamecommons/presentation';
+import { formatSeat, hexLayout, indexOf, type HexLayout, type FigureSpot, type Item, type Label, type Scene } from '@boardgamecommons/presentation';
 
 export interface HexView {
   board: { n: number; cells: (string | null)[] };
@@ -212,10 +212,16 @@ export function model({ frame: f, pending }: ToGame, narrow = false): HexScene {
 
   // Top right belongs to the opponent and bottom left to you, the two corners the board leaves free.
   const plate = narrow ? { w: 168, h: 74 } : { w: 232, h: 104 };
+  const stand = narrow ? 84 : 132;
+  const figures: FigureSpot[] = [];
   v.seats.forEach((seat, i) => {
     const owner = i as Side;
     const you = f.seat === null ? owner === 0 : owner === mine;
-    const [x, y] = you ? [narrow ? 10 : 34, H - plate.h - (narrow ? 14 : 40)] : [W - plate.w - (narrow ? 10 : 34), narrow ? 14 : 40];
+    const [x, y] = you ? [narrow ? 10 : 34, H - plate.h - (narrow ? 14 : 40)] : [W - plate.w - (narrow ? 10 : 34), narrow ? 14 : 150];
+    // Each player stands at the right of their plate, on its top edge where there is room: left of that is where your stones wait. On a phone
+    // you stand beside your plate, and your opponent below theirs, in the corners the board leaves free.
+    const feet = !narrow ? { x: x + plate.w - stand / 2, y: y - 4 } : you ? { x: x + plate.w + 38, y: H - 12 } : { x: x + plate.w - stand / 2, y: y + plate.h + 88 };
+    figures.push({ seat, ...feet, size: narrow && you ? 72 : stand, tone: COLOURS.table.stone[owner] });
     const goal = owner === 0 ? 'Top to bottom' : 'Left to right';
     const name = formatSeat(f, seat);
     items.push({ id: `seat:${i}`, kind: 'seat', x, y, ...plate, owner, active: !v.winner && f.activeSeats.includes(seat), label: `${SEAT_SHAPES[i]} ${name}: connects ${owner === 0 ? 'top ↔ bottom' : 'left ↔ right'}` });
@@ -242,6 +248,7 @@ export function model({ frame: f, pending }: ToGame, narrow = false): HexScene {
     confirmLabel: swapping ? 'Swap sides' : p?.kind === 'place' ? `Place ${coord(p.q!, p.r!)}` : undefined,
     items: [...items, ...stones],
     labels,
+    figures,
     n,
     layout,
     radius,
