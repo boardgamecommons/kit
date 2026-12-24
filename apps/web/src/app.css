@@ -704,8 +704,7 @@ html.immersive .top .drawer-toggle { padding: 0 10px; }
   html.immersive .top [data-compact-actions] button { position: relative; padding: 0 8px; white-space: nowrap; }
   html.immersive .top [data-compact-actions] .btn-icon { display: block; }
   html.immersive .top [data-compact-actions] button:not([data-custom-label="true"][data-ready="true"]) .turn-action-label { position: absolute; font-size: 1px; clip-path: inset(50%); white-space: nowrap; }
-  html.immersive .top [data-compact-actions] .kbd-badge,
-  html.immersive .top .banner-badge:not(.spectator-badge, .replay-badge) { display: none; }
+  html.immersive .top [data-compact-actions] .kbd-badge { display: none; }
   /* The word alone fits beside the actions. */
   html.immersive .top .banner:is([data-spectating], [data-replay]) { padding-inline: 6px; justify-content: center; }
   html.immersive .top .banner:is([data-spectating], [data-replay]) .banner-dot { display: none; }
@@ -720,7 +719,6 @@ html.immersive .top .help-nav {
 /* A finished game has the most to put in the header. Help and Rate step back, so Settings stays on the screen: the summary
  * holds the rating too, and Help is there while it is open. */
 @media (max-width: 719px) {
-  html.immersive .top :is(.settings-label, .help-nav-label) { position: absolute; font-size: 1px; clip-path: inset(50%); white-space: nowrap; }
   html.immersive .top .drawer-toggle .toggle-pill,
   html.immersive .top:has(.view-summary-btn) :is(.help-nav, .view-summary-full) { display: none; }
   html.immersive .top .view-summary-short { display: inline; }
@@ -731,8 +729,15 @@ html.immersive .top .help-nav {
   html.immersive .top:has(.view-summary-btn) .banner { position: absolute; width: 1px; height: 1px; min-width: 0; padding: 0; overflow: hidden; clip-path: inset(50%); }
 }
 @media (min-width: 720px) {
-  html.immersive .drawer-toggle .icon-btn-label { position: static; font-size: inherit; clip-path: none; }
   html.immersive .drawer-toggle .toggle-pill { display: none; }
+}
+/* A phone held sideways and an upright tablet keep the icons alone, so the status has room to be read beside the turn buttons. */
+@media (max-width: 1023px) {
+  html.immersive .top :is(.settings-label, .help-nav-label) { position: absolute; font-size: 1px; clip-path: inset(50%); white-space: nowrap; }
+  html.immersive .top .banner-badge:not(.spectator-badge, .replay-badge) { display: none; }
+}
+@media (min-width: 1024px) {
+  html.immersive .drawer-toggle .icon-btn-label { position: static; font-size: inherit; clip-path: none; }
   html.immersive .top .settings summary,
   html.immersive .top .help-nav { width: auto; padding: 0 12px; }
   html.immersive .icon-btn[data-tooltip]:hover::after,
