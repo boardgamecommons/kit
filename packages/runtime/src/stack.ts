@@ -9,7 +9,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { connect, type AddressInfo, type Socket } from 'node:net';
 import { extname, join, normalize, resolve, sep } from 'node:path';
 import { Readable } from 'node:stream';
-import { admit, type GameHost, type OptionRun } from '@boardgamecommons/core';
+import { admit, type GameHost, type OptionRun, type Pace } from '@boardgamecommons/core';
 import type { SandboxPool } from '@boardgamecommons/sandbox';
 import { handleApi, type Budget } from './api.ts';
 import type { Catalog } from './catalog.ts';
@@ -18,7 +18,8 @@ import { HEALTH, HEALTH_RULES } from './health.ts';
 import { LOCAL_GAME, localGame } from './local.ts';
 import { REQUEST_HEADER, countsFrom, fault, log, requestId, setLogLevel, type LogLevel } from './log.ts';
 import { COMPATIBILITY_DATE, bundleStorage, bundleWorker, catalogFile, loadLocalDep, roomStorage } from './miniflare.ts';
-import { dispatchPushForTable, type PushRuntime } from './push.ts';
+import { dispatchPushForTable, isRoomAlert, type PushRuntime } from './push.ts';
+import { isReleased, type PaceRules } from './quick-match.ts';
 import { keepDaysProblem, setKeepDays, sweepBatch, type KeepDays } from './retention.ts';
 import { shellSecurityHeaders, voiceWorkerHeaders } from './security.ts';
 
@@ -79,6 +80,8 @@ export interface StackOptions {
   push?: PushRuntime;
   /** Minimum turnSeconds before scheduling a 25% pre-timeout warning alarm (default 3600 s). */
   pushWarningMinSeconds?: number;
+  /** Changes to the clocks of tables made by "Play with people" (quick-match.ts), for tests. */
+  paces?: Partial<Record<Pace, Partial<PaceRules>>>;
   /** Days to keep each kind of player data, where they differ from the defaults (retention.ts). Saved in the data folder. */
   keepDays?: Partial<KeepDays>;
   /** The least serious lines to log. The default, 'warn', keeps a terminal quiet; 'info' adds every request and move. It holds for the whole process. */
@@ -171,7 +174,7 @@ export async function startStack(opts: StackOptions) {
           const pathname = new URL(req.url).pathname;
           if (pathname === '/push') {
             const { tableId, kind, seats, remainingMs } = await req.json();
-            if (typeof tableId === 'string' && (kind === 'turn' || kind === 'low-time') && Array.isArray(seats)) {
+            if (typeof tableId === 'string' && isRoomAlert(kind) && Array.isArray(seats)) {
               await dispatchPushForTable(catalog, { tableId, kind, seats, remainingMs, runtime: opts.push });
             }
             return new MfResponse('{}');
@@ -181,9 +184,10 @@ export async function startStack(opts: StackOptions) {
             if (counts) catalog.count(counts);
             return new MfResponse('{}');
           }
-          const { tableId, moves, winners, bots, scores } = await req.json();
-          if (moves !== undefined) catalog.recordMoves(tableId, moves, winners, Date.now(), scores ?? null); // absent: the match has not started
+          const { tableId, moves, winners, bots, scores, here, released } = await req.json();
+          if (moves !== undefined) catalog.recordMoves(tableId, moves, winners, Date.now(), scores ?? null, here ?? null); // absent: the match has not started
           if (Array.isArray(bots)) catalog.seatsToBots(tableId, bots);
+          if (isReleased(released)) catalog.releaseSeats(tableId, released);
           return new MfResponse('{}');
         },
       },
@@ -230,7 +234,7 @@ export async function startStack(opts: StackOptions) {
             if (e instanceof TypeError) return void res.writeHead(400, { 'content-type': 'text/plain' }).end('Bad request');
             throw e;
           }
-          return void handleApi(request, { catalog, bucket, room, admit: admitRules, budget, analyticsStaleMs, push: opts.push, ...urls })
+          return void handleApi(request, { catalog, bucket, room, admit: admitRules, budget, analyticsStaleMs, push: opts.push, paces: opts.paces, ...urls })
             .then((r) => writeResponse(res, r))
             .catch((e) => (log('internal-error', fault(e)), res.destroy()));
         }

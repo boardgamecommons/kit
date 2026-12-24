@@ -2,7 +2,7 @@
 // bundle bytes through `bucket`; everything else is the catalog. The handlers take a fetch `Request` and return a
 // `Response`, so the Reference host (Node) and the hosted host (Workers) share them (ticket 58).
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { BOT_DIFFICULTIES, HOST_PROTOCOL_VERSIONS, changedOptions, describeProblem, knownOptions, licenceProblem, manifestProblem, optionRuns, optionsProblem, resolveOptions, type BotDifficulty, type ChatMessage, type GameOption, type OptionRun, type OptionValues } from '@boardgamecommons/core';
+import { BOT_DIFFICULTIES, HOST_PROTOCOL_VERSIONS, changedOptions, describeProblem, knownOptions, licenceProblem, manifestProblem, optionRuns, optionsProblem, resolveOptions, type BotDifficulty, type ChatMessage, type GameOption, type OptionRun, type OptionValues, type Pace } from '@boardgamecommons/core';
 import QRCode from 'qrcode';
 import { gameAnalytics } from './analytics.ts';
 import { scoreAt, seatLabel, type Catalog, type Table, type TableVisibility } from './catalog.ts';
@@ -10,6 +10,7 @@ import { addressHash, rateLimits, rateLimitsProblem, seatVisitor, setRateLimits,
 import { isRefused } from './filter.ts';
 import { checkHealth } from './health.ts';
 import { REQUEST_HEADER, fault, log, requestId, type Counts } from './log.ts';
+import { MAX_REFUSALS, PACES, isPace, type PaceRules, type QuickMatch } from './quick-match.ts';
 import { keepDays, keepDaysProblem, lastSweep, setKeepDays } from './retention.ts';
 import { playerCalls, readTesterId } from './players.ts';
 import { MAX_PUSH_SUBSCRIPTIONS_PER_SEAT, dispatchPushForTable, ensureVapidKeys, validatePushSubscription, type PushRuntime } from './push.ts';
@@ -38,6 +39,8 @@ export type ApiCtx = {
   address?: string | null;
   /** Optional Web Push VAPID keys and transport override. */
   push?: PushRuntime;
+  /** Changes to the clocks of tables made by "Play with people", for tests. */
+  paces?: Partial<Record<Pace, Partial<PaceRules>>>;
 };
 
 type ErrorMeta = { code?: string; resetsAt?: string; openTableId?: string | null; retryAfter?: number };
@@ -68,6 +71,8 @@ const token = () => randomBytes(16).toString('hex');
 /** How long a rematch keeps its seats for the last table's players before anyone with the link can have one. */
 const KEEP_SEATS_MS = 10 * 60 * 1000;
 const pendingRematches = new Map<string, Promise<void>>();
+/** Tables from "Play with people" whose room is still being made. Others are seated at one meanwhile, and wait here for it. */
+const pendingRooms = new Map<string, Promise<void>>();
 const sha256 = (s: string) => createHash('sha256').update(s).digest();
 /** Distinct testers a private link admits (R-4) until the host admin sets another number. */
 const TESTERS_PER_LINK = 50;
@@ -142,6 +147,7 @@ export const ROUTES: ReadonlySet<string> = new Set([
   'GET tables',
   'POST tables',
   'GET links/:id',
+  'POST links/:id/play',
   'GET tables/:id',
   'POST tables/:id/rematch',
   'POST tables/:id/join',
@@ -181,7 +187,7 @@ export const ROUTES: ReadonlySet<string> = new Set([
   'GET qr',
 ]);
 /** The ways into a seat. */
-const JOINS = new Set(['POST tables/:id/join', 'POST tables/:id/reclaim']);
+const JOINS = new Set(['POST links/:id/play', 'POST tables/:id/join', 'POST tables/:id/reclaim']);
 
 export async function handleApi(req: Request, ctx: ApiCtx): Promise<Response> {
   const started = Date.now();
@@ -319,7 +325,8 @@ async function answer(req: Request, ctx: ApiCtx, request: string, seen: Seen): P
       const humanSeatsTaken = seated.length;
       const botCount = bots.length;
       const openHumanSeats = t.seats - humanSeatsTaken - botCount;
-      const hostSeat = Array.from({ length: t.seats }, (_, i) => i).find((i) => !bots.includes(i));
+      // At a table for whoever arrives next, any seat may be empty: the first one taken is the host's.
+      const hostSeat = Array.from({ length: t.seats }, (_, i) => i).find((i) => !bots.includes(i) && (!t.pace || seated.some((s) => s.seat === `s${i}`)));
       const hostNickname = seated.find((s) => s.seat === `s${hostSeat}`)?.nickname;
       if (openHumanSeats <= 0 || hostNickname === undefined) return null;
       return {
@@ -336,6 +343,18 @@ async function answer(req: Request, ctx: ApiCtx, request: string, seen: Seen): P
         created: t.created,
         joinUrl: `${ctx.shellUrl}/t/${t.table_id}`,
       };
+    };
+    const checkTesterCap = (linkToken: string, testerId: string | null, openTable: () => string | null) => {
+      if (catalog.testers(linkToken) < testerLimit() || (testerId && catalog.hasTester(linkToken, testerId))) return;
+      throw new HttpError(403, `This private link has reached its ${testerLimit()}-tester invite limit.`, { code: 'TESTER_CAP_REACHED', resetsAt: nextMonthStart(), openTableId: openTable() });
+    };
+    /** Refuses a new table past the host's caps. */
+    const checkNewTable = (openTable: () => string | null) => {
+      if (catalog.tableCount() >= ctx.budget.maxRooms)
+        throw new HttpError(429, `The local budget guard caps this runtime at ${ctx.budget.maxRooms} rooms, so no new table can start.`, { code: 'TABLE_CEILING_REACHED', openTableId: openTable() });
+      // The hosted host's spend cap (ticket 72): Workers Paid has no hard cap, so new tables stop at a monthly limit.
+      if (hosted && catalog.tablesSince(monthStart()) >= monthlyTableLimit())
+        throw new HttpError(429, `This host has started its ${monthlyTableLimit()} tables for the month, so no new table can start until the 1st.`, { code: 'MONTHLY_TABLE_CAP_REACHED', resetsAt: nextMonthStart(), openTableId: openTable() });
     };
     const quotaFor = (linkToken: string) => {
       const limit = hosted ? monthlyTableLimit() : Math.min(monthlyTableLimit(), ctx.budget.maxRooms);
@@ -467,30 +486,8 @@ async function answer(req: Request, ctx: ApiCtx, request: string, seen: Seen): P
         if (typeof nickname === 'string' && isRefused(nickname.trim().slice(0, 40), 'name')) throw new HttpError(400, 'That name has a word this table doesn’t allow. Choose another.', { code: 'NAME_REFUSED' });
         const testerId = readTesterId(rawTesterId);
         // Validate tester-cap eligibility before creating a table so a 403 never leaves an orphaned table or consumes monthly quota.
-        if (catalog.testers(linkToken) >= testerLimit() && (!testerId || !catalog.hasTester(linkToken, testerId))) {
-          throw new HttpError(403, `This private link has reached its ${testerLimit()}-tester invite limit.`, {
-            code: 'TESTER_CAP_REACHED',
-            resetsAt: nextMonthStart(),
-            openTableId: findOpenTable(linkToken, testerId),
-          });
-        }
-        if (catalog.tableCount() >= ctx.budget.maxRooms) {
-          throw new HttpError(429, `The local budget guard caps this runtime at ${ctx.budget.maxRooms} rooms, so no new table can start.`, {
-            code: 'TABLE_CEILING_REACHED',
-            openTableId: findOpenTable(linkToken, testerId),
-          });
-        }
-        // The hosted host's spend cap (ticket 72): Workers Paid has no hard cap, so new tables stop at a monthly limit.
-        if (hosted) {
-          const limit = monthlyTableLimit();
-          if (catalog.tablesSince(monthStart()) >= limit) {
-            throw new HttpError(429, `This host has started its ${limit} tables for the month, so no new table can start until the 1st.`, {
-              code: 'MONTHLY_TABLE_CAP_REACHED',
-              resetsAt: nextMonthStart(),
-              openTableId: findOpenTable(linkToken, testerId),
-            });
-          }
-        }
+        checkTesterCap(linkToken, testerId, () => findOpenTable(linkToken, testerId));
+        checkNewTable(() => findOpenTable(linkToken, testerId));
         limit('tables', { browser: testerId, link: linkToken });
         const tableId = token();
         const seatIds = Array.from({ length: seats }, (_, i) => `s${i}`);
@@ -516,9 +513,87 @@ async function answer(req: Request, ctx: ApiCtx, request: string, seen: Seen): P
           botDifficulty: v.bot_difficulty === 1,
           options: optionsOf(v),
           publicListed: game.listed_name === v.name,
+          playing: catalog.playingNow(game.game_id),
           openTables: publicTables(asking, game.game_id), // a private table is only for whoever has its own link
           ...quotaFor(parts[1]),
         });
+      }
+      case 'POST links/:id/play': {
+        const linkToken = parts[1];
+        const game = catalog.gameByLink(linkToken);
+        if (!game) throw new HttpError(404, 'That private link does not exist.');
+        const { nickname, testerId: rawTesterId, pace, figure } = await readJson(req, 10_000);
+        const v = liveVersion(catalog.gameByLink(linkToken)!.latest);
+        if (game.listed_name !== v.name) throw new HttpError(403, 'Only cleared public games can open a public table.', { code: 'PUBLIC_LISTING_NOT_ALLOWED' });
+        if (v.max_seats < 2) throw new HttpError(409, `${v.name} is for one player.`);
+        if (!isPace(pace)) throw new HttpError(400, 'pace must be "live" or "slow".');
+        const name = typeof nickname === 'string' ? nickname.trim().slice(0, 40) : '';
+        if (!name) throw new HttpError(400, 'Choose a nickname to join.');
+        if (isRefused(name, 'name')) throw new HttpError(400, 'That name has a word this table doesn’t allow. Choose another.', { code: 'NAME_REFUSED' });
+        const testerId = readTesterId(rawTesterId);
+        if (!testerId) throw new HttpError(400, 'Send the testerId this browser joins tables with.'); // or a second press could seat them against themselves
+        const { turnSeconds, ...rules } = { ...PACES[pace], ...ctx.paces?.[pace] };
+        const seats = Math.max(2, v.min_seats);
+        const refusedBy = new Set<string>();
+        let counted = false;
+        for (;;) {
+          // From here to the seat in the catalogue nothing waits, so people who arrive together are seated one after another.
+          const tables = catalog.waitingTables(game.game_id, pace, refusedBy.size >= MAX_REFUSALS);
+          let t: Table | undefined;
+          for (const other of tables) {
+            const mine = catalog.seatOf(testerId, other.table_id);
+            if (!mine) {
+              const room = !refusedBy.has(other.table_id) && !changesAt(other).length && !keptApart(other, testerId) && openSeatsAt(other).length > 0;
+              if (room && (other.pace || buildOpenTableListing(other, game.game_id, v.name))) t ??= other;
+            } else if (!isBotSeat(other, mine.seat)) {
+              // They are waiting already: a second press, or another tab. Only an account opens a seat that is in one.
+              if (mine.player_id) throw new HttpError(409, 'You already have a seat at a table that is waiting.', { code: 'ALREADY_SEATED', openTableId: other.table_id });
+              await pendingRooms.get(other.table_id);
+              return send(200, { tableId: other.table_id, seat: mine.seat, token: mine.token, nickname: mine.nickname, gameName: v.name, opened: false, again: true });
+            }
+          }
+          checkTesterCap(linkToken, testerId, () => null);
+          if (!t) checkNewTable(() => null);
+          if (!counted) limit('joins', { browser: testerId, link: linkToken });
+          counted = true;
+          const opened = !t;
+          if (!t) {
+            limit('tables', { browser: testerId, link: linkToken });
+            const tableId = token();
+            const declared = optionsOf(v);
+            const chosen = resolveOptions(declared, undefined, seats);
+            if (!chosen.ok) throw new HttpError(422, chosen.error);
+            const options = declared.length ? chosen.values : undefined;
+            catalog.addTable({ table_id: tableId, version_id: v.version_id, link_token: linkToken, seats, bots: '[]', options: options ? JSON.stringify(options) : null, turn_seconds: turnSeconds, visibility: 'public', pace });
+            t = table(tableId);
+            const undo = () => catalog.dropTable(tableId);
+            const made = roomOrUndo(tableId, 'init', { version: v.version_id, seats: Array.from({ length: seats }, (_, i) => `s${i}`), bots: [], ...(options ? { options } : {}), seed: randomBytes(32).toString('hex'), turnSeconds, quick: { pace, ...rules } satisfies QuickMatch, chat: { strangers: true, filter: true, reactionsOnly: false } }, undo)
+              .then((r) => {
+                if (r.status === 200) return;
+                undo();
+                throw new HttpError(r.status === 409 || r.status === 503 ? r.status : 422, r.body?.error ?? 'The table could not start.');
+              })
+              .finally(() => pendingRooms.delete(tableId));
+            pendingRooms.set(tableId, made);
+          }
+          const { table_id: tableId, pace: madeForThis } = t;
+          const seat = `s${openSeatsAt(t)[0]}`;
+          const seatToken = token();
+          const joined = Date.now();
+          catalog.addSeat({ token: seatToken, table_id: tableId, seat, nickname: name, link_token: linkToken, tester_id: testerId, joined });
+          await pendingRooms.get(tableId);
+          const undo = () => catalog.dropSeat(tableId, seat, joined);
+          const r = await roomOrUndo(tableId, 'seatname', { seat, nickname: name, figure, joined, alerts: catalog.seatsWithAlerts(tableId), ...(pace === 'live' && !madeForThis ? { company: true } : {}) }, undo);
+          if (r.status !== 200) {
+            undo();
+            // Its host has gone, or has just started it with bots. There may be another.
+            if (r.status !== 409) throw new HttpError(r.status, r.body?.error ?? 'That seat could not be taken. Please try again.', { code: r.body?.code });
+            refusedBy.add(tableId);
+            continue;
+          }
+          if (r.body?.started) catalog.markStarted(tableId);
+          return send(200, { tableId, seat, token: seatToken, nickname: name, gameName: v.name, opened });
+        }
       }
       case 'GET tables/:id': {
         const t = table(parts[1]);
@@ -544,7 +619,7 @@ async function answer(req: Request, ctx: ApiCtx, request: string, seen: Seen): P
         // The link token also opens the creator's dashboard, so a table strangers can find, or its rematch, does not carry it.
         // Its rematch is private to the players, so only they are told where it is.
         const closed = t.visibility === 'private';
-        return send(200, { ...held, ...blocked, tableId: t.table_id, versionId: t.version_id, gameName: v?.name ?? null, phase, ended: t.ended !== null, ...matchStats, session: scoreAt(t), ranked: false, visibility: t.visibility === 'public' ? 'public' : 'private', seats, botDifficulty: (t.bot_difficulty as BotDifficulty | null) ?? 'normal', changedOptions: changesAt(t), ...(closed ? { linkToken: t.link_token } : {}), turnSeconds: t.turn_seconds, rematchOf: catalog.rematchOf(t.table_id)?.slice(0, 8) ?? null, rematchTableId: closed || held.seat ? t.rematch_table_id ?? null : null, openTableId: seats.some((s) => !s.bot && s.nickname === null) ? null : openTableLike(t, asking), frameUrl: frameUrl(t.version_id), revoked: v?.revoked ?? null });
+        return send(200, { ...held, ...blocked, tableId: t.table_id, versionId: t.version_id, gameName: v?.name ?? null, phase, ended: t.ended !== null, ...matchStats, session: scoreAt(t), ranked: false, visibility: t.visibility === 'public' ? 'public' : 'private', seats, botDifficulty: (t.bot_difficulty as BotDifficulty | null) ?? 'normal', changedOptions: changesAt(t), ...(closed ? { linkToken: t.link_token } : {}), turnSeconds: t.turn_seconds, pace: t.pace, rematchOf: catalog.rematchOf(t.table_id)?.slice(0, 8) ?? null, rematchTableId: closed || held.seat ? t.rematch_table_id ?? null : null, openTableId: seats.some((s) => !s.bot && s.nickname === null) ? null : openTableLike(t, asking), frameUrl: frameUrl(t.version_id), revoked: v?.revoked ?? null });
       }
       case 'POST tables/:id/rematch': {
         const t = table(parts[1]);
@@ -553,20 +628,7 @@ async function answer(req: Request, ctx: ApiCtx, request: string, seen: Seen): P
         if (t.ended === null) throw new HttpError(409, 'This match has not finished, so a rematch cannot start yet.');
         const v = liveVersion(t.version_id);
         const claimed = catalog.claimRematch(t.table_id, token(), swap === true, () => {
-          if (catalog.tableCount() >= ctx.budget.maxRooms)
-            throw new HttpError(429, `The local budget guard caps this runtime at ${ctx.budget.maxRooms} rooms, so no new table can start.`, {
-              code: 'TABLE_CEILING_REACHED',
-              openTableId: openTableLike(t, catalog.testerAt(t.table_id, seat.seat)),
-            });
-          if (hosted) {
-            const limit = monthlyTableLimit();
-            if (catalog.tablesSince(monthStart()) >= limit)
-              throw new HttpError(429, `This host has started its ${limit} tables for the month, so no new table can start until the 1st.`, {
-                code: 'MONTHLY_TABLE_CAP_REACHED',
-                resetsAt: nextMonthStart(),
-                openTableId: openTableLike(t, catalog.testerAt(t.table_id, seat.seat)),
-              });
-          }
+          checkNewTable(() => openTableLike(t, catalog.testerAt(t.table_id, seat.seat)));
           limit('tables', seatVisitor(catalog, t.table_id, seat.seat));
         });
         if (!claimed) throw new HttpError(404, 'No such table.');
@@ -625,13 +687,8 @@ async function answer(req: Request, ctx: ApiCtx, request: string, seen: Seen): P
         const seatHere = async () => (playerId && deviceId ? playerCalls(ctx).openSeat(playerId, deviceId, t.table_id, testerId) : null);
         const already = await seatHere();
         if (already) return send(200, { seat: already.seat, token: already.token, gameName: v.name });
-        if (catalog.testers(t.link_token) >= testerLimit() && (!testerId || !catalog.hasTester(t.link_token, testerId))) {
-          throw new HttpError(403, `This private link has reached its ${testerLimit()}-tester invite limit.`, {
-            code: 'TESTER_CAP_REACHED',
-            resetsAt: nextMonthStart(),
-            openTableId: openTableLike(t, testerId),
-          });
-        }
+        await pendingRooms.get(t.table_id);
+        checkTesterCap(t.link_token, testerId, () => openTableLike(t, testerId));
         const apart = keptApart(t, testerId);
         if (apart)
           throw new HttpError(403, apart === 'by-me' ? 'Someone you blocked is at this table.' : 'You can’t join this table.', { code: 'TABLE_UNAVAILABLE', openTableId: openTableLike(t, testerId) });
@@ -655,9 +712,10 @@ async function answer(req: Request, ctx: ApiCtx, request: string, seen: Seen): P
         }
         limit('joins', { browser: testerId, link: t.link_token });
         const seatToken = token();
-        catalog.addSeat({ token: seatToken, table_id: t.table_id, seat: `s${free}`, nickname: name, link_token: t.link_token, tester_id: testerId });
+        const joined = Date.now();
+        catalog.addSeat({ token: seatToken, table_id: t.table_id, seat: `s${free}`, nickname: name, link_token: t.link_token, tester_id: testerId, joined });
         if (playerId && deviceId) catalog.players.claim(playerId, { deviceId, testerId }, { tableId: t.table_id, token: seatToken }, Date.now(), true);
-        const roomRes = await roomOrUndo(t.table_id, 'seatname', { seat: `s${free}`, nickname: name, figure }, () => catalog.dropSeat(t.table_id, `s${free}`));
+        const roomRes = await roomOrUndo(t.table_id, 'seatname', { seat: `s${free}`, nickname: name, figure, joined, alerts: catalog.seatsWithAlerts(t.table_id) }, () => catalog.dropSeat(t.table_id, `s${free}`));
         if (roomRes.status !== 200) {
           catalog.dropSeat(t.table_id, `s${free}`);
           throw new HttpError(roomRes.status, roomRes.body?.error ?? 'That seat could not be taken. Please try again.', { code: roomRes.body?.code });
@@ -746,7 +804,7 @@ async function answer(req: Request, ctx: ApiCtx, request: string, seen: Seen): P
         const { token: seatToken } = await readJson(req, 10_000);
         const { seat } = activeHumanSeat(t, seatToken, 'Only a player seated at this table can leave it.');
         const r = await ctx.room(t.table_id, 'leave', { seat });
-        if (r.status === 200) convertSeatToBot(t.table_id, seat);
+        if (r.status === 200 && !r.body.released) convertSeatToBot(t.table_id, seat); // a released seat is open again
         return send(r.status, r.body);
       }
       case 'POST tables/:id/expel': {
@@ -869,7 +927,7 @@ async function answer(req: Request, ctx: ApiCtx, request: string, seen: Seen): P
         const { token: seatToken } = await readJson(req, 10_000);
         const { seat } = activeHumanSeat(t, seatToken, 'Only a player seated at this table can abandon it.');
         const r = await ctx.room(t.table_id, 'abandon', { seat });
-        if (r.status === 200) convertSeatToBot(t.table_id, seat);
+        if (r.status === 200 && !r.body.released) convertSeatToBot(t.table_id, seat);
         return send(r.status, r.body);
       }
       case 'POST tables/:id/forget': {

@@ -1,8 +1,10 @@
 // The control plane's catalog: versions, the one private link per game, tables, the seats testers took, and
 // revocations. Bundle bytes live in R2, not here. The SQL runs on a `Db`: node:sqlite in the Reference host
 // (catalog-node.ts), a Catalog Durable Object's SQLite in the hosted host (ticket 58). Both are synchronous.
+import type { Pace } from '@boardgamecommons/core';
 import { countGame, moveSession, rematchSeats, type Session } from '@boardgamecommons/core/room';
 import { fault, log, type Counter, type Counts } from './log.ts';
+import { FEWEST_SHOWN, PLAYING_MS, SLOW_FROM_SECONDS, WAITS_FOR_MS, type ReleasedSeat } from './quick-match.ts';
 import { PLAYERS_SCHEMA, opensNothing, playersOn } from './players.ts';
 
 export type Arg = string | number | null;
@@ -36,7 +38,11 @@ export type Table = { table_id: string; version_id: string; link_token: string; 
   /** On a rematch: each seat kept for a player of the last table, with the seat they had there (JSON). */
   held: string | null;
   /** On a rematch: the score its seats began with (JSON, `Session`). */
-  session: string | null };
+  session: string | null;
+  /** Set at a table made by "Play with people". */
+  pace: Pace | null;
+  /** How many players had the table on show at its last move. */
+  here: number | null };
 export type OpenPublicTableRow = Table & { game_id: string; game_name: string };
 export type IssueReport = { id: number; table_id: string; seat: string; category: string; note: string; seq: number; submitted: number };
 /** A reported chat message with the ones before it, copied by the host from the room. Only the host admin reads these: the creator of a
@@ -158,6 +164,9 @@ export function catalogOn(db: Db) {
   // Issue 109: the player whose account a seat belongs to, and the browser an alert or a block came from.
   for (const [name, column] of [['seats', 'player_id'], ['push_subscriptions', 'device_id'], ['blocks', 'blocked_browser']])
     if (!db.all<{ name: string }>(`PRAGMA table_info(${name})`).some((c) => c.name === column)) db.exec(`ALTER TABLE ${name} ADD COLUMN ${column} TEXT;`);
+  // Issue 117: tables made for whoever arrives next, and how many players were looking at the last move.
+  for (const column of ['pace TEXT', 'here INTEGER'])
+    if (!db.all<{ name: string }>('PRAGMA table_info(tables)').some((c) => c.name === column.split(' ')[0])) db.exec(`ALTER TABLE tables ADD COLUMN ${column};`);
   db.exec(PLAYERS_SCHEMA);
   db.exec('CREATE INDEX IF NOT EXISTS idx_tables_rematch ON tables(rematch_table_id);');
   // Waitlist deduplication: normalise existing contacts to lowercase, drop duplicates, and enforce UNIQUE(contact, tier).
@@ -191,6 +200,17 @@ export function catalogOn(db: Db) {
       delete score?.wins[seat];
     }
     run('UPDATE tables SET held = ?, session = ? WHERE table_id = ?', JSON.stringify(held), score && JSON.stringify(score), id);
+  };
+  /** Gives back a seat the room would not confirm, or that its player gave up, so it can be taken again. With `joined`, only if it is
+   * still the seat taken at that moment. */
+  const dropSeat = (tableId: string, seat: string, joined?: number) => {
+    db.transaction(() => {
+      if (joined !== undefined && !one('SELECT 1 AS n FROM seats WHERE table_id = ? AND seat = ? AND joined = ?', tableId, seat, joined)) return;
+      run('DELETE FROM seats WHERE table_id = ? AND seat = ?', tableId, seat);
+      run('DELETE FROM seat_devices WHERE table_id = ? AND seat = ?', tableId, seat);
+      run('DELETE FROM reclaim_tokens WHERE table_id = ? AND seat = ? AND redeemed IS NULL', tableId, seat); // else it would open the next player's seat
+      run('DELETE FROM push_subscriptions WHERE table_id = ? AND seat = ?', tableId, seat);
+    });
   };
   return {
     players,
@@ -252,12 +272,17 @@ export function catalogOn(db: Db) {
         return { publicKey, privateKeyJwk };
       });
     },
-    addTable: (t: Omit<Table, 'created' | 'moves' | 'last_move' | 'started' | 'ended' | 'winners' | 'scores' | 'rematch_table_id' | 'held' | 'session' | 'bot_difficulty' | 'options' | 'visibility'> & { bot_difficulty?: string | null; options?: string | null; visibility?: TableVisibility }) => {
+    addTable: (t: Omit<Table, 'created' | 'moves' | 'last_move' | 'started' | 'ended' | 'winners' | 'scores' | 'rematch_table_id' | 'held' | 'session' | 'pace' | 'here' | 'bot_difficulty' | 'options' | 'visibility'> & { bot_difficulty?: string | null; options?: string | null; visibility?: TableVisibility; pace?: Pace }) => {
       const now = Date.now();
-      return run('INSERT INTO tables (table_id, version_id, link_token, seats, bots, bot_difficulty, options, turn_seconds, visibility, created, started) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', t.table_id, t.version_id, t.link_token, t.seats, t.bots, t.bot_difficulty ?? null, t.options ?? null, t.turn_seconds, t.visibility ?? 'private', now, startedAtOnce(t, now));
+      return run('INSERT INTO tables (table_id, version_id, link_token, seats, bots, bot_difficulty, options, turn_seconds, visibility, pace, created, started) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', t.table_id, t.version_id, t.link_token, t.seats, t.bots, t.bot_difficulty ?? null, t.options ?? null, t.turn_seconds, t.visibility ?? 'private', t.pace ?? null, now, startedAtOnce(t, now));
     },
     markStarted: (id: string, now = Date.now()) => run('UPDATE tables SET started = COALESCE(started, ?) WHERE table_id = ?', now, id),
-    dropTable: (id: string) => run('DELETE FROM tables WHERE table_id = ?', id),
+    /** Takes back a table whose room could not be made, with anyone seated at it meanwhile. */
+    dropTable: (id: string) =>
+      db.transaction(() => {
+        run('DELETE FROM seats WHERE table_id = ?', id);
+        run('DELETE FROM tables WHERE table_id = ?', id);
+      }),
     /** Atomically returns the existing rematch table id or creates and links one successor table copying original settings.
      * It keeps each player's seat for them; `swap` moves everyone round one. */
     claimRematch(tableId: string, candidateId: string, swap = false, beforeCreate?: () => void) {
@@ -305,9 +330,9 @@ export function catalogOn(db: Db) {
         }
       });
     },
-    /** A room committed: its log length now, and the winners and optional scores once the match has an outcome. */
-    recordMoves(id: string, moves: number, winners: string[] | null, now: number, scores?: Record<string, number> | null) {
-      run('UPDATE tables SET moves = ?, last_move = ?, started = COALESCE(started, ?), ended = ?, winners = ?, scores = ? WHERE table_id = ?', moves, now, now, winners ? now : null, winners && JSON.stringify(winners), winners && scores ? JSON.stringify(scores) : null, id);
+    /** A room committed: its log length now, the winners and optional scores once the match has an outcome, and how many players were looking. */
+    recordMoves(id: string, moves: number, winners: string[] | null, now: number, scores?: Record<string, number> | null, here: number | null = null) {
+      run('UPDATE tables SET moves = ?, last_move = ?, started = COALESCE(started, ?), ended = ?, winners = ?, scores = ?, here = ? WHERE table_id = ?', moves, now, now, winners ? now : null, winners && JSON.stringify(winners), winners && scores ? JSON.stringify(scores) : null, here, id);
       if (winners) run('DELETE FROM push_subscriptions WHERE table_id = ?', id); // no turn is left to call anyone to
     },
     /** One rating per seat per table; false when that seat already rated. */
@@ -393,20 +418,14 @@ export function catalogOn(db: Db) {
     testers: (linkToken: string) => one<{ n: number }>('SELECT COUNT(DISTINCT COALESCE(tester_id, token)) AS n FROM seats WHERE link_token = ? AND NOT EXISTS (SELECT 1 FROM tables t WHERE t.table_id = seats.table_id AND t.names_cleared IS NOT NULL)', linkToken)!.n,
     hasTester: (linkToken: string, testerId: string) =>
       !!one<{ n: number }>('SELECT 1 AS n FROM seats WHERE link_token = ? AND tester_id = ? LIMIT 1', linkToken, testerId),
-    addSeat(s: { token: string; table_id: string; seat: string; nickname: string; link_token: string; tester_id?: string | null }) {
+    addSeat(s: { token: string; table_id: string; seat: string; nickname: string; link_token: string; tester_id?: string | null; joined?: number }) {
       // A seat nobody took can still be taken once the game is over. Its name has to go too.
       run('UPDATE tables SET names_cleared = NULL WHERE table_id = ? AND names_cleared IS NOT NULL', s.table_id);
-      return run('INSERT INTO seats (token, table_id, seat, nickname, link_token, joined, tester_id) VALUES (?, ?, ?, ?, ?, ?, ?)', s.token, s.table_id, s.seat, s.nickname, s.link_token, Date.now(), s.tester_id ?? null);
+      return run('INSERT INTO seats (token, table_id, seat, nickname, link_token, joined, tester_id) VALUES (?, ?, ?, ?, ?, ?, ?)', s.token, s.table_id, s.seat, s.nickname, s.link_token, s.joined ?? Date.now(), s.tester_id ?? null);
     },
-    /** Gives back a seat the room would not confirm, so it can be taken again. */
-    dropSeat(tableId: string, seat: string) {
-      db.transaction(() => {
-        run('DELETE FROM seats WHERE table_id = ? AND seat = ?', tableId, seat);
-        run('DELETE FROM seat_devices WHERE table_id = ? AND seat = ?', tableId, seat);
-        run('DELETE FROM reclaim_tokens WHERE table_id = ? AND seat = ? AND redeemed IS NULL', tableId, seat); // else it would open the next player's seat
-        run('DELETE FROM push_subscriptions WHERE table_id = ? AND seat = ?', tableId, seat);
-      });
-    },
+    dropSeat,
+    /** Seats given up before the match, as their room reports them. A report can come twice, or late. */
+    releaseSeats: (tableId: string, released: ReleasedSeat[]) => released.forEach(({ seat, joined }) => dropSeat(tableId, seat, joined)),
     /** Recent unfinished tables on a private link, newest first, for open-seat recovery lookup. A rematch of a public table is only for its players. */
     openTablesForLink: (linkToken: string) =>
       all<Table>("SELECT * FROM tables WHERE link_token = ? AND ended IS NULL AND visibility != 'unlisted' ORDER BY created DESC, rowid DESC LIMIT 20", linkToken),
@@ -416,6 +435,28 @@ export function catalogOn(db: Db) {
         "SELECT t.*, v.game_id, v.name AS game_name FROM tables t JOIN versions v ON v.version_id = t.version_id JOIN games g ON g.game_id = v.game_id WHERE t.visibility = 'public' AND t.ended IS NULL AND t.created > ? AND v.revoked IS NULL AND g.listed_name = v.name AND (? IS NULL OR v.game_id = ?) ORDER BY t.created DESC, t.rowid DESC LIMIT 100",
         now - PUBLIC_TABLE_MAX_AGE_MS, gameId, gameId,
       ),
+    /** Public tables of a cleared game that still wait for players at this pace, the oldest first. Tables made by "Play with people" are
+     * the only ones once `madeForThis`. */
+    waitingTables: (gameId: string, pace: Pace, madeForThis: boolean, now = Date.now()) =>
+      all<Table>(
+        `SELECT t.* FROM tables t JOIN versions v ON v.version_id = t.version_id JOIN games g ON g.game_id = v.game_id
+          WHERE v.game_id = ? AND t.visibility = 'public' AND t.started IS NULL AND t.ended IS NULL AND t.created > ? AND v.revoked IS NULL AND g.listed_name = v.name
+          AND COALESCE(t.pace, CASE WHEN t.turn_seconds >= ? THEN 'slow' ELSE 'live' END) = ? AND (t.pace IS NOT NULL OR ? = 0) ORDER BY t.created, t.rowid`,
+        gameId, now - WAITS_FOR_MS[pace], SLOW_FROM_SECONDS, pace, madeForThis ? 1 : 0),
+    /** The seat this player has, or had until a bot took it, at a table. */
+    seatOf(testerId: string, tableId: string) {
+      const me = players.identities(testerId);
+      return one<{ seat: string; token: string; nickname: string; player_id: string | null }>(
+        `SELECT seat, token, nickname, player_id FROM seats WHERE table_id = ? AND (tester_id IN (${marks(me)}) OR 'player:' || player_id IN (${marks(me)})) LIMIT 1`, tableId, ...me, ...me);
+    },
+    seatsWithAlerts: (tableId: string) => all<{ seat: string }>('SELECT DISTINCT seat FROM push_subscriptions WHERE table_id = ?', tableId).map((r) => r.seat),
+    /** People at public tables of this game with a move in the last few minutes, or null when they are too few to say. */
+    playingNow(gameId: string, now = Date.now()): number | null {
+      const { n } = one<{ n: number | null }>(
+        "SELECT SUM(t.here) AS n FROM tables t JOIN versions v ON v.version_id = t.version_id WHERE v.game_id = ? AND t.visibility = 'public' AND t.started IS NOT NULL AND t.ended IS NULL AND t.last_move > ? AND v.revoked IS NULL",
+        gameId, now - PLAYING_MS)!;
+      return n !== null && n >= FEWEST_SHOWN ? n : null;
+    },
     /** Waitlist interest capture (E-4 / E-5): stores only the address, lower-cased, and the tier, once each. The answer
      * never says whether an address was already there. */
     addWaitlist(

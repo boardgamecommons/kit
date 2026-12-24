@@ -8,7 +8,8 @@ import { catalogOn, type Db } from '@boardgamecommons/runtime/catalog';
 import { addressHash, isRateAction, seatVisitor, takeTurn } from '@boardgamecommons/runtime/limits';
 import { PLAYER_CALLS, playerCalls, type PlayerCalls } from '@boardgamecommons/runtime/players';
 import { REQUEST_HEADER, countsFrom, fault, log, requestId } from '@boardgamecommons/runtime/log';
-import { dispatchPushForTable, type PushRuntime } from '@boardgamecommons/runtime/push';
+import { dispatchPushForTable, isRoomAlert, type PushRuntime } from '@boardgamecommons/runtime/push';
+import { isReleased } from '@boardgamecommons/runtime/quick-match';
 import { sweepBatch } from '@boardgamecommons/runtime/retention';
 import { MatchRoom as Room } from '@boardgamecommons/runtime/room';
 import { shellSecurityHeaders } from '@boardgamecommons/runtime/security';
@@ -160,7 +161,7 @@ export class Catalog extends DurableObject<Env> {
       if (!body || typeof body !== 'object' || Array.isArray(body)) {
         return Response.json({ error: 'Invalid telemetry payload.' }, { status: 400 });
       }
-      const { tableId, moves, winners, bots, scores } = body as Record<string, unknown>;
+      const { tableId, moves, winners, bots, scores, here, released } = body as Record<string, unknown>;
       // A table still waiting for its match has no moves to report, only the seats bots hold.
       const waiting = moves === undefined && winners === undefined && scores === undefined && bots !== undefined;
       const validScores =
@@ -174,12 +175,15 @@ export class Catalog extends DurableObject<Env> {
         !(waiting || (typeof moves === 'number' && Number.isInteger(moves) && moves >= 0)) ||
         !(waiting || winners === null || (Array.isArray(winners) && winners.every((w) => typeof w === 'string'))) ||
         !(bots === undefined || (Array.isArray(bots) && bots.every((b) => typeof b === 'string' && /^s\d+$/.test(b)))) ||
+        !(here === undefined || (typeof here === 'number' && Number.isInteger(here) && here >= 0 && here <= 16)) ||
+        !(released === undefined || isReleased(released)) ||
         !validScores
       ) {
         return Response.json({ error: 'Invalid telemetry payload.' }, { status: 400 });
       }
-      if (!waiting) catalog.recordMoves(tableId, moves as number, winners as string[] | null, Date.now(), (scores as Record<string, number> | null | undefined) ?? null);
+      if (!waiting) catalog.recordMoves(tableId, moves as number, winners as string[] | null, Date.now(), (scores as Record<string, number> | null | undefined) ?? null, here ?? null);
       if (Array.isArray(bots)) catalog.seatsToBots(tableId, bots);
+      if (released) catalog.releaseSeats(tableId, released);
       return Response.json({});
     }
     if (url.pathname === '/internal/counts') {
@@ -216,7 +220,7 @@ export class Catalog extends DurableObject<Env> {
       const { tableId, kind, seats, remainingMs } = body as Record<string, unknown>;
       if (
         typeof tableId !== 'string' ||
-        (kind !== 'turn' && kind !== 'low-time') ||
+        !isRoomAlert(kind) ||
         !Array.isArray(seats) ||
         !seats.every((s) => typeof s === 'string')
       ) {

@@ -257,6 +257,7 @@ export function playerCalls({ catalog, room }: PlayersCtx) {
     if (table.ended === null && !catalog.version(table.version_id)?.revoked && (await settle(tableId)) && !(JSON.parse(catalog.table(tableId)!.bots) as number[]).includes(Number(seat.slice(1)))) {
       // The same as leaving: a bot plays on, so nobody else's game stops. 409: the game is over. 410: withdrawn. 422: its rules are broken, so nobody can move there.
       const left = await room(tableId, 'leave', { seat });
+      if (left.status === 200 && left.body.released) return; // nobody has said anything there yet, and the seat is for the next player
       if (left.status === 200) catalog.seatsToBots(tableId, [seat]);
       else if (![404, 409, 410, 422].includes(left.status)) throw new Error(`the room answered ${left.status}`);
     }
