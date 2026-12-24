@@ -46,7 +46,7 @@ const textSizes = (f: any): Promise<{ what: string; px: number }[]> =>
       .map((el) => ({ what: `${el.tagName}.${el.className} "${el.textContent!.trim().slice(0, 15)}"`, px: parseFloat(getComputedStyle(el).fontSize) })),
   );
 
-async function choose(page: any, label: 'Text size' | 'Animation', value: string) {
+async function choose(page: any, label: 'Text size' | 'Animation' | 'Vibration', value: string) {
   await page.locator('.settings summary').click();
   await page.getByLabel(label).selectOption(value);
   await page.locator('.settings summary').click();
@@ -65,11 +65,14 @@ test('text 200% and instant animation persist for one browser profile, reach eve
       assert.equal(base.motion, 150, 'default animation is 1x');
       await choose(page, 'Text size', '200');
       await choose(page, 'Animation', 'off');
+      assert.equal(await page.getByLabel('Vibration').inputValue(), 'light', 'pieces vibrate lightly unless the player says otherwise');
+      await choose(page, 'Vibration', 'strong');
 
       await page.reload();
       const check = async (where: string) => {
         assert.equal(await page.getByLabel('Text size').inputValue(), '200', `${where}: text size selected`);
         assert.equal(await page.getByLabel('Animation').inputValue(), 'off', `${where}: animation selected`);
+        assert.equal(await page.getByLabel('Vibration').inputValue(), 'strong', `${where}: vibration selected`);
         assert.deepEqual(await applied(page.mainFrame()), { font: base.font * 2, motion: 0 }, `${where}: shell applies them`);
       };
       await check('after reload');
@@ -89,6 +92,11 @@ test('text 200% and instant animation persist for one browser profile, reach eve
         await page.locator('[data-testid=seat-view][data-your-turn=true]').waitFor();
         const game = page.frames().find((f) => f !== page.mainFrame())!;
         assert.deepEqual(await applied(game), { font: base.font * 2, motion: 0 }, `${t.game} frame applies 200% and instant`);
+        const vibration = (v: string) => game.waitForFunction((v: string) => document.documentElement.dataset.vibration === v, v, { timeout: 5000 });
+        await vibration('strong');
+        await choose(page, 'Vibration', 'off');
+        await vibration('off');
+        await choose(page, 'Vibration', 'strong');
         await game.waitForFunction(() => document.documentElement.scrollHeight <= innerHeight + 1, null, { timeout: 3000 }).catch(() => {});
         assert.deepEqual(await overflow(page.mainFrame()), [], `${t.game} table at 200%`);
         assert.deepEqual(await overflow(game), [], `${t.game} frame at 200%`);
@@ -120,6 +128,11 @@ test('text 200% and instant animation persist for one browser profile, reach eve
       await p2.goto(stack.shellUrl);
       assert.equal(await p2.getByLabel('Text size').inputValue(), '100', 'another player keeps default text');
       assert.equal(await p2.getByLabel('Animation').inputValue(), '1x', 'another player keeps default animation');
+      const wide = await b.newPage({ viewport: { width: 1280, height: 800 } });
+      await wide.goto(stack.shellUrl);
+      await wide.locator('.settings summary').click();
+      assert.equal(await wide.getByLabel('Vibration').count(), 0, 'a computer with no touch screen has no vibration to set');
+      await wide.close();
       assert.deepEqual(await applied(p2.mainFrame()), base);
       await other.close();
     } finally {

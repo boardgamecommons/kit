@@ -2,7 +2,8 @@
 // the Compatibility (2D canvas) renderer and the accessibility mirror all read it, so the Compatibility renderer is
 // never a second game. Positions are in the scene's own units; renderers scale them to the screen.
 // Part of @boardgamecommons/presentation, which every Kit game's frame imports.
-import { canonicalJson, type Json } from '@boardgamecommons/core';
+import { canonicalJson, type Json, type SeatId } from '@boardgamecommons/core';
+import type { Stuff } from './pulses.ts';
 
 /** Explains a move on the board itself. The model works it out from the view; the Kit lights it up on every renderer. Say the same in the
  * item's `label`, for players who hear the table. */
@@ -43,11 +44,25 @@ export interface Item {
   tag?: string;
   /** Extra data-* attributes on the mirror button (test hooks such as data-cell). */
   data?: Record<string, string>;
-  /** Accepts a dragged item: dropping one here proposes the dragged item's move. */
+  /** Takes a dragged item. Dropping one here plays the move at once, the dragged item's own or this one's: a deliberate drag is both the
+   * choice and the confirmation. Where the item with the move also has a `select`, the drop only chooses, as a tap does. */
   dropTarget?: boolean;
   /** May be dragged onto a drop target (tap still works: drag never replaces tap). Dragging an item with only a `select`
    * chooses it, and dropping it does what tapping the target does, so one model serves tap, drag and keyboard. */
   draggable?: boolean;
+  /** The drop targets it may be dropped on, by id. Default: every one. */
+  onto?: string[];
+  /** For a drop target larger than a piece: where a piece dropped anywhere inside it comes to lie. */
+  rest?: { x: number; y: number; w: number; h: number; tilt?: number };
+  /** Dragging this picks up that item instead: a space that brings a stone from your supply, a bag that hands over a tile. If neither that
+   * item nor the place it is dropped on has a move, this one's is played. */
+  brings?: string;
+  /** Not drawn unless a hand holds it, and not there for others to see touched: the next tile in a bag, or an area that only takes a drop. */
+  unseen?: boolean;
+  /** A light piece, such as a card: it hangs from the finger and swings, and a flick towards a drop target throws it there. */
+  swing?: boolean;
+  /** What it sounds and feels like in the hand. Default: a card if it swings, a tile if not. */
+  stuff?: Stuff;
   /** The physical piece this item shows, when it is not `id`: a card in the hand and the same card on the table share one,
    * so it travels between them. A piece appears once in a Scene. */
   piece?: string;
@@ -87,6 +102,18 @@ export interface Label {
   colour?: string;
 }
 
+/** Where a player's figure stands, over the table and under the words. */
+export interface FigureSpot {
+  seat: SeatId;
+  /** The middle of its base. */
+  x: number;
+  y: number;
+  /** How wide its box is, in scene units. The figure fills most of it and stands up to one and a tenth times as tall. */
+  size: number;
+  /** The seat's colour in this game. Default: the Kit's colour for that seat. */
+  tone?: string;
+}
+
 /** An item's id (or its piece's), or a point in scene units. */
 export type Spot = string | { x: number; y: number };
 
@@ -107,6 +134,8 @@ export interface Scene<I extends Item = Item> {
   badge?: string;
   items: I[];
   labels?: Label[];
+  /** A figure for each seat. Seats nobody has taken stay empty. Leave it out in a game whose seats have art of their own. */
+  figures?: FigureSpot[];
   /** Where pieces that have left the table went, by piece: the seat that won the coins. For what only the new frame knows; it overrides
    * the `to` a piece had while it was here. */
   gone?: Record<string, string>;
