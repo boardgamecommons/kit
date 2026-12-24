@@ -5,7 +5,7 @@ import { createContext, useCallback, useContext, useEffect, useLayoutEffect, use
 import { createPortal } from 'react-dom';
 import { withNames, CHAT_HISTORY_LIMIT, CHAT_MAX_LENGTH, HOST_PROTOCOL_VERSIONS, INIT, SEAT_SHAPES, agreeProtocol, legalIndex, type ChangedOption, type ChatMessage, type ChatSettings, type ClientMessage, type Frame, type GameEvent, type HudInfo, type HudTool, type Init, type Json, type LobbyState, type Platform, type ReactionEvent, type ReactionId, type ServerMessage, type ToFrame, type ToGame, type ToShell } from '@boardgamecommons/core';
 import { isLesson, isLocal, serveGame, shortId, type TableSocket } from './local/room.ts';
-import { SEAT_LOST, api, apiUrl, asTester, isStorageFailed, joinTable, openSocket, removeSeat, saveSettings, seatLost, settings, updateSeatMeta, type ApiError } from './store.ts';
+import { SEAT_LOST, api, apiUrl, asTester, hangUp, isStorageFailed, joinTable, openSocket, removeSeat, saveSettings, seatLost, settings, updateSeatMeta, type ApiError } from './store.ts';
 import { arrivalTitle } from './arrival.tsx';
 import { LessonPanel } from './lesson.tsx';
 import { isCapError, RecoveryPanel } from './recovery.tsx';
@@ -214,7 +214,7 @@ function useSeat(
       stopped = true;
       clearTimeout(timer);
       pace.current!.stop();
-      st.ws?.close();
+      if (st.ws) hangUp(st.ws);
     };
   }, [tableId, token]);
 
