@@ -234,7 +234,8 @@ export function model({ frame: f, pending }: ToGame, narrow = false): HexScene {
 
   // Your stones, in a heap by your name. The top one is the one you take.
   if (f.seat !== null && !v.winner) {
-    const size = radius * 1.5 * (narrow ? 1.5 : 1.25);
+    // Up to the room beside your figure: a small board has bigger stones.
+    const size = Math.min(radius * 1.5 * (narrow ? 1.5 : 1.25), (plate.w - (narrow ? 0 : stand)) * (narrow ? 0.3 : 0.6));
     const [x, y] = [narrow ? 10 : 34, H - plate.h - (narrow ? 14 : 40)];
     const yours = f.activeSeats.includes(f.seat);
     for (const [id, dx, dy] of [['heap:0', 1.02, 0.12], ['heap:1', 0.5, -0.62], ['supply', 0, 0]] as const)

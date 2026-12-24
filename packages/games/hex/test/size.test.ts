@@ -1,7 +1,7 @@
 // The board size option: every size plays by the same rules and fits the same table.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { createRng, type Frame } from '@boardgamecommons/core';
+import { createRng, frameFor, hostOf, startMatch, type Frame, type Game } from '@boardgamecommons/core';
 import hex from '../src/index.ts';
 import { loadModel } from './load-model.ts';
 
@@ -51,3 +51,17 @@ for (const size of [7, 9, 11, 13]) {
       assert.equal(coord(size - 1, 0), `${'GIKM'[(size - 7) / 2]}1`);
     });
 }
+
+test('your heap of stones stands clear of your figure on every size of board', async () => {
+  const host = hostOf(hex as unknown as Game);
+  for (const size of [7, 9, 11, 13])
+    for (const narrow of [false, true]) {
+      const frame = await frameFor(host, await startMatch(host, { version: 'test', seats: ['s0', 's1'], bots: [], seed: 'heap', options: { size } }), 's0');
+      const scene: any = model({ t: 'frame', frame, pending: null }, narrow);
+      assert.equal(scene.n, size);
+      const figure = scene.figures.find((g: { seat: string }) => g.seat === 's0');
+      const right = Math.max(...scene.items.filter((i: { id: string }) => i.id === 'supply' || i.id.startsWith('heap:')).map((i: { x: number; w: number }) => i.x + i.w));
+      // The figure's round base is 96 of the 140 its drawing is wide.
+      assert.ok(right <= figure.x - (figure.size * 48) / 140, `${size}${narrow ? ' on a phone' : ''}: the heap ends at ${right}`);
+    }
+});
