@@ -33,6 +33,7 @@ type Meta = {
   timeouts?: Record<SeatId, number>;
   rematchTableId?: string;
   rematchInitiatedBy?: string;
+  rematchSwapped?: boolean;
   /** The rematch is not for spectators: anyone could be watching a table that was public. */
   rematchPlayersOnly?: boolean;
   seatNames?: Record<SeatId, string>;
@@ -981,7 +982,7 @@ export class MatchRoom extends DurableObject<Env> {
   rematchMessage(seat: SeatId | null): ServerMessage | null {
     if (seat === null && this.meta?.rematchPlayersOnly) return null;
     return this.meta?.rematchTableId
-      ? { t: 'rematch', tableId: this.meta.rematchTableId, initiatedBy: this.meta.rematchInitiatedBy ?? 'A player' }
+      ? { t: 'rematch', tableId: this.meta.rematchTableId, initiatedBy: this.meta.rematchInitiatedBy ?? 'A player', ...(this.meta.rematchSwapped ? { swapped: true } : {}) }
       : null;
   }
 
@@ -1194,7 +1195,7 @@ export class MatchRoom extends DurableObject<Env> {
       if (op === 'unrematch') {
         const { tableId } = (await req.json()) as { tableId: string };
         if (this.meta!.rematchTableId === tableId) {
-          this.meta = { ...this.meta, rematchTableId: undefined, rematchInitiatedBy: undefined, rematchPlayersOnly: undefined };
+          this.meta = { ...this.meta, rematchTableId: undefined, rematchInitiatedBy: undefined, rematchSwapped: undefined, rematchPlayersOnly: undefined };
           this.put('meta', this.meta);
         }
         return Response.json({ ok: true });
@@ -1416,8 +1417,8 @@ export class MatchRoom extends DurableObject<Env> {
         }
       }
       if (op === 'rematch') {
-        const { tableId, initiatedBy, playersOnly } = (await req.json()) as { tableId: string; initiatedBy: string; playersOnly?: boolean };
-        this.meta = { ...this.meta, rematchTableId: tableId, rematchInitiatedBy: initiatedBy, ...(playersOnly ? { rematchPlayersOnly: true } : {}) };
+        const { tableId, initiatedBy, swapped, playersOnly } = (await req.json()) as { tableId: string; initiatedBy: string; swapped?: boolean; playersOnly?: boolean };
+        this.meta = { ...this.meta, rematchTableId: tableId, rematchInitiatedBy: initiatedBy, rematchSwapped: swapped || undefined, ...(playersOnly ? { rematchPlayersOnly: true } : {}) };
         this.put('meta', this.meta);
         this.invalidatePublicFrame();
         for (const ws of this.ctx.getWebSockets() as WebSocket[]) {

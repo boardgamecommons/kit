@@ -4,7 +4,7 @@ import { useContext, useEffect, useRef, useState, type FormEvent } from 'react';
 import { ChangedOptions } from './options.tsx';
 import { RecoveryPanel, isCapError } from './recovery.tsx';
 import { AccountContext, useSeating } from './account.tsx';
-import { api, myFigure, saveSeat, testerId, type ApiError, type LocalSeat } from './store.ts';
+import { api, lastSeatToken, myFigure, saveSeat, testerId, type ApiError, type LocalSeat } from './store.ts';
 import type { TableInfo } from './table.tsx';
 
 /** The game and its host, from what the host says about the table: "Hex with Priya". */
@@ -38,7 +38,9 @@ export function Arrival({ tableId, info, onSeated, onWatch, initialError = '', l
   const send = async (kind: 'join' | 'reclaim', body: Record<string, string | undefined>) => {
     setBusy(kind);
     setError(null);
-    const r = await api('POST', `/tables/${tableId}/${kind}`, body);
+    // Someone back from the last table may have come by the link and not by its button.
+    const from = kind === 'join' ? await lastSeatToken(tableId, info?.rematchOf) : undefined;
+    const r = await api('POST', `/tables/${tableId}/${kind}`, { ...body, ...(from ? { from, guest: seating.guest } : {}) });
     setBusy(null);
     if (r.error) setError(r);
     else onSeated(saveSeat(tableId, r.token, r.nickname ?? body.nickname ?? '', r.gameName, { remember: !seating.name, guest: seating.guest || (kind === 'reclaim' && signedIn) }));

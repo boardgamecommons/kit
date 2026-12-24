@@ -167,3 +167,25 @@ export function createRoomReplay(
     frameAt,
   };
 }
+
+// Rematches: who sits where, and the score that carries on. Both know seats only, never who has them.
+
+/** Games finished in a row of rematches, and how many each seat's player has won. Winners who share a game each count it. */
+export type Session = { games: number; wins: Record<SeatId, number> };
+
+/** The score with one more finished game in it. */
+export function countGame(before: Session | null | undefined, winners: SeatId[]): Session {
+  const wins = { ...before?.wins };
+  for (const seat of winners) wins[seat] = (wins[seat] ?? 0) + 1;
+  return { games: (before?.games ?? 0) + 1, wins };
+}
+
+/** Each seat of a rematch, with the seat its player had. `swap` moves everyone round one, bots too. */
+export const rematchSeats = (seats: SeatId[], swap: boolean): Record<SeatId, SeatId> =>
+  Object.fromEntries(seats.map((seat, i) => [seat, swap ? seats[(i + seats.length - 1) % seats.length] : seat]));
+
+/** The score as a rematch's seats begin with it. */
+export const moveSession = (score: Session, from: Record<SeatId, SeatId>): Session => ({
+  games: score.games,
+  wins: Object.fromEntries(Object.entries(from).flatMap(([seat, was]) => (score.wins[was] ? [[seat, score.wins[was]]] : []))),
+});

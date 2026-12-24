@@ -5,7 +5,7 @@
 // is why such a table takes no other player, has no link, and can never move to a host.
 import { TUTORIAL_FILE, act, changedOptions, frameFor, lessonOver, playInLesson, readOn, resolveOptions, startLesson, startMatch, stateHash, tutorialProblem } from '@boardgamecommons/core';
 import type { BotDifficulty, ClientMessage, GameEvent, Json, LessonResult, MatchRecord, OptionValues, SeatId, ServerMessage, Status, Tutorial, TutorialStep } from '@boardgamecommons/core';
-import { createRoomReplay, passedFrame, playBotsInSteps, type RoomReplay } from '@boardgamecommons/core/room';
+import { countGame, createRoomReplay, moveSession, passedFrame, playBotsInSteps, rematchSeats, type RoomReplay, type Session } from '@boardgamecommons/core/room';
 import { api, markStorageFailed, myFigure, removeSeat, saveSeat, seats as savedSeats, type ApiError } from '../store.ts';
 import type { TableInfo } from '../table.tsx';
 import { mustRead, readAll, remove, write } from './db.ts';
@@ -32,6 +32,8 @@ type LocalTable = {
   outcome?: { winners: SeatId[]; scores?: Record<SeatId, number> };
   ended?: number;
   rematchTableId?: string;
+  /** On a rematch: the score its seats began with. */
+  session?: Session;
   /** Why the version was withdrawn, once the host has said so. */
   withdrawn?: string;
   /** On a lesson's table: what is being taught, and how far it has got. Other tables have none. */
@@ -53,6 +55,8 @@ async function save(t: LocalTable): Promise<boolean> {
   if (!safe) markStorageFailed();
   return safe;
 }
+/** As a host's: the games finished up to and with this table, and who has won them. */
+const scoreAt = (t: LocalTable) => (t.ended && t.outcome ? countGame(t.session, t.outcome.winners) : t.session ?? null);
 const seatNames = (t: LocalTable) => ({ [you(t.rec)]: t.nickname });
 /** The player's figure is this browser's own choice, so a table here only looks it up. */
 const figures = (t: LocalTable) => {
@@ -106,12 +110,13 @@ async function tellTable(tableId: string) {
 
 /** Tells this tab's sockets of the moves since `from`, a step at a time, so the page can show each in turn. A step whose view
  * fails is left out: the page sees that the next does not follow on, and syncs. */
-async function tellMoves(game: LocalGame, t: LocalTable, from: number, steps: MatchRecord[]) {
+async function tellMoves(game: LocalGame, t: LocalTable, from: number, steps: MatchRecord[], ended = true) {
   for (const rec of steps) {
     const open = sockets.get(t.tableId);
     if (!open?.size) return;
     try {
       const made = await frameFor(rulesHost(game), rec, you(rec), { seatNames: seatNames(t), figures: figures(t), logAfterSeq: from });
+      if (made.outcome && !ended) return; // told once the table says it is over, or the page would read it as still in play
       const frame = made.activeSeats.some((s) => rec.bots.includes(s)) ? passedFrame(made) : made;
       for (const s of [...open]) s.hear({ t: 'frame', frame, logFromSeq: from });
     } catch (e) {
@@ -161,7 +166,7 @@ async function handle(tableId: string, msg: ClientMessage): Promise<ServerMessag
     if (!res.duplicate) {
       const next = { ...t, rec: res.rec };
       await save(next); // the move is safe before the bots think about it
-      if (msg.t === 'move') await tellMoves(game, t, t.rec.seq, [res.rec]).catch(() => {}); // the bots still move
+      if (msg.t === 'move') await tellMoves(game, t, t.rec.seq, [res.rec], false).catch(() => {}); // the bots still move
       const steps = await bots(game, next);
       channel?.postMessage(tableId);
       if (msg.t === 'move' && steps.length) {
@@ -332,11 +337,11 @@ export type LocalStart = {
   options?: OptionValues;
 };
 
-async function create(game: LocalGame, linkToken: string, nickname: string, init: Pick<MatchRecord, 'seats' | 'bots' | 'botDifficulty' | 'options'>): Promise<LocalTable> {
+async function create(game: LocalGame, linkToken: string, nickname: string, { session, ...init }: Pick<MatchRecord, 'seats' | 'bots' | 'botDifficulty' | 'options'> & { session?: Session }): Promise<LocalTable> {
   const seed = [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, '0')).join('');
   const now = Date.now();
   const rec = await startMatch(rulesHost(game), { ...init, version: game.versionId, seed });
-  const t: LocalTable = { tableId: newId(), linkToken, gameName: game.name, nickname, rec, created: now, saved: now };
+  const t: LocalTable = { tableId: newId(), linkToken, gameName: game.name, nickname, rec, created: now, saved: now, ...(session ? { session } : {}) };
   // The bots' first moves wait for the table's page, which loads after this one has gone.
   if (!(await write('tables', t.tableId, t))) {
     await remove('tables', t.tableId);
@@ -435,6 +440,7 @@ function describe(t: LocalTable, game: LocalGame): TableInfo & { seat: string } 
     turnSeconds: null,
     changedOptions: changedOptions(game.options, rec.options),
     rematchTableId: t.rematchTableId ?? null,
+    session: scoreAt(t),
     openTableId: null,
     revoked: t.withdrawn ?? null,
     seat: you(rec),
@@ -448,7 +454,7 @@ function describe(t: LocalTable, game: LocalGame): TableInfo & { seat: string } 
 let lastReplay: { key: string; replay: RoomReplay } | null = null;
 
 /** Answers `path` (`/tables/local-…`) as a host's API would. */
-export async function localApi(method: string, path: string): Promise<Response> {
+export async function localApi(method: string, path: string, body?: string): Promise<Response> {
   const url = new URL(path, 'http://x');
   const [, , tableId, ...rest] = url.pathname.split('/');
   const op = [method, ...rest].join(' ');
@@ -477,7 +483,11 @@ export async function localApi(method: string, path: string): Promise<Response> 
         if (!now) return no(404, GONE);
         if (now.withdrawn) return no(410, `This game version was withdrawn: ${now.withdrawn}`);
         if (now.rematchTableId && (await mustRead('tables', now.rematchTableId))) return Response.json({ tableId: now.rematchTableId });
-        const next = await create(game, now.linkToken, now.nickname, now.rec);
+        const { seats, bots, botDifficulty, options } = now.rec;
+        const from = rematchSeats(seats, !!body && JSON.parse(body).swap === true);
+        const next = await create(game, now.linkToken, now.nickname, {
+          seats, bots: seats.filter((seat) => bots.includes(from[seat])), botDifficulty, options, session: moveSession(scoreAt(now)!, from),
+        });
         saveSeat(next.tableId, TOKEN, now.nickname, now.gameName, { remember: false });
         await save({ ...now, rematchTableId: next.tableId });
         return Response.json({ tableId: next.tableId });
