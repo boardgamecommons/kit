@@ -95,6 +95,10 @@ export interface Game<S extends Json = Json, M extends Json = Json, V extends Js
   setup(ctx: SetupCtx): S;
   /** Seats that may move now. Empty when the game is over. */
   activeSeats(state: S): SeatId[];
+  /** The seats being asked something where who can answer is a secret, such as who may claim a discard. While it gives any, everyone is told that
+   * all of them are due, but for themselves, and the log does not say who answered. `activeSeats` still says who must. Omit it, or return
+   * none, when anyone may know whose turn it is. */
+  asking?(state: S): SeatId[];
   getLegalMoves(state: S, seat: SeatId): M[];
   /** For moves too many to list, such as a flick at any angle: whether `seat` may make one that `getLegalMoves` left out. `getLegalMoves` then
    * returns a sample, at least one whenever the seat is active, for bots, lessons and random play. `view` is what `projectView` gives the seat,
@@ -131,6 +135,8 @@ export interface LogEntry {
   reveal: boolean;
   /** The rules used the kernel's `rng` for this move, so undo can't cross it. Absent on a move that didn't, and on one from an older Kit. */
   drew?: true;
+  /** An answer given while the game was `asking`, so nobody else is told whose it was. */
+  asked?: true;
   /** Client-chosen id, so a resent move after a reconnect is applied once (T-5). */
   clientMoveId?: string;
 }
@@ -164,6 +170,8 @@ export interface Frame {
   /** The figures players chose (figureOf gives every other seat's). Left out when nobody has chosen. Never passed to game rules. */
   figures?: Record<SeatId, FigureId>;
   activeSeats: SeatId[];
+  /** Who can answer is a secret now (Game.asking): `activeSeats` holds everyone asked, and this seat only if it really has an answer to give. */
+  asking?: true;
   /** Human seats that have missed a turn clock and may be expelled into a bot. */
   timedOutSeats?: SeatId[];
   view: Json;
@@ -173,7 +181,9 @@ export interface Frame {
   teams?: Record<SeatId, string>;
   /** This seat may write to its team alone now. */
   teamChat?: true;
-  log: { seq: number; seat: SeatId; events: GameEvent[] }[];
+  /** In an answer to something secret (Game.asking), `seat` is the one its first public event names, or '' when there is none. `mine` says that
+   * the answer was this seat's own. */
+  log: { seq: number; seat: SeatId; events: GameEvent[]; mine?: true }[];
   canUndo: boolean;
   outcome: Outcome | null;
   turnDeadlineMs?: number;

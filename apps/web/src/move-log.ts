@@ -55,6 +55,8 @@ export function queryMoveLog(
   const exactSeq = exactSeqMatch ? Number(exactSeqMatch[1]) : null;
 
   const filtered = formatted.filter((item) => {
+    // An answer nobody else is told of (Game.asking). It keeps its place in the count, which the replay goes by.
+    if (item.entry.seat === '') return false;
     if (opts.seat !== 'all' && item.entry.seat !== opts.seat) return false;
     if (!needle) return true;
     if (exactSeq !== null) return item.entry.seq === exactSeq;
@@ -73,7 +75,7 @@ export function queryMoveLog(
   return {
     items,
     totalMatches: ordered.length,
-    totalEntries: entries.length,
+    totalEntries: entries.filter((e) => e.seat !== '').length,
     hasMore: remaining > 0,
     remaining,
   };

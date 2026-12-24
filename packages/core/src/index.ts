@@ -31,6 +31,8 @@ export interface Status {
   teams?: Record<SeatId, string>;
   /** Seats that may write to their team alone now. */
   teamChat?: SeatId[];
+  /** Seats asked something where who can answer is a secret (Game.asking). Never sent on: a frame has its own `activeSeats` instead. */
+  asking?: SeatId[];
   /** The game takes moves it doesn't list (Game.allowsMove). For admission; no frame carries it. */
   unlisted?: true;
 }
@@ -119,6 +121,12 @@ export function callGame(game: Game, op: string, a: any): Json {
     if (game.teams) res.teams = game.teams(state);
     if (game.teamChat) res.teamChat = game.teamChat(state);
     if (game.allowsMove) res.unlisted = true;
+    const asking = game.asking?.(state);
+    if (asking?.length) {
+      const stray = res.activeSeats.find((s) => !asking.includes(s));
+      if (stray !== undefined) throw new Error(`asking must hold every active seat, and it leaves out ${stray}.`);
+      res.asking = asking;
+    }
     const problem = teamsProblem(res.teams, res.teamChat) ?? outcomeProblem(res.outcome);
     if (problem) throw new Error(problem);
     return res;
@@ -253,6 +261,11 @@ export async function act(host: GameHost, rec: MatchRecord, seat: SeatId, action
   const res = await host.apply(rec.state, seat, action.move, moveSeed(rec.seed, seq));
   if (!res.ok) return { ok: false, error: res.error };
   const entry: LogEntry = { seq, seat, move: res.move ?? action.move, events: [...extraEvents, ...res.events], reveal: !!res.reveal, ...(res.drew ? { drew: true } : {}) };
+  if (current.asking) {
+    // Whose answer it was stays between the room and that seat. What the answer led to comes first, as its seat is the one the entry is put down to.
+    entry.asked = true;
+    entry.events = [...res.events, ...extraEvents.map((e) => ({ ...e, visibleTo: [seat] }))];
+  }
   if (action.clientMoveId) entry.clientMoveId = action.clientMoveId;
   return {
     ok: true,
@@ -282,6 +295,15 @@ async function undo(host: GameHost, rec: MatchRecord, seat: SeatId): Promise<Act
 const visible = (events: GameEvent[], seat: SeatId | null) =>
   events.filter((e) => !e.visibleTo || (seat !== null && e.visibleTo.includes(seat)));
 
+/** The log as `seat` may read it. */
+export const logFor = (entries: LogEntry[], seat: SeatId | null): Frame['log'] =>
+  entries.map((e) => {
+    const events = visible(e.events, seat);
+    if (!e.asked) return { seq: e.seq, seat: e.seat, events };
+    const named = events.find((ev) => !ev.visibleTo)?.seat;
+    return { seq: e.seq, seat: typeof named === 'string' ? named : '', events, ...(e.seat === seat ? { mine: true as const } : {}) };
+  });
+
 /** Builds a `Frame` from an already-fetched `host.view` result for `rec.state`. */
 export function frameFromView(
   rec: MatchRecord,
@@ -299,7 +321,9 @@ export function frameFromView(
     ...(rec.botDifficulty ? { botDifficulty: rec.botDifficulty } : {}),
     ...(opts?.seatNames && Object.keys(opts.seatNames).length ? { seatNames: { ...opts.seatNames } } : {}),
     ...(opts?.figures && Object.keys(opts.figures).length ? { figures: { ...opts.figures } } : {}),
-    activeSeats: v.activeSeats,
+    // Each seat learns whether it must answer itself, and nothing of the others.
+    activeSeats: v.asking ? v.asking.filter((s) => s !== seat || v.activeSeats.includes(s)) : v.activeSeats,
+    ...(v.asking ? { asking: true as const } : {}),
     ...(opts?.timedOutSeats?.length ? { timedOutSeats: opts.timedOutSeats } : {}),
     view: v.view,
     legalMoves: v.legalMoves,
@@ -311,7 +335,7 @@ export function frameFromView(
     } } : {}),
     ...(v.teams ? { teams: Object.fromEntries(rec.seats.flatMap((s) => (typeof v.teams![s] === 'string' ? [[s, v.teams![s]]] : []))) } : {}),
     ...(teamTalk(v, rec.seats, seat) ? { teamChat: true as const } : {}),
-    log: entries.map((e) => ({ seq: e.seq, seat: e.seat, events: visible(e.events, seat) })),
+    log: logFor(entries, seat),
     canUndo: !v.outcome && undoBlocker(rec, seat) === null,
     // Admission refuses a game that says the table won when only some of it did. One that slips past shows the winners it named.
     outcome: togetherHolds(v.outcome, rec.seats) ? v.outcome : { ...v.outcome!, together: undefined },

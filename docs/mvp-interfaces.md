@@ -44,6 +44,23 @@ undo crosses a roll or a draw. A version built with an older Kit never says `dre
 - Each published version carries its own kernel (`callGame` is bundled into `rules.js`), so a host or page built before this runs such a game too,
   and `hostProtocol` stays 1. A game that uses it must be published with a `bgc` that has it.
 
+**A question whose answerers are a secret.** `asking(state)` is optional. A game without it has the frames, log and room it always had.
+
+- It returns every seat the question is put to, such as all three who could claim a discard. `activeSeats` still holds only those with something to
+  answer. `asking` must include them, and the rules refuse to go on if it doesn't. It is over once `asking` returns none.
+- Meanwhile every frame has `asking: true`, and its `activeSeats` holds everyone asked. A seat is missing from its own frame alone, when it has nothing to
+  answer. A game shows its own player what they may do from `legalMoves`, and calls nobody else slow.
+- An answer still takes a `seq` and an entry in the log, because everyone's board moves on together. The entry's `seat` is the one its first public
+  event names, or `''` when there is none, so the winner of a claim is named and those who passed are not. The player who gave it has `mine: true` on theirs.
+  Everything in an answer's events that says who gave it needs `visibleTo`.
+- The room refuses every nudge with `ms: 0`. A clock that runs out plays for whoever was due, and tells that player alone: no other frame or log has the
+  `turn-timeout`, and `timedOutSeats` neither gains nor loses a seat. In a "Play with people" table, anyone asked who never arrived loses the seat, whether or not
+  they had an answer to give.
+- What it can't hide: that somebody has an answer to give, if the game puts the question only then, and how many answers came. With one other person at
+  the table and the rest bots, the wait is theirs. The view, `getLegalMoves`' refusals and `applyMove`'s `error` stay the game's to keep clean. A table with no clock names a seat
+  that has kept it waiting for 7 days. The whole log is public once the match is over, as in every game.
+- The kernel is in each version's `rules.js`, but the room does the rest, so a host built before this shows who is due. `hostProtocol` stays 1.
+
 **Teams and shared wins.** Each is optional, and a game without them has the frames, log and state hash it always had.
 
 - `teams(state)` returns `{seat: name}`. It is public: every frame carries it as `frame.teams`, so a game with hidden sides leaves them out.

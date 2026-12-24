@@ -3,7 +3,7 @@
 // own SQLite storage after every accepted action, talks to seats over hibernatable WebSockets, and runs the
 // rules through env.SANDBOX (a Node function in the control plane). No timers: the turn clock is an alarm.
 import { DurableObject } from 'cloudflare:workers';
-import { CHAT_HISTORY_LIMIT, CHAT_MAX_LENGTH, RAISE_MS, REACTION_IDS, act, botMove, frameFor, frameFromView, isFigureId, startMatch, stateHash, teamTalk } from '@boardgamecommons/core';
+import { CHAT_HISTORY_LIMIT, CHAT_MAX_LENGTH, RAISE_MS, REACTION_IDS, act, botMove, frameFor, frameFromView, isFigureId, logFor, startMatch, stateHash, teamTalk } from '@boardgamecommons/core';
 import type { Absence, Action, BotDifficulty, ChatMessage, ChatSettings, ClientMessage, FigureId, Frame, GameEvent, GameHost, HandMoment, HandShown, Json, LobbyState, MatchRecord, OptionValues, ReactionId, SeatId, ServerMessage, Status } from '@boardgamecommons/core';
 import { createRoomReplay, NUDGE_AFTER_MS, SHAKE_REST_MS, TABLE_REST_MS, isHand, passedFrame, playBotsInSteps, readHand, type RoomReplay } from '@boardgamecommons/core/room';
 import { seatLabel } from '../catalog.ts';
@@ -46,6 +46,8 @@ type Meta = {
   chatClosed?: boolean;
   /** Since when each seat has been due to move, for `stalled` and for nudges. */
   dueSince?: Record<SeatId, number>;
+  /** Who can answer is a secret now (Game.asking). */
+  asking?: true;
   /** The turns somebody has been nudged on, by when they began. Saved, like the last shakes, so that a room that sleeps doesn't forget and
    * let a player be pestered. Only times are kept, never who did it to whom. */
   nudged?: Record<SeatId, number>;
@@ -447,7 +449,9 @@ export class MatchRoom extends DurableObject<Env> {
   }
 
   private nudge(seat: SeatId, to: SeatId): HandShown | number {
-    const { dueSince = {}, nudged = {} } = this.meta!;
+    const { asking, dueSince = {}, nudged = {} } = this.meta!;
+    // A nudge that lands would say who has an answer to give.
+    if (asking) return 0;
     const since = this.rec && to !== seat && !this.rec.bots.includes(to) ? dueSince[to] : undefined;
     if (since === undefined || nudged[to] === since) return 0;
     const wait = since + NUDGE_AFTER_MS - Date.now();
@@ -602,10 +606,11 @@ export class MatchRoom extends DurableObject<Env> {
     return { seconds: Math.min(firstMoves.seconds, seconds || Infinity), first: true };
   }
 
-  /** The players due to move who never have, and have no page on show. */
-  private notArrived({ activeSeats }: Status, bots: SeatId[]): SeatId[] {
+  /** The players due to move who never have, and have no page on show. Everyone asked something counts, as a short clock or a lost seat would
+   * otherwise say who has an answer to give. */
+  private notArrived({ activeSeats, asking = activeSeats }: Status, bots: SeatId[]): SeatId[] {
     const looking = this.seatsLooking();
-    return activeSeats.filter((s) => this.meta!.firstMoves?.seats.includes(s) && !bots.includes(s) && !looking.has(s));
+    return asking.filter((s) => this.meta!.firstMoves?.seats.includes(s) && !bots.includes(s) && !looking.has(s));
   }
 
   host(version: string): GameHost {
@@ -682,7 +687,7 @@ export class MatchRoom extends DurableObject<Env> {
     const { seconds: effectiveTurnSeconds, first } = this.clockFor(status, next.bots);
     if (this.meta!.firstMoves) this.meta = { ...this.meta, firstMoves: { ...this.meta!.firstMoves, running: first } };
     const due = over ? [] : status.activeSeats.filter((s) => !next.bots.includes(s));
-    this.meta = { ...this.meta, dueSince: Object.fromEntries(due.map((s) => [s, moved.has(s) || undone ? now : (this.meta!.dueSince?.[s] ?? now)])) };
+    this.meta = { ...this.meta, asking: status.asking && !over ? true : undefined, dueSince: Object.fromEntries(due.map((s) => [s, moved.has(s) || undone ? now : (this.meta!.dueSince?.[s] ?? now)])) };
     // Saved with the match, before any wait: a room that stops here still owes this report when it wakes.
     const report = JSON.stringify({ tableId: this.meta!.tableId, moves: next.log.length, winners: outcome?.winners ?? null, scores: outcome?.scores ?? null, bots: next.bots, here: this.seatsLooking().size, ...(this.meta!.released ? { released: this.meta!.released } : {}) });
     this.meta = { ...this.meta, came: undefined, unreported: report };
@@ -1579,8 +1584,8 @@ export class MatchRoom extends DurableObject<Env> {
         return res.ok ? Response.json({ seq: res.seq, seat }) : Response.json({ error: res.error }, { status: res.status });
       }
       if (op === 'log') {
-        const visible = (events: GameEvent[]) => events.filter((e) => !e.visibleTo);
-        return Response.json({ log: rec.log.map((e) => ({ seq: e.seq, seat: e.seat, events: visible(e.events), clientMoveId: e.clientMoveId })) });
+        const ids = rec.log.map((e) => (e.asked ? undefined : e.clientMoveId));
+        return Response.json({ log: logFor(rec.log, null).map((e, i) => ({ ...e, clientMoveId: ids[i] })) });
       }
       if (op === 'replay') {
         const status = await host.status(rec.state);
@@ -1921,7 +1926,8 @@ export class MatchRoom extends DurableObject<Env> {
         return this.send(ws, { t: 'error', error: res.error, clientMoveId });
       }
       if (res.duplicate) return this.send(ws, { t: 'frame', frame: await this.makeFrame(host, rec, seat) });
-      const timeoutUpdates = action.kind === 'move' ? { clear: [seat] } : undefined;
+      // A tag that went as an answer came in would show everyone whose answer it was.
+      const timeoutUpdates = action.kind === 'move' && !this.meta!.asking ? { clear: [seat] } : undefined;
       const settled = await this.bots(host, res.rec);
       await this.commitWithTimeouts(host, rec, settled.rec, settled.status, undefined, timeoutUpdates);
       await this.broadcastSteps(host, rec, settled.steps);
@@ -2044,7 +2050,8 @@ export class MatchRoom extends DurableObject<Env> {
           try {
             const res = await act(host, next, seat, { kind: 'move', move: await botMove(host, next, seat) }, [timeout], current);
             if (res.ok) {
-              recordedTimeouts.push(seat);
+              // Marking the seat would show everyone that it had something to answer. Its own turn soon comes.
+              if (!current.asking) recordedTimeouts.push(seat);
               next = res.rec;
               status = undefined;
             }

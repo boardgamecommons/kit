@@ -70,7 +70,7 @@ export function useGestures({ on, frame, hiddenSeats, tell }: { on: boolean; fra
   useEffect(() => () => timers.current.forEach(clearTimeout), []);
 
   const me = frame?.seat ?? null;
-  const due = frame && !frame.outcome && on ? frame.activeSeats.filter((s) => s !== me && !frame.bots.includes(s)).map((s) => turnOf(frame, s)) : [];
+  const due = frame && !frame.outcome && !frame.asking && on ? frame.activeSeats.filter((s) => s !== me && !frame.bots.includes(s)).map((s) => turnOf(frame, s)) : [];
   useEffect(() => {
     const was = turns.current;
     turns.current = new Map(due.map((k) => [k, was.get(k) ?? Date.now()]));
