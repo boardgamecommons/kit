@@ -15,7 +15,7 @@ import { onFrame, onKeep, posted, type Picked } from './pick.ts';
 import { createPace, type Pace } from './pace.ts';
 import { mergeFrameMessage, mergeSpectatorFrame, shouldAckMove } from './frame-sync.ts';
 import { describe } from './log.ts';
-import { ShareBoard, TurningPoints, useStory } from './end-story.tsx';
+import { TurningPoints, useStory } from './end-story.tsx';
 import { GameFrame } from './game-frame.tsx';
 import { buildStandings, computeMatchResult, formatDuration, outcomeLabel } from './match-summary.ts';
 import { liveTurnPhaseBadge, rulebookFor, type RuleSectionId } from './rules.ts';
@@ -1386,7 +1386,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
   useEffect(() => {
     if (summaryOpen && info) setStoryWanted(true);
   }, [summaryOpen, info]);
-  const told = useStory(storyWanted ? match : null, getApi);
+  const { told, ShareBoard } = useStory(storyWanted ? match : null, getApi);
   const [sharing, setSharing] = useState(false);
   const shareButton = useRef<HTMLButtonElement>(null);
   const wasSharing = useRef(false);
@@ -2399,7 +2399,7 @@ export function Table({ tableId, token, rematchToken, nickname, sharedAction, sh
                     Close
                   </button>
                 </div>
-                {sharing && told && match ? (
+                {sharing && told && ShareBoard && match ? (
                   <ShareBoard told={told} match={match} get={getApi} people={people} winners={frame.outcome.winners} gameName={info?.gameName || gameTitle || 'Board game'} onBack={() => setSharing(false)} />
                 ) : (<>
                 <div className="summary-actions">
