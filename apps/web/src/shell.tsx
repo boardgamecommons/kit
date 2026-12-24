@@ -11,7 +11,8 @@ import { goToTable } from './local/games.ts';
 import { TOKEN as LOCAL_TOKEN, deleteLocalTable, hasLesson, isLesson, isLocal, shortId as shortTableId, type TableSocket } from './local/room.ts';
 import { BlockedPlayers } from './people.tsx';
 import { isCapError, RecoveryPanel } from './recovery.tsx';
-import { SHELL_RULEBOOKS, rulebookFor, type RuleSectionId } from './rules.ts';
+import type { RuleSectionId } from './rules.ts';
+import { useRules } from './use-rules.tsx';
 import { clampBotCount, formatBotDifficulty, landingSeatSummary, normalizeBotSeats, resizeBotSeats, seatPreviewEntries, toggleBotSeat, trailingBotIndices } from './seats.ts';
 import { computeMatchResult, formatCompletionDate, outcomeLabel, type MatchOutcomeResult } from './match-summary.ts';
 import { ModalShell } from './modal-shell.tsx';
@@ -107,7 +108,7 @@ function HelpDialog({ game = 'harbour-watch', open, onClose }: { game?: string; 
   const ref = useRef<HTMLDialogElement>(null);
   const [gameId, setGameId] = useState(game);
   const [section, setSection] = useState<RuleSectionId>('overview');
-  const rulebook = rulebookFor(gameId);
+  const { rules, waiting } = useRules(open);
 
   useEffect(() => {
     const d = ref.current;
@@ -128,7 +129,9 @@ function HelpDialog({ game = 'harbour-watch', open, onClose }: { game?: string; 
         <h2 id="help-dialog-title">Game Rules</h2>
         <button type="button" className="secondary ballot-close" onClick={onClose}>Close</button>
       </div>
-      <div className="help-body">
+      <div className="help-body" aria-busy={!rules && !waiting}>
+        {waiting}
+        {rules && <>
         <label htmlFor="help-game-select">Game rulebook</label>
         <select
           id="help-game-select"
@@ -138,12 +141,12 @@ function HelpDialog({ game = 'harbour-watch', open, onClose }: { game?: string; 
             setSection('overview');
           }}
         >
-          {Object.values(SHELL_RULEBOOKS).filter((rb) => rb.listed !== false || rb.gameId === gameId).map((rb) => (
+          {Object.values(rules.SHELL_RULEBOOKS).filter((rb) => rb.listed !== false || rb.gameId === gameId).map((rb) => (
             <option key={rb.gameId} value={rb.gameId}>{rb.title} ({rb.seats})</option>
           ))}
         </select>
         <nav className="rule-pills" aria-label="Rulebook sections">
-          {rulebook.sections.map((sec) => (
+          {rules.rulebookFor(gameId).sections.map((sec) => (
             <button
               key={sec.id}
               type="button"
@@ -155,7 +158,7 @@ function HelpDialog({ game = 'harbour-watch', open, onClose }: { game?: string; 
             </button>
           ))}
         </nav>
-        {rulebook.sections.filter((s) => s.id === section).map((sec) => (
+        {rules.rulebookFor(gameId).sections.filter((s) => s.id === section).map((sec) => (
           <article key={sec.id} className="card rule-card">
             <div className="rule-card-head">
               <h3>{sec.label}</h3>
@@ -177,6 +180,7 @@ function HelpDialog({ game = 'harbour-watch', open, onClose }: { game?: string; 
             {sec.footnote && <p className="rule-footnote">{sec.footnote}</p>}
           </article>
         ))}
+        </>}
       </div>
     </dialog>
   );

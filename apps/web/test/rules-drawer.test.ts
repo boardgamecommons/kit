@@ -149,3 +149,28 @@ test('play shell exposes Help link, Rules and Report Bug drawer tabs without rel
     }
   });
 });
+
+test('no table waits for the written rules, and a player can ask again when they don’t come', async () => {
+  await withStack(async (stack) => {
+    const { linkToken } = await push(stack, `${root}/packages/games/hex`);
+    const { joinUrl } = await createTable(stack, linkToken, 2, [1]);
+    const b = await browser();
+    try {
+      const page = await b.newPage({ viewport: { width: 390, height: 844 } });
+      let online = false;
+      let asked = 0;
+      await page.route('**/rules-kit.js', (route) => (asked++, online ? route.continue() : route.abort()));
+      await page.goto(joinUrl);
+      await page.locator('input[name=nickname]').waitFor();
+      assert.equal(asked, 0, 'the page is ready before they are asked for');
+      await page.locator('[data-testid=shell-help]').click();
+      await page.locator('.help-dialog [data-testid=rules-failed]').waitFor();
+      online = true;
+      await page.locator('.help-dialog').getByRole('button', { name: 'Try again' }).click();
+      await page.locator('#help-game-select').waitFor();
+      assert.equal(await page.locator('.help-dialog .rule-card h3').innerText(), 'Overview');
+    } finally {
+      await b.close();
+    }
+  });
+});
