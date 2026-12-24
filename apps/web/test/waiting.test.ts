@@ -17,10 +17,11 @@ test('waiting for people: practise with the seat kept, a call when the match sta
     const b = await browser();
     try {
       /** A page of somebody who has just pressed "Play with people". */
-      const arrive = async (who: string): Promise<{ page: Page; tableId: string; token: string }> => {
+      const arrive = async (who: string, before = async (_: Page): Promise<unknown> => undefined): Promise<{ page: Page; tableId: string; token: string }> => {
         const { tableId, token } = await play(stack, link, who);
         const page = await (await b.newContext({ viewport: { width: 390, height: 844 } })).newPage();
         await page.clock.install();
+        await before(page);
         await page.addInitScript(([id, seat]) => localStorage.getItem('bgc:seats') ?? localStorage.setItem('bgc:seats', JSON.stringify({ [id]: seat })), [tableId, { token, nickname: who, game: 'Hex', link }] as const);
         await page.goto(`${stack.shellUrl}/t/${tableId}`);
         return { page, tableId, token };
@@ -61,6 +62,20 @@ test('waiting for people: practise with the seat kept, a call when the match sta
       assert.deepEqual(await names(dee.tableId), [null, null]);
       assert.equal(await dee.page.evaluate(() => localStorage.getItem('bgc:seats')), '{}');
       assert.equal(await dee.page.getByTestId('waiting-bar').count(), 0);
+
+      // A browser with alerts, which headless Chromium has not: one press asks, and this table's seat is told where to send them.
+      const eve = await arrive('Eve', (page) => page.addInitScript(() => {
+        const sub = { endpoint: 'https://push.example/eve', toJSON: () => ({ endpoint: 'https://push.example/eve', keys: { p256dh: 'BPk', auth: 'aa' } }), options: {} };
+        const reg = { active: {}, pushManager: { getSubscription: async () => sub, subscribe: async () => sub } };
+        Object.assign(window, { PushManager: class {}, Notification: class { static permission = 'default'; static async requestPermission(): Promise<string> { return (this.permission = 'granted'); } } });
+        Object.defineProperty(navigator, 'serviceWorker', { value: { getRegistration: async () => reg, register: async () => reg, ready: Promise.resolve(reg), addEventListener() {} } });
+      }));
+      let told: any;
+      await eve.page.route('**/push-subscription', (route) => ((told = [route.request().url(), route.request().postDataJSON()]), route.fulfill({ json: { ok: true } })));
+      await eve.page.getByTestId('alert-me').click();
+      await eve.page.getByTestId('alerts-on').waitFor();
+      assert.ok(told[0].includes(`/tables/${eve.tableId}/`));
+      assert.equal(told[1].subscription.endpoint, 'https://push.example/eve');
     } finally {
       await b.close();
     }
