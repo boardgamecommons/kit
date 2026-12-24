@@ -43,7 +43,7 @@ globalThis.__bgc = (op, argsJson) => {
 
 /** A finished match opens on its summary; put it away and open the Table drawer, where the moves are. */
 async function toMoves(page: any) {
-  await page.locator('[data-testid=summary-inspect]').click();
+  await page.locator('[data-testid=summary-close]').click();
   await page.locator('[data-testid=post-game-summary]').waitFor({ state: 'detached' });
   await openDrawer(page);
 }
@@ -111,7 +111,7 @@ test('finished Hearts match supports sandboxed visual replay, ReplayBar keyboard
       await page.locator('[data-testid=log-search]').fill('');
 
       // Launch visual replay.
-      const iframeHandleBefore = await page.evaluateHandle(() => document.querySelector('iframe[data-testid=game-frame]'));
+      const iframeHandleBefore = await page.evaluateHandle(() => document.querySelector('[data-testid=game-holder]')!.shadowRoot!.querySelector('iframe'));
       await page.locator('[data-testid=watch-replay]').click();
       await page.locator('[data-testid=replay-bar]').waitFor({ state: 'visible', timeout: 15_000 });
       await page.locator('[data-testid=replay-badge]').waitFor({ state: 'visible' });
@@ -191,7 +191,7 @@ test('finished Hearts match supports sandboxed visual replay, ReplayBar keyboard
       await page.locator('[data-testid=watch-replay]').waitFor({ state: 'visible' });
       assert.equal(await page.locator('[data-testid=post-game-summary]').count(), 0, 'leaving the replay returns to the board');
       const sameIframe = await page.evaluate(
-        (prev) => document.querySelector('iframe[data-testid=game-frame]') === prev,
+        (prev) => document.querySelector('[data-testid=game-holder]')!.shadowRoot!.querySelector('iframe') === prev,
         iframeHandleBefore,
       );
       assert.equal(sameIframe, true, 'exiting replay must preserve the existing game iframe without reloading');

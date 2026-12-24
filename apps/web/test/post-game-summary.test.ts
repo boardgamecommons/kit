@@ -9,7 +9,7 @@ async function playOut(stack: Stack, tableId: string, token: string) {
   for (let i = 0; !f.outcome; i++) {
     assert.ok(i < 400, 'the match ended');
     s.send({ t: 'move', move: f.legalMoves[0], clientMoveId: `m${i}` });
-    f = await s.frameAtLeast(f.seq + 1, 30_000);
+    f = await s.turnAfter(f.seq, 30_000);
   }
   s.close();
   return f;
@@ -70,7 +70,7 @@ test('finished Hearts and Hex matches persist scores, open post-game summary mod
       assert.equal(focusedTestId, 'view-summary', 'focus returns to View summary button');
       await page.locator('[data-testid=view-summary]').click();
       await modal.waitFor();
-      await page.locator('[data-testid=summary-inspect]').click();
+      await page.locator('[data-testid=summary-close]').click();
       await modal.waitFor({ state: 'hidden' });
 
       // 4. Join Hex (no Outcome.scores) and play it to completion; verify clean summary without Score column.

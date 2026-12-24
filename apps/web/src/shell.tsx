@@ -1,14 +1,13 @@
 // The Board Game Commons platform shell (PRD §9): join, game landing, Your-turn queue, settings. Pages are full loads;
 // the only client state worth keeping across them is the seat tokens in store.ts. Published as
 // @boardgamecommons/shell (ticket 62): a host mounts <Shell />; the Reference host's own page is main.tsx.
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { BOT_DIFFICULTIES, SEAT_SHAPES, applySettings, type BotDifficulty, type Frame, type GameOption, type OptionValues, type Platform, type ServerMessage, type Settings } from '@boardgamecommons/core';
 import { SEAT_LOST, api, asTester, clearHotSeats, lastNickname, loadHotSeats, openSocket, playsLocally, pushWarnLowTime, removeSeat, request, saveHotSeats, saveSeat, saveSettings, seats, setApiBase, setLocalPlay, setPushWarnLowTime, settings, startTable, testerId, updateSeatMeta, type ApiError, type LocalSeat, type OpenTableListing, type TableVisibility } from './store.ts';
 import { TURN_TIMER_PRESETS, computeSkewMs, formatCountdown, isLowTime, remainingTurnMs } from './turn-clock.ts';
 import { disablePushSubscriptions, ensurePushSubscription, getExistingPushSubscription, getPushSupport, pushSupportMessage, removeSeatPushSubscription, sendTestPushAlert, syncAllSeatPushSubscriptions, syncSeatPushSubscription } from './push.ts';
 import { TOKEN as LOCAL_TOKEN, deleteLocalTable, hasLesson, isLesson, isLocal, shortId as shortTableId, type TableSocket } from './local/room.ts';
 import { BlockedPlayers } from './people.tsx';
-import { Dashboard } from './dashboard.tsx';
 import { isCapError, RecoveryPanel } from './recovery.tsx';
 import { SHELL_RULEBOOKS, rulebookFor, type RuleSectionId } from './rules.ts';
 import { clampBotCount, formatBotDifficulty, landingSeatSummary, normalizeBotSeats, resizeBotSeats, seatPreviewEntries, toggleBotSeat, trailingBotIndices } from './seats.ts';
@@ -18,7 +17,7 @@ import { SharedBallot } from './shared-ballot.tsx';
 import { Arrival } from './arrival.tsx';
 import { LearnPage } from './lesson.tsx';
 import { OptionsFold, optionsText, optionsToSend } from './options.tsx';
-import { GameArt, KnownTable, Table, type TableInfo } from './table.tsx';
+import { GameArt, KnownTable, MoreGamesLink, Table, type MoreGames, type TableInfo } from './table.tsx';
 
 /** Detect host OS family once for HUD chrome material tokens (ADR 0007). Never branch game layouts on this. */
 function detectPlatform(): Platform {
@@ -246,10 +245,13 @@ function Home() {
   );
 }
 
+// Only a Designer opens it, so players don't download it on a host that splits its code.
+const Dashboard = lazy(() => import('./dashboard.tsx').then((m) => ({ default: m.Dashboard })));
+
 function DashboardPage({ linkToken }: { linkToken: string }) {
   const [gameName, setGameName] = useState<string | null>(null);
   useDocumentTitle(formatShellTitle(gameName ? `${gameName} Playtest Results` : 'Playtest Results'));
-  return <Dashboard linkToken={linkToken} onGameName={setGameName} />;
+  return <Suspense><Dashboard linkToken={linkToken} onGameName={setGameName} /></Suspense>;
 }
 
 function TablePage({ tableId }: { tableId: string }) {
@@ -1638,10 +1640,12 @@ const noArt = () => null;
 
 /** The table shell. `apiBase` is where /api/v1 lives: this origin unless a host names another. data-bgc-shell marks
  * the root that High Contrast always reaches, whatever theme the host sets (ticket 70). */
-export function Shell({ apiBase = '', gameArt = noArt, table = null, localPlay = false }: {
+export function Shell({ apiBase = '', gameArt = noArt, table = null, localPlay = false, moreGames }: {
   apiBase?: string;
   /** Start a table for one person and bots on this device, where it plays with no connection. */
   localPlay?: boolean;
+  /** The address of `Something else` on the end-of-game screen, for the people and the time the last game took. Without it there is no such link. */
+  moreGames?: MoreGames;
   /** A picture of a game's table, by game id. It fills the stage until the game has drawn. */
   gameArt?: (gameId: string) => ReactNode;
   /** What `GET /api/v1/tables/:id` said about the table at this address, if the host asked while serving the page. The
@@ -1654,7 +1658,7 @@ export function Shell({ apiBase = '', gameArt = noArt, table = null, localPlay =
     <GameArt value={gameArt}>
       <KnownTable value={table}>
         <div data-bgc-shell="" style={{ display: 'contents' }}>
-          <App />
+          <MoreGamesLink value={moreGames ?? null}><App /></MoreGamesLink>
         </div>
       </KnownTable>
     </GameArt>

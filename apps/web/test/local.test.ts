@@ -4,7 +4,8 @@ import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { build } from 'esbuild';
-import type { BrowserContext, Page } from 'playwright-core';
+import { existsSync } from 'node:fs';
+import { firefox, webkit, type BrowserContext, type Page } from 'playwright-core';
 import { Miniflare } from 'miniflare';
 import { replay, stateHash, type GameHost, type MatchRecord } from '@boardgamecommons/core';
 import { createSandboxPool } from '@boardgamecommons/sandbox';
@@ -107,6 +108,8 @@ test('Hearts against bots plays to the end with no host, through a reload halfwa
     const b = await browser();
     try {
       const ctx = await b.newContext({ viewport: { width: 1280, height: 860 }, reducedMotion: 'reduce' });
+      // A whole game, so nothing waits between the bots' moves: bot-pace.test.ts covers that.
+      await ctx.addInitScript(() => { if (self.origin !== 'null') localStorage.setItem('bgc:settings', JSON.stringify({ text: 100, motion: 'off' })); });
       const page = await ctx.newPage();
       const errors = watch(page);
       const tableId = await start(page, stack, linkToken);
@@ -136,7 +139,7 @@ test('Hearts against bots plays to the end with no host, through a reload halfwa
 
       // What a table with nobody else at it does not offer.
       assert.equal(await page.locator('.summary-feedback').count(), 0);
-      await page.getByTestId('summary-inspect').click();
+      await page.getByTestId('summary-close').click();
       await openDrawer(page);
       for (const id of ['tab-chat', 'drawer-tab-report', 'copy-seat-link', 'invite-qr']) assert.equal(await page.getByTestId(id).count(), 0, id);
 
@@ -210,6 +213,33 @@ const rules = ({ view = 'null', apply = '', bot = '' } = {}) => `globalThis.__bg
   };
   return JSON.stringify(run());
 };`;
+
+// Other engines are stricter about what a page with no origin may do: Firefox once left every one of these on "Connecting…".
+for (const engine of [firefox, webkit]) {
+  const name = engine.name();
+  test(`every Reference game opens in ${name}, and a bot answers there`, { skip: !process.env.CI && !existsSync(engine.executablePath()) && `${name} is not installed: npx playwright-core install ${name}` }, async () => {
+    await withStack(async (stack) => {
+      const b = await engine.launch({ headless: true });
+      try {
+        await Promise.all(['hex', 'hearts', 'terraces'].map(async (game) => {
+          const { linkToken } = await push(stack, `${root}/packages/games/${game}`);
+          const page = await (await b.newContext({ viewport: { width: 412, height: 800 }, reducedMotion: 'reduce' })).newPage();
+          const errors = watch(page);
+          await start(page, stack, linkToken);
+          if (game === 'hex') {
+            await playOne(page);
+            await waitSeq(page, 2, Infinity);
+            await page.reload();
+            await waitYourTurn(page);
+          }
+          assert.deepEqual(errors, [], game);
+        }));
+      } finally {
+        await b.close();
+      }
+    });
+  });
+}
 
 test("a game on the device can't reach the site, its storage or the network, from its rules or its page", async () => {
   await withStack(async (stack) => {
@@ -561,6 +591,25 @@ test('a table on the device plays with the options it was given, as a host does,
       await withKit(page);
       assert.deepEqual((await kit(page, 'localApi', 'GET', `/tables/${old}`)).changedOptions, []);
       assert.deepEqual(errors, []);
+    } finally {
+      await b.close();
+    }
+  });
+});
+
+test("a view that fails after the player's move leaves the bots to move, and the table catches up", async () => {
+  await withStack(async (stack) => {
+    // Only in a browser, as above: the host's own checks let the game in.
+    const { linkToken } = await publish(stack, 'blink', { 'rules.js': rules({ view: `(() => { if (a.state.turn === 1 && typeof new Error().stack !== 'string') throw new Error('no view'); return null; })()` }) });
+    const b = await browser();
+    try {
+      const page = await (await b.newContext()).newPage();
+      const tableId = await start(page, stack, linkToken);
+      await page.frameLocator('iframe[data-testid=game-frame]').getByRole('button').first().click();
+      await confirmMove(page);
+      await waitSeq(page, 2);
+      await waitYourTurn(page);
+      assert.equal(((await stored(page, tableId)).rec as MatchRecord).seq, 2);
     } finally {
       await b.close();
     }

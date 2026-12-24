@@ -16,5 +16,7 @@ export * from './hands/index.ts';
 export { scaleFontSize, useTextScale } from './text-scale.ts';
 export type { Pointer } from './pointer.ts';
 export { play } from './sound.ts';
+export { feel, type Stuff } from './feel.ts';
+export type { Moment } from './pulses.ts';
 export type { Drag } from './mirror.tsx';
 export type { Draw, DrawContext } from './pixi-stage.tsx';

@@ -39,7 +39,7 @@ async function playOut(stack: Stack, tableId: string, token: string) {
   for (let i = 0; !f.outcome; i++) {
     assert.ok(i < 200, 'the match ended');
     s.send({ t: 'move', move: f.legalMoves[0], clientMoveId: `m${i}` });
-    f = await s.frameAtLeast(f.seq + 1, 30_000);
+    f = await s.turnAfter(f.seq, 30_000);
   }
   s.close();
   return { winners: f.outcome.winners, moves: f.log.length };
@@ -215,7 +215,7 @@ test('per-version win rate by seat, match length, abandonment and feedback, on t
       assert.equal(await page.locator('[data-testid=feedback-form]').count(), 0, 'no feedback form mid-match');
       await playOut(stack, tableId, await page.evaluate(() => (window as any).__bgcToken));
       // With the summary closed, the game's own result has the phone's screen and the rating is one tap away.
-      await page.locator('[data-testid=summary-inspect]').click();
+      await page.locator('[data-testid=summary-close]').click();
       await page.getByRole('button', { name: 'Rate this game' }).click();
       await page.locator('[data-testid=feedback-form]').waitFor();
       await audit(page, true, 'finished table with feedback form');

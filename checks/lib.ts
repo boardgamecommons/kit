@@ -60,7 +60,7 @@ let webBuilt = false;
 
 export async function withStack<T>(
   fn: (stack: Stack) => Promise<T>,
-  opts: { budget?: { maxRooms?: number; maxBundleBytes?: number }; analyticsStaleMs?: number } = {},
+  opts: { budget?: { maxRooms?: number; maxBundleBytes?: number }; analyticsStaleMs?: number; chatCheck?: { key: string; url?: string } } = {},
 ): Promise<T> {
   // Build the shell from source once per test process, so a check never runs against a stale apps/web/dist.
   if (!webBuilt) {
@@ -170,6 +170,15 @@ export class Seat {
     const have = this.latestFrame();
     if (have && have.seq >= seq) return have;
     return ((await this.next((m) => m.t === 'frame' && m.frame.seq >= seq, timeoutMs)) as { frame: Frame }).frame;
+  }
+
+  /** Resolves once this seat can move again after `seq`, or the match has ended. Bots' moves before that come one frame each,
+   * with nothing to play. */
+  async turnAfter(seq: number, timeoutMs = 10_000): Promise<Frame> {
+    const ready = (f: Frame | undefined) => !!f && f.seq > seq && (f.legalMoves.length > 0 || !!f.outcome);
+    const have = this.latestFrame();
+    if (ready(have)) return have!;
+    return ((await this.next((m) => m.t === 'frame' && ready(m.frame), timeoutMs)) as { frame: Frame }).frame;
   }
 
   latestFrame(): Frame | undefined {
