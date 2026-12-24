@@ -8,6 +8,7 @@ import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import { LiveAnnouncerProvider, useLiveAnnouncer } from './live-announcer.ts';
 import { feel } from './feel.ts';
+import { anyRolled } from './roll.ts';
 import { Hand, type Drag } from './hand.ts';
 import { Labels } from './labels.tsx';
 import { isDarkSurface, paintSurface, surfaceColour, type Surface } from './materials.ts';
@@ -324,6 +325,11 @@ function Table<S extends Scene>({
       propose(i.move, i.about);
     }
   };
+  const before = useRef<S>(undefined);
+  useEffect(() => {
+    if (before.current && anyRolled(before.current, scene)) feel('roll');
+    before.current = scene;
+  }, [scene]);
   const landed = useRef<ReturnType<typeof setTimeout>>(undefined);
   const dropOn = (item: Item, target: Item, brought?: Item) => {
     // A piece that is a choice was chosen when the drag began, so the place it lands on holds the move.

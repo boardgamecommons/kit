@@ -41,8 +41,10 @@ animation code and no PixiJS code.
   where it comes `from` (a deck, a seat) and where it goes `to`; when only the new frame knows, such as who won it, use the
   Scene's `gone`. Change `side` to turn it over, `tilt` to lay it askew.
 - **Never leak through motion.** A face-down card's `piece` and `id` must not name the card. `bluff` uses the seat and round.
-- **Paint from the pieces the Kit has** before drawing your own: `cardStock`, `playingCard`, `cardBack`, `cardFan`, `stone`,
+- **Paint from the pieces the Kit has** before drawing your own: `cardStock`, `playingCard`, `cardBack`, `cardFan`, `die`, `stone`,
   `socket`, `frame`, `outline`, and `p.material('felt' | 'walnut' | 'slate' | ...)`.
+- **Dice** roll themselves. Give the item `face: d.value` and `rolled: d.rolls` from tabletop's `dice`, a `height` of 3, and paint it with `die`. When
+  `rolled` changes the die tumbles, sounds, and comes to rest on `face`. With motion off it is simply there. Say the value in the `label`.
 - `height` says how thick a piece is (0 printed on the table, 1 a card, 3 a chunky stone). `cut` gives a figure or a round
   piece a shadow of its own shape.
 - **Give every player a figure.** The Scene's `figures` says where each seat's character stands: its feet at `x, y`, and a `size`. The Kit draws

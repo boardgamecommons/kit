@@ -72,6 +72,12 @@ export interface Item {
   to?: string;
   /** Which way up it is, such as 'back' or 'face'. The piece turns over when this changes. */
   side?: string;
+  /** The side of a die that is up, from 1. */
+  face?: number;
+  /** How many sides the die has. Default 6. */
+  faces?: number;
+  /** How often this die has been rolled: `Die.rolls`. When it changes, the piece tumbles and comes to rest on `face`. */
+  rolled?: number;
   /** Degrees it lies turned, clockwise, such as a card in a fanned hand. */
   tilt?: number;
   /** What playing this would do, shown on the table while the pointer, the keyboard or a finger is on it, and once it is chosen. */
