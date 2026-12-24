@@ -9,7 +9,7 @@ import { EVERY_GAME, core, loadGame, root, tabletop } from './lib.ts';
 
 const PRIMITIVES = ['deck', 'hand', 'zones', 'counters', 'squareGrid', 'hexGrid', 'graphMap', 'dice', 'tricks', 'teams'];
 // Draughts keeps a numbered board of its own, because only half the squares are ever played on.
-const USES: Record<string, string[]> = { hearts: ['deck', 'hand', 'zones'], hex: ['hexGrid'], terraces: ['squareGrid', 'counters'], go: ['squareGrid'], reversi: ['squareGrid'], chess: ['squareGrid'], draughts: ['search'], backgammon: ['dice'], spades: ['deck', 'hand', 'zones', 'tricks'], cribbage: ['deck', 'hand', 'zones'], 'loaded-words': ['teams'], euchre: ['deck', 'hand', 'zones', 'tricks'], crokinole: [], dominoes: ['deck', 'hand', 'teams'] };
+const USES: Record<string, string[]> = { hearts: ['deck', 'hand', 'zones'], hex: ['hexGrid'], terraces: ['squareGrid', 'counters'], go: ['squareGrid'], reversi: ['squareGrid'], chess: ['squareGrid'], draughts: ['search'], backgammon: ['dice'], spades: ['deck', 'hand', 'zones', 'tricks'], cribbage: ['deck', 'hand', 'zones'], 'loaded-words': ['teams'], euchre: ['deck', 'hand', 'zones', 'tricks'], crokinole: [], dominoes: ['deck', 'hand', 'teams'], 'oh-hell': ['deck', 'hand', 'zones', 'tricks'] };
 
 const files = (dir: string): string[] =>
   readdirSync(dir).flatMap((f) => (statSync(join(dir, f)).isDirectory() ? files(join(dir, f)) : /\.tsx?$/.test(f) ? [join(dir, f)] : []));

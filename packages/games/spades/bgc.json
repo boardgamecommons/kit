@@ -1,7 +1,7 @@
 {
   "id": "spades",
   "name": "Spades",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "rules": "src/index.ts",
   "ui": "ui/index.html",
   "ai": {

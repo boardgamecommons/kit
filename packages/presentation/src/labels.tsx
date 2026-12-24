@@ -1,6 +1,7 @@
 // Words on the table, as page text over the stage (table design rules, section 2).
 import { useMemo, useSyncExternalStore, type CSSProperties } from 'react';
 import { arrange } from './arrange.ts';
+import type { Hand } from './hand.ts';
 import type { Pointer } from './pointer.ts';
 import type { Label, Scene } from './scene.ts';
 
@@ -13,7 +14,23 @@ function ems(l: Label): number {
   return g.measureText(l.text).width / 97 + (l.look === 'badge' ? 1.2 : 0);
 }
 
-export function Labels({ scene, labels, pointer, textScale }: { scene: Scene; labels: Label[]; pointer: Pointer; textScale: number }) {
+/** One label. While the piece with its id is in the hand, or put down and waiting for the rules, the words go with it. */
+function Words({ scene, label: l, size, hand, hidden }: { scene: Scene; label: Label; size: number; hand: Hand; hidden: boolean }) {
+  const held = useSyncExternalStore(hand.listen, () => (hand.now()?.id === l.id ? hand.now() : null));
+  const [x, y] = held ? [l.x + held.dx, l.y + held.dy - (held.up ?? 0)] : [l.x, l.y];
+  return (
+    <span
+      className="label"
+      data-look={l.look}
+      hidden={hidden || undefined}
+      style={{ left: `${(x / scene.width) * 100}%`, top: `${(y / scene.height) * 100}%`, '--size': (size * (held?.scale ?? 1)) / scene.width, '--pull': PULL[l.align ?? 'middle'], maxWidth: l.fit && `${(l.fit / scene.width) * 100}%`, color: l.colour, '--tone': l.tone } as CSSProperties}
+    >
+      {l.text}
+    </span>
+  );
+}
+
+export function Labels({ scene, labels, pointer, hand, textScale }: { scene: Scene; labels: Label[]; pointer: Pointer; hand: Hand; textScale: number }) {
   // A preview says its own value, so the badge under it stands aside.
   const told = useSyncExternalStore(pointer.listen, () => scene.items.find((i) => i.id === pointer.id && i.preview?.value) ?? null);
   const under = (l: Label) => told && l.look === 'badge' && l.x > told.x && l.x < told.x + told.w && l.y > told.y && l.y < told.y + told.h;
@@ -23,15 +40,7 @@ export function Labels({ scene, labels, pointer, textScale }: { scene: Scene; la
   return (
     <div className="labels" aria-hidden="true">
       {placed.map((l) => (
-        <span
-          key={l.id}
-          className="label"
-          data-look={l.look}
-          hidden={under(l) || undefined}
-          style={{ left: `${(l.x / scene.width) * 100}%`, top: `${(l.y / scene.height) * 100}%`, '--size': l.size / scene.width, '--pull': PULL[l.align ?? 'middle'], maxWidth: l.fit && `${(l.fit / scene.width) * 100}%`, color: l.colour, '--tone': l.tone } as CSSProperties}
-        >
-          {l.text}
-        </span>
+        <Words key={l.id} scene={scene} label={l} size={l.size} hand={hand} hidden={Boolean(under(l))} />
       ))}
     </div>
   );

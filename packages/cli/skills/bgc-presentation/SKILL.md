@@ -60,12 +60,15 @@ animation code and no PixiJS code.
   clear of every face-up card, space, score and name. `perform(seat, 'laugh')` asks for something more. A game whose seats have
   portraits of their own leaves `figures` out. A figure's `tone` is that seat's colour in this game, and the panels around the table take it too.
 - Lay hands out with `handLayout`, boards with `hexLayout`.
-- **A card game for three or four** starts from `cardTable(narrow, { players, auction, open })` with `trickItems` and `cardArt`. `bidBox` lays out an
+- **A card game for three to seven** starts from `cardTable(narrow, { players, auction, open })` with `trickItems` and `cardArt`. From five up the
+  cards of a trick are smaller than your own: set the Scene's `card` to the table's `played`. `turned` is the place of a card turned up for trumps, and
+  `auction` and `open` are for three or four. `bidBox` lays out an
   auction, up to seven bids across and five down, `wonBid` keeps the winning bid by its bidder, `kittyItem` is the kitty face down, and `openHand` a
   hand laid face up. In a doubled pack, name the cards of a hand with `copies` and give `trickItems` its `left`. `pairPlates` puts two pairs' scores
   in the corners. When the last trick deals the next hand, show that trick from the log first, as `packages/games/euchre/ui/hold.ts` does.
 - Words in a colour of their own on the bare table take `tone`, not `colour`: high contrast then draws them in the page's ink.
-- Words printed on a small piece take `within`, the room they have: enlarged text then grows only that far and stays on its piece.
+- Words printed on a piece take the piece's `id`, so they go with it when it is dragged. On a small one they also take `within`, the
+  room they have: enlarged text then grows only that far and stays on its piece.
 
 ## Help the player decide
 

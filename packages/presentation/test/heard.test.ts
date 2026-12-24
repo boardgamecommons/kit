@@ -54,6 +54,7 @@ const GAMES = [
   { game: 'euchre', seats: 4, moves: 4, said: /Bot \d (passed|ordered up|named|played \w+ of) ?(clubs|diamonds|spades|hearts)?/ },
   { game: 'dominoes', seats: 2, moves: 4, said: /Bot 1 (played the (double )?\d|drew a tile)/ },
   { game: 'cribbage', seats: 2, moves: 4, said: /Bot 1 played \w+ of (clubs|diamonds|spades|hearts)/ },
+  { game: 'oh-hell', seats: 7, moves: 4, said: /Bot \d played \w+ of (clubs|diamonds|spades|hearts)/ },
 ] as const;
 
 test('every Reference game plays by keyboard alone, keeps the keyboard on the board, and says each rival’s move', { timeout: 240_000 }, async () => {

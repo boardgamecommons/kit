@@ -118,6 +118,7 @@ export interface Item {
 /** Words on the table: names, counts, scores. They are page text over the stage, so they stay sharp and follow the player's text size.
  * Screen readers read the items' own labels, not these. */
 export interface Label {
+  /** Give words printed on a piece the id of that piece: they then go with it while a player drags it. */
   id: string;
   x: number;
   y: number;

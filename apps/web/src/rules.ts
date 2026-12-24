@@ -431,6 +431,34 @@ export const SHELL_RULEBOOKS: Record<string, GameRulebook> = {
       },
     ],
   },
+  'oh-hell': {
+    gameId: 'oh-hell',
+    title: 'Oh Hell',
+    seats: '3 to 7 players',
+    listed: false,
+    sections: [
+      { id: 'overview', label: 'Overview', badge: '3–7P', summary: 'Say how many tricks you will take, then take exactly that many.' },
+      { id: 'roles-setup', label: 'Roles & Setup', summary: 'Everyone plays alone. The number of cards dealt changes each hand, and one card is turned up to name trumps.' },
+      {
+        id: 'turn-phases',
+        label: 'Turn Phases',
+        summary: 'Deal, bid once each, play every trick, then score.',
+        steps: ['Bid from 0 to the number of cards you hold. The player to the dealer’s left bids first and leads first.', 'Follow the suit led if you can. The highest trump takes the trick, or the highest card of the suit led.', 'Score each player’s tricks against their own bid.'],
+        footnote: 'The dealer may not bid what would make the bids add up to the number of tricks, unless the table turns that off.',
+      },
+      { id: 'actions', label: 'Actions', summary: 'Bid, or play one legal card on your turn.' },
+      {
+        id: 'win-conditions',
+        label: 'Win Conditions',
+        badge: 'Core',
+        summary: 'The most points after the last hand wins. Players level at the top share the win.',
+        bullets: [
+          { term: 'Bid exactly', text: '10, plus your bid.' },
+          { term: 'Bid missed', text: 'Nothing. A table may instead give 1 for each trick taken, or take 1 for each trick over or under.' },
+        ],
+      },
+    ],
+  },
   cribbage: {
     gameId: 'cribbage',
     title: 'Cribbage',
