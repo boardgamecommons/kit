@@ -157,7 +157,8 @@ another. A screen ignores a name that isn't on its own table, and forgets a hand
 are hidden, `offline` when none is connected. Everyone else is here, but for someone who joined a moment ago and has yet to open the table. It goes to all on a change, and on connect only when there is somebody to
 name. A page says `{t: 'presence', status: 'here' | 'away'}` when it is shown or hidden. A bot's seat has no presence, whatever was
 last said of it. A reload is a moment offline, and a phone that loses its signal is offline only once its connection is given up.
-Past 8 changes in 10 seconds from one seat, the table is told only how it stands, every 2 seconds.
+Send it no more than every 2 seconds, and last what is true. Past 6 changes in 5 seconds from one seat, the table hears how it stands only
+with the next message from anyone once those seconds have passed.
 
 **Figures.** `figures: {seat: figure}` stands beside `seatNames` on a frame and a lobby, with only the seats whose player chose, and is left
 out when nobody has. `figureOf` gives the figure for any seat. A player chooses when joining, or later with `{t: 'figure', figure}`, up to 5 times

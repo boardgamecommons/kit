@@ -7,10 +7,11 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { connect } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
-import type { Frame, ServerMessage } from '@boardgamecommons/core';
+import { FIGURE_IDS, type Frame, type ServerMessage } from '@boardgamecommons/core';
 import { bundleGame } from '../../cli/src/bundle.ts';
 import { startStack } from '../src/stack.ts';
 
+const [ONE, TWO] = FIGURE_IDS;
 const root = resolve(import.meta.dirname, '../../..');
 const dataDir = mkdtempSync(join(tmpdir(), 'bgc-hands-'));
 let stack: Awaited<ReturnType<typeof startStack>>;
@@ -186,34 +187,34 @@ test('a hidden page is away and a closed one is offline, and one page on show is
 });
 
 test('a figure is chosen when joining or during play, shows to everyone, and survives a restart', async () => {
-  const { tableId, seats } = await table([{ figure: 'grumble' }]);
+  const { tableId, seats } = await table([{ figure: ONE }]);
   const a = page(tableId, seats[0].token);
-  assert.deepEqual((await a.next('lobby')).lobby.figures, { s0: 'grumble' });
-  a.say({ t: 'figure', figure: 'zip' });
-  assert.deepEqual((await a.next('lobby')).lobby.figures, { s0: 'zip' });
+  assert.deepEqual((await a.next('lobby')).lobby.figures, { s0: ONE });
+  a.say({ t: 'figure', figure: TWO });
+  assert.deepEqual((await a.next('lobby')).lobby.figures, { s0: TWO });
   const joined = await call('POST', `/tables/${tableId}/join`, { nickname: 'P1', figure: 'from-a-later-kit' });
   assert.equal(joined.status, 200, 'an unknown figure keeps nobody out');
-  assert.deepEqual((await a.next('frame')).frame.figures, { s0: 'zip' });
+  assert.deepEqual((await a.next('frame')).frame.figures, { s0: TWO });
   const b = page(tableId, joined.body.token);
   await b.next('frame');
   b.say({ t: 'figure', figure: 'constructor' });
   assert.match((await b.next('error')).error, /figures/);
-  b.say({ t: 'figure', figure: 'peg' });
-  assert.deepEqual((await a.next('frame')).frame.figures, { s0: 'zip', s1: 'peg' });
+  b.say({ t: 'figure', figure: ONE });
+  assert.deepEqual((await a.next('frame')).frame.figures, { s0: TWO, s1: ONE });
   const shown = async () => ((await call('GET', `/tables/${tableId}/public-frame`)).body as Frame).figures;
-  assert.deepEqual(await shown(), { s0: 'zip', s1: 'peg' });
+  assert.deepEqual(await shown(), { s0: TWO, s1: ONE });
   await stack.restart();
-  assert.deepEqual(await shown(), { s0: 'zip', s1: 'peg' });
+  assert.deepEqual(await shown(), { s0: TWO, s1: ONE });
 
   assert.equal((await call('POST', `/tables/${tableId}/forget`, { token: seats[0].token })).status, 200);
-  assert.deepEqual(await shown(), { s1: 'peg' }, 'a removed name takes the figure with it');
+  assert.deepEqual(await shown(), { s1: ONE }, 'a removed name takes the figure with it');
   assert.equal((await call('POST', `/tables/${tableId}/leave`, { token: joined.body.token })).status, 200);
   assert.equal(await shown(), undefined, 'the bot that took the seat did not choose one');
 });
 
 test('changing figure over and over is slowed down', async () => {
   const { a } = await seated();
-  for (const figure of ['bit', 'peg', 'bit', 'peg', 'bit', 'peg']) a.say({ t: 'figure', figure });
+  for (const figure of [ONE, TWO, ONE, TWO, ONE, TWO]) a.say({ t: 'figure', figure });
   assert.match((await a.next('error')).error, /Wait a moment/);
 });
 
@@ -223,7 +224,7 @@ test('a player whose seat was passed on can’t play, talk or be seen, even on a
   assert.equal((await call('POST', `/tables/${tableId}/seats/s1/reissue`, { token: seats[0].token })).status, 200);
   await old.closed();
   b.ws.close();
-  const said = ['nobody should read this', 'peg'];
+  const said = ['nobody should read this', ONE];
   for (const msg of [{ t: 'touch', at: { x: 0, y: 0 } }, { t: 'wave' }, { t: 'presence', status: 'away' }, { t: 'figure', figure: said[1] }, { t: 'chat', text: said[0], clientMessageId: 'c1' }, { t: 'reaction', reaction: 'clap' }, { t: 'undo' }, { t: 'abandon' }]) old.say(msg);
   for (let i = 0; i < 40; i++) old.say({ t: 'move', move: { q: i % 5, r: Math.floor(i / 5) }, clientMoveId: `old-${i}` });
   await new Promise((done) => setTimeout(done, 500));
@@ -243,10 +244,10 @@ test('a page that keeps saying it is hidden and shown is told to nobody more tha
   for (let i = 0; i < 100; i++) b.say({ t: 'presence', status: i % 2 ? 'here' : 'away' });
   b.say({ t: 'presence', status: 'away' });
   await b.settled();
-  await new Promise((done) => setTimeout(done, 2500));
-  await a.settled();
+  await new Promise((done) => setTimeout(done, 5100));
+  await a.settled(); // any message will do
   const told = a.inbox.filter((m) => m.t === 'presence');
-  assert.ok(told.length <= 9, `${told.length} were sent`);
+  assert.ok(told.length <= 7, `${told.length} were sent`);
   assert.deepEqual(told.at(-1), { t: 'presence', absent: { s1: 'away' } });
 });
 
