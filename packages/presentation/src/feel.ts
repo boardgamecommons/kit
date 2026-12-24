@@ -67,6 +67,11 @@ function hear(m: Moment, of: Stuff, hard: number): void {
   if (m === 'their-wave') return brush(a, t, 150, 1300, 0.7, 0.07), brush(a, t + 0.2, 150, 1700, 0.7, 0.07);
   // Bone on wood: quick taps that slow down as the dice do.
   if (m === 'roll') return [0, 0.07, 0.16, 0.3, 0.45, 0.56].forEach((d, i) => (knock(a, t + d, 30, 1500 - (i % 3) * 230, 0.12 - i * 0.012), knock(a, t + d, 50, 210, 0.16 - i * 0.018)));
+  // Turned hardwood: a dry, bright click, sharper the harder two discs meet. A peg has rubber on it, and a hole gives back a hollow note.
+  if (m === 'clack') return knock(a, t, 42, 2050 + 500 * hard, 0.16 * hard), knock(a, t, 24, 3300, 0.09 * hard), brush(a, t, 14, 3000, 0.9, 0.16 * hard);
+  if (m === 'post') return knock(a, t, 70, 620, 0.2 * hard), brush(a, t, 20, 1500, 0.8, 0.12 * hard);
+  if (m === 'sink') return knock(a, t, 160, 260, 0.34), knock(a, t + 0.05, 90, 980, 0.12), knock(a, t + 0.11, 60, 840, 0.06);
+  if (m === 'ditch') return knock(a, t, 110, 210, 0.2 * hard), brush(a, t, 120, 700, 0.6, 0.14 * hard), knock(a, t + 0.07, 50, 1300, 0.05 * hard);
   if (of === 'card') {
     if (m === 'lift') brush(a, t, 60, 3200, 0.9, 0.1);
     else if (m === 'tick') brush(a, t, 16, 2600, 1.4, 0.09);
@@ -84,7 +89,7 @@ const TICK_GAP = 70;
 let ticked = -Infinity;
 
 /** Plays one moment: its sound, unless the table is muted, and its vibration, where the browser has one and the player has not turned it
- * off. `hard` is how firmly a piece came down, about 0.6 to 1.4. */
+ * off. `hard` is how firmly a piece came down or two met, about 0.6 to 1.4; under 0.3 is heard and not felt. */
 export function feel(m: Moment, of: Stuff = 'card', hard = 1): void {
   if (m === 'tick') {
     const now = performance.now();
@@ -92,6 +97,7 @@ export function feel(m: Moment, of: Stuff = 'card', hard = 1): void {
     ticked = now;
   }
   hear(m, of, hard);
+  if (hard < 0.3) return;
   const p = pulses(m, document.documentElement.dataset.vibration);
   // The browser ignores this until the player has finished one touch inside the frame, and some never vibrate at all.
   if (p) navigator.vibrate?.(p);

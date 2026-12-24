@@ -45,6 +45,10 @@ animation code and no PixiJS code.
   `socket`, `frame`, `outline`, and `p.material('felt' | 'walnut' | 'slate' | ...)`.
 - **Dice** roll themselves. Give the item `face: d.value` and `rolled: d.rolls` from tabletop's `dice`, a `height` of 3, and paint it with `die`. When
   `rolled` changes the die tumbles, sounds, and comes to rest on `face`. With motion off it is simply there. Say the value in the `label`.
+- **A move that takes a while to watch**, such as discs sliding to rest, is shown in steps. Have the rules work out the whole of it, keep in the
+  state what the move started from, and give `mount()` `useExtra: (msg) => useShown(msg, steps)`, where `steps(next, prev)` names each step and how long
+  it lasts. The model gets the step as its `extra`. A piece with a `track` follows that path by the clock. Set the Scene's `shownTo` to the `seq` shown to
+  the end, and the result waits for it. A quick bot's next move waits its turn, and with motion off everything is simply there.
 - `height` says how thick a piece is (0 printed on the table, 1 a card, 3 a chunky stone). `cut` gives a figure or a round
   piece a shadow of its own shape.
 - **Give every player a figure.** The Scene's `figures` says where each seat's character stands: its feet at `x, y`, and a `size`. The Kit draws
@@ -110,6 +114,10 @@ finished board reads well with no seat of its own.
   - For a move made in steps, such as several pieces and one Confirm, each place's `select` holds the steps so far and only
     the last place has the `move` too. Where a tap and a drag on the same place mean different things, `lifts` is the
     `select` that picking up from it chooses.
+- **A move that taps and drags can't make**, such as a flick that is pulled back and let go, gets a layer of its own: `Over` in `mount()`. It is drawn over
+  the stage on both renderers, gets `propose` and `choose`, and marks what takes the finger with `data-play`. It needs a way by taps and a way by
+  keyboard too, such as `role="slider"` controls. Crokinole's `ui/aim.tsx` has all three. When there are too many such moves to list, the rules
+  say which are allowed with `allowsMove`, and the shell sends one that isn't listed without asking for Confirm.
 - The game frame's CSP has no `unsafe-eval`, no `connect-src` and no `media-src`:
   - never `fetch` a picture: `p.image('../assets/a.webp')` gives it, or null until it arrives, and the piece is painted
     again then;
