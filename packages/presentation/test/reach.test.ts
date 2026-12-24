@@ -8,10 +8,10 @@ import type { Item } from '../src/scene.ts';
 import { towards } from '../src/keys.ts';
 
 const WAYS: [number, number][] = [[-1, 0], [1, 0], [0, -1], [0, 1]];
-const GAMES = [{ name: 'hex', seats: 2 }, { name: 'terraces', seats: 2 }, { name: 'reversi', seats: 2 }, { name: 'go', seats: 2, options: { size: 'small' } }, { name: 'hearts', seats: 4 }];
+const GAMES = [{ name: 'hex', seats: 2 }, { name: 'terraces', seats: 2 }, { name: 'reversi', seats: 2 }, { name: 'backgammon', seats: 2, options: { cube: true } }, { name: 'go', seats: 2, options: { size: 'small' } }, { name: 'hearts', seats: 4 }, { name: 'spades', seats: 4 }, { name: 'cribbage', seats: 2 }, { name: 'cribbage', seats: 4, options: { muggins: true } }];
 
 for (const { name, seats, options = {} } of GAMES)
-  test(`the arrow keys reach every legal move of ${name} from anywhere, through whole games`, async () => {
+  test(`the arrow keys reach every legal move of ${name} for ${seats} from anywhere, through whole games`, async () => {
     const games = new URL(`../../games/${name}/`, import.meta.url);
     const game: Game<any, any> = (await import(new URL('src/index.ts', games).href)).default;
     const { model } = await loadUi(new URL('ui/model.ts', games).pathname);

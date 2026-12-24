@@ -2,8 +2,8 @@
 // easy: normal's play with slips. normal: one-trick card sense. hard: deals the unseen cards out many ways that fit what
 // has been played, plays each one on, and takes the card that costs least on average.
 import type { BotDifficulty, Rng } from '@boardgamecommons/core';
+import { playingCards, tricks, type Play } from '@boardgamecommons/tabletop';
 
-export type Play = { seat: string; card: string };
 export type Seen = {
   seats: string[];
   phase: 'pass' | 'play' | 'over';
@@ -20,13 +20,10 @@ export type Seen = {
 export type BotMove = { kind: 'play'; card: string } | { kind: 'pass'; card: string } | { kind: 'pass'; cards: [string, string, string] };
 
 // A card is suit * 13 + rank, and a hand is four 13-bit rank masks, so a deal can be played out in a few microseconds.
-const SUITS = 'CDSH';
-const RANKS = ['2', '3', '4', '5', '6', '7', '8', '9', '10', 'J', 'Q', 'K', 'A'];
+const { number: id, at: nameOf, masks } = playingCards;
 const [S, H] = [2, 3];
 const Q = 10;
 const QS = S * 13 + Q;
-const id = (card: string) => SUITS.indexOf(card.slice(-1)) * 13 + RANKS.indexOf(card.slice(0, -1));
-const nameOf = (c: number) => RANKS[c % 13] + SUITS[Math.floor(c / 13)];
 const high = (mask: number) => 31 - Math.clz32(mask);
 const low = (mask: number) => high(mask & -mask);
 const points = (c: number) => (c >= H * 13 ? 1 : c === QS ? 13 : 0);
@@ -115,40 +112,6 @@ function playOut(t: Table, leader: number, trick: Trick, best: number, taken: nu
 /** What a finished hand costs `me`: its own points, less a share of what the others took. */
 const cost = (end: number[], me: number) => end[me] - (end[0] + end[1] + end[2] + end[3] - end[me]) / 3;
 
-/** Deals `cards` to the other seats at random, never giving a seat a suit it has shown it is out of. */
-function dealUnseen(cards: number[], room: number[], isOut: boolean[], rng: Rng): Int32Array {
-  const freedom = (c: number) => room.reduce((n, r, s) => n + (r > 0 && !isOut[s * 4 + Math.floor(c / 13)] ? 1 : 0), 0);
-  const order = rng.shuffle(cards).map((c) => ({ c, f: freedom(c) })).sort((a, b) => a.f - b.f);
-  let hands = new Int32Array(16);
-  for (let attempt = 0; attempt < 12; attempt++) {
-    hands = new Int32Array(16);
-    const left = [...room];
-    let stuck = false;
-    for (const { c } of order) {
-      const suit = Math.floor(c / 13);
-      // The last attempt ignores the voids, so there is always a deal to think about.
-      const fits = (s: number) => left[s] > 0 && (attempt === 11 || !isOut[s * 4 + suit]);
-      let total = 0;
-      for (let s = 0; s < 4; s++) if (fits(s)) total += left[s];
-      if (!total) {
-        stuck = true;
-        break;
-      }
-      let at = rng.int(total);
-      for (let s = 0; s < 4; s++) {
-        if (!fits(s)) continue;
-        at -= left[s];
-        if (at >= 0) continue;
-        hands[s * 4 + suit] |= 1 << (c % 13);
-        left[s]--;
-        break;
-      }
-    }
-    if (!stuck) return hands;
-  }
-  return hands;
-}
-
 /** How much a seat wants rid of a card before play. */
 function danger(c: number, counts: number[], voids: boolean): number {
   const suit = Math.floor(c / 13);
@@ -166,16 +129,6 @@ function byDanger(cards: number[], voids: boolean): number[] {
   return [...cards].sort((a, b) => danger(b, counts, voids) - danger(a, counts, voids) || a - b);
 }
 
-const masks = (cards: number[]) => {
-  const out = [0, 0, 0, 0];
-  for (const c of cards) out[Math.floor(c / 13)] |= 1 << (c % 13);
-  return out;
-};
-const cardsOf = (hands: Int32Array, seat: number) => {
-  const out: number[] = [];
-  for (let s = 0; s < 4; s++) for (let m = hands[seat * 4 + s]; m; m &= m - 1) out.push(s * 13 + low(m));
-  return out;
-};
 const everyCard = Array.from({ length: 52 }, (_, c) => c);
 
 /** Tries the likeliest passes against imagined deals in which every other seat passes its own trouble. */
@@ -183,8 +136,8 @@ function thinkPass(v: Seen, me: number, mine: number[], rng: Rng): number[] {
   const pool = byDanger(mine, true).slice(0, PASS_CHOICES);
   const unseen = everyCard.filter((c) => !mine.includes(c));
   const deals = Array.from({ length: PASS_DEALS }, () => {
-    const hands = dealUnseen(unseen, [0, 1, 2, 3].map((s) => (s === me ? 0 : 13)), Array(16).fill(false), rng);
-    return [0, 1, 2, 3].map((s) => (s === me ? [] : byDanger(cardsOf(hands, s), false)));
+    const hands = tricks.dealUnseen(unseen, [0, 1, 2, 3].map((s) => (s === me ? 0 : 13)), () => true, rng);
+    return hands.map((cards) => byDanger(cards, false));
   });
   let [best, bestCost] = [pool.slice(0, 3), Infinity];
   for (let i = 0; i < pool.length; i++)
@@ -233,7 +186,7 @@ function thinkPlay(v: Seen, me: number, mine: number[], legal: number[], table: 
   const leader = (me - trick.count + 4) % 4;
   const totals = legal.map(() => 0);
   for (let d = 0; d < PLAY_DEALS; d++) {
-    const deal = dealUnseen(unseen, room, isOut, rng);
+    const deal = new Int32Array(tricks.dealUnseen(unseen, room, (s, c) => !isOut[s * 4 + Math.floor(c / 13)], rng).flatMap(masks));
     deal.set(masks(mine), me * 4);
     legal.forEach((card, i) => {
       totals[i] += cost(playOut({ ...table, hands: deal.slice() }, leader, { ...trick }, winning, [...taken], card), me);
