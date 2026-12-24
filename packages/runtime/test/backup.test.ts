@@ -42,8 +42,14 @@ async function playOn(stack: Stack, game: Game, moves: number) {
     const at = now.findIndex((f) => f.legalMoves.length > 0);
     assert.ok(at >= 0, `${game.name}: somebody can move`);
     seats[at].send({ t: 'move', move: now[at].legalMoves[0], clientMoveId: `on-${now[at].seq}` });
-    const { seq } = await seats[at].frameAtLeast(now[at].seq + 1);
-    now = await Promise.all(seats.map((s) => s.frameAtLeast(seq)));
+    // Bots' moves come one frame each, with nothing to play until the last.
+    let { seq } = now[at];
+    do {
+      ({ seq } = await seats[at].frameAtLeast(seq + 1));
+      now = await Promise.all(seats.map((s) => s.frameAtLeast(seq)));
+      seq = Math.max(...now.map((f) => f.seq));
+      now = await Promise.all(seats.map((s) => s.frameAtLeast(seq)));
+    } while (!now.some((f) => f.legalMoves.length > 0 || f.outcome));
     history.push(now.map(shown));
   }
   for (const seat of seats) seat.close();

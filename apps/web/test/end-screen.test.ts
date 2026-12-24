@@ -37,10 +37,15 @@ async function playOut(stack: Stack, tableId: string, tokens: string[]) {
   const frames = await Promise.all(seats.map((s) => s.connect()));
   for (let n = 0; !frames[0].outcome; n++) {
     assert.ok(n < 600, 'the match ended');
-    const i = frames.findIndex((f) => f.activeSeats.includes(f.seat!));
+    const i = frames.findIndex((f) => f.legalMoves.length > 0);
     seats[i].send({ t: 'move', move: frames[i].legalMoves[(n * 7) % frames[i].legalMoves.length], clientMoveId: `m${n}` });
-    const seq = frames[i].seq + 1;
-    await Promise.all(seats.map(async (s, k) => (frames[k] = await s.frameAtLeast(seq, 30_000))));
+    // Bots' moves come one frame each, with nothing to play until the last.
+    let { seq } = frames[i];
+    do {
+      seq++;
+      await Promise.all(seats.map(async (s, k) => (frames[k] = await s.frameAtLeast(seq, 30_000))));
+      seq = Math.max(...frames.map((f) => f.seq));
+    } while (!frames.some((f) => f.legalMoves.length > 0 || f.outcome));
   }
   for (const s of seats) s.close();
   return frames[0];

@@ -110,8 +110,19 @@ test('a lesson keeps its place, refuses other moves with a reason, and can be sk
       assert.equal(await panel(page).getAttribute('data-step'), '2');
       await page.getByTestId('lesson-show').click();
       await cell('3,3').press('Enter');
+      // The answer to a move comes with it: a lesson has no pause before the other player's move, as a table with bots has.
+      await page.evaluate(() => {
+        const view = document.querySelector('[data-testid=seat-view]')!;
+        const seqs: number[] = ((window as any).__seqs = [Number(view.getAttribute('data-seq'))]);
+        new MutationObserver(() => {
+          const seq = Number(view.getAttribute('data-seq'));
+          if (seq > seqs.at(-1)!) seqs.push(seq);
+        }).observe(view, { attributes: true, attributeFilter: ['data-seq'] });
+      });
       await cell('3,3').press('Enter');
       await onStep(page, 3);
+      await page.waitForFunction(() => (window as any).__seqs.at(-1) >= 3);
+      assert.deepEqual(await page.evaluate(() => (window as any).__seqs), [1, 3]);
       await cell('3,3').press('Enter');
       await page.getByTestId('message').getByText('That cell is already taken. Stones never move.').waitFor();
 
