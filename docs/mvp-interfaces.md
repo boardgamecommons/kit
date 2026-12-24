@@ -292,7 +292,8 @@ Playtest analytics (R-6, ADR 0003):
   - `metric-abandonment` (with `data-rate`)
   - `metric-length` (with `data-avg-moves`, `data-median-moves`, `data-avg-seconds`, `data-median-seconds`)
   - `seat-win-rate`, `feedback-summary`, `feedback-entry`
-- When the match is over, the table page shows `feedback-form`, `feedback-rating`, `feedback-comment` and `feedback-submit`, then `feedback-sent`.
+- When the match is over, the table page shows `feedback-form`, `feedback-rating`, `feedback-comment` and `feedback-submit`, then `feedback-sent`. The
+  rating starts unset, and `feedback-submit` is disabled until one is chosen.
 
 ## Shell (under `shellUrl`) and game frame (under `sandboxUrl`)
 

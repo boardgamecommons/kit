@@ -3089,7 +3089,7 @@ function BugReport({ tableId, token, seq, revoked }: { tableId: string; token: s
 
 /** End-of-match feedback (R-6): one rating per seat, shown once the game is over. */
 function Feedback({ tableId, token, compact, rated, onRated }: { tableId: string; token: string; compact?: boolean; rated?: boolean; onRated?: () => void }) {
-  const [rating, setRating] = useState('5');
+  const [rating, setRating] = useState(''); // starts unset, so pressing send alone never gives a score
   const [comment, setComment] = useState('');
   const [state, setState] = useState<'open' | 'busy' | 'sent'>(rated ? 'sent' : 'open');
   const [error, setError] = useState('');
@@ -3114,11 +3114,12 @@ function Feedback({ tableId, token, compact, rated, onRated }: { tableId: string
       <h3>Rate this game</h3>
       <label htmlFor="feedback-rating">Rating</label>
       <select id="feedback-rating" data-testid="feedback-rating" value={rating} onChange={(e) => setRating(e.target.value)}>
+        <option value="" disabled>Choose</option>
         {['5 – loved it', '4', '3', '2', '1 – did not enjoy it'].map((t) => <option key={t} value={t[0]}>{t}</option>)}
       </select>
       <label htmlFor="feedback-comment">Comment for the creator (optional)</label>
       <textarea id="feedback-comment" data-testid="feedback-comment" maxLength={1000} rows={compact ? 2 : 3} value={comment} onChange={(e) => setComment(e.target.value)} />
-      <button className="primary" data-testid="feedback-submit" disabled={state === 'busy'}>Send rating</button>
+      <button className="primary" data-testid="feedback-submit" disabled={!rating || state === 'busy'}>Send rating</button>
       {error && <p className="msg" role="alert">{error}</p>}
     </form>
   );
