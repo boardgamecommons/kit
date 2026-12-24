@@ -11,8 +11,9 @@ import game from '../src/index.ts';
 const [{ model }, { touch }] = await Promise.all(['model', 'touch'].map((f) => loadUi(join(import.meta.dirname, `../ui/${f}.ts`))));
 
 test('No card in a Hearts hand, and no card chosen to pass or play, is ever shared by touching it', async () => {
-  const { told, looked, shared } = await touched({ game, players: 4, seed: 'touch-1', model, touch, secret: (i) => i.id.startsWith('hand:'), moves: 70 });
+  const { told, looked, shared, unread } = await touched({ game, players: 4, seed: 'touch-1', model, touch, secret: (i) => i.id.startsWith('hand:'), moves: 70 });
   assert.deepEqual(told.slice(0, 5), []);
+  assert.deepEqual([...unread], [], 'a room passes on every name');
   assert.ok(looked > 1000, `only ${looked} things pressed`);
   assert.deepEqual([...shared].sort(), ['seat', 'taken', 'trick']);
 });

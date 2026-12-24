@@ -35,8 +35,9 @@ const muggins = { ...game, setup: (o: Parameters<typeof game.setup>[0]) => game.
 for (const n of [2, 3, 4])
   test(`with ${n} players, no card in a hand, throw, claim or answer is ever shared by touching it`, async () => {
     const secret = (i: { id: string }) => /^(hand|number|tab):|^deck$/.test(i.id);
-    const { told, looked, shared } = await touched({ game: muggins, players: n, seed: 'touch-1', model, touch, secret, moves: 45 });
+    const { told, looked, shared, unread } = await touched({ game: muggins, players: n, seed: 'touch-1', model, touch, secret, moves: 45 });
     assert.deepEqual(told.slice(0, 5), []);
+  assert.deepEqual([...unread], [], 'a room passes on every name');
     assert.ok(looked > 300, `only ${looked} things pressed`);
     assert.ok(shared.has('pile') && shared.has('seat') && shared.has('board'), [...shared].join());
     assert.ok(![...shared].some((s) => ['hand', 'number', 'shown', 'tab'].includes(s)), [...shared].join());

@@ -73,8 +73,9 @@ test('every card a player may not see is a secret the leak check looks for', asy
 });
 
 test('no card in a hand, no call and not the card turned up is ever shared by touching it', async () => {
-  const { told, looked, shared } = await touched({ game, players: 4, seed: 'touch-1', model, touch, secret: (i) => /^(hand:|turned$)/.test(i.id) || (i.kind === 'kitty' && i.w > 60) || (i.kind === 'call' && i.id !== 'bid'), moves: 70 });
+  const { told, looked, shared, unread } = await touched({ game, players: 4, seed: 'touch-1', model, touch, secret: (i) => /^(hand:|turned$)/.test(i.id) || (i.kind === 'kitty' && i.w > 60) || (i.kind === 'call' && i.id !== 'bid'), moves: 70 });
   assert.deepEqual(told.slice(0, 5), []);
+  assert.deepEqual([...unread], [], 'a room passes on every name');
   assert.ok(looked > 500, `only ${looked} things pressed`);
   assert.deepEqual([...shared].sort(), ['bid', 'dealer', 'kitty', 'pair', 'seat', 'taken', 'trick'].filter((k) => shared.has(k)));
   for (const kind of ['pair', 'seat', 'taken', 'trick']) assert.ok(shared.has(kind), kind);

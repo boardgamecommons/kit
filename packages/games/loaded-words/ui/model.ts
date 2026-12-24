@@ -6,6 +6,10 @@ import type { Move, Result, Tip, View } from '../src/index.ts';
 import { POINTS, TARGET, TEAMS } from '../src/score.ts';
 
 export type Team = (typeof TEAMS)[number];
+/** What a team and its scales are called on every player's screen: a room passes on only a name with numbers in it. */
+export const plateOf = (team: Team) => `team:${TEAMS.indexOf(team)}`;
+const scaleOf = (team: Team, row: number) => `scale:${TEAMS.indexOf(team)},${row}`;
+
 export type Thing =
   /** A word on the table. `votes` are the tokens each team has put on it, and `off` says which teams have tried it. */
   | (Item & { kind: 'word'; word: string; mark: boolean; open: boolean; votes: [number, number]; off: [boolean, boolean] })
@@ -76,7 +80,7 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean, local: str
     const side = v.sides[team];
     const seats = v.seats.filter((s) => v.teams[s] === team);
     const said = lastWords(v.last?.[team]);
-    items.push({ id: `team:${team}`, kind: 'team', team, x, y: col.head.y, w: col.w, h: col.head.h, active: false, label: `${team}: ${pts(v.scores[team])} of ${TARGET}${said ? `. Last round: ${v.last![team].right ? `named ${v.last![team].named} for ${pts(v.last![team].points)}` : `named ${v.last![team].named}, wrong${v.last![team].word ? `; it was ${v.last![team].word}` : ''}`}` : ''}` });
+    items.push({ id: plateOf(team), kind: 'team', team, x, y: col.head.y, w: col.w, h: col.head.h, active: false, label: `${team}: ${pts(v.scores[team])} of ${TARGET}${said ? `. Last round: ${v.last![team].right ? `named ${v.last![team].named} for ${pts(v.last![team].points)}` : `named ${v.last![team].named}, wrong${v.last![team].word ? `; it was ${v.last![team].word}` : ''}`}` : ''}` });
     const at = narrow ? { name: 13, y: 15, second: 34 } : { name: 28, y: 35, second: 67 };
     labels.push(
       { id: `team:${team}`, x: x + (narrow ? 26 : 50), y: at.y, text: team, size: narrow ? 16 : 28, align: 'start', look: 'strong' },
@@ -94,13 +98,13 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean, local: str
       const answer = done?.answer ?? (trying ? (c.picked.word ?? null) : null);
       const tip = done?.tip ?? (trying && c.whole ? c.picked.tip! : 0);
       const lean = tip;
-      items.push({ id: `scale:${team}:${row}`, kind: 'scale', team, x, y, w: col.w, h: col.scale.h, lean, live, points: POINTS[row], target: false, label: done ? `${team}, weighing ${row + 1}: ${weighed(done.load, done.answer, done.tip)}` : live ? `${team}, weighing ${row + 1}, for ${pts(POINTS[row])}: ${load ? `loaded with ${load}` : 'empty'}` : `${team}, weighing ${row + 1}, for ${pts(POINTS[row])}` });
+      items.push({ id: scaleOf(team, row), kind: 'scale', team, x, y, w: col.w, h: col.scale.h, lean, live, points: POINTS[row], target: false, label: done ? `${team}, weighing ${row + 1}: ${weighed(done.load, done.answer, done.tip)}` : live ? `${team}, weighing ${row + 1}, for ${pts(POINTS[row])}: ${load ? `loaded with ${load}` : 'empty'}` : `${team}, weighing ${row + 1}, for ${pts(POINTS[row])}` });
       const slip = narrow ? { w: 82, h: 28 } : { w: 126, h: 46 };
       const drop = (narrow ? 5 : 10) * lean;
       [load, answer].forEach((word, pan) => {
         if (!word) return;
         const middle = x + (pan ? col.w - slip.w / 2 - (narrow ? 4 : 8) : slip.w / 2 + (narrow ? 4 : 8));
-        items.push({ id: `pan:${team}:${row}:${pan}`, piece: `word:${word}`, from: `team:${pan ? team : other(team)}`, kind: 'slip', word, open: false, heavy: pan ? tip > 0 : tip < 0, own: pan ? team : other(team), x: middle - slip.w / 2, y: y + col.scale.h * 0.4 - slip.h / 2 + (pan ? drop : -drop), ...slip, label: '' });
+        items.push({ id: `pan:${team}:${row}:${pan}`, piece: `word:${word}`, from: plateOf(pan ? team : other(team)), kind: 'slip', word, open: false, heavy: pan ? tip > 0 : tip < 0, own: pan ? team : other(team), x: middle - slip.w / 2, y: y + col.scale.h * 0.4 - slip.h / 2 + (pan ? drop : -drop), ...slip, label: '' });
       });
     }
 
@@ -156,14 +160,14 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean, local: str
       const tap = loading ? { move: load, moveIndex: indexOf(f.legalMoves, load), selected: one?.kind === 'load' && one.word === word } : weighing ? c.tap('word', word) : {};
       const open = loading || weighing;
       items.push({
-        id: `tray:${word}`, piece: `word:${word}`, from: `team:${mine}`, kind: 'slip', word, open, heavy: false, own: mine, ...at, w: tray.w, h: tray.h, raise: 8,
-        ...tap, draggable: open, swing: true, onto: loading ? [`scale:${other(mine)}:${v.sides[other(mine)].weighings.length}`] : [`scale:${mine}:${v.sides[mine].weighings.length}`],
+        id: `tray:${word}`, piece: `word:${word}`, from: plateOf(mine), kind: 'slip', word, open, heavy: false, own: mine, ...at, w: tray.w, h: tray.h, raise: 8,
+        ...tap, draggable: open, swing: true, onto: loading ? [scaleOf(other(mine), v.sides[other(mine)].weighings.length)] : [scaleOf(mine, v.sides[mine].weighings.length)],
         about: loading ? 'A word that fits everything, or nothing, tells them least.' : weighing ? 'Your word goes on the other pan.' : undefined,
         label: `${word}${loading ? ', load it' : weighing ? ', answer with it' : ''}`, data: { tray: word },
       });
     });
     const target = loading ? other(mine) : weighing ? mine : null;
-    const pan = items.find((i) => i.kind === 'scale' && i.id === `scale:${target}:${target && v.sides[target].weighings.length}`);
+    const pan = items.find((i) => i.kind === 'scale' && target && i.id === scaleOf(target, v.sides[target].weighings.length));
     if (pan?.kind === 'scale') [pan.dropTarget, pan.target] = [true, true];
     if (weighing && c.picked.word) {
       const [w, h, gap, y] = narrow ? [98, 60, 6, 656] : [116, 94, 8, 462];
