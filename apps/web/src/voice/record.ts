@@ -123,7 +123,9 @@ export async function record({ onLevel, onLimit, onLost }: { onLevel: (level: nu
   meter.fftSize = wave.length;
   source.connect(meter);
   const began = performance.now();
+  const track = stream.getAudioTracks()[0];
   const timer = setInterval(() => {
+    if (track.readyState === 'ended') return onLost();
     meter.getFloatTimeDomainData(wave);
     const seconds = (performance.now() - began) / 1000;
     onLevel(Math.min(1, Math.sqrt(wave.reduce((n, x) => n + x * x, 0) / wave.length) * 7), seconds);
@@ -133,14 +135,10 @@ export async function record({ onLevel, onLimit, onLost }: { onLevel: (level: nu
     }
   }, 60);
   let over = false;
-  const track = stream.getAudioTracks()[0];
-  const lost = () => { if (!over) onLost(); };
-  track?.addEventListener('ended', lost);
   let halted: Promise<void> | null = null;
   /** Closes the microphone. Resolves once all of the sound has arrived. */
   const halt = () => (halted ??= (async () => {
     clearInterval(timer);
-    track?.removeEventListener('ended', lost);
     source.disconnect();
     if (recorder.state !== 'inactive') await new Promise<void>((done) => { recorder.onstop = () => done(); recorder.stop(); });
     restMic();

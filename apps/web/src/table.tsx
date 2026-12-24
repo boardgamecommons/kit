@@ -13,6 +13,7 @@ import { LessonPanel } from './lesson.tsx';
 import { isCapError, RecoveryPanel } from './recovery.tsx';
 import { computeSkewMs, formatCountdown, formatTurnDuration, isLowTime, notifyTurn, playTurnChime, remainingTurnMs } from './turn-clock.ts';
 import { inviteAvailability, type TableSeatInfo } from './seats.ts';
+import { useBackCloses } from './back.ts';
 import { onFrame, onKeep, posted, type Picked } from './pick.ts';
 import { createPace, type Pace } from './pace.ts';
 import { mergeFrameMessage, mergeSpectatorFrame, shouldAckMove } from './frame-sync.ts';
@@ -24,6 +25,7 @@ import { buildStandings, computeMatchResult, formatDuration, levelLabel, outcome
 import { liveTurnPhaseBadge, rulebookFor, type RuleSectionId } from './rules.ts';
 import { useModalIsolation } from './modal-shell.tsx';
 import { Tablist, TabPanel, type TabItem } from './tablist.tsx';
+import { WaitingActions, stopWaiting, useWaitingHere } from './waiting.tsx';
 import { inlineToolAriaLabel } from './tool-label.ts';
 import { ChangedOptions, optionsText } from './options.tsx';
 import { useVoiceKit } from './use-voice.ts';
@@ -75,6 +77,9 @@ function formatChatTime(ts: number): string {
 /** What a room means when it sends no chat settings. */
 const USUAL_CHAT: ChatSettings = { filter: true, filterLocked: false, reactionsOnly: false };
 
+/** How long a connection may say nothing after the page asks, before another is opened. */
+const SILENT_MS = 2500;
+
 /** The seat's live frame. A move stays unacknowledged until the log shows it or the server refuses it,
  * and is resent with the same clientMoveId on every reconnect; the room applies an id once (T-5). */
 function useSeat(
@@ -91,7 +96,7 @@ function useSeat(
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const [chatSettings, setChatSettings] = useState(USUAL_CHAT);
   const [revoked, setRevoked] = useState('');
-  const [revokedKind, setRevokedKind] = useState<'withdrawn' | 'bot_takeover' | 'closed' | null>(null);
+  const [revokedKind, setRevokedKind] = useState<'withdrawn' | 'bot_takeover' | 'released' | 'closed' | null>(null);
   const [rematch, setRematch] = useState<{ tableId: string; initiatedBy: string; swapped?: boolean } | null>(null);
   const [online, setOnline] = useState(true);
   const [absent, setAbsent] = useState<Absent>({});
@@ -161,12 +166,15 @@ function useSeat(
     setChatError('');
     const st = s.current;
     let delay = 250;
-    let timer: ReturnType<typeof setTimeout>;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    let check: ReturnType<typeof setTimeout> | undefined;
+    let heard = 0;
     const ack = () => {
       st.unacked = null;
       setBusy(false);
     };
     const open = () => {
+      timer = undefined;
       const ws = openSocket(tableId, token);
       st.ws = ws;
       let opened = false;
@@ -181,6 +189,7 @@ function useSeat(
         if (st.unacked) ws.send(JSON.stringify(st.unacked.msg));
       };
       ws.onmessage = (e) => {
+        heard = Date.now();
         const m = JSON.parse(e.data) as ServerMessage;
         if (m.t === 'lobby') {
           st.frame = null;
@@ -253,9 +262,37 @@ function useSeat(
       };
     };
     open();
+    const openNow = () => {
+      clearTimeout(timer);
+      delay = 250;
+      open();
+    };
+    /** The page is looked at again, or the network is back. A phone that slept can hold a connection that died without a word, so ask on it, and
+     * open another if nothing answers. */
+    const wake = () => {
+      if (stopped || document.hidden || isLocal(tableId)) return;
+      if (timer !== undefined) return openNow();
+      const ws = st.ws!;
+      // A try is under way, perhaps on the network that has just gone. If it fails, the next one must not wait out the long pause.
+      if (ws.readyState !== WebSocket.OPEN) return void (delay = 250);
+      const asked = Date.now();
+      ws.send(JSON.stringify({ t: 'sync' }));
+      clearTimeout(check);
+      check = setTimeout(() => {
+        if (stopped || heard >= asked || st.ws !== ws || ws.readyState !== WebSocket.OPEN) return;
+        hangUp(ws);
+        setOnline(false);
+        openNow();
+      }, SILENT_MS);
+    };
+    document.addEventListener('visibilitychange', wake);
+    window.addEventListener('online', wake);
     return () => {
       stopped = true;
+      document.removeEventListener('visibilitychange', wake);
+      window.removeEventListener('online', wake);
       clearTimeout(timer);
+      clearTimeout(check);
       pace.current!.stop();
       if (st.ws) hangUp(st.ws);
     };
@@ -286,6 +323,7 @@ export type TableInfo = {
   versionId: string;
   gameName?: string | null;
   phase?: 'waiting' | 'live' | 'ended';
+  /** Absent at a table strangers can find, and at its rematch. */
   linkToken?: string;
   frameUrl: string;
   /** The game's page itself, for a table on this device. It stands in for `frameUrl`. */
@@ -721,6 +759,12 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
     const figure = myFigure();
     if (missing && figure) send({ t: 'figure', figure });
   }, [ownSeat, missing, send]);
+  useWaitingHere(tableId, token === null ? null : lobby, frame);
+  useEffect(() => {
+    if (revokedKind !== 'released') return;
+    removeSeat(tableId);
+    stopWaiting(tableId);
+  }, [revokedKind, tableId]);
   const lobbyOpenSeats = lobby ? lobby.seats.filter((s) => !lobby.bots.includes(s) && !lobby.seatNames[s]).length : 0;
   // The frame is newer than the table's details, which are fetched again after it: it already names whoever just joined.
   const openSeats = lobby ? lobbyOpenSeats
@@ -961,7 +1005,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
   const activeSeatId = frame?.seat ?? lobby?.seat ?? null;
   const seatList = frame?.seats ?? lobby?.seats ?? [];
   const canTalk = voice !== null && frame !== null && !arriving && !revokedReason && !leftTable && activeSeatId !== null;
-  const isChatHost = token !== null && !shared && activeSeatId !== null && activeSeatId === seatList.find((s) => !effectiveBots.includes(s));
+  const isChatHost = token !== null && !shared && activeSeatId !== null && (lobby ? isLobbyHost(lobby) : activeSeatId === seatList.find((s) => !effectiveBots.includes(s)));
   const canLeave = token !== null && !shared && !lesson && !leftTable && !revoked && (frame ? !frame.outcome : !!lobby) && activeSeatId !== null && !effectiveBots.includes(activeSeatId);
   const botNumber = (seat: string) => {
     const idx = effectiveBots.indexOf(seat);
@@ -978,6 +1022,13 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
   };
   const shown = frame && shownSeq === frame.seq ? frame : null; // seq and turn show once the game frame has drawn this frame (T-5)
   const yourTurn = !!shown && !shown.outcome && !leftTable && shown.seat !== null && shown.activeSeats.includes(shown.seat);
+  // A drop that mends at once is not worth saying.
+  const [cutOff, setCutOff] = useState(false);
+  useEffect(() => {
+    if (online) return setCutOff(false);
+    const say = setTimeout(() => setCutOff(true), 1000);
+    return () => clearTimeout(say);
+  }, [online]);
   const hasTimer = Boolean(frame && !frame.outcome && !revoked && typeof frame.turnDeadlineMs === 'number');
   const remainingMs = hasTimer ? remainingTurnMs(frame!.turnDeadlineMs!, nowMs, skewMs) : null;
   const lowTime = remainingMs !== null && isLowTime(remainingMs, info?.turnSeconds);
@@ -1011,15 +1062,18 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
   }, [yourTurn, frame?.outcome, revoked, gameTitle, tableId, invitedTo]);
 
   useEffect(() => {
-    if (!shown || revoked) return;
-    if (prevYourTurnRef.current === false && yourTurn) {
+    // A hidden page draws nothing, so there the newest frame counts before the game has shown it.
+    const now = shown ?? (document.hidden ? frame : null);
+    if (!now || revoked) return;
+    const mine = !now.outcome && !leftTable && now.seat !== null && now.activeSeats.includes(now.seat);
+    if (prevYourTurnRef.current === false && mine) {
       const s = settings();
       playTurnChime(s, 'turn');
-      // The room sends a push only to a seat with no open connection, so this tab must still speak for itself.
-      notifyTurn(tableId, shown.version.split('@')[0] ?? '', s);
+      // A player who takes no pushes still hears from this tab. One who does gets a single alert, because the two share a tag.
+      notifyTurn(tableId, now.version.split('@')[0] ?? '', s);
     }
-    prevYourTurnRef.current = yourTurn;
-  }, [shown, yourTurn, revoked, tableId]);
+    prevYourTurnRef.current = mine;
+  }, [shown, frame, leftTable, revoked, tableId]);
 
   useEffect(() => {
     if (!yourTurn || !lowTime || !hasTimer || frame?.turnDeadlineMs === undefined) return;
@@ -1053,8 +1107,12 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
     }
   }, [frame]);
   const waitingLabel = () => {
-    if (!frame || !frame.activeSeats.length) return 'the table';
-    const names = frame.activeSeats.map(name);
+    const on = shown ?? frame;
+    if (!on || !on.activeSeats.length) return 'the table';
+    // Your own turn is told once the table shows it.
+    const others = on.activeSeats.filter((seat) => seat !== on.seat);
+    if (!others.length) return 'the table';
+    const names = others.map(name);
     if (names.every((n) => n === 'Open seat')) return names.length === 1 ? 'an open seat' : `${names.length} open seats`;
     return names.join(', ');
   };
@@ -1067,7 +1125,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
   const side = frame?.outcome ? sideResult(frame.outcome, frame.teams) : null;
   const banner = replayMode ? `Move ${replayIndex} of ${replayTotal}`
     : leftTable ? (local ? 'You left this table' : 'You left this table · Bot took over')
-    : revokedReason ? (revokedKind === 'bot_takeover' || revokedKind === 'closed' ? revokedReason : `Withdrawn: ${revokedReason}`)
+    : revokedReason ? (revokedKind === 'bot_takeover' || revokedKind === 'released' || revokedKind === 'closed' ? revokedReason : `Withdrawn: ${revokedReason}`)
     : outdated ? 'This game needs an update to play on this table.'
     : loadError && !info ? 'Could not load table'
     : lobby && !frame ? (lobbyOpenSeats > 0 ? `Waiting for ${lobbyOpenSeats} more ${lobbyOpenSeats === 1 ? 'player' : 'players'}` : 'Starting match…')
@@ -1297,6 +1355,8 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
       return;
     }
     removeSeat(tableId);
+    stopWaiting(tableId);
+    if (r.released) return location.assign('/queue'); // nothing of theirs is left here to look at
     setLeftTable(true);
     setLeaveConfirm(false);
     if (Array.isArray(r.bots)) setLeftBots(r.bots);
@@ -1471,6 +1531,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
     return () => window.removeEventListener('keydown', onKey);
   }, [message, drawerOpen, toolsOpen, settingsOpen, setMessage]);
 
+  useBackCloses(overlayDrawer, () => setDrawer(false));
   useModalIsolation({
     id: 'table-drawer',
     active: overlayDrawer,
@@ -1711,7 +1772,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
       <h1
         ref={bannerRef}
         tabIndex={-1}
-        className={`banner${yourTurn ? ' mine' : ''}${confirmReady ? ' ready' : ''}${spectating ? ' spectating' : ''}`}
+        className={`banner${yourTurn && !cutOff ? ' mine' : ''}${confirmReady && !cutOff ? ' ready' : ''}${spectating ? ' spectating' : ''}`}
         data-testid="seated"
         data-spectating={spectating || undefined}
         data-replay={replayMode || undefined}
@@ -1731,12 +1792,11 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
           </span>
         )}
         {hudInfo?.badge && !revokedReason && frame && !frame.outcome && (
-          <span className="banner-badge">{hudInfo.badge}</span>
+          <><span className="banner-badge">{hudInfo.badge}</span> </>
         )}
         <span className="banner-text">
-          {banner}
-          {waitedAbsence && online && !revokedReason && <span className="sub" data-testid="waiting-absent"> · {ABSENCE_WORDS[waitedAbsence]}</span>}
-          {!online && !revokedReason && !(loadError && !info) && <span className="sub"> Reconnecting…</span>}
+          {cutOff && !revokedReason && !(loadError && !info) ? 'Reconnecting…' : banner}
+          {waitedAbsence && online && !cutOff && !revokedReason && <span className="sub" data-testid="waiting-absent"> · {ABSENCE_WORDS[waitedAbsence]}</span>}
         </span>
       </h1>
       {lobby && !frame && lobbyTurnDuration && !revokedReason && (
@@ -1810,6 +1870,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
             <svg className="icon" viewBox="0 0 20 20" width="18" height="18" fill="currentColor" aria-hidden="true">
               <circle cx="4" cy="10" r="1.6" /><circle cx="10" cy="10" r="1.6" /><circle cx="16" cy="10" r="1.6" />
             </svg>
+            <span className="btn-word">Table tools</span>
           </button>
           {toolsOpen && (
             <div id="game-tools-menu" ref={toolsMenuRef} className="tools-menu" role="group" aria-label="Table tools">
@@ -2049,7 +2110,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
                         ? `${nickname} (you)`
                         : name(seat);
                     const isSelf = !local && !bot && seat === activeSeatId && token !== null && !shared && !info?.linked;
-                    const canReissue = !bot && activeSeatId === 's0' && seat !== activeSeatId && occupied && token !== null && !shared;
+                    const canReissue = !bot && info?.linkToken !== undefined && activeSeatId === 's0' && seat !== activeSeatId && occupied && token !== null && !shared;
                     const personKey = `seat-${seat}`;
                     const isOther = !local && !bot && seat !== activeSeatId && occupied && token !== null && !shared;
                     return (
@@ -2433,7 +2494,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
                     <button type="button" className="quiet" data-testid="chat-to-team" aria-pressed={toTeam} onClick={() => setToTeam(true)}>My team</button>
                   </div>
                 )}
-                {chatSettings.reactionsOnly ? <p className="chat-reactions-only" data-testid="chat-reactions-only-label">Reactions only</p> : <form id="chat-form" className="chat-form" data-testid="chat-form" onSubmit={submitChat}>
+                {lobby?.pace ? <p className="chat-reactions-only" data-testid="chat-waits">Chat opens at the start</p> : chatSettings.reactionsOnly ? <p className="chat-reactions-only" data-testid="chat-reactions-only-label">Reactions only</p> : <form id="chat-form" className="chat-form" data-testid="chat-form" onSubmit={submitChat}>
                   <input
                     id="chat-input"
                     data-testid="chat-input"
@@ -2674,7 +2735,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
             actions={leftTable || revokedReason ? <a className="btn secondary" href="/queue">Back to your queue</a>
               : leaveConfirm ? (
                 <>
-                  <p className="leave-confirm-title">Leave this table? A bot will take over your seat.</p>
+                  <p className="leave-confirm-title">{lobby.pace ? 'Leave this table?' : 'Leave this table? A bot will take over your seat.'}</p>
                   <button type="button" className="danger" data-testid="lobby-confirm-leave" aria-busy={leaving || undefined} disabled={leaving} onClick={confirmLeave}>
                     {leaving ? 'Leaving…' : 'Confirm leave'}
                   </button>
@@ -2684,7 +2745,9 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
                 </>
               ) : (
                 <>
-                  {token !== null && isLobbyHost(lobby) && (
+                  {token !== null && lobby.pace ? (
+                    <WaitingActions tableId={tableId} lobby={lobby} nickname={nickname} filling={startingMatch} onFill={isLobbyHost(lobby) ? startWithBots : undefined} onProblem={setMessage} />
+                  ) : token !== null && isLobbyHost(lobby) && (
                     <button type="button" className="secondary" data-testid="start-with-bots" aria-busy={startingMatch || undefined} disabled={startingMatch} onClick={startWithBots}>
                       {startingMatch ? 'Starting…' : lobbyOpenSeats > 0 ? 'Start with bots' : 'Start match'}
                     </button>
@@ -2729,7 +2792,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
         {closed && (
           <div className="load-error-wrap" inert={overlayDrawer}>
             <section className="card load-error" data-testid="table-closed" aria-labelledby="closed-title">
-              <h2 id="closed-title">{revokedKind === 'closed' ? 'This table is closed' : 'This game was withdrawn'}</h2>
+              <h2 id="closed-title">{revokedKind === 'released' ? 'Your seat was given up' : revokedKind === 'closed' ? 'This table is closed' : 'This game was withdrawn'}</h2>
               <p>{revokedReason}</p>
               <div className="load-error-actions">
                 <a className="btn secondary" href="/queue">Your turn queue</a>
@@ -2838,7 +2901,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
 }
 
 /** The table's host: whoever holds its first seat that isn't a bot's. */
-const isLobbyHost = (lobby: LobbyState, seat = lobby.seat) => seat !== null && seat === lobby.seats.find((s) => !lobby.bots.includes(s));
+const isLobbyHost = (lobby: LobbyState, seat = lobby.seat) => seat !== null && seat === (lobby.host ?? lobby.seats.find((s) => !lobby.bots.includes(s)));
 
 /** The table before its match: who has joined, and the invite for the rest. The match starts when every seat is filled. */
 function WaitingLobby({ tableId, gameTitle, changed, lobby, nickname, token, onFigure, actions, inert }: {
@@ -2857,7 +2920,7 @@ function WaitingLobby({ tableId, gameTitle, changed, lobby, nickname, token, onF
   return (
     <section className="dock" data-testid="waiting-lobby" aria-labelledby="lobby-title" inert={inert}>
       <h2 id="lobby-title" className="dock-title">{gameTitle ?? 'Waiting for players'}</h2>
-      <p className="dock-status">{filled} of {seats.length} seats taken</p>
+      <p className="dock-status" role="status">{lobby.pace && filled < 2 ? 'Nobody else yet' : `${filled} of ${seats.length} seats taken`}</p>
       <ChangedOptions changed={changed} />
       <ul className="lobby-seats" aria-label="Seats">
         {seats.map(({ seat, bot, nickname: joined }, i) => {
@@ -2881,9 +2944,13 @@ function WaitingLobby({ tableId, gameTitle, changed, lobby, nickname, token, onF
           );
         })}
       </ul>
-      <Invite tableId={tableId} info={{ seats }} gameTitle={gameTitle} />
+      {/* Whoever waits for strangers needs what to do meanwhile first; friends can still come. */}
+      {lobby.pace && <div className="lobby-actions">{actions}</div>}
+      {lobby.pace
+        ? <details className="dock-recover lobby-invite"><summary>Invite a friend</summary><Invite tableId={tableId} info={{ seats }} gameTitle={gameTitle} /></details>
+        : <Invite tableId={tableId} info={{ seats }} gameTitle={gameTitle} />}
       {token !== null && lobby.seat && <FigureChoice id={figureOf(lobby.seats, lobby.seat, lobby.figures)} place={lobby.seats.indexOf(lobby.seat)} onChoose={onFigure} />}
-      <div className="lobby-actions">{actions}</div>
+      {!lobby.pace && <div className="lobby-actions">{actions}</div>}
     </section>
   );
 }

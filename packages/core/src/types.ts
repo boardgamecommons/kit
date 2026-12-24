@@ -234,6 +234,9 @@ export type ClientMessage =
   | { t: 'presence'; status: 'here' | 'away' }
   | HandMoment;
 
+/** `slow`: take your time, with a day or so for a turn. */
+export type Pace = 'live' | 'slow';
+
 export interface LobbyState {
   version: string;
   seat: SeatId | null;
@@ -242,6 +245,10 @@ export interface LobbyState {
   seatNames: Record<SeatId, string>;
   figures?: Record<SeatId, FigureId>;
   turnSeconds?: number;
+  /** Set at a table made for whoever arrives next. A seat given up there is open again, and chat waits for the match. */
+  pace?: Pace;
+  /** Who may start the match now, where that isn't whoever has the first seat no bot has. Null while nobody is seated. */
+  host?: SeatId | null;
 }
 
 export type ServerMessage =
@@ -249,7 +256,7 @@ export type ServerMessage =
   | { t: 'frame'; frame: Frame; logFromSeq?: number; dropped?: string }
   | { t: 'lobby'; lobby: LobbyState }
   | { t: 'error'; error: string; clientMoveId?: string; clientMessageId?: string }
-  | { t: 'revoked'; reason: string; kind?: 'withdrawn' | 'bot_takeover' }
+  | { t: 'revoked'; reason: string; kind?: 'withdrawn' | 'bot_takeover' | /** Somebody else may have the seat: the match had not started. */ 'released' }
   | { t: 'chat'; message: ChatMessage }
   | { t: 'chat-history'; messages: ChatMessage[] }
   | { t: 'chat-settings'; settings: ChatSettings }

@@ -95,7 +95,7 @@ function safeTableUrl(rawUrl, tableId) {
 
 self.addEventListener('push', (event) => {
   const data = parsePushPayload(event);
-  const kind = data.kind === 'low-time' || data.kind === 'test' ? data.kind : 'turn';
+  const kind = ['low-time', 'test', 'seated', 'started'].includes(data.kind) ? data.kind : 'turn';
   const gameName = typeof data.gameName === 'string' && data.gameName.trim() ? data.gameName.trim() : 'Board Game Commons';
   const tableId = typeof data.tableId === 'string' ? data.tableId.trim() : '';
   const shortId = typeof data.shortTableId === 'string' && data.shortTableId.trim()
@@ -115,6 +115,12 @@ self.addEventListener('push', (event) => {
     body = rem
       ? rem + ' left at table ' + (shortId || 'your table') + '.'
       : 'Your turn clock is running low at table ' + (shortId || 'your table') + '.';
+  } else if (kind === 'seated') {
+    title = 'Someone sat down — ' + gameName;
+    body = 'A player joined you at table ' + (shortId || 'your table') + '.';
+  } else if (kind === 'started') {
+    title = 'Your game has started — ' + gameName;
+    body = 'Everyone is at table ' + (shortId || 'your table') + '.';
   } else if (kind === 'test') {
     title = 'Test alert — ' + gameName;
     body = shortId ? 'Browser push alerts are active for table ' + shortId + '.' : 'Browser push alerts are active on this device.';
