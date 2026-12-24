@@ -250,9 +250,6 @@ export function softShadow(): HTMLCanvasElement {
   return (blurred = c);
 }
 
-export const motionOff = (): boolean => document.documentElement.dataset.motion === 'off' || matchMedia('(prefers-reduced-motion: reduce)').matches;
-export const motionSpeed = (): number => (document.documentElement.dataset.motion === '2x' ? 2 : 1);
-
 /** Where a Spot is in a scene. */
 export function spotIn(scene: Scene, at: Spot): { x: number; y: number } | null {
   if (typeof at !== 'string') return at;

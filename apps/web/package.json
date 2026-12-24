@@ -11,7 +11,8 @@
     "./voice-worker.js": "./dist/voice/worker.js"
   },
   "dependencies": {
-    "@boardgamecommons/core": "*"
+    "@boardgamecommons/core": "*",
+    "@boardgamecommons/presentation": "*"
   },
   "peerDependencies": {
     "react": "^19.3.1",
