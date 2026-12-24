@@ -47,6 +47,7 @@ test('new moves are said once: a rival’s in full, yours only for what it led t
 const GAMES = [
   { game: 'hex', seats: 2, moves: 4, said: /^Bot 1 placed at [A-K]\d+\.$/ },
   { game: 'terraces', seats: 2, moves: 6, said: /^Bot 1 (placed \w+ at Row \d, Column \d|drew a tile)/ },
+  { game: 'reversi', seats: 2, moves: 4, said: /^Bot 1 placed at [a-h][1-8] and turned \d+\.$/ },
   { game: 'hearts', seats: 4, moves: 5, said: /Bot \d played \w+ of (clubs|diamonds|spades|hearts)\./ },
 ] as const;
 

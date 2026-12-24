@@ -6,7 +6,7 @@ import { GAMES, api, browser, createTable, join, openDrawer, push, root, withSta
 
 const shots = process.env.CAPTURE_SCREENSHOTS; // a folder to put pictures in
 /** Bare table, as parts of the stage's width and height. */
-const BARE = { hearts: [0.4, 0.62], hex: [0.55, 0.05], terraces: [0.1, 0.97] } as const;
+const BARE = { hearts: [0.4, 0.62], hex: [0.55, 0.05], terraces: [0.1, 0.97], reversi: [0.12, 0.4] } as const;
 
 const game = (page: Page) => page.frameLocator('iframe[data-testid=game-frame], iframe').first();
 const canvas = (page: Page) => game(page).locator('canvas.hands');
@@ -32,7 +32,7 @@ test('two people at each game see each other point, knock and wave, and see who 
   await withStack(async (stack) => {
     const b = await browser();
     try {
-      for (const name of GAMES) {
+      for (const name of [...GAMES, 'reversi'] as const) {
         const { linkToken } = await push(stack, `${root}/packages/games/${name}`);
         const seats = name === 'hearts' ? 4 : 2;
         const table = await createTable(stack, linkToken, seats, name === 'hearts' ? [2, 3] : []);

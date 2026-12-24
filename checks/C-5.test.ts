@@ -2,7 +2,7 @@
 // 1,000 bot matches without deadlock for a reference game; under 5 min is a hypothesis target, reported not gated.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { cli, jsonOut, push, root, withStack } from './lib.ts';
+import { cli, EVERY_GAME, jsonOut, push, root, withStack } from './lib.ts';
 
 test('1,000 random-bot Hearts matches finish with zero deadlocks', async () => {
   const run = await cli(['bots', 'hearts', '--matches', '1000', '--json']);
@@ -28,7 +28,7 @@ test('the simulator is deterministic for a seed', async () => {
 });
 
 test('determinism and leak fuzz pass on every reference game', async () => {
-  for (const g of ['hearts', 'hex', 'terraces']) {
+  for (const g of EVERY_GAME) {
     const run = await cli(['fuzz', g, '--seeds', '20', '--json']);
     assert.equal(run.code, 0, run.stderr);
     const out = jsonOut(run);

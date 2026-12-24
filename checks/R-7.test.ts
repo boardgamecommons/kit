@@ -5,13 +5,13 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Game } from '../packages/core/src/types.ts';
-import { api, cli, core, push, root, withStack } from './lib.ts';
+import { api, cli, core, GAMES, push, root, withStack } from './lib.ts';
 
 const LEAKY = ['leaky', 'leaky-deal', 'leaky-liar'];
 
 test('push admits the reference games after 50-turn matches, and rejects every leaky fixture with the reason', async () => {
   await withStack(async (stack) => {
-    for (const game of ['hearts', 'hex', 'terraces']) {
+    for (const game of GAMES) {
       const out = (await push(stack, `${root}/packages/games/${game}`)) as any;
       assert.ok(out.admission?.matches >= 1 && out.admission.moves >= 50 * out.admission.matches, `${game}: admission played ${out.admission?.moves} moves over ${out.admission?.matches} matches`);
     }

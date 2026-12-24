@@ -181,14 +181,38 @@ const hearts: Play = async (stack, page, f, small) => {
   await waitSeq(page, at + 1, at + 9);
 };
 
+const reversi: Play = async (stack, page, f, small) => {
+  const game = await table(stack, page, 'reversi', 2);
+  const heap = '.mirror-handle[data-drag]';
+  const clear = under(small, (await game.locator(heap).boundingBox())!.width);
+  const over = async (id: string) => {
+    const p = await spot(game, `[data-item="${id}"]`);
+    return { x: p.x, y: p.y + clear };
+  };
+  const label = (id: string) => game.locator(`[data-item="${id}"]`).getAttribute('aria-label');
+  // From the heap, then brought to the pointer by an empty square. Letting go plays each.
+  let at = await seq(page);
+  await drag(page, f, await spot(game, heap), await over('square:2,3'));
+  await waitSeq(page, at + 1, at + 2);
+  assert.equal(await label('square:2,3'), 'c4, Black');
+  await waitYourTurn(page);
+  at = await seq(page);
+  const open = (await game.locator('[data-item][data-legal=true]').first().getAttribute('data-item'))!;
+  const p = await spot(game, `[data-item="${open}"]`);
+  await drag(page, f, { x: p.x, y: p.y + 12 }, await over(open));
+  await waitSeq(page, at + 1, at + 2);
+  assert.notEqual(await label(open), null);
+  await waitYourTurn(page);
+};
+
 const PHONE = { viewport: { width: 412, height: 860 }, hasTouch: true, isMobile: true, deviceScaleFactor: 2 };
 const WIDE = { viewport: { width: 1280, height: 800 } };
 
-const GAMES: Record<string, Play> = { Hex: hex, Terraces: terraces, Hearts: hearts };
+const GAMES: Record<string, Play> = { Hex: hex, Terraces: terraces, Hearts: hearts, Reversi: reversi };
 
 for (const [name, small, engine, games] of [
-  ['a finger', true, null, ['Hex', 'Terraces', 'Hearts']],
-  ['a mouse', false, null, ['Hex', 'Terraces', 'Hearts']],
+  ['a finger', true, null, ['Hex', 'Terraces', 'Hearts', 'Reversi']],
+  ['a mouse', false, null, ['Hex', 'Terraces', 'Hearts', 'Reversi']],
   ['a mouse in Firefox', false, firefox, ['Hex', 'Terraces', 'Hearts']],
   ['a mouse in WebKit', false, webkit, ['Hex', 'Terraces', 'Hearts']],
 ] as const) {

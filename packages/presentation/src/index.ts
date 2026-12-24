@@ -11,6 +11,7 @@ export { painted } from './painted.tsx';
 export type { Fx, G, Paint, TableArt } from './paint.ts';
 export * from './pieces.ts';
 export * from './layout.ts';
+export * from './square-board.ts';
 export * from './choose.ts';
 export * from './hands/index.ts';
 export { scaleFontSize, useTextScale } from './text-scale.ts';

@@ -10,6 +10,7 @@ const TABLES = [
   { game: 'hearts', seats: 4, bots: [1, 2, 3] },
   { game: 'hex', seats: 2, bots: [1] },
   { game: 'terraces', seats: 2, bots: [1] },
+  { game: 'reversi', seats: 2, bots: [1] },
 ];
 const PHONE = { viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true };
 

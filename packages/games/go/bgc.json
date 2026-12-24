@@ -1,0 +1,19 @@
+{
+  "id": "go",
+  "name": "Go",
+  "version": "1.0.0",
+  "rules": "src/index.ts",
+  "ui": "ui/index.html",
+  "ai": {
+    "art": "none",
+    "audio": "none",
+    "text": "none",
+    "code": "none"
+  },
+  "licence": "Apache-2.0",
+  "assetLicences": [
+    "CC-BY-4.0"
+  ],
+  "hostProtocol": 1,
+  "botDifficulty": true
+}

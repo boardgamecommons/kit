@@ -1,0 +1,142 @@
+{
+  "seats": 2,
+  "you": "s0",
+  "seed": "learn-reversi",
+  "steps": [
+    {
+      "text": "You are Black, and most discs at the end wins. Trap White’s disc on d4 between two of yours: place one on d3.",
+      "point": [
+        "square:3,2"
+      ],
+      "moves": [
+        {
+          "kind": "place",
+          "x": 3,
+          "y": 2
+        }
+      ],
+      "instead": "That traps a disc too, but this lesson goes by d3."
+    },
+    {
+      "others": [
+        {
+          "seat": "s1",
+          "move": {
+            "kind": "place",
+            "x": 4,
+            "y": 2
+          }
+        }
+      ],
+      "text": "Your disc trapped d4, so it turned black. White answered on e3 and turned e4 white. Every disc you place has to turn at least one.",
+      "point": [
+        "square:3,3",
+        "square:4,3"
+      ]
+    },
+    {
+      "text": "The rings show where you may play. Lines run on the diagonal too: trap e5 between d4 and f6.",
+      "point": [
+        "square:5,5"
+      ],
+      "moves": [
+        {
+          "kind": "place",
+          "x": 5,
+          "y": 5
+        }
+      ],
+      "instead": "Look along the diagonal from d4, through e5, to f6."
+    },
+    {
+      "others": [
+        {
+          "seat": "s1",
+          "move": {
+            "kind": "place",
+            "x": 2,
+            "y": 5
+          }
+        }
+      ],
+      "text": "White turned d5. Trap e4 from the side.",
+      "point": [
+        "square:4,3"
+      ],
+      "show": [
+        "square:5,3"
+      ],
+      "moves": [
+        {
+          "kind": "place",
+          "x": 5,
+          "y": 3
+        }
+      ],
+      "instead": "Your d4 is on one side of e4. Place a disc on the other, f4."
+    },
+    {
+      "others": [
+        {
+          "seat": "s1",
+          "move": {
+            "kind": "place",
+            "x": 5,
+            "y": 4
+          }
+        }
+      ],
+      "text": "Now White’s f5 is in reach. Find the square that traps it on the diagonal.",
+      "point": [
+        "square:5,4"
+      ],
+      "show": [
+        "square:6,5"
+      ],
+      "moves": [
+        {
+          "kind": "place",
+          "x": 6,
+          "y": 5
+        }
+      ],
+      "instead": "From e4, go through f5 and one further: g6."
+    },
+    {
+      "others": [
+        {
+          "seat": "s1",
+          "move": {
+            "kind": "place",
+            "x": 6,
+            "y": 6
+          }
+        }
+      ],
+      "text": "White moved next to a corner, and that opens it. Take h8.",
+      "point": [
+        "square:7,7"
+      ],
+      "moves": [
+        {
+          "kind": "place",
+          "x": 7,
+          "y": 7
+        }
+      ],
+      "instead": "The corner matters more. Take h8."
+    },
+    {
+      "text": "Three discs turned. Better still, nothing can ever trap a disc in a corner, so h8 is black for good. Try not to be the one who opens a corner.",
+      "point": [
+        "square:7,7",
+        "square:6,6",
+        "square:5,5",
+        "square:4,4"
+      ]
+    },
+    {
+      "text": "A player with nowhere to play is passed over, and the game ends when neither can move. Don’t worry about having fewer discs halfway: corners count for more."
+    }
+  ]
+}
