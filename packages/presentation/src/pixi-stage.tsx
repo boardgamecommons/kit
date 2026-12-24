@@ -6,7 +6,7 @@ import 'pixi.js/accessibility';
 import { AccessibilitySystem, Application, Container, Graphics, Sprite, Texture, UPDATE_PRIORITY, extensions, type Ticker } from 'pixi.js';
 import { useEffect, useRef } from 'react';
 import { image, imagesReady } from './images.ts';
-import { motionOff, motionSpeed } from './paint.ts';
+import { motionOff, motionSpeed } from './motion-setting.ts';
 import type { Pointer } from './pointer.ts';
 import { DPR, frameWatch, type Tier } from './quality.ts';
 import type { Drag } from './hand.ts';

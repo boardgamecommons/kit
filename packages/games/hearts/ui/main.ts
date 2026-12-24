@@ -4,7 +4,7 @@ import type { ToGame } from '@boardgamecommons/core';
 import { mount, painted, play } from '@boardgamecommons/presentation';
 import { useEffect, useRef, useState } from 'react';
 import { art } from './art.ts';
-import { describeEvent } from './events.ts';
+import { describeEvent, sayEvent } from './events.ts';
 import { Hud } from './hud.tsx';
 import { model, type LastTrick } from './model.ts';
 
@@ -63,6 +63,7 @@ mount({
     return v.phase === 'pass' ? `pass ${v.handNo}` : undefined;
   },
   describeEvent,
+  sayEvent,
   story: async (frame) => (await import('./story.ts')).story(frame),
   onFrame(next, prev) {
     // Each card that lands on the trick ticks a little higher.

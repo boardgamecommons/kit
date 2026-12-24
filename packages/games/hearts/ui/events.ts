@@ -55,3 +55,33 @@ export function describeEvent(event: GameEvent, seatNames: Record<SeatId, string
       return null;
   }
 }
+
+/** For players who hear the table: card names instead of suit signs. A finished trick says who took it, as its cards were said one by one. */
+export function sayEvent(event: GameEvent, seatNames: Record<SeatId, string>): string | null {
+  const who = (seat: unknown) => (typeof seat === 'string' ? seatNames[seat] ?? seat : 'Unknown');
+  switch (event.type) {
+    case 'hearts.play':
+      return typeof event.card === 'string' ? `played ${cardName(event.card)}` : null;
+    case 'hearts.trick-won': {
+      const points = Number(event.points) || 0;
+      return `${who(event.seat)} won the trick${points ? `, ${points} point${points === 1 ? '' : 's'}` : ''}`;
+    }
+    case 'hearts.pass-received': {
+      const cards = Array.isArray(event.cards) ? event.cards.filter((c): c is string => typeof c === 'string') : [];
+      return cards.length ? `${who(event.seat)} received ${cards.map(cardName).join(', ')} from ${who(event.from)}` : null;
+    }
+    case 'hearts.hand-scored': {
+      const scores = event.scores && typeof event.scores === 'object' && !Array.isArray(event.scores) ? Object.entries(event.scores) : [];
+      const moon = typeof event.moon === 'string' ? `${who(event.moon)} shot the moon. ` : '';
+      return `${moon}Scores: ${scores.map(([s, n]) => `${who(s)} ${n}`).join(', ')}`;
+    }
+    // The status line says which way to pass, and the shell says who won.
+    case 'hearts.pass-pick':
+    case 'hearts.pass-done':
+    case 'hearts.deal':
+    case 'hearts.game-over':
+      return null;
+    default:
+      return describeEvent(event, seatNames);
+  }
+}

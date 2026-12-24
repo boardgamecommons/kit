@@ -31,13 +31,13 @@ async function bundle(options: BuildOptions) {
   for (const f of (await build({ ...common, ...options, write: false })).outputFiles) put(f.path, f.contents);
 }
 
-// What only a finished game needs is a file of its own, which the page asks for by name. Splitting the bundle would put React in a third file.
+// What only a finished game needs, and the figures, are files of their own, which the page asks for by name. Splitting the bundle would put React in a third file.
 const later: Plugin = {
   name: 'later',
-  setup: (b) => b.onResolve({ filter: /^\.\/story-kit\.ts$/ }, () => ({ path: '/story-kit.js', external: true })),
+  setup: (b) => b.onResolve({ filter: /^\.\/(story|figure)-kit\.ts$/ }, ({ path }) => ({ path: `/${path.slice(2, -3)}.js`, external: true })),
 };
 await bundle({ entryPoints: { app: join(src, 'main.tsx') }, outdir: dist, format: 'esm', jsx: 'automatic', plugins: [later] });
-await bundle({ entryPoints: { 'story-kit': join(src, 'story-kit.ts') }, outdir: dist, format: 'esm' });
+await bundle({ entryPoints: { 'story-kit': join(src, 'story-kit.ts'), 'figure-kit': join(src, 'figure-kit.ts') }, outdir: dist, format: 'esm' });
 const css = await transform(TOKENS_CSS + readFileSync(join(src, 'app.css'), 'utf8'), { loader: 'css', minify: true });
 put(join(dist, 'app.css'), css.code);
 put(
