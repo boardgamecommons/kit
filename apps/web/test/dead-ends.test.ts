@@ -112,13 +112,22 @@ test('whose turn it is can be read on a phone held sideways and on an upright ta
         await waitYourTurn(page);
         // The site's link is its arrow alone at these widths, as the Kit's own controls are their icons.
         await addBackLink(page, 320);
-        for (const [width, height] of [[844, 390], [740, 360], [768, 1024]]) {
+        for (const [width, height, text = 100] of [
+          [844, 390], [740, 360], [720, 1024], [768, 1024], [820, 1180], [900, 1200], [960, 1200], [1024, 768],
+          [844, 390, 200], [640, 900, 200], [720, 1024, 200], [768, 1024, 200], [900, 1200, 200], [1024, 768, 200], [1440, 900, 200],
+        ]) {
           await page.setViewportSize({ width, height });
+          if (text !== 100) {
+            await page.evaluate((text) => localStorage.setItem('bgc:settings', JSON.stringify({ text, motion: 'off' })), text);
+            await page.reload();
+            await waitYourTurn(page);
+            await addBackLink(page, 320);
+          }
           await page.waitForTimeout(200);
-          if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/status-${game}-${width}.png` });
+          if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/status-${game}-${width}-${text}.png` });
           const status = await page.locator('[data-testid=seated]').evaluate((h) => {
             const text = h.querySelector<HTMLElement>('.banner-text')!;
-            const words = [...text.textContent!.matchAll(/\S+/g)].map((w) => {
+            const words = [...(text.querySelector('[aria-hidden]') ?? text).textContent!.matchAll(/\S+/g)].map((w) => {
               const range = document.createRange();
               const node = document.createTreeWalker(text, NodeFilter.SHOW_TEXT).nextNode()!;
               range.setStart(node, w.index);
@@ -127,9 +136,11 @@ test('whose turn it is can be read on a phone held sideways and on an upright ta
             });
             const box = h.getBoundingClientRect();
             const next = h.nextElementSibling!.getBoundingClientRect();
-            return { broken: words.filter((n) => n > 1).length, hidden: text.scrollHeight - text.clientHeight, over: Math.max(0, box.right - next.left, ...[...h.children].map((c) => c.getBoundingClientRect().right - box.right)) };
+            const lines = Math.round(text.getBoundingClientRect().height / parseFloat(getComputedStyle(text).lineHeight));
+            const note = document.querySelector<HTMLElement>('.turn-note');
+            return { broken: words.filter((n) => n > 1).length, hidden: text.scrollHeight - text.clientHeight + (note ? note.scrollHeight - note.clientHeight : 0), tall: lines > 2, over: Math.max(0, box.right - next.left, ...[...h.children].map((c) => c.getBoundingClientRect().right - box.right)) };
           });
-          assert.deepEqual(status, { broken: 0, hidden: 0, over: 0 }, `${game}, ${width} wide`);
+          assert.deepEqual(status, { broken: 0, hidden: 0, tall: false, over: 0 }, `${game}, ${width} wide, text ${text}%`);
           assert.deepEqual(await cutOff(page), [], `${game}, ${width} wide`);
         }
         await page.close();

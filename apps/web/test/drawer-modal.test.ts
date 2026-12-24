@@ -214,7 +214,7 @@ test('overlay table drawer is modal with inert game frame below 1024px and side-
           sideBySide: frameRect.right <= drawerRect.left + 1,
         };
       });
-      assert.equal(wideState.role, null, '1440x900: drawer has no dialog role');
+      assert.equal(wideState.role, 'complementary', '1440x900: drawer is beside the game, not a dialog');
       assert.equal(wideState.ariaModal, null, '1440x900: drawer has no aria-modal');
       assert.equal(wideState.overlay, null, '1440x900: drawer is not in overlay mode');
       assert.equal(wideState.headerInert, false, '1440x900: header.top is not inert');
