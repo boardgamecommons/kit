@@ -58,7 +58,7 @@ test('a shake is felt at the other player’s table, and leaves every piece wher
         await until(ben, 'finished dealing', async () => {
           const was = before;
           before = await picture(ben);
-          if (before !== was) await ben.waitForTimeout(600);
+          if (before !== was) await ben.waitForTimeout(1500);
           return before === was;
         });
 
@@ -253,6 +253,45 @@ test('a game built before shakes and high fives is offered none, and never takes
       await frame.evaluate(() => ((globalThis as any).heard.length = 0, (globalThis as any).port.postMessage({ t: 'gestures' })));
       await page.locator('.table-gestures').waitFor();
       assert.deepEqual(await all(), ['shake', 'raise', 'five', 'nudge', 'wave']);
+    } finally {
+      await b.close();
+    }
+  });
+});
+
+test('on a device slow to paint, a shake takes no longer', async () => {
+  await withStack(async (stack) => {
+    const { linkToken } = await push(stack, `${root}/packages/games/terraces`);
+    const { tableId, joinUrl } = await createTable(stack, linkToken, 2);
+    const { token } = await join(stack, tableId, 'Ana');
+    await join(stack, tableId, 'Ben');
+    const b = await browser();
+    try {
+      const page = await b.newPage();
+      await page.addInitScript(([id, token]) => {
+        if (window !== top) return;
+        localStorage.setItem('bgc:seats', JSON.stringify({ [id]: { token, nickname: 'Ana', game: 'terraces' } }));
+        localStorage.setItem('bgc:settings', JSON.stringify({ text: 100, motion: '1x', graphics: 'compatibility' }));
+      }, [tableId, token]);
+      await page.goto(joinUrl);
+      await canvas(page).waitFor();
+      await page.waitForTimeout(3000); // the tiles are dealt, or nearly: a piece still moving only makes the test harder
+      const ms = await game(page).locator('.stage').evaluate(async (el) => {
+        const g = (el.querySelector('canvas.stage-paint') as HTMLCanvasElement).getContext('2d')!;
+        const wipe = g.clearRect;
+        let painted = 0;
+        g.clearRect = (...box) => {
+          for (const end = performance.now() + 30; performance.now() < end; );
+          painted = performance.now();
+          wipe.apply(g, box);
+        };
+        const began = performance.now();
+        dispatchEvent(new CustomEvent('bgc:shake', { detail: { seed: 5, power: 1 } }));
+        do await new Promise((done) => setTimeout(done, 500));
+        while (performance.now() - painted < 450);
+        return painted - began;
+      });
+      assert.ok(ms > 700 && ms < 1500, `a shake of 900 ms took ${Math.round(ms)}`);
     } finally {
       await b.close();
     }
