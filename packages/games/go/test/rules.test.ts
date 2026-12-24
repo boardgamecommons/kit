@@ -174,9 +174,9 @@ test('a finished game: dead stones come off, territory fills, komi goes to White
   for (const m of [{ kind: 'mark', x: 8, y: 1 }, { kind: 'mark', x: 0, y: 7 }]) c = (go.applyMove(c, 's0', m, rng) as any).state;
   const view = go.projectView(c, null);
   assert.deepEqual(view.scores, { s0: 36, s1: 52.5 });
-  c = (go.applyMove(c, 's0', { kind: 'agree' }, rng) as any).state;
+  c = (go.applyMove(c, 's0', { kind: 'agree', marks: 2 }, rng) as any).state;
   assert.equal(go.outcome(c), null);
-  const last = go.applyMove(c, 's1', { kind: 'agree' }, rng) as any;
+  const last = go.applyMove(c, 's1', { kind: 'agree', marks: 2 }, rng) as any;
   assert.deepEqual(go.outcome(last.state), { winners: ['s1'], scores: { s0: 36, s1: 52.5 } });
   assert.deepEqual(last.events.at(-1), { type: 'won', seat: 's1', by: 16.5 });
 });

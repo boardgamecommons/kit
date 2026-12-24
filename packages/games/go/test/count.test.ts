@@ -8,6 +8,7 @@ const act = (s: any, seat: string, m: any) => {
   assert.ok(res.ok, res.error);
   return res.state;
 };
+const agree = (s: any) => ({ kind: 'agree', marks: s.marks });
 const mark = (x: number, y: number) => ({ kind: 'mark', x, y });
 
 test('marking takes a whole chain, twice puts it back, and any change asks both players again', () => {
@@ -18,13 +19,31 @@ test('marking takes a whole chain, twice puts it back, and any change asks both 
   s = act(s, 's0', mark(4, 0));
   assert.deepEqual(s.dead, []);
   s = act(s, 's0', mark(8, 1));
-  s = act(s, 's0', { kind: 'agree' });
+  s = act(s, 's0', agree(s));
   assert.deepEqual(go.activeSeats(s), ['s1']);
-  assert.match(refusal(s, { kind: 'agree' }, 's0'), /already agreed/);
+  assert.match(refusal(s, agree(s), 's0'), /already agreed/);
   s = act(s, 's1', mark(0, 7));
   assert.deepEqual(go.activeSeats(s), ['s0', 's1'], 'the first player has to see the change');
   assert.deepEqual(s.dead, [17, 63]);
   assert.equal(refusal(s, mark(0, 0), 's0'), 'There is no stone there to mark.');
+});
+
+test('agreeing to marks that have since changed is refused, even when the same stones are marked again', () => {
+  let s = act(play(at(FINISHED), 'pass', 'pass'), 's0', mark(8, 1));
+  const seen = agree(s);
+  // White marks Black's living group while Black's Agree is on its way.
+  s = act(s, 's1', mark(0, 1));
+  assert.equal(refusal(s, seen, 's0'), 'The marks have changed. Look again, then agree.');
+  s = act(s, 's1', agree(s));
+  assert.equal(s.phase, 'count', "White's own Agree does not end the game");
+  assert.deepEqual(go.activeSeats(s), ['s0']);
+  s = act(s, 's0', mark(0, 1));
+  assert.deepEqual(s.dead, [17], 'the marks Black first saw');
+  assert.match(refusal(s, seen, 's0')!, /have changed/);
+  assert.match(refusal(s, { kind: 'agree' }, 's0')!, /have changed/, 'it has to say which marks');
+  assert.ok(go.getLegalMoves(s, 's0').some((m: any) => m.kind === 'agree' && m.marks === s.marks));
+  s = act(act(s, 's0', agree(s)), 's1', agree(s));
+  assert.equal(s.phase, 'over');
 });
 
 test('playing on: play carries on in turn, and the next two passes end the game with every stone alive', () => {

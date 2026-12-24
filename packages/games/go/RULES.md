@@ -31,7 +31,7 @@ Place one stone on an empty point, or pass. Stones never move.
 
 Two passes in a row stop play. Both players then mark the dead stones: groups that could not avoid
 being taken if play went on. Either player may mark or unmark any group, and a change clears both
-players' agreement. The score updates as you mark. When both agree, the dead stones come off and the
+players' agreement. If a mark changes just as you agree, you are asked to look again. The score updates as you mark. When both agree, the dead stones come off and the
 game ends.
 
 **If you don't agree, choose Play on.** Play goes on from where it stopped, with the player whose turn

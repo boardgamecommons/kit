@@ -178,7 +178,8 @@
         {
           "seat": "s1",
           "move": {
-            "kind": "agree"
+            "kind": "agree",
+            "marks": 2
           }
         }
       ],
@@ -188,7 +189,8 @@
       ],
       "moves": [
         {
-          "kind": "agree"
+          "kind": "agree",
+          "marks": 2
         }
       ],
       "instead": "The marks are right, so agree."

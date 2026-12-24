@@ -24,6 +24,8 @@ export type State = {
   dead: number[];
   /** The first stone of every chain whose mark has changed in this count. */
   marked: number[];
+  /** Marks made or taken back in this count. Agreeing names it, so nobody agrees to marks they have not seen. */
+  marks: number;
   /** Seats that accept the marks as they are. */
   agreed: SeatId[];
   /** Someone chose to play on instead of agreeing, so the next two passes end the game with every stone alive. */
@@ -31,7 +33,7 @@ export type State = {
   /** The key of every position so far. */
   history: number[];
 };
-export type Move = { kind: 'place'; x: number; y: number } | { kind: 'pass' } | { kind: 'mark'; x: number; y: number } | { kind: 'agree' } | { kind: 'resume' };
+export type Move = { kind: 'place'; x: number; y: number } | { kind: 'pass' } | { kind: 'mark'; x: number; y: number } | { kind: 'agree'; marks: number } | { kind: 'resume' };
 /** What everyone sees. `area` and `scores` come with the count. */
 export type View = Omit<State, 'history' | 'marked'> & { area?: (SeatId | null)[]; scores?: { [seat: string]: number } };
 
@@ -67,7 +69,7 @@ const WHY = {
   repeat: 'That would bring back an earlier position. Play somewhere else first.',
 };
 
-function refuse(s: State, seat: SeatId, m: { kind?: unknown } | null): string | null {
+function refuse(s: State, seat: SeatId, m: { kind?: unknown; marks?: unknown } | null): string | null {
   if (s.phase === 'over') return 'The game is over, so no more moves can be made.';
   if (m === null || typeof m !== 'object' || Array.isArray(m)) return 'That is not a move.';
   if (s.phase === 'play') {
@@ -75,6 +77,7 @@ function refuse(s: State, seat: SeatId, m: { kind?: unknown } | null): string | 
     return m.kind === 'place' || m.kind === 'pass' ? null : 'Place a stone or pass.';
   }
   if (s.agreed.includes(seat)) return 'You have already agreed. The other player decides now.';
+  if (m.kind === 'agree' && m.marks !== s.marks) return 'The marks have changed. Look again, then agree.';
   return m.kind === 'mark' || m.kind === 'agree' || m.kind === 'resume' ? null : 'Mark the dead stones, agree, or play on.';
 }
 
@@ -104,7 +107,7 @@ const go: Game<State, Move, View> = {
     for (const i of handicapPoints(n, handicap)) board = squareGrid.set(board, i % n, Math.floor(i / n), seats[0]);
     const s: State = {
       board, seats: seats.slice(0, 2), toMove: seats[handicap ? 1 : 0], ply: 0, phase: 'play', komi, handicap,
-      taken: { [seats[0]]: 0, [seats[1]]: 0 }, passes: 0, dead: [], marked: [], agreed: [], playedOn: false, history: [],
+      taken: { [seats[0]]: 0, [seats[1]]: 0 }, passes: 0, dead: [], marked: [], marks: 0, agreed: [], playedOn: false, history: [],
     };
     return { ...s, history: [keyOf(position(s))] };
   },
@@ -116,14 +119,14 @@ const go: Game<State, Move, View> = {
     const n = s.board.w;
     const at = (i: number) => ({ x: i % n, y: (i - (i % n)) / n });
     const p = position(s);
-    if (s.phase === 'count') return [{ kind: 'agree' }, { kind: 'resume' }, ...p.chains.map((c): Move => ({ kind: 'mark', ...at(c.stones[0]) }))];
+    if (s.phase === 'count') return [{ kind: 'agree', marks: s.marks }, { kind: 'resume' }, ...p.chains.map((c): Move => ({ kind: 'mark', ...at(c.stones[0]) }))];
     const moves = openPoints(p, sideOf(s, seat), new Set(s.history)).map((i): Move => ({ kind: 'place', ...at(i) }));
     moves.push({ kind: 'pass' });
     return moves;
   },
 
   applyMove(s, seat, move): MoveResult<State> {
-    const m = move as { kind?: unknown; x?: unknown; y?: unknown } | null;
+    const m = move as { kind?: unknown; marks?: unknown; x?: unknown; y?: unknown } | null;
     const no = refuse(s, seat, m);
     if (no) return { ok: false, error: no };
     const n = s.board.w;
@@ -132,7 +135,7 @@ const go: Game<State, Move, View> = {
       const events: GameEvent[] = [{ type: 'passed', seat }];
       if (passed.passes < 2) return turn(passed, seat, events);
       if (s.playedOn) return finish({ ...passed, ply: s.ply + 1 }, events);
-      return { ok: true, state: { ...passed, toMove: other(s, seat), ply: s.ply + 1, phase: 'count', dead: [], marked: [], agreed: [] }, events: [...events, { type: 'counting' }] };
+      return { ok: true, state: { ...passed, toMove: other(s, seat), ply: s.ply + 1, phase: 'count', dead: [], marked: [], marks: 0, agreed: [] }, events: [...events, { type: 'counting' }] };
     }
     if (m!.kind === 'agree') {
       const state = { ...s, agreed: [...s.agreed, seat] };
@@ -140,7 +143,7 @@ const go: Game<State, Move, View> = {
       return state.agreed.length === 2 ? finish(state, events) : { ok: true, state, events };
     }
     // The player who passed first moves, so play carries on in turn.
-    if (m!.kind === 'resume') return { ok: true, state: { ...s, phase: 'play', passes: 0, dead: [], marked: [], agreed: [], playedOn: true }, events: [{ type: 'resumed', seat }] };
+    if (m!.kind === 'resume') return { ok: true, state: { ...s, phase: 'play', passes: 0, dead: [], marked: [], marks: 0, agreed: [], playedOn: true }, events: [{ type: 'resumed', seat }] };
 
     const { x, y } = m!;
     if (typeof x !== 'number' || typeof y !== 'number' || !squareGrid.inBounds(s.board, x, y)) return { ok: false, error: 'That point is not on the board.' };
@@ -150,10 +153,10 @@ const go: Game<State, Move, View> = {
       if (p.chain[i] < 0) return { ok: false, error: 'There is no stone there to mark.' };
       const { stones } = p.chains[p.chain[i]];
       const dead = !s.dead.includes(i);
-      const marks = dead ? [...s.dead, ...stones].sort((a, b) => a - b) : s.dead.filter((d) => !stones.includes(d));
+      const all = dead ? [...s.dead, ...stones].sort((a, b) => a - b) : s.dead.filter((d) => !stones.includes(d));
       return {
         ok: true,
-        state: { ...s, dead: marks, marked: s.marked.includes(stones[0]) ? s.marked : [...s.marked, stones[0]], agreed: [] },
+        state: { ...s, dead: all, marks: s.marks + 1, marked: s.marked.includes(stones[0]) ? s.marked : [...s.marked, stones[0]], agreed: [] },
         events: [{ type: 'marked', seat, x, y, at: coord(n, x, y), stones: stones.length, dead }],
       };
     }
@@ -178,7 +181,7 @@ const go: Game<State, Move, View> = {
     const n = s.board.w;
     const at = (i: number) => ({ x: i % n, y: Math.floor(i / n) });
     const choice = chooseMove({ position: position(s), side: sideOf(s, seat), history: s.history, komi: s.komi, phase: s.phase, passed: s.passes > 0, playedOn: s.playedOn, dead: s.dead, marked: s.marked, ply: s.ply }, rng, difficulty);
-    return typeof choice === 'number' ? { kind: 'place', ...at(choice) } : choice.kind === 'mark' ? { kind: 'mark', ...at(choice.at) } : choice;
+    return typeof choice === 'number' ? { kind: 'place', ...at(choice) } : choice.kind === 'mark' ? { kind: 'mark', ...at(choice.at) } : choice.kind === 'agree' ? { kind: 'agree', marks: s.marks } : choice;
   },
 
   handleAbandon: (s) => s,

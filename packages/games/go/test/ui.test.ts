@@ -107,6 +107,8 @@ test('the count: a tap marks a whole group, and the scores follow', async () => 
   const marked = model({ frame: await table('small', [...moves, { kind: 'mark', x: 0, y: 0 }]), pending: null });
   assert.ok(marked.items.filter((i: any) => ['stone:0,0', 'stone:1,0'].includes(i.id)).every((i: any) => i.dead && i.owner === 1));
   assert.match(marked.items.find((i: any) => i.id === 'seat:0').label, /81 points/);
+  const agree = (scene: any) => scene.items.find((i: any) => i.id === 'tag:agree').move;
+  assert.deepEqual([agree(start), agree(marked)], [{ kind: 'agree', marks: 0 }, { kind: 'agree', marks: 1 }], 'Agree names the marks on this screen');
   assert.match(marked.items.find((i: any) => i.id === 'point:1,0').label, /marked dead, mark as alive/);
 });
 

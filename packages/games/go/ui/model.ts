@@ -172,7 +172,7 @@ export function model({ frame: f, pending }: ToGame, narrow = false, local: stri
   const tag = (at: number, kind: string, text: string, about: string) => {
     const moveIndex = legal.get(kind);
     const box = b.tags[at];
-    tags.push({ id: `tag:${kind}`, kind: 'tag', ...box, label: text, move: { kind }, moveIndex, about, selected: p?.kind === kind, raise: 4, can: moveIndex !== undefined });
+    tags.push({ id: `tag:${kind}`, kind: 'tag', ...box, label: text, move: moveIndex === undefined ? { kind } : f.legalMoves[moveIndex], moveIndex, about, selected: p?.kind === kind, raise: 4, can: moveIndex !== undefined });
     labels.push({ id: `tag:${kind}`, x: box.x + box.w / 2, y: box.y + box.h / 2 - (p?.kind === kind ? 4 : 0), text, size: narrow ? 17 : 21, look: 'strong', colour: '#2a1c10' });
   };
   if (f.seat !== null && v.phase === 'play') tag(0, 'pass', 'Pass', 'When both players pass, the board is counted.');
