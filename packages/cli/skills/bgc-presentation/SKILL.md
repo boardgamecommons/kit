@@ -68,7 +68,10 @@ animation code and no PixiJS code.
 - **`squareBoard({ turned })`** seats the player at the other side of the board, `rows` makes it taller than it is wide, and `inTray` sets out taken pieces.
 - **Mahjong tiles**: `mahjongTile` paints one, `rackLayout` stands up to 14 where a finger can hit each, and `wallLayout` stacks a wall. Pass `mahjongFaces` from
   `@boardgamecommons/presentation/faces/mahjong`, and offer `corner` for players who don't read Chinese. A hidden tile has `face: null` and an `id` made from its
-  place. Test it: swap every hidden tile in the state, and the Scene must come out the same.
+  place. Drawing one shows its player something new, so that move returns `reveal: true`, or undo would let them draw again.
+- **Prove that hidden pieces stay hidden**, tiles, dominoes and cards alike. A player's browser is sent the whole view, so a Scene that looks right is not enough. Swap
+  every hidden piece in the state for another: the view, `legalMoves`, the events that player may see and the Scene must all come out the same. Make each hidden
+  value a string, such as `d5.2`, and list it in `secretsFor`: `bgc fuzz` looks only for strings, so it never finds a leaked number.
 - **Dominoes**: `domino` paints one, and `chainLayout` lays the line, which turns at the edges and always fits its box. Its `ends` are the drop targets.
 - **Chips**: `chipStacks` makes up an amount, `chipRow` sets the stacks out, `chips` paints one, and `chipWords` counts them for the label.
 - **`choose(msg, local, ['card', 'wreck'])`** makes a move in several taps. It narrows `legalMoves` a field at a time, so

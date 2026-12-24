@@ -24,7 +24,7 @@ Use once `bgc rules check <game folder>` passes. `src/index.ts` must default-exp
 - Map rules.json to the Game:
   - each `action` is a move `{ kind, ...params }`; `getLegalMoves` lists them only in their phases, and
     `applyMove(state, seat, move, rng)` returns `{ ok: false, error: <illegalReason> }` for anything illegal;
-  - set `reveal: true` on a move result when the action has `revealsHidden: true`;
+  - set `reveal: true` on a move result when the action has `revealsHidden: true`, drawing a card or a tile included;
   - undo never crosses a move that used `rng`, so a roll needs no `reveal`. Log the values as numbers, `{ type: 'rolled', dice: [3, 5] }`,
     and let the table's `describeEvent` put them into words: `fuzz` reads a `summary` that names a roll as a leak;
   - `owner` state goes only to its seat in `projectView`; `secret` state goes to nobody;
