@@ -2,6 +2,7 @@
 // the only client state worth keeping across them is the seat tokens in store.ts. Published as
 // @boardgamecommons/shell (ticket 62): a host mounts <Shell />; the Reference host's own page is main.tsx.
 import { Suspense, lazy, useCallback, useContext, useEffect, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import { useBackCloses } from './back.ts';
 import { BOT_DIFFICULTIES, SEAT_SHAPES, applySettings, type BotDifficulty, type Frame, type GameOption, type OptionValues, type Platform, type ServerMessage, type Settings } from '@boardgamecommons/core';
 import { SEAT_LOST, api, asTester, clearHotSeats, lastNickname, lastSeatToken, loadHotSeats, openSocket, playsLocally, pushWarnLowTime, removeSeat, request, saveHotSeats, saveSeat, saveSettings, seats, setApiBase, setLocalPlay, setPushWarnLowTime, settings, startTable, testerId, updateSeatMeta, type ApiError, type LocalSeat, type OpenTableListing, type SeatEntry, type TableVisibility } from './store.ts';
 import { TURN_TIMER_PRESETS, computeSkewMs, formatCountdown, isLowTime, remainingTurnMs } from './turn-clock.ts';
@@ -95,6 +96,7 @@ function App() {
 }
 
 function HelpDialog({ game = 'harbour-watch', open, onClose }: { game?: string; open: boolean; onClose(): void }) {
+  useBackCloses(open, onClose);
   const ref = useRef<HTMLDialogElement>(null);
   const [gameId, setGameId] = useState(game);
   const [section, setSection] = useState<RuleSectionId>('overview');

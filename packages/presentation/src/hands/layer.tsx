@@ -1,9 +1,9 @@
 // The layer over the stage that shows the other players' hands, and turns this player's finger on the bare table into a gesture.
 // It is a picture only: hands never cover a target, and a screen reader hears a knock or a wave once and nothing for pointing.
 import type { SeatId } from '@boardgamecommons/core';
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { feel } from '../feel.ts';
-import { useLiveAnnouncer } from '../live-announcer.ts';
+import { LiveAnnouncer, createLiveAnnouncerController } from '../live-announcer.ts';
 import { motionOff } from '../motion-setting.ts';
 import { glove, paintHand, paintRipple } from './draw.ts';
 import { Gesture, HOLD_MS } from './gesture.ts';
@@ -61,7 +61,8 @@ export interface HandsLayerProps {
 export function HandsLayer(props: HandsLayerProps) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const hands = useMemo(() => new Hands(), []);
-  const { announce } = useLiveAnnouncer();
+  // Hands have a region of their own, so a knock never takes the place of what the game was about to say, such as what a search found.
+  const [said, setSaid] = useState('');
   const now = useRef(props);
   now.current = props;
   const wake = useRef(() => {});
@@ -96,7 +97,9 @@ export function HandsLayer(props: HandsLayerProps) {
       if (hands.busy) wake.current();
     };
     wake.current = () => void (frame ||= requestAnimationFrame(draw));
-    const said = new Map<string, number>();
+    const voice = createLiveAnnouncerController();
+    voice.subscribe(setSaid);
+    const spoke = new Map<string, number>();
     const quiet = now.current.feed.listen((seat, m) => {
       const { me, seats, nameOf } = now.current;
       if (seat === me || !seats.includes(seat)) return;
@@ -104,15 +107,16 @@ export function HandsLayer(props: HandsLayerProps) {
       if (!hands.hear(seat, m, t)) return;
       wake.current();
       if (m.t !== 'touch' && !document.hidden) feel(m.t === 'knock' ? 'their-knock' : 'their-wave');
-      if (m.t === 'touch' || t - (said.get(seat) ?? -Infinity) < SAY_MS) return;
-      said.set(seat, t);
-      announce(`${nameOf(seat)} ${m.t === 'knock' ? 'knocked on the table' : 'waved'}`);
+      if (m.t === 'touch' || t - (spoke.get(seat) ?? -Infinity) < SAY_MS) return;
+      spoke.set(seat, t);
+      voice.announce(`${nameOf(seat)} ${m.t === 'knock' ? 'knocked on the table' : 'waved'}`);
     });
     return () => {
       quiet();
+      voice.dispose();
       cancelAnimationFrame(frame);
     };
-  }, [hands, props.feed, announce]);
+  }, [hands, props.feed]);
 
   // A press is read from the document, before anything on the stage can take it, and only where the table says a gesture may start.
   useEffect(() => {
@@ -202,7 +206,9 @@ export function HandsLayer(props: HandsLayerProps) {
       if (e.type === 'pointerup') gesture.lift(performance.now());
       else gesture.cancel();
     };
-    const leave = () => {
+    const leave = (e?: Event) => {
+      // A button losing the focus is heard here too, and a tap on the table does that.
+      if (e?.type === 'blur' && e.target !== window) return;
       finger = null;
       clearTimeout(timer);
       gesture.cancel();
@@ -234,5 +240,10 @@ export function HandsLayer(props: HandsLayerProps) {
     if (hands.busy) wake.current();
   }, [hands, props.table]);
 
-  return <canvas ref={canvas} aria-hidden="true" className="hands" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none', zIndex: 2 }} />;
+  return (
+    <>
+      <canvas ref={canvas} aria-hidden="true" className="hands" style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', pointerEvents: 'none', zIndex: 2 }} />
+      <LiveAnnouncer message={said} of="hands" />
+    </>
+  );
 }

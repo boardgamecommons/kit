@@ -175,14 +175,15 @@ const NOOP_CONTEXT: LiveAnnouncerContextValue = {
 
 const LiveAnnouncerContext = createContext<LiveAnnouncerContextValue>(NOOP_CONTEXT);
 
-export function LiveAnnouncer({ message = '' }: { message?: string }) {
+/** `of` tells two regions on one page apart. */
+export function LiveAnnouncer({ message = '', of = 'polite' }: { message?: string; of?: string }) {
   return createElement(
     'div',
     {
       role: 'status',
       'aria-live': 'polite',
       'aria-atomic': 'true',
-      'data-live-announcer': 'polite',
+      'data-live-announcer': of,
       style: VISUALLY_HIDDEN_STYLE,
     },
     message,

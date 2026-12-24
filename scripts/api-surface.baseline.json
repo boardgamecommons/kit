@@ -235,7 +235,7 @@
         "Label": "interface Label { id: string; x: number; y: number; text: string; size?: number; align?: 'start' | 'middle' | 'end'; fit?: number; short?: string; look?: 'plain' | 'strong' | 'badge'; colour?: string; }",
         "LIFT": "14",
         "lighter": "(hex: string, k: number) => string",
-        "LiveAnnouncer": "({ message }: { message?: string | undefined; }) => DetailedReactHTMLElement<{ role: \"status\"; 'aria-live': \"polite\"; 'aria-atomic': \"true\"; 'data-live-announcer': string; style: CSSProperties; }, HTMLElement>",
+        "LiveAnnouncer": "({ message, of }: { message?: string | undefined; of?: string | undefined; }) => DetailedReactHTMLElement<{ role: \"status\"; 'aria-live': \"polite\"; 'aria-atomic': \"true\"; 'data-live-announcer': string; style: CSSProperties; }, HTMLElement>",
         "LiveAnnouncerContextValue": "interface LiveAnnouncerContextValue { announce: (message: string, options?: AnnounceOptions) => void; clear: () => void; message: string; }",
         "LiveAnnouncerController": "interface LiveAnnouncerController { announce: (message: string, options?: AnnounceOptions) => void; clear: () => void; getMessage: () => string; subscribe: (listener: (message: string) => void) => () => void; dispose: () => void; }",
         "LiveAnnouncerProvider": "({ children }: { children?: ReactNode; }) => FunctionComponentElement<ProviderProps<LiveAnnouncerContextValue>>",

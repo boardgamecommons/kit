@@ -97,7 +97,7 @@ test('notifyTurn only fires when enabled, tab is hidden, and permission is grant
     assert.equal(notifyTurn('abcdef1234', 'hearts', { text: 100, motion: '1x', notifications: true }), true, 'fires when hidden + granted + enabled');
     assert.equal(fired.length, 1);
     assert.match(fired[0].title, /Your turn/);
-    assert.equal(fired[0].opts.tag, 'bgc-turn-abcdef1234');
+    assert.equal(fired[0].opts.tag, 'bgc-table-abcdef1234');
   } finally {
     (globalThis as any).document = prevDoc;
     (globalThis as any).Notification = prevNotif;
