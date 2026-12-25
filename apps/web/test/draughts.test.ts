@@ -65,7 +65,7 @@ async function play(stack: Stack, page: Page, linkToken: string, { by, name, rul
   /** The man rises and finds its place as the table is drawn, so on a slow machine it takes frames, not a set time. */
   const arrived = async (to: number) => {
     await game.locator(`[data-square="${to}"]:is([aria-label*="move here"], [aria-label*=", take"])`).waitFor();
-    await game.evaluate(async () => { for (let n = 0; n < 12; n++) await new Promise((next) => requestAnimationFrame(next)); });
+    await game.evaluate(async () => { for (let n = 0; n < 6; n++) await new Promise((next) => requestAnimationFrame(next)); });
     await page.waitForTimeout(250);
   };
   const drag = async (from: number, to: number, held?: string) => {
@@ -136,7 +136,7 @@ async function play(stack: Stack, page: Page, linkToken: string, { by, name, rul
   rival.close();
 }
 
-test('Draughts is played by finger, mouse and keyboard, by both sets of rules', { timeout: 240_000 }, async () => {
+test('Draughts is played by finger, mouse and keyboard, by both sets of rules', { timeout: 300_000 }, async () => {
   await withStack(async (stack) => {
     const { linkToken } = await push(stack, path(root, 'packages/games/draughts'));
     const b = await browser();

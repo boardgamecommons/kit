@@ -1,6 +1,7 @@
 // Other players' hands: what a finger means, where it lands on another screen, and what is shown.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { actsFor } from '../src/hands/acts.ts';
 import { Gesture, HOLD_MS, type GestureEvent } from '../src/hands/gesture.ts';
 import { Hands, LOST_MS } from '../src/hands/hands.ts';
 import { spotOf, startsAt, touchAt, type Touch, type TouchTable } from '../src/hands/touch.ts';
@@ -206,4 +207,13 @@ test('a nudge taps in front of the player whose turn it is', () => {
   h.hear('s2', { t: 'nudge', to: 's0' }, 0);
   const [one] = look(h, 600).hands;
   assert.ok(one.seat === 's2' && Math.hypot(one.x - 100, one.y - 200) < 40, `${one.x} ${one.y}`);
+});
+
+test('a figure does what its player’s hand does, and both do in a high five', () => {
+  assert.deepEqual(actsFor('a', { t: 'knock', at: { x: 0, y: 0 } }), [['a', 'knock']]);
+  assert.deepEqual(actsFor('a', { t: 'wave' }), [['a', 'wave']]);
+  assert.deepEqual(actsFor('a', { t: 'nudge', to: 'b' }), [['a', 'point', 'b']]);
+  assert.deepEqual(actsFor('a', { t: 'five', with: 'b' }), [['a', 'high-five', 'b'], ['b', 'high-five', 'a']]);
+  // A resting finger is told again and again, and a hand held up may never be met.
+  for (const m of [{ t: 'touch', at: { x: 0, y: 0 } }, { t: 'raise' }] as const) assert.deepEqual(actsFor('a', m), []);
 });

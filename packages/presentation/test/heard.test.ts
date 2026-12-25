@@ -52,86 +52,85 @@ const GAMES = [
   { game: 'hearts', seats: 4, moves: 5, said: /Bot \d played \w+ of (clubs|diamonds|spades|hearts)\./ },
   { game: 'spades', seats: 4, moves: 4, said: /Bot \d played \w+ of (clubs|diamonds|spades|hearts)/ },
   { game: 'euchre', seats: 4, moves: 4, said: /Bot \d (passed|ordered up|named|played \w+ of) ?(clubs|diamonds|spades|hearts)?/ },
+  { game: 'five-hundred', seats: 4, moves: 4, said: /Bot \d (passed|bid|played \w+ of|laid)/ },
   { game: 'dominoes', seats: 2, moves: 4, said: /Bot 1 (played the (double )?\d|drew a tile)/ },
   { game: 'cribbage', seats: 2, moves: 4, said: /Bot 1 played \w+ of (clubs|diamonds|spades|hearts)/ },
   { game: 'bridge', seats: 4, moves: 4, said: /Bot \d (passed|bid|doubled|played \w+ of)/ },
   { game: 'oh-hell', seats: 7, moves: 4, said: /Bot \d played \w+ of (clubs|diamonds|spades|hearts)/ },
 ] as const;
 
-test('every Reference game plays by keyboard alone, keeps the keyboard on the board, and says each rival’s move', { timeout: 240_000 }, async () => {
-  await withStack(async (stack) => {
-    const b = await browser();
-    try {
-      await Promise.all(
-        GAMES.map(async ({ game: name, seats, moves, said }) => {
-          const { linkToken } = await push(stack, `${root}/packages/games/${name}`);
-          const { tableId, joinUrl } = await createTable(stack, linkToken, seats, Array.from({ length: seats - 1 }, (_, i) => i + 1));
-          const page = await b.newPage();
-          await page.goto(joinUrl);
-          await page.locator('input[name=nickname]').fill('Sam');
-          await page.locator('[data-testid=join]').click();
+// One after another, each with its own limit: together they were more pages than the machine could keep up with.
+for (const { game: name, seats, moves, said } of GAMES)
+  test(`${name} plays by keyboard alone, keeps the keyboard on the board, and says each rival’s move`, { timeout: 120_000 }, async () => {
+    await withStack(async (stack) => {
+      const b = await browser();
+      try {
+        const { linkToken } = await push(stack, `${root}/packages/games/${name}`);
+        const { tableId, joinUrl } = await createTable(stack, linkToken, seats, Array.from({ length: seats - 1 }, (_, i) => i + 1));
+        const page = await b.newPage();
+        await page.goto(joinUrl);
+        await page.locator('input[name=nickname]').fill('Sam');
+        await page.locator('[data-testid=join]').click();
+        await waitYourTurn(page);
+        const game = page.frames().find((f) => f !== page.mainFrame())!;
+        await game.locator('.mirror [data-move-index]').first().waitFor();
+        // TalkBack reads what is written in the button, not its aria-label.
+        assert.deepEqual(await game.evaluate(() => [...document.querySelectorAll<HTMLElement>('.mirror button')].filter((el) => !el.textContent?.includes(el.ariaLabel!)).map((el) => el.ariaLabel)), [], `${name}: a button with no words in it`);
+        await game.evaluate(() => {
+          const heard: string[] = ((window as any).heard = []);
+          const region = document.querySelector('[data-live-announcer=polite]')!;
+          new MutationObserver(() => region.textContent && heard.push(region.textContent)).observe(region, { childList: true, characterData: true, subtree: true });
+        });
+        const on = () => game.evaluate(() => (document.activeElement as HTMLElement).dataset.item);
+        await game.locator('.mirror [data-move-index]').first().focus();
+        const played = async () => (await api(stack, 'GET', `/api/v1/tables/${tableId}/log`)).body.log.filter((e: { seat: string }) => e.seat === 's0').length;
+        for (let n = 1; n <= moves; n++) {
           await waitYourTurn(page);
-          const game = page.frames().find((f) => f !== page.mainFrame())!;
+          // A trick just won stays on show for a moment, and no card can be played until it has gone.
           await game.locator('.mirror [data-move-index]').first().waitFor();
-          // TalkBack reads what is written in the button, not its aria-label.
-          assert.deepEqual(await game.evaluate(() => [...document.querySelectorAll<HTMLElement>('.mirror button')].filter((el) => !el.textContent?.includes(el.ariaLabel!)).map((el) => el.ariaLabel)), [], `${name}: a button with no words in it`);
-          await game.evaluate(() => {
-            const heard: string[] = ((window as any).heard = []);
-            const region = document.querySelector('[data-live-announcer=polite]')!;
-            new MutationObserver(() => region.textContent && heard.push(region.textContent)).observe(region, { childList: true, characterData: true, subtree: true });
-          });
-          const on = () => game.evaluate(() => (document.activeElement as HTMLElement).dataset.item);
-          await game.locator('.mirror [data-move-index]').first().focus();
-          const played = async () => (await api(stack, 'GET', `/api/v1/tables/${tableId}/log`)).body.log.filter((e: { seat: string }) => e.seat === 's0').length;
-          for (let n = 1; n <= moves; n++) {
-            await waitYourTurn(page);
-            // A trick just won stays on show for a moment, and no card can be played until it has gone.
-            await game.locator('.mirror [data-move-index]').first().waitFor();
-            const seq = Number(await page.locator('[data-testid=seat-view]').getAttribute('data-seq'));
-            const tried: string[] = [];
-            // Hearts asks for three cards first.
-            for (let i = 0; (await played()) < n; i++) {
-              assert.ok(i < 60, `${name}, move ${n}: the arrow keys never reached a legal move`);
-              assert.ok(await on(), `${name}, move ${n}: the keyboard left the board`);
-              if (await page.locator('[data-testid=confirm-move]:not([disabled])').isVisible()) {
-                await page.keyboard.press('Enter');
-                // On a busy machine the host takes a while to answer. A second press before it has would be another move.
-                for (let ms = 0; ms < 10_000 && (await played()) < n; ms += 100) await page.waitForTimeout(100);
-                continue;
-              }
-              // As a person does it: press towards the nearest legal place, and from a spot already tried, another way than last time.
-              const [x, y] = await game.evaluate(() => {
-                const middle = (el: Element) => { const r = el.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; };
-                const [x, y] = middle(document.activeElement!);
-                // A man of chess is picked up before it has anywhere to go. Resigning is not a place.
-                const legal = [...document.querySelectorAll<HTMLElement>('.mirror [data-move-index][aria-pressed=false]')].filter((el) => !el.dataset.item!.startsWith('tag:'));
-                const ways = (legal.length ? legal : [...document.querySelectorAll('.mirror button[data-lifts]')]).map(middle).map(([a, b]) => [a - x, b - y]);
-                return ways.sort((p, q) => Math.hypot(p[0], p[1]) - Math.hypot(q[0], q[1]))[0] ?? [0, 0];
-              });
-              if (Math.hypot(x, y) < 1) {
-                await page.keyboard.press('Enter');
-                await game.waitForFunction(() => document.activeElement?.ariaPressed === 'true');
-                continue;
-              }
-              const at = await on();
-              const used = (key: string) => tried.filter((t) => t === `${at} ${key}`).length;
-              const [[key]] = ([['ArrowLeft', -x], ['ArrowRight', x], ['ArrowUp', -y], ['ArrowDown', y]] as const).toSorted((p, q) => used(p[0]) - used(q[0]) || q[1] - p[1]);
-              tried.push(`${at} ${key}`);
-              await page.keyboard.press(key);
+          const seq = Number(await page.locator('[data-testid=seat-view]').getAttribute('data-seq'));
+          const tried: string[] = [];
+          // Hearts asks for three cards first.
+          for (let i = 0; (await played()) < n; i++) {
+            assert.ok(i < 60, `${name}, move ${n}: the arrow keys never reached a legal move`);
+            assert.ok(await on(), `${name}, move ${n}: the keyboard left the board`);
+            if (await page.locator('[data-testid=confirm-move]:not([disabled])').isVisible()) {
+              await page.keyboard.press('Enter');
+              // On a busy machine the host takes a while to answer. A second press before it has would be another move.
+              for (let ms = 0; ms < 10_000 && (await played()) < n; ms += 100) await page.waitForTimeout(100);
+              continue;
             }
-            // The host has the move before the page shows it: until then the table still offers the turn just taken.
-            await waitSeq(page, seq + 1, Infinity);
+            // As a person does it: press towards the nearest legal place, and from a spot already tried, another way than last time.
+            const [x, y] = await game.evaluate(() => {
+              const middle = (el: Element) => { const r = el.getBoundingClientRect(); return [r.x + r.width / 2, r.y + r.height / 2]; };
+              const [x, y] = middle(document.activeElement!);
+              // A man of chess is picked up before it has anywhere to go. Resigning is not a place.
+              const legal = [...document.querySelectorAll<HTMLElement>('.mirror [data-move-index][aria-pressed=false]')].filter((el) => !el.dataset.item!.startsWith('tag:'));
+              const ways = (legal.length ? legal : [...document.querySelectorAll('.mirror button[data-lifts]')]).map(middle).map(([a, b]) => [a - x, b - y]);
+              return ways.sort((p, q) => Math.hypot(p[0], p[1]) - Math.hypot(q[0], q[1]))[0] ?? [0, 0];
+            });
+            if (Math.hypot(x, y) < 1) {
+              await page.keyboard.press('Enter');
+              await game.waitForFunction(() => document.activeElement?.ariaPressed === 'true');
+              continue;
+            }
+            const at = await on();
+            const used = (key: string) => tried.filter((t) => t === `${at} ${key}`).length;
+            const [[key]] = ([['ArrowLeft', -x], ['ArrowRight', x], ['ArrowUp', -y], ['ArrowDown', y]] as const).toSorted((p, q) => used(p[0]) - used(q[0]) || q[1] - p[1]);
+            tried.push(`${at} ${key}`);
+            await page.keyboard.press(key);
           }
-          await waitYourTurn(page);
-          assert.ok(await on(), `${name}: the keyboard is still on the board`);
-          const heard: string[] = await game.evaluate(() => (window as any).heard);
-          assert.ok(heard.filter((h) => said.test(h)).length >= 2, `${name} said: ${heard.join(' | ')}`);
-          assert.ok(heard.every((h) => !/You (placed|played|drew)/.test(h)), `${name} repeats your own move: ${heard.join(' | ')}`);
-          await page.close();
-        }),
-      );
-    } finally {
-      await b.close();
-    }
+          // The host has the move before the page shows it: until then the table still offers the turn just taken.
+          await waitSeq(page, seq + 1, Infinity);
+        }
+        await waitYourTurn(page);
+        assert.ok(await on(), `${name}: the keyboard is still on the board`);
+        const heard: string[] = await game.evaluate(() => (window as any).heard);
+        assert.ok(heard.filter((h) => said.test(h)).length >= 2, `${name} said: ${heard.join(' | ')}`);
+        assert.ok(heard.every((h) => !/You (placed|played|drew)/.test(h)), `${name} repeats your own move: ${heard.join(' | ')}`);
+        await page.close();
+      } finally {
+        await b.close();
+      }
+    });
   });
-});

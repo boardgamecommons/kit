@@ -6,20 +6,21 @@ import { join } from 'node:path';
 import { browser, createTable, join as sit, push, root, withStack } from '../../../checks/lib.ts';
 
 const SIZES = [['a phone', 390, 844], ['a phone on its side', 844, 390], ['a wide screen', 1440, 900]] as const;
-const TABLES = [['hearts', 4], ['hex', 2], ['terraces', 2], ['terraces', 4], ['reversi', 2], ['draughts', 2], ['backgammon', 2], ['spades', 4], ['cribbage', 2], ['cribbage', 3], ['cribbage', 4], ['euchre', 4], ['crokinole', 2], ['crokinole', 4], ['dominoes', 2], ['dominoes', 3], ['dominoes', 4], ['oh-hell', 5], ['oh-hell', 6], ['oh-hell', 7], ['bridge', 4]] as const;
+const TABLES = [['hearts', 4], ['hex', 2], ['terraces', 2], ['terraces', 4], ['reversi', 2], ['draughts', 2], ['backgammon', 2], ['spades', 4], ['cribbage', 2], ['cribbage', 3], ['cribbage', 4], ['euchre', 4], ['five-hundred', 3], ['five-hundred', 4], ['crokinole', 2], ['crokinole', 4], ['dominoes', 2], ['dominoes', 3], ['dominoes', 4], ['oh-hell', 5], ['oh-hell', 6], ['oh-hell', 7], ['bridge', 4]] as const;
 const LONG = 'Wilhelmina Featherston';
 
-test('every seat has its figure, and none covers what a player reads', { timeout: 300_000 }, async () => {
+// One game after another, each with its own limit: all of them at once is some 60 pages, and every new game would slow the rest.
+test('every seat has its figure, and none covers what a player reads', async (t) => {
   await withStack(async (stack) => {
     const games = [...new Set(TABLES.map(([g]) => g))];
-    const links = Object.fromEntries(await Promise.all(games.map(async (game) => [game, (await push(stack, join(root, 'packages/games', game))).linkToken])));
     const b = await browser();
     try {
-      await Promise.all(TABLES.map(async ([game, seats]) => {
-        await Promise.all(SIZES.map(async ([where, width, height]) => {
+      for (const game of games) await t.test(game, { timeout: 120_000 }, async () => {
+        const { linkToken } = await push(stack, join(root, 'packages/games', game));
+        await Promise.all(TABLES.filter(([g]) => g === game).flatMap(([, seats]) => SIZES.map(async ([where, width, height]) => {
           const what = `${game} for ${seats} on ${where}`;
           // Seat 2 is another person with a long name; the rest are bots.
-          const { tableId, joinUrl } = await createTable(stack, links[game], seats, Array.from({ length: seats - 2 }, (_, i) => i + 2));
+          const { tableId, joinUrl } = await createTable(stack, linkToken, seats, Array.from({ length: seats - 2 }, (_, i) => i + 2));
           const page = await b.newPage({ viewport: { width, height } });
           await page.goto(joinUrl);
           await page.locator('input[name=nickname]').fill('Priya');
@@ -62,8 +63,8 @@ test('every seat has its figure, and none covers what a player reads', { timeout
             assert.ok(!cut, `${what}: a long name still shows ${start}`);
           }
           await page.close();
-        }));
-      }));
+        })));
+      });
     } finally {
       await b.close();
     }

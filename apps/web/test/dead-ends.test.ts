@@ -113,7 +113,7 @@ test('whose turn it is can be read on a phone held sideways and on an upright ta
         // The site's link is its arrow alone at these widths, as the Kit's own controls are their icons.
         await addBackLink(page, 320);
         for (const [width, height, text = 100] of [
-          [844, 390], [740, 360], [720, 1024], [768, 1024], [820, 1180], [900, 1200], [960, 1200], [1024, 768],
+          [844, 390], [740, 360], [720, 1024], [768, 1024], [820, 1180], [900, 1200], [960, 1200], [1024, 768], [1180, 820], [1200, 800],
           [844, 390, 200], [640, 900, 200], [720, 1024, 200], [768, 1024, 200], [900, 1200, 200], [1024, 768, 200], [1440, 900, 200],
         ]) {
           await page.setViewportSize({ width, height });
