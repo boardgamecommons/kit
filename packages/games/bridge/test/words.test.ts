@@ -45,6 +45,8 @@ test('a scored hand says the contract, how it went and every score, honours and 
   const rubber = result(3, 's0', { bid: '3-N', doubled: 1 }, 9, { points: { [NS]: 950, [EW]: 0 }, honours: [{ seat: 's2', points: 150 }], bonus: { side: NS, points: 700 } });
   assert.match(scored(rubber, { [NS]: 950, [EW]: 0 })!, /made: 9 tricks of the 9 needed\. Bot 2 held honours for 150\. North–South had 700 for the rubber\. North–South plus 950/);
   assert.equal(scored({ ...result(4, 's0', { bid: '1-C', doubled: 1 }, 7), contract: null, declarer: null, side: null, points: { [NS]: 0, [EW]: 0 } }, { [NS]: 0, [EW]: 0 }), 'Hand 4 scores nothing. North–South 0; East–West 0');
+  // The last hand of a rubber nobody won may be passed out, and still end it.
+  assert.equal(scored({ ...result(24, 's0', { bid: '1-C', doubled: 1 }, 7), contract: null, declarer: null, side: null, points: { [NS]: 300, [EW]: 0 }, bonus: { side: NS, points: 300 } }, { [NS]: 500, [EW]: 90 }), 'Hand 24 was passed out. North–South had 300 for the rubber. North–South plus 300, now 500; East–West 90');
 });
 
 test('the story picks the hands that scored most, and each player’s best', () => {
@@ -60,6 +62,10 @@ test('the story picks the hands that scored most, and each player’s best', () 
   assert.deepEqual(s.turns.map((t) => t.text), ['{s0} played 4 spades in hand 1, made: 420 to North–South', '{s1} played 3 no trumps doubled in hand 2, 3 down: 500 to North–South', '{s3} played 1 club in hand 3, made: 70 to East–West']);
   assert.deepEqual([s.best.s0.text, s.best.s2.text, s.best.s3.text], ['Took 4 tricks to beat 3 no trumps doubled in hand 2', 'Took 3 tricks to beat 3 no trumps doubled in hand 2', 'Made 1 club in hand 3']);
   assert.equal(told({ [NS]: 300, [EW]: 300 }, SEATS).how, 'Level at 300 each');
+  // A contract that is made counts for whoever made it, even when the other pair has more for its honours.
+  const honours = result(1, 's0', { bid: '2-C', doubled: 1 }, 8, { points: { [NS]: 40, [EW]: 100 }, honours: [{ seat: 's1', points: 100 }] });
+  const held = story({ seats: SEATS, log: [{ seq: 10, seat: 's0', events: [{ type: 'bridge.hand-scored', result: honours }] }], outcome: { winners: ['s1', 's3'], teamScores: { [NS]: 40, [EW]: 100 } } } as unknown as Frame) as GameStory;
+  assert.deepEqual(held.turns.map((t) => t.text), ['{s0} played 2 clubs in hand 1, made: 40 to North–South']);
 });
 
 test('the story of a played match gives its end, and every hand it names went as it says', async () => {

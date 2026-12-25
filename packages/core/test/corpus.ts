@@ -35,11 +35,11 @@ const SETUPS: [game: string, seats: number, options?: OptionValues][] = [
   ['draughts', 2], ['draughts', 2, { rules: 'international' }],
   ['dominoes', 2], ['dominoes', 3, { rules: 'block', nine: true }], ['dominoes', 4, { rules: 'fives', pairs: true }], ['oh-hell', 3], ['oh-hell', 7], ['oh-hell', 5, { order: 'up', most: 'five', scoring: 'misses', hook: false }],
   ['five-hundred', 4], ['five-hundred', 3], ['five-hundred', 4, { misere: false }],
-  // New ones go last: each match's seed is its place here.
   ['shogi', 2], ['xiangqi', 2],
   ['bridge', 4], ['bridge', 4, { scoring: 'rubber' }],
   ['millrace', 1, { valley: 7, level: 2 }], ['millrace', 3, { valley: 10, level: 4 }], ['millrace', 4],
   ['gin-rummy', 2], ['gin-rummy', 2, { target: 50, oklahoma: true }],
+  // New ones go last: each match's seed is its place here.
 ];
 const MOVES = 260;
 

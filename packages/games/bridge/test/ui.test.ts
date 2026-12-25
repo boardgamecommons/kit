@@ -182,3 +182,18 @@ test('nothing on the table lies off its edge or over a bid, at any time in a rub
   }
   assert.ok(looked > 1000);
 });
+
+test('the last hand of a rubber nobody won says what the rubber was worth, even when everyone passed', async () => {
+  let rec = await start('rubber-end', { scoring: 'rubber' });
+  for (let n = 0; n < 4; n++) rec = await make(rec, { kind: 'call', call: 'pass' });
+  const frame = await frameFor(host, rec, 's0');
+  const v = frame.view as unknown as View;
+  const words = (points: number) => {
+    const last = { ...v.results.at(-1)!, points: { ...v.results.at(-1)!.points, 'North–South': points } };
+    return JSON.stringify(scene({ ...frame, view: { ...v, results: [...v.results.slice(0, -1), last] } }, false));
+  };
+  assert.match(words(0), /Everyone passed/);
+  assert.match(words(0), /No score/);
+  assert.match(words(300), /North–South \+300/);
+  assert.doesNotMatch(words(300), /No score/);
+});

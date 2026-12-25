@@ -23,8 +23,8 @@ function words(event: GameEvent, names: Record<SeatId, string>, card: (c: string
     case 'bridge.hand-scored': {
       const [r, scores] = [event.result as HandResult, event.scores as Record<string, number>];
       const total = Object.entries(scores).map(([side, n]) => `${side} ${r.points[side] ? `plus ${r.points[side]}, now ` : ''}${n}`).join('; ');
-      if (!r.contract) return `Hand ${r.hand} scores nothing. ${total}`;
       const extra = [...r.honours.map((h) => `${who(h.seat)} held honours for ${h.points}`), ...(r.bonus ? [`${r.bonus.side} had ${r.bonus.points} for the rubber`] : [])];
+      if (!r.contract) return `Hand ${r.hand} ${extra.length ? `was passed out. ${extra.join('. ')}` : 'scores nothing'}. ${total}`;
       return `Hand ${r.hand}: ${contractName(r.contract)} by ${who(r.declarer)}, ${ending(r.contract, r.taken)}: ${plural(r.taken, 'trick')} of the ${levelOf(r.contract.bid) + 6} needed. ${extra.map((x) => `${x}. `).join('')}${total}`;
     }
     case 'bridge.ready':

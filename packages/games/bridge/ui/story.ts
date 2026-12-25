@@ -21,8 +21,9 @@ export function story(frame: Frame): GameStory {
         const at = `in hand ${r.hand}`;
         const name = contractName(r.contract);
         const down = levelOf(r.contract.bid) + 6 - r.taken;
-        const points = Math.max(...Object.values(r.points));
-        const to = TEAMS.find((s) => r.points[s] === points)!;
+        // The side the contract went to. The other may have had more for its honours.
+        const to = down > 0 ? TEAMS.find((s) => s !== r.side)! : r.side;
+        const points = r.points[to];
         swings.push({ seq: e.seq, text: `{${r.declarer}} played ${name} ${at}, ${ending(r.contract, r.taken)}: ${points} to ${to}`, weight: points });
         for (const s of frame.seats) {
           const own = taken[s] ?? 0;

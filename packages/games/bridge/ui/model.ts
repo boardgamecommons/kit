@@ -70,9 +70,10 @@ function badge(v: View): string {
 
 /** How the hand went, and what it scored. */
 function resultWords(f: Frame, r: HandResult): [contract: string, ended: string, scored: string] {
-  if (!r.contract) return ['Everyone passed', '', 'No score'];
-  const scored = TEAMS.filter((s) => r.points[s]).map((s) => `${s} +${r.points[s]}`);
-  return [`${contractText(r.contract)} by ${inHand(formatSeat(f, r.declarer!))}`, capital(ending(r.contract, r.taken)), scored.join(', ') || 'No score'];
+  // A hand passed out scores nothing itself, but it may be the last of a rubber nobody won, which is worth something.
+  const scored = TEAMS.filter((s) => r.points[s]).map((s) => `${s} +${r.points[s]}`).join(', ') || 'No score';
+  if (!r.contract) return ['Everyone passed', '', scored];
+  return [`${contractText(r.contract)} by ${inHand(formatSeat(f, r.declarer!))}`, capital(ending(r.contract, r.taken)), scored];
 }
 
 export function model({ frame: f, pending }: ToGame, narrow: boolean, local: string | null = null, extra?: unknown): BridgeScene {
