@@ -135,8 +135,11 @@ export function model({ frame: f, pending }: ToGame, narrow = false, local: stri
       const [near, far] = turned ? [x + 1, 9 - x] : [9 - x, x + 1];
       const [cx] = b.centre(x, 0);
       const [size, gap] = narrow ? [11, 14] : [16, 13];
-      const colour = narrow ? '#e9d9b8' : '#4a1f12';
-      labels.push({ id: `near:${x}`, x: cx, y: b.y + b.tall + gap, text: String(near), size, colour }, { id: `far:${x}`, x: cx, y: b.y - gap, text: String(far), size, colour });
+      // On a phone they stand on the cloth, whose own ink suits every theme.
+      const ink = narrow ? {} : { colour: '#4a1f12' };
+      labels.push({ id: `near:${x}`, x: cx, y: b.y + b.tall + gap, text: String(near), size, ...ink });
+      // A phone has no room for the other player's: their figure stands there.
+      if (!narrow) labels.push({ id: `far:${x}`, x: cx, y: b.y - gap, text: String(far), size, ...ink });
     }
 
   const figures: FigureSpot[] = [];

@@ -91,7 +91,16 @@ elephant, H for horse, R for chariot, C for cannon and S for soldier.
 
 Over 400 games each, Normal beat Easy 97% of the time and Hard beat Normal 95%.
 
-@@TABLE@@
+Against Fairy-Stockfish, a free engine that can be told to play at a set rating, with 50 ms a move and 200 games each:
+
+| Our bot | Engine set to | Won | Drawn | Lost |
+| ------- | ------------- | --- | ----- | ---- |
+| Hard    | 1200          | 195 | 0     | 5    |
+| Hard    | 1600          | 185 | 0     | 15   |
+| Hard    | 2000          | 74  | 8     | 118  |
+| Normal  | 800           | 200 | 0     | 0    |
+| Normal  | 1200          | 185 | 0     | 15   |
+| Normal  | 1600          | 132 | 2     | 66   |
 
 That engine sets its ratings at chess, so they are a way to compare our bots, not ratings among Chinese Chess players. How
 our bots do against people is not yet known.
