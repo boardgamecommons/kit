@@ -21,11 +21,11 @@ before(async () => {
 }, { timeout: 180_000 });
 after(async () => (done?.(), await stopped));
 
-async function sit(options: object, context: object): Promise<{ page: Page; game: FrameLocator; tableId: string; errors: string[] }> {
+async function sit(options: object, context: object, graphics?: string): Promise<{ page: Page; game: FrameLocator; tableId: string; errors: string[] }> {
   const { joinUrl, tableId } = await createTable(stack, link, 7, [1, 2, 3, 4, 5, 6], { botDelayMs: 0, options });
   const page = await (await b.newContext(context)).newPage();
   // Pieces move at double speed, so a match takes a minute.
-  await page.addInitScript(() => window === top && localStorage.setItem('bgc:settings', JSON.stringify({ motion: '2x' })));
+  await page.addInitScript((s) => window === top && localStorage.setItem('bgc:settings', JSON.stringify(s)), { motion: '2x', ...(graphics && { graphics }) });
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
@@ -89,15 +89,10 @@ describe('a table of seven', { concurrency: 2 }, () => {
   for (const graphics of ['Compatibility', 'Ultra'])
     test(`seven bid and play by dragging, tapping and keyboard at every size and in every theme on ${graphics}`, { timeout: 240_000 }, async () => {
       await Promise.all(SIZES.map(async ({ name, ...context }) => {
-        const { page, game, errors } = await sit({ order: 'up', most: 'five' }, context);
+        const { page, game, errors } = await sit({ order: 'up', most: 'five' }, context, graphics.toLowerCase());
         const legal = game.locator('.mirror-target[data-legal=true]');
         await waitYourTurn(page);
         await legal.first().waitFor();
-        const display = page.getByRole('button', { name: 'Display' });
-        if (!(await display.isVisible())) await page.locator('.settings summary').click();
-        await display.click();
-        await game.getByRole('radio', { name: graphics, exact: true }).click();
-        await page.keyboard.press('Escape');
         await game.locator(`.stage[data-renderer=${graphics === 'Ultra' ? 'pixi' : 'compat'}]`).waitFor();
         const did: Record<string, Set<string>> = { bid: new Set(), card: new Set() };
         const used = { bid: 0, card: 0 };

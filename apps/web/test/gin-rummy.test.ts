@@ -54,11 +54,11 @@ before(async () => {
 }, { timeout: 180_000 });
 after(async () => (done?.(), await stopped));
 
-async function sit(game: string, options: object, context: object): Promise<{ page: Page; game: FrameLocator; tableId: string; errors: string[] }> {
+async function sit(game: string, options: object, context: object, graphics?: string): Promise<{ page: Page; game: FrameLocator; tableId: string; errors: string[] }> {
   const { joinUrl, tableId } = await createTable(stack, game, 2, [1], { botDelayMs: 0, options });
   const page = await (await b.newContext(context)).newPage();
   // Pieces move at double speed, so a match takes a minute.
-  await page.addInitScript(() => window === top && localStorage.setItem('bgc:settings', JSON.stringify({ motion: '2x' })));
+  await page.addInitScript((s) => window === top && localStorage.setItem('bgc:settings', JSON.stringify(s)), { motion: '2x', ...(graphics && { graphics }) });
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
@@ -126,15 +126,10 @@ describe('a table for two', { concurrency: 2 }, () => {
   for (const graphics of ['Compatibility', 'Ultra'])
     test(`every move is made by dragging, tapping and keyboard at every size and in every theme on ${graphics}`, { timeout: 300_000 }, async () => {
       await Promise.all(SIZES.map(async ({ name, ...context }) => {
-        const { page, game, tableId, errors } = await sit(arrangedLink, { target: 150 }, context);
+        const { page, game, tableId, errors } = await sit(arrangedLink, { target: 150 }, context, graphics.toLowerCase());
         await waitYourTurn(page);
         const legal = game.locator('.mirror-target[data-legal=true]');
         await legal.first().waitFor();
-        const display = page.getByRole('button', { name: 'Display' });
-        if (!(await display.isVisible())) await page.locator('.settings summary').click();
-        await display.click();
-        await game.getByRole('radio', { name: graphics, exact: true }).click();
-        await page.keyboard.press('Escape');
         await game.locator(`.stage[data-renderer=${graphics === 'Ultra' ? 'pixi' : 'compat'}]`).waitFor();
         const used = Object.fromEntries(Object.keys(ALL).map((k) => [k, 0])) as Record<Kind, number>;
         const left = (...kinds: Kind[]) => kinds.some((k) => used[k] < ALL[k]);

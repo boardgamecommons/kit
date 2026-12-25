@@ -21,11 +21,11 @@ before(async () => {
 }, { timeout: 180_000 });
 after(async () => (done?.(), await stopped));
 
-async function sit(options: object, context: object): Promise<{ page: Page; game: FrameLocator; tableId: string; errors: string[] }> {
+async function sit(options: object, context: object, graphics?: string): Promise<{ page: Page; game: FrameLocator; tableId: string; errors: string[] }> {
   const { joinUrl, tableId } = await createTable(stack, link, 4, [1, 2, 3], { botDelayMs: 0, options });
   const page = await (await b.newContext(context)).newPage();
   // Pieces move at double speed, so a match takes a minute.
-  await page.addInitScript(() => window === top && localStorage.setItem('bgc:settings', JSON.stringify({ motion: '2x' })));
+  await page.addInitScript((s) => window === top && localStorage.setItem('bgc:settings', JSON.stringify(s)), { motion: '2x', ...(graphics && { graphics }) });
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(String(e)));
   page.on('console', (m) => m.type() === 'error' && errors.push(m.text()));
@@ -116,15 +116,10 @@ describe('a Bridge table', { concurrency: 2 }, () => {
         const themes = new Set<string>();
         // A table for each way to call, and three tricks at each.
         for (const [round, calling] of WAYS.entries()) {
-          const { page, game, errors } = await sit({}, context);
+          const { page, game, errors } = await sit({}, context, graphics.toLowerCase());
           const legal = game.locator('.mirror-target[data-legal=true]');
           await waitYourTurn(page);
           await legal.first().waitFor();
-          const display = page.getByRole('button', { name: 'Display' });
-          if (!(await display.isVisible())) await page.locator('.settings summary').click();
-          await display.click();
-          await game.getByRole('radio', { name: graphics, exact: true }).click();
-          await page.keyboard.press('Escape');
           await game.locator(`.stage[data-renderer=${graphics === 'Ultra' ? 'pixi' : 'compat'}]`).waitFor();
           const used = { card: round, dummy: round + 1 };
           for (let n = 0; n < 5; n++) {
