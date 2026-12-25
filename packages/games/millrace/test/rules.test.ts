@@ -3,6 +3,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { act, createRng, hostOf, startMatch, type Game } from '@boardgamecommons/core';
 import game, { dealt, type Held, type Move, type State } from '../src/index.ts';
+import { deal, search, spare, SPARES, TRIES } from '../src/deal.ts';
 import { LEVELS, SCENARIOS } from '../src/scenarios.ts';
 import { HAND, HEAP, ROUNDS, run, SHARE, sum, type Order } from '../src/valley.ts';
 
@@ -46,6 +47,39 @@ test('every valley, level and number of players is dealt a table that can be won
   console.log(`${proved} deals won by the line they were made round`);
 });
 
+test('a deal that runs out of tries takes a spare, and every spare comes out quickly in every valley', () => {
+  for (const sc of SCENARIOS)
+    for (const level of LEVELS)
+      for (const n of [1, 2, 3, 4]) for (const k of SPARES) assert.ok(search(sc, level, n, spare(k), 800), `${sc.name}, ${n} players, spare ${k}`);
+  // One Shaft now and then needs more than the limit. That table still opens, with a line that wins.
+  const [valley, level, seed] = [7, 3, 'slow-4'];
+  assert.equal(search(SCENARIOS[valley - 1], LEVELS[level - 1], 1, createRng(seed), TRIES), null, 'this one runs out');
+  const { state, line } = dealt(['s0'], valley, level, createRng(seed));
+  let st = state;
+  for (const [moves] of line) for (const m of moves) if (st.phase === 'lay') st = play(st, 's0', m);
+  assert.equal(st.phase, 'won');
+});
+
+test('where a card lies in a hand says nothing about the winning line', () => {
+  for (const n of [1, 2, 3, 4]) {
+    const [size, share, deals] = [HAND[n], SHARE[n], 4000];
+    // How often the card in each place is one the line lays that round: in the opening hand, in the middle, and just before the piles run out.
+    for (const round of [1, 2, 5, ROUNDS - Math.ceil((size - 1) / share)]) {
+      const hits = Array(size).fill(0);
+      for (let k = 0; k < deals; k++) {
+        const { piles, line } = deal(SCENARIOS[0], LEVELS[0], n, createRng(`place-${k}`));
+        const gone = new Set(line.slice(0, round - 1).flatMap((r) => r[0]));
+        const hand = piles[0].slice(0, size + (round - 1) * share).filter((c) => !gone.has(c));
+        assert.equal(hand.length, size);
+        hand.forEach((c, i) => (hits[i] += Number(line[round - 1][0].includes(c))));
+      }
+      const even = share / size;
+      const room = 4.5 * Math.sqrt((even * (1 - even)) / deals);
+      hits.forEach((h, i) => assert.ok(Math.abs(h / deals - even) < room, `${n} players, round ${round}, place ${i + 1}: ${(h / deals).toFixed(3)}, not ${even.toFixed(3)}`));
+    }
+  }
+});
+
 test('hands, shares and the wind are right for each number of players', () => {
   for (const n of [1, 2, 3, 4]) {
     const st = start(n);
@@ -65,6 +99,17 @@ test('a higher level asks for more with less', () => {
     const [a, b] = [LEVELS[i - 1], LEVELS[i]];
     assert.ok(b.orders >= a.orders && b.bags <= a.bags && b.lanterns <= a.lanterns && b.slack <= a.slack);
     assert.notDeepEqual(a, b);
+  }
+});
+
+test('hands shrink once a pile has run out, and nobody is ever short of a card to lay', () => {
+  for (const [n, size] of [[1, 3], [2, 2], [3, 1], [4, 1]]) {
+    const { state, line } = dealt(seatsOf(n), 1, 1, createRng('short'));
+    // Orders that are never filled, and more rounds than orders, so that the game runs to its last round.
+    let st: State = { ...state, orders: [[{ at: 99 }], [], []], bags: HEAP };
+    for (const round of line.slice(0, ROUNDS - 1)) for (const [i, moves] of round.entries()) for (const m of moves) st = play(st, `s${i}`, m);
+    assert.equal(st.round, ROUNDS);
+    assert.ok(st.seats.every((s) => st.hands[s].length === size && size >= SHARE[n]));
   }
 });
 
@@ -94,6 +139,14 @@ test('rain falls first, then gates open from the top, and the water runs on thro
   assert.deepEqual(st.done, [1, 1, 1, 1], 'one order a mill a round');
   // Two cards for one gate add up.
   assert.equal(layAll(rigged([[0, 3, 'A', 2], [0, 2, 'A', 2], [1, 0, 'D', 2], [1, 0, 'D', 2]])).last!.flows[0], 4);
+});
+
+test('a flood in the round that would fill the last order still loses', () => {
+  const cards: [number, number, string, number][] = [[0, 3, 'A', 2], [1, 3, 'A', 2], [1, 3, 'A', 2], [2, 0, 'A', 2]];
+  const last = { bags: 0, orders: [[{ at: 3 }], [], [], []] };
+  const st = layAll(rigged(cards, last));
+  assert.deepEqual([st.last!.filled, st.phase, st.end], [[0], 'lost', 'flood']);
+  assert.equal(layAll(rigged(cards, { ...last, bags: 4 })).phase, 'won');
 });
 
 test('a drop over a bank costs a sandbag, one card can fill one, and there is room for six', () => {

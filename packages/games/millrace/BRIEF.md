@@ -30,17 +30,20 @@ How often a table of bots wins, over the ten valleys at 100 games a square (`nod
 
 | Players | Level 1 | Level 2 | Level 3 | Level 4 | Level 5 |
 | ------- | ------- | ------- | ------- | ------- | ------- |
-| 1 | 75% | 62% | 56% | 37% | 23% |
-| 2 | 79% | 68% | 59% | 35% | 15% |
-| 3 | 80% | 68% | 58% | 34% | 14% |
-| 4 | 81% | 69% | 60% | 36% | 14% |
-| All | 79% | 67% | 58% | 35% | 16% |
+| 1 | 72% | 59% | 55% | 35% | 24% |
+| 2 | 79% | 71% | 57% | 36% | 16% |
+| 3 | 80% | 67% | 60% | 35% | 13% |
+| 4 | 80% | 71% | 61% | 36% | 14% |
+| All | 78% | 67% | 58% | 35% | 17% |
 
-- **Valleys differ.** With 100 games in each square, level 1 runs from 58% to 91% and level 5 from 6% to 33%. Fine Flour is the hardest
+- **Valleys differ.** With 100 games in each square, level 1 runs from 60% to 91% and level 5 from 3% to 30%. Fine Flour is the hardest
   to start on, and One Shaft is among the hardest at the top.
 - **One player** first won far more than four did, by knowing every card. The wind, which lays a card nobody can read, brought that back in line.
 - **Every deal can be won.** The dealer picks a winning line first, takes the orders from it, and shuffles the cards only as far
   as that line can still be played. A test plays the line out through the real rules for every valley, level and number of players.
+- **The order of a hand says nothing.** Everyone sees which of your cards you have held longest. Each is as likely as the next to be the one
+  the winning line lays, and a test counts them. Always opening gates with the newest cards still wins a little more than laying at random
+  for one player on level 1, 18% against 14%, because a card is never drawn before it could be needed.
 
 ## Played by hand
 

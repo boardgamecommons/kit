@@ -35,7 +35,9 @@ A card can't be taken back. When everyone has laid, the cards turn over and thre
 3. **Banks.** Any water above a bank is lost, and each drop costs a sandbag.
 
 A mill fills its next order if enough water went through its gate this round. **4+** means 4 or more. **=4** means exactly
-4. A mill fills one order a round. Then everyone draws back up.
+4. A mill fills one order a round.
+
+Then everyone draws a card for each one they laid. Near the end the piles run out, and hands get smaller.
 
 ## Lanterns
 
@@ -60,7 +62,8 @@ lanterns, and a used one is gone. There are none for one player.
 ## Winning and losing
 
 You all win when every order is filled. You all lose if water goes over a bank and there is no sandbag left to stop it, or
-if a mill has more orders left than there are rounds to play. There are nine rounds.
+if a mill has more orders left than there are rounds to play. There are nine rounds. A flood loses the game even in the round that
+would have filled the last order.
 
 Every deal can be won. The cards are dealt around a way to win it.
 
