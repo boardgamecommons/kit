@@ -4,7 +4,7 @@
 import type { BotDifficulty, Rng } from '@boardgamecommons/core';
 import type { Move, View } from './index.ts';
 import { BONUS } from './score.ts';
-import { cardOf, extensions, group, leastDeadwood, mostMelded, numberOf } from './melds.ts';
+import { cardOf, deadwoodWithout, extensions, group, leastDeadwood, mostMelded, numberOf } from './melds.ts';
 
 const cost = (c: number) => Math.min(10, (c % 13) + 1);
 const without = (cards: readonly number[], c: number) => cards.filter((x) => x !== c);
@@ -143,13 +143,14 @@ export function chooseMove(v: View, seat: string, legal: readonly Move[], rng: R
     }
     // Only for a meld, because a low card on its own is not worth a turn, and only if it leaves less than before: two players who went on taking
     // each other's discards for nothing would never finish.
-    const best = Math.min(...hand.map((c) => leastDeadwood(without(after, c))));
+    const best = Math.min(...deadwoodWithout(after).slice(0, -1));
     return leastDeadwood(after) < leastDeadwood(hand) + cost(card) && best < leastDeadwood(hand) ? { kind: 'take' } : leave;
   }
 
   const cards = legal.flatMap((m) => (m.kind === 'discard' ? [numberOf(m.card)] : []));
   const knocks = legal.flatMap((m) => (m.kind === 'knock' ? [numberOf(m.card)] : []));
-  const dead = new Map(cards.map((c) => [c, leastDeadwood(without(hand, c))]));
+  const left = deadwoodWithout(hand);
+  const dead = new Map(hand.map((c, i) => [c, left[i]]));
   const least = (from: number[], score: (c: number) => number) => from.reduce((a, b) => (score(b) < score(a) ? b : a));
   const lightest = (c: number) => dead.get(c)! - cost(c) / 100;
 

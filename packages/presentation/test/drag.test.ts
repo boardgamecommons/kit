@@ -298,6 +298,46 @@ const cribbage: Play = async (stack, page, f, small) => {
   await waitSeq(page, at + 1, at + 9);
 };
 
+/** A card moved along the hand while it lies there, then three turns: a card drawn from the stock into the hand, and one let go on the cloth. */
+const ginRummy: Play = async (stack, page, f, small) => {
+  const game = await table(stack, page, 'gin-rummy', 2);
+  const cards = () => game.locator('.mirror [data-card]').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.card!));
+  const cloth = await stage(game, 0.5, 0.4);
+  const names = await cards();
+  await page.waitForTimeout(500);
+  await drag(page, f, await spot(game, `[data-card="${names[0]}"]`, 0.2, 0.2), await spot(game, `[data-card="${names[4]}"]`, 0.4, small ? 0.75 : 0.5));
+  await game.waitForFunction((first) => document.querySelector<HTMLElement>('.mirror [data-card]')?.dataset.card !== first, names[0]);
+  assert.deepEqual((await cards()).sort(), [...names].sort(), 'the same cards in another order');
+  for (let n = 0; n < 3; ) {
+    await waitYourTurn(page);
+    await game.locator('.mirror [data-legal=true]').first().waitFor();
+    await page.waitForTimeout(500);
+    const at = await seq(page);
+    if (await game.getByRole('button', { name: /^Deal/ }).count()) return;
+    if (await game.getByRole('button', { name: /^Pass$/ }).count()) {
+      await game.getByRole('button', { name: /^Pass$/ }).click();
+      await confirmMove(page);
+      await waitSeq(page, at + 1, at + 9);
+      continue;
+    }
+    if (!(await game.locator('[data-card][data-legal=true]').count())) {
+      await f.down(await spot(game, '[data-item=stock]'));
+      await f.to(await stage(game, 0.5, 0.85));
+      await game.locator('.landing [data-over]').waitFor();
+      await shot(page, `gin-rummy-draw-${small ? 'finger' : 'mouse'}`);
+      await f.up();
+      await waitSeq(page, at + 1, at + 9);
+      continue;
+    }
+    await f.down(await spot(game, '[data-card][data-legal=true]', 0.2, 0.2));
+    await f.to(cloth);
+    await game.locator('.landing [data-over]').waitFor();
+    await f.up();
+    await waitSeq(page, at + 1, at + 9);
+    n++;
+  }
+};
+
 /** Whatever each turn asks for, until every kind of move has been made: a tile let go anywhere on the table, one that fits both ends put at the
  * end it is held over, a tile drawn from the boneyard into the hand, and one that does not fit and comes back. */
 const dominoes: Play = async (stack, page, f, small) => {
@@ -374,7 +414,7 @@ for (const [name, small, engine, games] of [
     );
 }
 
-for (const [name, play] of [['Spades', spades], ['Cribbage', cribbage], ['Euchre', euchre], ['Dominoes', dominoes]] as const)
+for (const [name, play] of [['Spades', spades], ['Cribbage', cribbage], ['Euchre', euchre], ['Dominoes', dominoes], ['Gin rummy', ginRummy]] as const)
   test(`${name} is played by dragging with a finger and with a mouse`, { timeout: 180_000 }, () =>
     withStack(async (stack) => {
       const b = await browser();

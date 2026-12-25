@@ -47,16 +47,14 @@ function meldsIn(cards: readonly number[]): number[] {
 
 const cost = (c: number) => Math.min(10, (c % 13) + 1);
 
+const savedBy = (meld: number, cards: readonly number[]): number => cards.reduce((n, c, i) => (meld & (1 << i) ? n + cost(c) : n), 0);
+
 /** The most points that melds can save, and which places in `cards` they use. The bots ask this thousands of times, so it works in numbers. */
 export function mostMelded(cards: readonly number[]): { saved: number; used: number } {
   const melds = meldsIn(cards);
   const best = { saved: 0, used: 0 };
   if (!melds.length) return best;
-  const saves = melds.map((m) => {
-    let n = 0;
-    for (let i = 0; i < cards.length; i++) if (m & (1 << i)) n += cost(cards[i]);
-    return n;
-  });
+  const saves = melds.map((m) => savedBy(m, cards));
   const pick = (from: number, used: number, saved: number) => {
     if (saved > best.saved) [best.saved, best.used] = [saved, used];
     for (let i = from; i < melds.length; i++) if (!(melds[i] & used)) pick(i + 1, used | melds[i], saved + saves[i]);
@@ -70,6 +68,21 @@ export function leastDeadwood(cards: readonly number[]): number {
   let total = 0;
   for (const c of cards) total += cost(c);
   return total - mostMelded(cards).saved;
+}
+
+/** The least deadwood left by each discard, in the order of `cards`. It looks at every way to meld once, where asking about each discard on its own would look
+ * eleven times: a move has 25 ms on a host. */
+export function deadwoodWithout(cards: readonly number[]): number[] {
+  const melds = meldsIn(cards);
+  const saves = melds.map((m) => savedBy(m, cards));
+  const best = cards.map(() => 0);
+  const pick = (from: number, used: number, saved: number) => {
+    for (let i = 0; i < cards.length; i++) if (saved > best[i] && !(used & (1 << i))) best[i] = saved;
+    for (let i = from; i < melds.length; i++) if (!(melds[i] & used)) pick(i + 1, used | melds[i], saved + saves[i]);
+  };
+  pick(0, 0, 0);
+  const total = cards.reduce((n, c) => n + cost(c), 0);
+  return cards.map((c, i) => total - cost(c) - best[i]);
 }
 
 /** The cards that would make a meld longer. */

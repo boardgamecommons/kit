@@ -6,6 +6,7 @@ import gin, { type Move, type State, type View } from '../src/index.ts';
 import { redealt, unseenBy } from './hidden.ts';
 
 const seats = ['s0', 's1'];
+type Applied = ReturnType<typeof gin.applyMove>;
 const cards = (s: string) => s.split(' ').filter(Boolean);
 const fresh = (options?: Record<string, number | boolean>, seed = 'base') => gin.setup({ seats, rng: createRng(seed), options });
 const view = (st: State, seat: string | null) => gin.projectView(st, seat) as View;
@@ -184,7 +185,7 @@ test('swapping every hidden card changes nothing a player is sent, may do, is re
   const seen = { swapped: 0, moves: 0, refused: 0, layoff: 0, void: 0, shown: 0 };
   for (let g = 0; g < 14; g++) {
     const rng = createRng(`hide:${g}`);
-    let st = fresh({ target: 150 }, `hide:${g}`);
+    let st: State = fresh({ target: 150 }, `hide:${g}`);
     for (let i = 0; i < 260 && !gin.outcome(st); i++) {
       if (st.phase === 'layoff') seen.layoff++;
       if (st.phase === 'show') seen[st.result!.how === 'void' ? 'void' : 'shown']++;
@@ -197,7 +198,8 @@ test('swapping every hidden card changes nothing a player is sent, may do, is re
         if (viewer === null) continue;
         assert.deepEqual(gin.getLegalMoves(other, viewer), gin.getLegalMoves(st, viewer));
         for (const move of tries) {
-          const [x, y] = [st, other].map((s) => gin.applyMove(s, viewer, move, createRng('same')));
+          const x: Applied = gin.applyMove(st, viewer, move, createRng('same'));
+          const y: Applied = gin.applyMove(other, viewer, move, createRng('same'));
           if (!x.ok || !y.ok) {
             assert.deepEqual(y, x, `${viewer}: ${JSON.stringify(move)} refused`);
             seen.refused++;
@@ -205,8 +207,8 @@ test('swapping every hidden card changes nothing a player is sent, may do, is re
           }
           // Whether a move can be taken back must not turn on hidden cards.
           assert.equal(y.reveal, x.reveal, JSON.stringify(move));
-          const rival = seats.find((s) => s !== viewer)!;
-          const told = (r: typeof x, to: string) => r.events.filter((e) => (!e.visibleTo || e.visibleTo.includes(to)) && e.type !== 'gin-rummy.hand-over' && e.type !== 'gin-rummy.game-over');
+          const rival: string = seats.find((s) => s !== viewer)!;
+          const told = (r: Extract<Applied, { ok: true }>, to: string) => r.events.filter((e) => (!e.visibleTo || e.visibleTo.includes(to)) && e.type !== 'gin-rummy.hand-over' && e.type !== 'gin-rummy.game-over');
           assert.deepEqual(told(y, rival), told(x, rival), `${viewer}: what the other player hears`);
           seen.moves++;
         }
@@ -214,7 +216,8 @@ test('swapping every hidden card changes nothing a player is sent, may do, is re
       const [seat] = gin.activeSeats(st);
       const legal = gin.getLegalMoves(st, seat);
       const move = rng.next() < 0.7 ? gin.computeBotMove(st, seat, rng, 'normal') : legal[rng.int(legal.length)];
-      st = ok(st, seat, st.phase === 'discard' && g % 5 === 0 ? legal.filter((m) => m.kind === 'discard')[rng.int(10)] : move).state;
+      const next: Move = st.phase === 'discard' && g % 5 === 0 ? legal.filter((m) => m.kind === 'discard')[rng.int(10)] : move;
+      st = ok(st, seat, next).state;
     }
   }
   assert.ok(seen.swapped > 3000 && seen.moves > 5000 && seen.refused > 100_000, JSON.stringify(seen));

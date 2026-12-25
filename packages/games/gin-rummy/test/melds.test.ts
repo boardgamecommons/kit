@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createRng } from '@boardgamecommons/core';
 import { bestLayoff } from '../src/bot.ts';
-import { cardOf, extensions, group, leastDeadwood, numberOf, worthOf, worthOfAll } from '../src/melds.ts';
+import { cardOf, deadwoodWithout, extensions, group, leastDeadwood, numberOf, worthOf, worthOfAll } from '../src/melds.ts';
 
 const cards = (s: string) => s.split(' ').filter(Boolean);
 const shape = (s: string, gone = '') => {
@@ -79,6 +79,7 @@ test('the best grouping agrees with a slow search on 100,000 hands', () => {
     const g = group(hand);
     assert.equal(g.deadwood, slow, hand.join(' '));
     assert.equal(leastDeadwood(picked), slow, hand.join(' '));
+    if (i % 20 === 0) assert.deepEqual(deadwoodWithout(picked), hand.map((c) => slowDeadwood(hand.filter((x) => x !== c))), hand.join(' '));
     assert.deepEqual([...g.melds.flat(), ...g.loose].sort(), [...hand].sort(), 'every card is in one place');
     assert.equal(worthOfAll(g.loose), slow);
     if (g.melds.length) melded++;

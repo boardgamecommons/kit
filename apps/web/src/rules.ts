@@ -486,6 +486,35 @@ export const SHELL_RULEBOOKS: Record<string, GameRulebook> = {
       { id: 'win-conditions', label: 'Win Conditions', badge: 'Core', summary: 'The first side to 121 wins at once.' },
     ],
   },
+  'gin-rummy': {
+    gameId: 'gin-rummy',
+    title: 'Gin rummy',
+    seats: '2 players',
+    listed: false,
+    sections: [
+      { id: 'overview', label: 'Overview', badge: '2P', summary: 'Build sets and runs in secret, then knock before your rival does. The first to 100 wins.' },
+      { id: 'roles-setup', label: 'Roles & Setup', summary: 'You each get ten cards. One card is turned up beside the stock, and the player who didn’t deal may take it first.' },
+      {
+        id: 'turn-phases',
+        label: 'Turn Phases',
+        summary: 'Take a card, then discard one.',
+        steps: ['Take the top discard, or draw from the stock.', 'Discard a card. It can’t be the one you just took from the discards.', 'If your loose cards come to 10 or less, you may knock with your discard instead.', 'After a knock the other player may lay loose cards off on the knocker’s melds.'],
+        footnote: 'If two cards are left in the stock and nobody has knocked, nobody scores.',
+      },
+      {
+        id: 'actions',
+        label: 'Actions',
+        summary: 'Melds, deadwood and what a hand is worth.',
+        bullets: [
+          { term: 'Melds', text: 'Three or four cards of a rank, or three or more of a suit in a row. Aces are low.' },
+          { term: 'Deadwood', text: 'Cards in no meld. Aces count 1, court cards 10, and the rest their number.' },
+          { term: 'Knock', text: 'You score the difference in deadwood. If the other player has as little as you or less, they score the difference and 25 more.' },
+          { term: 'Gin', text: 'No deadwood at all: 25 more, and nothing can be laid off.' },
+        ],
+      },
+      { id: 'win-conditions', label: 'Win Conditions', badge: 'Core', summary: 'The first player to 100 points wins.' },
+    ],
+  },
   'loaded-words': {
     gameId: 'loaded-words',
     title: 'Loaded Words',

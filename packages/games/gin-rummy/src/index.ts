@@ -4,7 +4,7 @@ import type { BotDifficulty, Game, GameEvent, GameOption, MoveResult, Outcome, R
 import { deck, hand, playingCards, zones, type Zones } from '@boardgamecommons/tabletop';
 import { chooseMove } from './bot.ts';
 import { BONUS } from './score.ts';
-import { bySuit, extensions, group, worthOf, type Grouping } from './melds.ts';
+import { bySuit, deadwoodWithout, extensions, group, numberOf, worthOf, type Grouping } from './melds.ts';
 
 const { ids: ALL, name } = playingCards;
 /** The hand is void once a turn ends with this many cards left in the stock. */
@@ -238,7 +238,8 @@ function legalMoves(st: State, seat: SeatId): Move[] {
       return mustDraw(st) ? [{ kind: 'draw' }] : [{ kind: 'take' }, { kind: 'draw' }];
     case 'discard': {
       const may = mine.filter((c) => c !== st.taken);
-      return [...may.map((card): Move => ({ kind: 'discard', card })), ...may.filter((c) => group(hand.remove(mine, c)).deadwood <= st.limit).map((card): Move => ({ kind: 'knock', card }))];
+      const left = deadwoodWithout(mine.map(numberOf));
+      return [...may.map((card): Move => ({ kind: 'discard', card })), ...may.filter((c) => left[mine.indexOf(c)] <= st.limit).map((card): Move => ({ kind: 'knock', card }))];
     }
     case 'layoff':
       return [...layoffs(st.knock!.melds, mine).map((l): Move => ({ kind: 'lay', ...l })), { kind: 'done' }];
