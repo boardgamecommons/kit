@@ -10,11 +10,11 @@ import { api, browser, confirmMove, createTable, push, root, waitSeq, waitYourTu
 
 const GAME = join(root, 'packages/games/gin-rummy');
 
-/** The same game with the hands dealt on purpose, so that every kind of move comes up in a few turns: the first hand and every other one is one you can knock
+/** The same game without its lesson and with the hands dealt on purpose, so that every kind of move comes up in a few turns: the first hand and every other one is one you can knock
  * with, and in the rest the bot knocks and four of your cards fit. */
 function arranged(): string {
   const dir = mkdtempSync(join(tmpdir(), 'gin-rummy-'));
-  cpSync(GAME, dir, { recursive: true, filter: (path) => !/node_modules|\/test$/.test(path) });
+  cpSync(GAME, dir, { recursive: true, filter: (path) => !/node_modules|\/test$|tutorial\.json$/.test(path) });
   symlinkSync(join(root, 'node_modules'), join(dir, 'node_modules'));
   const manifest = JSON.parse(readFileSync(join(dir, 'bgc.json'), 'utf8'));
   writeFileSync(join(dir, 'bgc.json'), JSON.stringify({ ...manifest, id: 'gin-rummy-arranged', rules: 'src/arranged.ts' }));
@@ -43,9 +43,8 @@ before(async () => {
   await new Promise<void>((ready, fail) => {
     stopped = withStack(async (s) => {
       const dir = arranged();
+      [link, arrangedLink] = (await Promise.all([GAME, dir].map((d) => push(s, d))).finally(() => rmSync(dir, { recursive: true }))).map((p) => p.linkToken);
       [stack, b] = [s, await browser()];
-      [link, arrangedLink] = (await Promise.all([GAME, dir].map((d) => push(s, d)))).map((p) => p.linkToken);
-      rmSync(dir, { recursive: true });
       ready();
       await new Promise<void>((end) => (done = end));
       await b.close();
