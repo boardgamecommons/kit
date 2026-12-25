@@ -60,9 +60,10 @@ test('nothing the room sends says who has an answer to give, who gave one, or wh
     for (const f of frames) assert.deepEqual(f.timedOutSeats, ['s2']);
     assert.deepEqual(frames.map((f) => f.activeSeats), [['s1', 's3'], ['s0', 's3'], ['s0', 's1', 's3'], ['s0', 's1', 's3'], ['s0', 's1', 's3']]);
     assert.ok(frames.every((f) => f.asking && f.turnDeadlineMs === frames[0].turnDeadlineMs), 'and all have the same clock');
+    const refused = [s0, s1].map((s) => s.next((m) => m.t === 'rest')); // listening before either can come
     s0.send({ t: 'nudge', to: 's1' });
     s1.send({ t: 'nudge', to: 's3' });
-    for (const s of [s0, s1]) assert.deepEqual(await s.next((m) => m.t === 'rest'), { t: 'rest', what: 'nudge', ms: 0 }, 'a nudge is refused alike, whoever it is for');
+    for (const m of await Promise.all(refused)) assert.deepEqual(m, { t: 'rest', what: 'nudge', ms: 0 }, 'a nudge is refused alike, whoever it is for');
 
     frames = await at(2);
     for (const [i, f] of frames.entries()) {
