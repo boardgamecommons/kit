@@ -26,3 +26,4 @@ domain game can still have protected artwork, names, editions and rules text, so
 | `packages/presentation/src/men/{man,crowned}-*.webp` | This project | Board Game Commons | Apache-2.0 | Turned in the Kit's own maple and ebony |
 | `packages/presentation/src/faces/mahjong.webp` | [riichi-mahjong-tiles](https://github.com/FluffyStuff/riichi-mahjong-tiles) | FluffyStuff | CC0-1.0 | 33 faces put on one picture |
 | `packages/presentation/src/faces/shogi.ts` | [Jigmo](https://kamichikoichi.github.io/jigmo/) | Kamichi Koichi | CC0-1.0 | Outlines of 15 characters, with fewer decimals |
+| `packages/presentation/src/faces/xiangqi.ts` | [Jigmo](https://kamichikoichi.github.io/jigmo/) | Kamichi Koichi | CC0-1.0 | Outlines of 18 characters, with fewer decimals |

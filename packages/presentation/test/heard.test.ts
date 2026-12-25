@@ -49,6 +49,7 @@ const GAMES = [
   { game: 'terraces', seats: 2, moves: 6, said: /^Bot 1 (placed \w+ at Row \d, Column \d|drew a tile)/ },
   { game: 'reversi', seats: 2, moves: 4, said: /^Bot 1 placed at [a-h][1-8] and turned \d+\.$/ },
   { game: 'chess', seats: 2, moves: 4, said: /^Bot 1 moved the \w+ from [a-h][1-8] to [a-h][1-8]/ },
+  { game: 'xiangqi', seats: 2, moves: 4, said: /^Bot 1 moved the \w+ on file [1-9] (across to file|forward( to file)?|back( to file)?) [1-9]/ },
   { game: 'shogi', seats: 2, moves: 4, said: /^Bot 1 (moved the [\w ]+ from [1-9][a-i] to [1-9][a-i]|dropped a \w+ on [1-9][a-i])/ },
   { game: 'hearts', seats: 4, moves: 5, said: /Bot \d played \w+ of (clubs|diamonds|spades|hearts)\./ },
   { game: 'spades', seats: 4, moves: 4, said: /Bot \d played \w+ of (clubs|diamonds|spades|hearts)/ },
