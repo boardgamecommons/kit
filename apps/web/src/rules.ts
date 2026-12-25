@@ -459,6 +459,53 @@ export const SHELL_RULEBOOKS: Record<string, GameRulebook> = {
       },
     ],
   },
+  bridge: {
+    gameId: 'bridge',
+    title: 'Bridge',
+    seats: '4 players',
+    listed: false,
+    sections: [
+      { id: 'overview', label: 'Overview', badge: '4P', summary: 'Bid with your partner for a number of tricks, then take them.' },
+      { id: 'roles-setup', label: 'Roles & Setup', summary: 'Partners sit across from each other. Everyone gets 13 cards. Vulnerable pairs win and lose more.' },
+      {
+        id: 'turn-phases',
+        label: 'Turn Phases',
+        summary: 'Bid, play thirteen tricks, score, then look over the hand.',
+        steps: [
+          'From the dealer, call in turn: a higher bid, pass, double or redouble. Three passes after a bid end the auction.',
+          'Whoever of the winning pair first named the suit is declarer. The player to their left leads.',
+          'Declarer’s partner lays their hand open. It is dummy, and declarer plays its cards.',
+          'Follow the suit led if you can. The highest trump takes the trick, or the highest card of the suit led.',
+        ],
+        footnote: 'All four hands are laid open after the last trick. The next is dealt when everyone has gone on.',
+      },
+      {
+        id: 'actions',
+        label: 'Actions',
+        summary: 'Call, or play one legal card. Declarer plays for dummy too.',
+        bullets: [
+          { term: 'A bid', text: 'Six tricks and its number more. From low to high: clubs, diamonds, hearts, spades, no trumps.' },
+          { term: 'What bids mean', text: 'The table shows what each call means in the system the bots play. Bid as you like, but a bot partner reads your bids by it.' },
+          { term: 'Points', text: 'Ace 4, king 3, queen 2, jack 1. Open with about 12. About 25 between you are enough for a game.' },
+          { term: 'Your first bid', text: '1♥ or 1♠ with five cards or more, 1NT with 15 to 17 points and an even hand, 1♣ or 1♦ with the rest.' },
+        ],
+      },
+      {
+        id: 'win-conditions',
+        label: 'Win Conditions',
+        badge: 'Core',
+        summary: 'The pair with more points at the end wins.',
+        bullets: [
+          { term: 'Tricks bid and made', text: '20 each in clubs or diamonds, 30 in hearts or spades. No trumps: 40, then 30 each.' },
+          { term: 'Under 100', text: '50 more.' },
+          { term: '100 or more, a game', text: '300 more, or 500 vulnerable.' },
+          { term: 'Slams', text: 'Six bid and made: 500 more, or 750 vulnerable. Seven: 1,000, or 1,500.' },
+          { term: 'Each trick short', text: '50 to the other pair, or 100 when you are vulnerable. Doubled costs far more.' },
+          { term: 'Rubber', text: 'A table may play this instead: 100 below the line is a game, and two games win 500 or 700.' },
+        ],
+      },
+    ],
+  },
   cribbage: {
     gameId: 'cribbage',
     title: 'Cribbage',

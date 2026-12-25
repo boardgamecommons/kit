@@ -160,8 +160,9 @@ test('discs stand out from the board, or carry an edge that does, and their mark
 });
 
 test('Nobody is shown where the player whose turn it is may be taking aim', async () => {
-  const { told, looked, shared } = await touched({ game, players: 2, seed: 'touch-1', model, touch, secret: () => false, moves: 30 });
+  const { told, looked, shared, unread } = await touched({ game, players: 2, seed: 'touch-1', model, touch, secret: () => false, moves: 30 });
   assert.deepEqual(told.slice(0, 5), []);
+  assert.deepEqual([...unread], [], 'a room passes on every name');
   assert.ok(looked > 60, `only ${looked} things pressed`);
   assert.deepEqual([...shared].sort(), ['disc', 'hole', 'seat']);
 });
