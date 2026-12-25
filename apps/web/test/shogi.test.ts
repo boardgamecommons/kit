@@ -26,14 +26,14 @@ const WAYS = (process.env.BGC_EVERY
 /** A square, or a kind in hand. */
 const square = (game: Frame, name: string) => game.locator(name.length > 2 ? `[data-hand="${name}"]` : `[data-square="${name}"]`);
 
-/** How far below a piece the finger that holds it is, in CSS px. */
-const LIFT = 85;
+/** How far below a small piece's middle the finger that holds it is, in CSS px: half the piece as it is drawn in the hand, and a gap. */
+const below = (piece: number) => piece * 0.725 + 34;
 
 async function drag(page: Page, touch: boolean, game: Frame, from: string, to: string) {
   const [a, b] = await Promise.all([from, to].map(async (name) => (await square(game, name).boundingBox())!));
   const start = { x: a.x + a.width / 2, y: a.y + a.height / 2 };
   // A finger holds a man from below, clear of it.
-  const end = { x: b.x + b.width / 2, y: b.y + b.height / 2 + (touch ? LIFT : 0) };
+  const end = { x: b.x + b.width / 2, y: b.y + b.height / 2 + (touch ? below(b.height) : 0) };
   if (!touch) {
     await page.mouse.move(start.x, start.y);
     await page.mouse.down();
