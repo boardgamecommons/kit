@@ -1,5 +1,5 @@
 // C-3: tabletop primitives (deck, hand, zones, counters, square grid, hex grid, graph map, dice);
-// every reference game built only from them, and Crokinole, whose discs lie anywhere, from none.
+// every reference game built only from them, and Crokinole, whose discs lie anywhere, and Millrace, whose cards act together, from none.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
@@ -9,7 +9,7 @@ import { EVERY_GAME, core, loadGame, root, tabletop } from './lib.ts';
 
 const PRIMITIVES = ['deck', 'hand', 'zones', 'counters', 'squareGrid', 'hexGrid', 'graphMap', 'dice', 'tricks', 'teams'];
 // Draughts keeps a numbered board of its own, because only half the squares are ever played on.
-const USES: Record<string, string[]> = { hearts: ['deck', 'hand', 'zones'], hex: ['hexGrid'], terraces: ['squareGrid', 'counters'], go: ['squareGrid'], reversi: ['squareGrid'], chess: ['squareGrid'], draughts: ['search'], backgammon: ['dice'], spades: ['deck', 'hand', 'zones', 'tricks'], cribbage: ['deck', 'hand', 'zones'], 'loaded-words': ['teams'], euchre: ['deck', 'hand', 'zones', 'tricks'], 'five-hundred': ['deck', 'hand', 'zones', 'tricks'], crokinole: [], dominoes: ['deck', 'hand', 'teams'], 'oh-hell': ['deck', 'hand', 'zones', 'tricks'] };
+const USES: Record<string, string[]> = { hearts: ['deck', 'hand', 'zones'], hex: ['hexGrid'], terraces: ['squareGrid', 'counters'], go: ['squareGrid'], reversi: ['squareGrid'], chess: ['squareGrid'], draughts: ['search'], backgammon: ['dice'], spades: ['deck', 'hand', 'zones', 'tricks'], cribbage: ['deck', 'hand', 'zones'], 'loaded-words': ['teams'], euchre: ['deck', 'hand', 'zones', 'tricks'], 'five-hundred': ['deck', 'hand', 'zones', 'tricks'], crokinole: [], dominoes: ['deck', 'hand', 'teams'], 'oh-hell': ['deck', 'hand', 'zones', 'tricks'], millrace: [] };
 
 const files = (dir: string): string[] =>
   readdirSync(dir).flatMap((f) => (statSync(join(dir, f)).isDirectory() ? files(join(dir, f)) : /\.tsx?$/.test(f) ? [join(dir, f)] : []));

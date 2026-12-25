@@ -510,6 +510,35 @@ export const SHELL_RULEBOOKS: Record<string, GameRulebook> = {
       { id: 'win-conditions', label: 'Win Conditions', badge: 'Core', summary: 'A right name scores 3 points after one weighing, 2 after two and 1 after three. The first team to 15 wins once the round is finished. If both pass 15 the higher score wins, and level scores play on.' },
     ],
   },
+  millrace: {
+    gameId: 'millrace',
+    title: 'Millrace',
+    seats: '1–4 players, together',
+    listed: false,
+    sections: [
+      { id: 'overview', label: 'Overview', badge: '1–4P', summary: 'Fill every mill’s order before the valley floods. Everyone sees the rain on your cards, and only you see the gates they open.' },
+      { id: 'roles-setup', label: 'Roles & Setup', summary: 'Three to five ponds step down a hill, each with a gate and a mill. One player lays 3 cards a round, two lay 2 each, and three or four lay 1 each. With one or three players the wind lays one too.' },
+      {
+        id: 'turn-phases',
+        label: 'Turn Phases',
+        summary: 'Everyone lays, then the cards turn over together.',
+        steps: ['All the rain falls on the ponds.', 'Gates open from the top of the hill down. Water runs into the next pond, and can pass that gate too.', 'Each drop above a bank costs a sandbag.'],
+        footnote: 'A mill fills one order a round: 4+ is 4 or more through its gate, and =4 is exactly 4.',
+      },
+      {
+        id: 'actions',
+        label: 'Actions',
+        summary: 'Lay a card, or light a lantern first. A card can’t be taken back.',
+        bullets: [
+          { term: 'Open a gate', text: 'Its rain falls and its gate opens. Cards for the same gate add up.' },
+          { term: 'Fill a sandbag', text: 'Its rain still falls, but its gate stays shut. There is room for 6.' },
+          { term: 'Light a lantern', text: 'Show everyone one card in your hand.' },
+          { term: 'Talking', text: 'Talk about anything but the faces of your cards.' },
+        ],
+      },
+      { id: 'win-conditions', label: 'Win Conditions', badge: 'Core', summary: 'You all win when every order is filled. You all lose when a flood finds no sandbags left, or a mill has more orders left than there are rounds. There are nine rounds, and every deal can be won.' },
+    ],
+  },
   euchre: {
     gameId: 'euchre',
     title: 'Euchre',
