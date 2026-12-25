@@ -98,12 +98,12 @@ test('nothing the room sends says who has an answer to give, who gave one, or wh
 test('a player who never arrives loses the seat whether or not there was an answer to give', async () => {
   await withStack(async (stack) => {
     const pub = await api(stack, 'POST', '/api/v1/publish', { manifest: MANIFEST, files: { 'rules.js': Buffer.from(RULES).toString('base64') } });
-    const sat = [];
+    const sat: { tableId: string; token: string }[] = [];
     for (const nickname of ['Ana', 'Ben', 'Cat', 'Dee']) sat.push((await api(stack, 'POST', `/api/v1/links/${pub.body.linkToken}/play`, { nickname, testerId: `tester-${nickname}`, pace: 'live' })).body);
     // Ben, who is s1, has no page open. The one with an answer to give is Dee, who is here.
     const here = [0, 2, 3].map((i) => new Seat(stack, sat[i].tableId, sat[i].token));
     await Promise.all(here.map((s) => s.connect()));
-    here[1].send({ t: 'move', move: 'ok' });
+    here[1].send({ t: 'move', move: 'ok', clientMoveId: 'put' });
     const asked = await here[0].frameAtLeast(1);
     assert.ok(asked.turnDeadlineMs! - asked.serverNowMs! <= 1000, 'the clock is the short one, whoever it is short for');
     const f = await here[0].frameAtLeast(2, 1900);
