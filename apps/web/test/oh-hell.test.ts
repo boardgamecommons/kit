@@ -111,9 +111,9 @@ describe('a table of seven', { concurrency: 2 }, () => {
           if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${graphics}-${name}-${n}-${kind}-${way}.png` });
           const at = await seqOf(page);
           const piece = legal.first();
+          // The card the keyboard left its ring on lies over its neighbours, and would be the one picked up or tapped.
+          await game.locator('body').evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
           if (way === 'drag') {
-            // The card the keyboard left its ring on lies over its neighbours, and would be the one picked up.
-            await game.locator('body').evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
             const from = (await piece.boundingBox())!;
             const onto = kind === 'bid' ? (await game.locator('.mirror-zone').first().boundingBox())! : (await game.locator('.mirror').boundingBox())!;
             const to = { x: onto.x + onto.width / 2, y: onto.y + onto.height * (kind === 'bid' ? 0.5 : 0.35) };

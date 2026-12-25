@@ -49,7 +49,7 @@ the API and in the table's room. A socket keeps the id of the request that opene
 | `slow-move` | warn | Over 2 seconds. `botMoves` says how many bot moves were part of it |
 | `rules-failed` | warn | A game's rules broke. `reason` is `cpu`, `memory` or `stack` for a limit, `turn` for too long in one turn, `missing` for lost files, `error` for a fault of the game's own, `host` for one of ours. `version` names the game |
 | `move-failed` | warn | A player's move was lost with it, and they were told. `reason` is `rules`, `host`, or `busy` when too much was waiting |
-| `bots-stalled`, `turn-clock-failed` | warn | The table waits: a bot could not move, or a turn that ran out could not be played |
+| `bots-stalled`, `turn-clock-failed` | warn | The table waits: a bot could not move, or a turn that ran out could not be played. Bots try again when a player loads the table |
 | `frames-not-sent` | warn | A change was saved but not everyone saw it. A reload shows it |
 | `report-failed` | warn | The room could not tell the catalogue something. A move's report is sent again |
 | `chat-not-checked` | warn | The chat checker failed (`reason`), so a message went out on the word filter's answer. Many in a row: the service is down, or `CHAT_CHECK_KEY` is wrong (`status` 401) |

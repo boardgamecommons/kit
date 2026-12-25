@@ -209,6 +209,35 @@ test('a turn clock stops at the export and runs on from the import', async () =>
   }
 });
 
+test('a question held open at the export goes on after the import with the clock it had', async () => {
+  const dir = join(tmp, 'held');
+  // The same file, as if it had been made yesterday, half a second before the room was to close a question somebody had left.
+  const yesterday = edited('held-yesterday', ([header, ...lines]) => [
+    { ...header, exportedAt: header.exportedAt - DAY },
+    ...lines.map((l) => {
+      if (l.room?.alarm == null) return l;
+      const until = header.exportedAt - DAY + 500;
+      const tables = l.room.tables.map((t: any) => (t.name !== 'kv' ? t : { ...t, rows: t.rows.map((r: any) => {
+        if (r.k !== 'meta') return r;
+        const meta = JSON.parse(r.v);
+        const turnDeadlineMs = meta.turnDeadlineMs - DAY;
+        return { ...r, v: JSON.stringify({ ...meta, turnDeadlineMs, alarmStage: 'timeout', hold: { until, then: turnDeadlineMs } }) };
+      }) }));
+      return { room: { ...l.room, alarm: until, tables } };
+    }),
+  ]);
+  await importHost(yesterday, dir);
+  const stack = await startStack({ dataDir: dir });
+  try {
+    await new Promise((r) => setTimeout(r, 1500)); // the hold ends
+    const { frames, seats } = await views(stack, games[1]);
+    assert.ok(!frames[0].log.some((e) => e.events.some((ev) => ev.type === 'turn-timeout')), 'the end of the hold is not the end of the turn');
+    for (const s of seats) s.close();
+  } finally {
+    await stack.stop();
+  }
+});
+
 test('a backup from an older Kit is brought up to date', async () => {
   const dir = join(tmp, 'older');
   cpSync(oldHost, dir, { recursive: true });

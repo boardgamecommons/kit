@@ -95,6 +95,11 @@ export interface Game<S extends Json = Json, M extends Json = Json, V extends Js
   setup(ctx: SetupCtx): S;
   /** Seats that may move now. Empty when the game is over. */
   activeSeats(state: S): SeatId[];
+  /** For a question put to several seats at once when who could say yes is a secret, such as who may claim a discard. While it is true every
+   * active seat is asked, and must be: one with nothing to choose has exactly one legal move, such as a pass. So a game asks after every
+   * discard, and not only when somebody could take it. The room holds the answers and tells nobody of them until all are in. Then it plays
+   * them together, in the order of `activeSeats`, as one entry of the log. A seat's answer must be legal whatever the others say. */
+  asking?(state: S): boolean;
   getLegalMoves(state: S, seat: SeatId): M[];
   /** For moves too many to list, such as a flick at any angle: whether `seat` may make one that `getLegalMoves` left out. `getLegalMoves` then
    * returns a sample, at least one whenever the seat is active, for bots, lessons and random play. `view` is what `projectView` gives the seat,
@@ -123,9 +128,11 @@ export interface Game<S extends Json = Json, M extends Json = Json, V extends Js
 /** One accepted action, append-only. */
 export interface LogEntry {
   seq: number;
+  /** '' for 'answers', which several seats gave. */
   seat: SeatId;
-  /** 'move' when omitted (backward-compatible with existing logs). */
-  kind?: 'move' | 'abandon';
+  /** 'move' when omitted (backward-compatible with existing logs). An entry of 'answers' closes a question (Game.asking), and its `move` is every
+   * seat's answer, as `{ seat, move, clientMoveId? }`. */
+  kind?: 'move' | 'abandon' | 'answers';
   move: Json;
   events: GameEvent[];
   reveal: boolean;
@@ -133,6 +140,14 @@ export interface LogEntry {
   drew?: true;
   /** Client-chosen id, so a resent move after a reconnect is applied once (T-5). */
   clientMoveId?: string;
+}
+
+/** One seat's answer to a question still open (Game.asking). */
+export interface HeldAnswer {
+  move: Json;
+  clientMoveId?: string;
+  /** Why it was given, such as a time-out. Only its own seat is told. */
+  events?: GameEvent[];
 }
 
 /** Everything a room persists. Never sent to a client: it holds the seed and the full state. */
@@ -149,6 +164,11 @@ export interface MatchRecord {
   log: LogEntry[];
   /** Highest seq whose move revealed hidden information or drew on chance. Undo cannot cross it (T-3). */
   revealBarrierSeq: number;
+  /** Answers to the question that is open. Nobody but its own seat may learn that one is here. */
+  held?: Record<SeatId, HeldAnswer>;
+  /** The question stays open even when every answer is in, until its room says otherwise: somebody has just given up a seat, and closing now
+   * would tell whether that seat had a choice. */
+  hold?: true;
 }
 
 /** The per-seat payload a client receives. Built only from projectView and visible events. */
@@ -164,6 +184,11 @@ export interface Frame {
   /** The figures players chose (figureOf gives every other seat's). Left out when nobody has chosen. Never passed to game rules. */
   figures?: Record<SeatId, FigureId>;
   activeSeats: SeatId[];
+  /** A question is open whose answerers are a secret (Game.asking): `activeSeats` holds everyone asked, and this seat only while it has a choice
+   * still to make. */
+  asking?: true;
+  /** This seat's own answer has arrived and waits for the others. */
+  answered?: true;
   /** Human seats that have missed a turn clock and may be expelled into a bot. */
   timedOutSeats?: SeatId[];
   view: Json;
@@ -173,7 +198,9 @@ export interface Frame {
   teams?: Record<SeatId, string>;
   /** This seat may write to its team alone now. */
   teamChat?: true;
-  log: { seq: number; seat: SeatId; events: GameEvent[] }[];
+  /** For the answers to a question (Game.asking), `seat` is the one their first public event names, or '' when there is none. `mine` says that this
+   * seat was asked. */
+  log: { seq: number; seat: SeatId; events: GameEvent[]; mine?: true }[];
   canUndo: boolean;
   outcome: Outcome | null;
   turnDeadlineMs?: number;

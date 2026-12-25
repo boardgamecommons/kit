@@ -124,6 +124,8 @@ const hex: Play = async (stack, page, f, small) => {
   await drag(page, f, await spot(game, third), await below('5,5'));
   // A slow page can still have the drop on its way to the shell, which would play it if it listened again now.
   await page.waitForFunction(() => (window as any).missed);
+  // The drag library stops any click for 50 ms after a drag, longer if the page is busy. Nobody taps that fast, and this is asked after it.
+  await game.evaluate(() => new Promise((done) => setTimeout(done, 100)));
   await page.evaluate(() => ((window as any).deaf = false));
   await game.locator('[data-cell="5,5"]').click();
   await page.locator('[data-testid=confirm-move]:not([disabled])').waitFor();

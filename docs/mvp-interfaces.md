@@ -44,6 +44,27 @@ undo crosses a roll or a draw. A version built with an older Kit never says `dre
 - Each published version carries its own kernel (`callGame` is bundled into `rules.js`), so a host or page built before this runs such a game too,
   and `hostProtocol` stays 1. A game that uses it must be published with a `bgc` that has it.
 
+**A question whose answerers are a secret.** `asking(state)` is optional. A game without it has the frames, log and room it always had.
+
+- While it is true, every active seat is asked and must answer, such as all three who might claim a discard. A seat with nothing to choose has exactly one legal
+  move, a pass, and the room makes it. So a game asks after every discard, never only when somebody could take it. Nothing may come of an answer, and
+  no event may be given, until the last one is in. A seat's legal moves must not depend on what the others answer, and `handleAbandon` leaves the question as it was.
+- Every frame has `asking: true`, and its `activeSeats` holds everyone asked. A seat is missing from its own frame alone, when it has no choice or has
+  made it. A game shows its own player what they may do from `legalMoves`, and calls nobody else slow.
+- An answer is kept by the room (`MatchRecord.held`), and `seq` and the log stay as they are. Its own player gets a frame with `answered: true`, and nobody else
+  gets anything. Bots answer only once every player with a choice has. Then all the answers go in together, in seat order, as one entry of the log
+  (`kind: 'answers'`). The entry's `seat` is the one its first public event names, or `''` when there is none. Everyone asked has `mine: true` on it.
+- The room refuses every nudge with `ms: 0`, and nobody can undo. A clock that runs out plays for whoever was due, and tells that player alone: no other
+  frame or log has the `turn-timeout`, and `timedOutSeats` neither gains nor loses a seat. The turn that comes of a question has a whole clock.
+- When a player leaves, is expelled or never arrived, the question stays open for 8 seconds more, or until the clock runs out, whether or not their seat had a
+  choice. No answer counts as a first move, and anyone asked who never arrived loses the seat.
+- With no clock, everyone asked is marked as timed out after 7 days. Expelling one of them ends the question with bots' answers for whoever hasn't given one,
+  and takes the seat only if its player had no page open in all that time.
+- What it can't hide: a pause says that some player, and not a bot, has a choice. With one other player at the table, the wait is theirs. A bot thinks only once
+  the last player has answered, so one that takes long says that a bot had a choice: keep `computeBotMove` quick for an answer. The view,
+  `getLegalMoves`' refusals and `applyMove`'s `error` stay the game's to keep clean. The whole log is public once the match is over, as in every game, and has every answer.
+- The kernel is in each version's `rules.js`, but the room does the rest, so a host built before this shows who is due. `hostProtocol` stays 1.
+
 **Teams and shared wins.** Each is optional, and a game without them has the frames, log and state hash it always had.
 
 - `teams(state)` returns `{seat: name}`. It is public: every frame carries it as `frame.teams`, so a game with hidden sides leaves them out.

@@ -116,7 +116,7 @@ export async function join(stack: Stack, tableId: string, nickname: string, test
   return res.body as { seat: string; token: string };
 }
 
-/** A seat's WebSocket, with every raw frame kept for leak scans. */
+/** A seat's WebSocket, with every raw frame kept for leak scans. With no token it watches. */
 export class Seat {
   ws!: WebSocket;
   raw: string[] = [];
@@ -133,7 +133,7 @@ export class Seat {
   }
 
   connect(): Promise<Frame> {
-    const url = `${this.stack.apiUrl.replace(/^http/, 'ws')}/api/v1/tables/${this.tableId}/ws?token=${this.token}`;
+    const url = `${this.stack.apiUrl.replace(/^http/, 'ws')}/api/v1/tables/${this.tableId}/ws${this.token ? `?token=${this.token}` : ''}`;
     this.ws = new WebSocket(url);
     this.ws.addEventListener('message', (e) => {
       const text = String(e.data);

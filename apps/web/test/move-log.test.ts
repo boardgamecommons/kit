@@ -67,3 +67,13 @@ test('queryMoveLog filters by keyword and seat', () => {
   assert.equal(byMoveNum.totalMatches, 1);
   assert.equal(byMoveNum.items[0].entry.seq, 108);
 });
+
+test('an answer nobody else is told of is not listed or counted, and the moves after it keep their places', () => {
+  const entries = makeEntries(4);
+  entries[1] = { seq: 2, seat: '', events: [] };
+  const page = queryMoveLog(entries, { query: '', seat: 'all', order: 'oldest', visibleCount: 50, seatName, formatEntry });
+  assert.deepEqual(page.items.map((x) => x.entry.seq), [1, 3, 4]);
+  assert.deepEqual([page.totalEntries, page.totalMatches], [3, 3]);
+  const all = queryMoveLog(makeEntries(4), { query: '', seat: 'all', order: 'oldest', visibleCount: 50, seatName, formatEntry });
+  assert.deepEqual(page.items, all.items.filter((x) => x.entry.seq !== 2));
+});

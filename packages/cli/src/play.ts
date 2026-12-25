@@ -1,5 +1,5 @@
 // sim, bots and fuzz: headless matches through the same kernel the rooms run.
-import { act, admit, botMove, createRng, describeOptions, describeProblem, hostOf, mcts, optionChoices, optionRuns, replay, resolveOptions, sha256Hex, startMatch, stateHash } from '@boardgamecommons/core';
+import { act, admit, botMove, createRng, describeOptions, describeProblem, hostOf, mcts, optionChoices, optionRuns, replay, resolveOptions, seatsDue, sha256Hex, startMatch, stateHash } from '@boardgamecommons/core';
 import type { Game, GameHost, Json, MatchRecord, OptionRun, OptionValue, OptionValues, Outcome, SeatId } from '@boardgamecommons/core';
 
 const MOVE_CAP = 20_000;
@@ -45,7 +45,7 @@ async function playMatch(game: Game, host: GameHost, seats: SeatId[], seed: stri
     if (status.outcome) return { rec, outcome: status.outcome };
     let seat: SeatId | undefined;
     let legalMoves: Json[] = [];
-    for (const s of status.activeSeats) {
+    for (const s of seatsDue(rec, status)) {
       const moves = game.getLegalMoves(rec.state as any, s);
       if (moves.length > 0) {
         seat = s;

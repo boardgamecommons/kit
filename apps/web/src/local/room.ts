@@ -3,7 +3,7 @@
 //
 // The player's own browser holds the whole state, other hands included. That is fine for one person playing alone, and it
 // is why such a table takes no other player, has no link, and can never move to a host.
-import { TUTORIAL_FILE, act, changedOptions, frameFor, lessonOver, playInLesson, readOn, resolveOptions, startLesson, startMatch, stateHash, tutorialProblem } from '@boardgamecommons/core';
+import { TUTORIAL_FILE, act, changedOptions, frameFor, lessonOver, logFor, playInLesson, readOn, resolveOptions, startLesson, startMatch, stateHash, tutorialProblem } from '@boardgamecommons/core';
 import type { BotDifficulty, ClientMessage, FigureId, GameEvent, Json, LessonResult, MatchRecord, OptionValues, SeatId, ServerMessage, Status, Tutorial, TutorialStep } from '@boardgamecommons/core';
 import { countGame, createRoomReplay, moveFigures, moveSession, passedFrame, playBotsInSteps, rematchSeats, type RoomReplay, type Session } from '@boardgamecommons/core/room';
 import { api, markStorageFailed, myFigure, removeSeat, saveSeat, seats as savedSeats, type ApiError } from '../store.ts';
@@ -119,7 +119,8 @@ async function tellMoves(game: LocalGame, t: LocalTable, from: number, steps: Ma
     try {
       const made = await frameFor(rulesHost(game), rec, you(rec), { seatNames: seatNames(t), figures: figures(t), logAfterSeq: from });
       if (made.outcome && !ended) return; // told once the table says it is over, or the page would read it as still in play
-      const frame = made.activeSeats.some((s) => rec.bots.includes(s)) ? passedFrame(made) : made;
+      const more = rec !== steps.at(-1) || (!ended && (made.asking || made.activeSeats.some((s) => rec.bots.includes(s))));
+      const frame = more ? passedFrame(made) : made;
       for (const s of [...open]) s.hear({ t: 'frame', frame, logFromSeq: from });
     } catch (e) {
       if (rec === steps.at(-1)) throw e;
@@ -475,8 +476,7 @@ export async function localApi(method: string, path: string, body?: string): Pro
     // As on a host, a withdrawn version's logs and replays stop being served.
     if (t.withdrawn && /^GET (log|replay)/.test(op)) return no(410, `This game version was withdrawn: ${t.withdrawn}`);
     if (op === 'GET log') {
-      const open = (events: GameEvent[]) => events.filter((e) => !e.visibleTo);
-      return Response.json({ log: rec.log.map((e) => ({ seq: e.seq, seat: e.seat, events: open(e.events), clientMoveId: e.clientMoveId })) });
+      return Response.json({ log: logFor(rec.log, null).map((e, i) => ({ ...e, clientMoveId: rec.log[i].clientMoveId })) });
     }
     if (op === 'POST rematch') {
       if (!t.ended) return no(409, 'This match has not finished, so a rematch cannot start yet.');

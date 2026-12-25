@@ -162,9 +162,9 @@ describe('a table for two', { concurrency: 2 }, () => {
           const shot = async (more = '') => process.env.SHOTS && (await page.screenshot({ path: `${process.env.SHOTS}/${graphics}-${name}-${String(n).padStart(2, '0')}-${kind}-${way}${more}.png` }));
           await shot();
           const at = await seqOf(page);
+          // The card the keyboard left its ring on lies over its neighbours, and would be the one picked up or tapped.
+          await game.locator('body').evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
           if (way === 'drag') {
-            // The card the keyboard left its ring on lies over its neighbours, and would be the one picked up.
-            await game.locator('body').evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
             const from = (await piece.boundingBox())!;
             const board = (await game.locator('.mirror').boundingBox())!;
             await page.mouse.move(from.x + from.width * 0.2, from.y + from.height * 0.2);

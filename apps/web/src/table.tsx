@@ -1169,7 +1169,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
       const timedOut = [...added].reverse().find((e) => e.events.some((ev) => ev.type === 'turn-timeout'));
       if (timedOut) {
         setTimeoutNotice(
-          timedOut.seat === frame.seat
+          timedOut.seat === frame.seat || timedOut.mine
             ? 'Your turn timed out — a bot moved for you.'
             : `${name(timedOut.seat)} timed out — a bot moved for them.`,
         );

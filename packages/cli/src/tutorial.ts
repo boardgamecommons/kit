@@ -1,7 +1,7 @@
 // tutorial.json: the lesson a game teaches itself with. `bgc tutorial check` plays it on the rules as they are now.
 import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { checkTutorial, hostOf, playInLesson, readOn, startLesson, tutorialProblem, type Game, type Json, type Lesson, type LessonResult, type SeatId, type Tutorial, type TutorialCheck } from '@boardgamecommons/core';
+import { checkTutorial, hostOf, playInLesson, readOn, seatsDue, startLesson, tutorialProblem, type Game, type Json, type Lesson, type LessonResult, type SeatId, type Tutorial, type TutorialCheck } from '@boardgamecommons/core';
 
 export const TUTORIAL = 'tutorial.json';
 
@@ -47,7 +47,7 @@ export async function showTutorial(game: Game, raw: unknown, step?: number): Pro
     lesson = res.lesson;
   }
   const { rec } = lesson;
-  const { activeSeats } = await host.status(rec.state);
+  const activeSeats = seatsDue(rec, await host.status(rec.state));
   const { view } = await host.view(rec.state, tutorial.you ?? 's0');
   return { step: last + 1, view, active: await Promise.all(activeSeats.map(async (seat) => ({ seat, legalMoves: (await host.view(rec.state, seat)).legalMoves }))) };
 }
