@@ -37,6 +37,7 @@ const SETUPS: [game: string, seats: number, options?: OptionValues][] = [
   ['five-hundred', 4], ['five-hundred', 3], ['five-hundred', 4, { misere: false }],
   // New ones go last: each match's seed is its place here.
   ['shogi', 2], ['xiangqi', 2],
+  ['bridge', 4], ['bridge', 4, { scoring: 'rubber' }],
 ];
 const MOVES = 260;
 

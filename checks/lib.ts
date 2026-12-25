@@ -17,8 +17,8 @@ import type { Transcriber } from '../packages/runtime/src/voice.ts';
 export const root = resolve(import.meta.dirname, '..');
 export const GAMES = ['hearts', 'hex', 'terraces', 'reversi', 'chess'] as const;
 /** The rest too, for the rows that need no push or share one: their options take the Reference host up to a minute to admit. Their tables in
- * a browser are in apps/web/test/go.test.ts, xiangqi.test.ts, shogi.test.ts, draughts.test.ts, backgammon.test.ts, loaded-words.test.ts, crokinole.test.ts and oh-hell.test.ts, and packages/presentation/test/drag.test.ts. */
-export const EVERY_GAME = [...GAMES, 'go', 'xiangqi', 'shogi', 'draughts', 'backgammon', 'spades', 'cribbage', 'loaded-words', 'euchre', 'five-hundred', 'crokinole', 'dominoes', 'oh-hell'] as const;
+ * a browser are in apps/web/test/go.test.ts, xiangqi.test.ts, shogi.test.ts, draughts.test.ts, backgammon.test.ts, loaded-words.test.ts, crokinole.test.ts, oh-hell.test.ts and bridge.test.ts, and packages/presentation/test/drag.test.ts. */
+export const EVERY_GAME = [...GAMES, 'go', 'xiangqi', 'shogi', 'draughts', 'backgammon', 'spades', 'cribbage', 'loaded-words', 'euchre', 'five-hundred', 'crokinole', 'dominoes', 'oh-hell', 'bridge'] as const;
 export type GameName = (typeof EVERY_GAME)[number];
 
 export const core = () => import('../packages/core/src/index.ts');
