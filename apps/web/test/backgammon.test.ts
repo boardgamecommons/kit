@@ -8,7 +8,8 @@ import { browser, confirmMove, createTable, push, root, waitSeq, withStack, wait
 
 type At = readonly [number, number];
 const seqOf = async (page: Page) => Number(await page.locator('[data-testid=seat-view]').getAttribute('data-seq'));
-const status = (page: Page) => page.locator('[data-testid=seated]').textContent();
+/** The status in full. A phone shows it in two places, and keeps the whole of it here for a screen reader. */
+const status = (page: Page) => page.locator('[data-testid=seated]').evaluate((h) => (h.querySelector('.banner-text > .btn-word') ?? h).textContent);
 
 async function sit(b: Browser, joinUrl: string, options: object) {
   const page = await b.newPage(options);

@@ -58,7 +58,7 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean, _local: st
     const seats = v.seats.filter((s) => pairOf(s) === pair);
     const bid = v.phase === 'play' ? `, bid ${seats.reduce((n, s) => n + (v.bids[s] ?? 0), 0)}, took ${seats.reduce((n, s) => n + v.taken[s], 0)}` : '';
     const label = `${pair}, ${seats.map((s) => formatSeat(f, s)).join(' and ')}: ${plural(v.scores[pair], 'point')}${v.house.bags ? `, ${plural(v.bags[pair], 'bag')}` : ''}${bid}`;
-    return { name: pair, ink: PAIR_INK[pair], total: score(v.scores[pair]), label, ...(v.house.bags && { lit: v.bags[pair], of: 10 }) };
+    return { team: TEAMS.indexOf(pair), name: pair, ink: PAIR_INK[pair], total: score(v.scores[pair]), label, ...(v.house.bags && { lit: v.bags[pair], of: 10 }) };
   }));
   items.push(...plates.items);
   labels.push(...plates.labels);

@@ -90,6 +90,7 @@ const TABLES = [
   { game: 'oh-hell', seats: 7, bots: [1, 2, 3, 4, 5, 6] },
   { game: 'gin-rummy', seats: 2, bots: [1] },
   { game: 'euchre', seats: 4, bots: [1, 2, 3] },
+  { game: 'five-hundred', seats: 4, bots: [1, 2, 3] },
   { game: 'backgammon', seats: 2, bots: [1] },
   { game: 'crokinole', seats: 2, bots: [1] },
   { game: 'dominoes', seats: 4, bots: [1, 2, 3] },

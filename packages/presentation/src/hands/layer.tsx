@@ -3,8 +3,10 @@
 import type { SeatId } from '@boardgamecommons/core';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { feel } from '../feel.ts';
+import { perform } from '../figures/seats.ts';
 import { LiveAnnouncer, createLiveAnnouncerController } from '../live-announcer.ts';
 import { motionOff } from '../motion-setting.ts';
+import { actsFor } from './acts.ts';
 import { glove, paintHand, paintRipple } from './draw.ts';
 import { Gesture, HOLD_MS, SLOP } from './gesture.ts';
 import { Hands, KEEP_MS } from './hands.ts';
@@ -119,6 +121,7 @@ export function HandsLayer(props: HandsLayerProps) {
       if (!document.hidden && !holding) feel('shake', 'tile', 0.5 + m.power * 0.5);
       if (still || holding) return;
       rattle(m);
+      for (const s of seats) perform(s, 'wobble');
       // The table itself gives a little. The stage's own margin holds it, so nothing starts to scroll.
       const far = 6 * m.power;
       const steps = Array.from({ length: 15 }, (_, i) => {
@@ -127,10 +130,21 @@ export function HandsLayer(props: HandsLayerProps) {
       });
       el.parentElement!.animate([{ transform: 'none' }, ...steps], { duration: 620 });
     };
+    /** The figures at the seats do it too, looking at whoever it is for. */
+    const act = (seat: SeatId, m: HandShown) => {
+      const { table, width } = now.current;
+      const box = el.getBoundingClientRect();
+      const k = box.width / width;
+      for (const [who, does, to] of actsFor(seat, m)) {
+        const at = to && table.seats[to];
+        perform(who, does, at ? { towards: { x: box.left + at.x * k, y: box.top + at.y * k } } : {});
+      }
+    };
     const quiet = now.current.feed.listen((seat, m) => {
       const { me, seats, hidden, nameOf } = now.current;
       const mine = seat === me;
-      if (!seats.includes(seat) || (mine && (m.t === 'touch' || m.t === 'knock' || m.t === 'wave'))) return;
+      if (!seats.includes(seat)) return;
+      if (mine && (m.t === 'touch' || m.t === 'knock' || m.t === 'wave')) return act(seat, m);
       const t = performance.now();
       if (m.t === 'shake') {
         if (hidden.has(seat)) return;
@@ -138,6 +152,7 @@ export function HandsLayer(props: HandsLayerProps) {
       } else {
         if (!hands.hear(seat, m, t)) return;
         wake.current();
+        act(seat, m);
         const mood = m.t === 'knock' ? 'their-knock' : m.t === 'wave' ? 'their-wave' : m.t === 'raise' ? !mine && 'their-wave' : m.t === 'nudge' ? m.to === me && 'nudge' : m.t === 'five' && 'five';
         if (mood && !document.hidden) feel(mood);
       }

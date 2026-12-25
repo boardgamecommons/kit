@@ -500,6 +500,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
 
   const handleIncomingReaction = useCallback((event: ReactionEvent) => {
     if (chatViewStateRef.current.chatMuted || chatViewStateRef.current.isHidden(event.seat)) return;
+    port.current?.postMessage({ t: 'reaction', seat: event.seat, reaction: event.reaction } satisfies ToHands);
     setReactionToast(event);
     if (reactionTimerRef.current) clearTimeout(reactionTimerRef.current);
     reactionTimerRef.current = setTimeout(() => {
@@ -830,8 +831,16 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
     const feed = chatFeedRef.current;
     showNewest();
     let atEnd = true;
-    const scrolled = () => (atEnd = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 8);
-    const resized = new ResizeObserver(() => atEnd && showNewest());
+    let size = '';
+    const sizeNow = () => `${feed.clientWidth} ${feed.clientHeight}`;
+    // A scroll heard after the room has shrunk, and before the observer says so, is not the player leaving the newest message.
+    const scrolled = () => {
+      if (sizeNow() === size) atEnd = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 8;
+    };
+    const resized = new ResizeObserver(() => {
+      if (atEnd) showNewest();
+      size = sizeNow();
+    });
     feed.addEventListener('scroll', scrolled);
     resized.observe(feed);
     resized.observe(drawerRef.current!);
@@ -1885,7 +1894,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
             <circle cx="8" cy="8" r="6" />
             <path d="M8 4.75V8l2.25 1.5" />
           </svg>
-          <span>{lobbyTurnDuration} turn clock · Paused</span>
+          <span>{lobbyTurnDuration}<span className="lobby-timer-words"> turn clock · Paused</span></span>
         </span>
       )}
       {hasTimer && (

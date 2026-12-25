@@ -580,6 +580,51 @@ export const SHELL_RULEBOOKS: Record<string, GameRulebook> = {
       },
     ],
   },
+  'five-hundred': {
+    gameId: 'five-hundred',
+    title: '500',
+    seats: '3–4 players',
+    listed: false,
+    sections: [
+      { id: 'overview', label: 'Overview', badge: '3–4P', summary: 'Bid how many of the ten tricks your side will take, then take them.' },
+      { id: 'roles-setup', label: 'Roles & Setup', summary: 'Four play in pairs, who sit across from each other. Three play for themselves. Everyone gets ten cards, and three go face down in the kitty.' },
+      {
+        id: 'turn-phases',
+        label: 'Turn Phases',
+        summary: 'Bid, take the kitty, play ten tricks, then score.',
+        steps: [
+          'From the dealer’s left, bid higher than the last bid or pass. A pass puts you out of the bidding. If everyone passes, the next player deals.',
+          'The highest bidder takes the kitty and lays three cards away.',
+          'The bidder leads. Follow the suit led if you can. The highest trump takes the trick, or the highest card of the suit led.',
+        ],
+      },
+      {
+        id: 'actions',
+        label: 'Actions',
+        summary: 'Bid, lay cards away, or play one legal card on your turn.',
+        bullets: [
+          { term: 'Trumps', text: 'The joker is highest, then the jack of trumps, then the other jack of that colour.' },
+          { term: 'Joker without trumps', text: 'A bidder who holds it may give it a suit before the first lead. Otherwise it wins any trick, but you can play it only when you can’t follow suit.' },
+          { term: 'Leading the joker', text: 'Without trumps or a suit of its own, lead it as a suit nobody has led, or as your last card.' },
+          { term: 'Misère', text: 'Promise to take no tricks, over a bid of seven. In pairs your partner sits out.' },
+          { term: 'Open misère', text: 'The same, with your hand face up after the first trick. It beats every bid up to ten diamonds.' },
+        ],
+      },
+      {
+        id: 'win-conditions',
+        label: 'Win Conditions',
+        badge: 'Core',
+        summary: 'Make a bid that brings you to 500. Fall to −500 and you lose.',
+        bullets: [
+          { term: 'Six spades', text: '40. Clubs, diamonds, hearts and no trumps each add 20 more, and each extra trick adds 100.' },
+          { term: 'Misère', text: '250, or 500 when open.' },
+          { term: 'Bid made', text: 'Score its value. All ten tricks score at least 250.' },
+          { term: 'Bid failed', text: 'Lose its value.' },
+          { term: 'Other sides', text: '10 for each trick they take, and nothing in a misère.' },
+        ],
+      },
+    ],
+  },
   dominoes: {
     gameId: 'dominoes',
     title: 'Dominoes',
