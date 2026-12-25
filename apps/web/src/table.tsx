@@ -830,8 +830,16 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
     const feed = chatFeedRef.current;
     showNewest();
     let atEnd = true;
-    const scrolled = () => (atEnd = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 8);
-    const resized = new ResizeObserver(() => atEnd && showNewest());
+    let size = '';
+    const sizeNow = () => `${feed.clientWidth} ${feed.clientHeight}`;
+    // A scroll heard after the room has shrunk, and before the observer says so, is not the player leaving the newest message.
+    const scrolled = () => {
+      if (sizeNow() === size) atEnd = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 8;
+    };
+    const resized = new ResizeObserver(() => {
+      if (atEnd) showNewest();
+      size = sizeNow();
+    });
     feed.addEventListener('scroll', scrolled);
     resized.observe(feed);
     resized.observe(drawerRef.current!);
