@@ -176,8 +176,9 @@ test('the two colours are told apart, and stand out from the board, in every the
 });
 
 test('nothing a player could move, or has moved and not confirmed, is ever shared by touching it', async () => {
-  const { told, looked, shared } = await touched({ game, players: 2, seed: 'touch-1', model, touch, secret: (i) => i.kind === 'point' && i.men === 0, moves: 40 });
+  const { told, looked, shared, unread } = await touched({ game, players: 2, seed: 'touch-1', model, touch, secret: (i) => i.kind === 'point' && i.men === 0, moves: 40 });
   assert.deepEqual(told.slice(0, 5), []);
+  assert.deepEqual([...unread], [], 'a room passes on every name');
   assert.ok(looked > 1000, `only ${looked} things pressed`);
   assert.ok(shared.has('point') && shared.has('dice'), [...shared].join());
 });

@@ -63,7 +63,7 @@ test('a chosen word goes on your pan, and the beam leans as you try it', async (
   const notch = picked.items.find((i: any) => i.id === 'notch:-2');
   assert.deepEqual(notch.move, { kind: 'weigh', word, tip: -2 });
   const waiting = model({ t: 'frame', frame, pending: notch.move }, false, notch.select);
-  assert.equal(waiting.items.find((i: any) => i.id === 'scale:Brass:0').lean, -2);
+  assert.equal(waiting.items.find((i: any) => i.id === 'scale:0,0').lean, -2);
   assert.equal(waiting.confirmLabel, `Tip to ${stateOf(rec).sides.Brass.load}`);
 });
 
@@ -76,10 +76,11 @@ test('only the weigher sees which word is the secret', async () => {
 });
 
 test('no word on the table or in a tray is ever shared by touching it', async () => {
-  const { told, looked, shared } = await touched({ game, players: 6, seed: 'touch-1', model, touch, secret: (i) => ['word', 'notch', 'tray'].includes(i.kind) || i.id.startsWith('tray:'), moves: 24 });
+  const { told, looked, shared, unread } = await touched({ game, players: 6, seed: 'touch-1', model, touch, secret: (i) => ['word', 'notch', 'tray'].includes(i.kind) || i.id.startsWith('tray:'), moves: 24 });
   assert.deepEqual(told.slice(0, 5), []);
   assert.ok(looked > 1000, `only ${looked} things pressed`);
   assert.deepEqual([...shared].sort(), ['scale', 'seat', 'team']);
+  assert.deepEqual([...unread], [], 'a room passes on every name');
 });
 
 test('the move log is in plain words', () => {

@@ -52,10 +52,11 @@ const stored = (page: Page, tableId: string) =>
     };
   }), tableId);
 
+/** What went wrong on a page. WebKit reports the viewport's `interactive-widget`, which it has no use for, as an error. */
 const watch = (page: Page) => {
   const errors: string[] = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  page.on('console', (m) => m.type() === 'error' && !/Failed to load resource/.test(m.text()) && errors.push(m.text()));
+  page.on('console', (m) => m.type() === 'error' && !/Failed to load resource|^Viewport argument key "interactive-widget"/.test(m.text()) && errors.push(m.text()));
   return errors;
 };
 
@@ -583,6 +584,10 @@ test('a table on the device plays with the options it was given, as a host does,
       await page.getByTestId('summary-swap').click();
       await page.waitForURL((url) => /\/t\/local-/.test(url.pathname) && !url.pathname.endsWith(tableId));
       const swapped = page.url().split('/').at(-1)!;
+      // This browser never chose a figure, so the one it has by its first seat goes with it to the other.
+      const board = page.frameLocator('iframe[data-testid=game-frame]').locator('.figure');
+      await board.nth(1).waitFor();
+      assert.deepEqual(Object.fromEntries(await board.evaluateAll((e) => e.map((x) => [(x as HTMLElement).dataset.seat, (x as HTMLElement).dataset.figure]))), { s0: 'deuce', s1: 'penny' });
       while (true) {
         await page.locator('[data-testid=seat-view][data-your-turn=true], [data-testid=post-game-summary]').first().waitFor();
         if (await over(page)) break;

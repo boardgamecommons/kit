@@ -41,6 +41,16 @@ test('waiting lobby holds timed multiplayer tables, streams live joins/chat/spec
       await hostPage.getByTestId('waiting-lobby').waitFor();
       assert.match(await hostPage.locator('.banner').textContent() ?? '', /Waiting for 3 more players/);
       assert.match(await hostPage.getByTestId('lobby-timer-paused').textContent() ?? '', /2s turn clock · Paused/);
+      // On a phone the clock leaves room for whose turn it is and for Settings.
+      const size = hostPage.viewportSize()!;
+      await hostPage.setViewportSize({ width: 360, height: 780 });
+      const off = await hostPage.evaluate(() => [...document.querySelectorAll('.top :is(button, summary, .banner-text)')].filter((el) => {
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && (r.left < 0 || r.right > innerWidth || r.width < 24);
+      }).map((el) => el.getAttribute('aria-label') ?? el.textContent));
+      assert.deepEqual(off, [], 'nothing in the header is off the screen or squeezed out');
+      assert.ok(await hostPage.getByRole('button', { name: 'Settings' }).or(hostPage.locator('summary[aria-label=Settings]')).first().isVisible());
+      await hostPage.setViewportSize(size);
       await hostPage.getByTestId('start-with-bots').waitFor();
       await hostPage.getByTestId('waiting-lobby').getByTestId('invite-copy').waitFor();
 

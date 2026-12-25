@@ -8,7 +8,7 @@ import type { Item } from '../src/scene.ts';
 import { towards } from '../src/keys.ts';
 
 const WAYS: [number, number][] = [[-1, 0], [1, 0], [0, -1], [0, 1]];
-const GAMES = [{ name: 'hex', seats: 2 }, { name: 'terraces', seats: 2 }, { name: 'reversi', seats: 2 }, { name: 'backgammon', seats: 2, options: { cube: true } }, { name: 'go', seats: 2, options: { size: 'small' } }, { name: 'hearts', seats: 4 }, { name: 'spades', seats: 4 }, { name: 'euchre', seats: 4 }, { name: 'cribbage', seats: 2 }, { name: 'cribbage', seats: 4, options: { muggins: true } }, { name: 'loaded-words', seats: 4 }];
+const GAMES = [{ name: 'hex', seats: 2 }, { name: 'terraces', seats: 2 }, { name: 'reversi', seats: 2 }, { name: 'draughts', seats: 2 }, { name: 'draughts', seats: 2, options: { rules: 'international' } }, { name: 'backgammon', seats: 2, options: { cube: true } }, { name: 'go', seats: 2, options: { size: 'small' } }, { name: 'chess', seats: 2 }, { name: 'hearts', seats: 4 }, { name: 'spades', seats: 4 }, { name: 'euchre', seats: 4 }, { name: 'five-hundred', seats: 4 }, { name: 'five-hundred', seats: 3 }, { name: 'cribbage', seats: 2 }, { name: 'oh-hell', seats: 3 }, { name: 'oh-hell', seats: 7 }, { name: 'cribbage', seats: 4, options: { muggins: true } }, { name: 'loaded-words', seats: 4 }, { name: 'dominoes', seats: 2 }, { name: 'dominoes', seats: 4, options: { rules: 'fives', nine: true } }];
 
 for (const { name, seats, options = {} } of GAMES)
   test(`the arrow keys reach every legal move of ${name} for ${seats} from anywhere, through whole games`, async () => {
@@ -23,9 +23,12 @@ for (const { name, seats, options = {} } of GAMES)
         const [seat] = game.activeSeats(state);
         const frame = await frameFor(host, { ...rec, state } as any, seat);
         for (const narrow of [false, true]) {
-          const items: Item[] = model({ frame, pending: null }, narrow, null, null).items;
+          let items: Item[] = model({ frame, pending: null }, narrow, null, null).items;
+          // Where a man is picked up before it goes anywhere, look on every other turn at the table with one in hand.
+          const first = items.find((i) => pressable(i) && i.select !== undefined);
+          if (turn % 2 && first) ({ items } = model({ frame, pending: null }, narrow, first.select, null));
           const buttons = items.filter((i) => pressable(i) || i.dropTarget || i.draggable);
-          const legal = buttons.filter((i) => pressable(i) && i.moveIndex !== undefined);
+          const legal = buttons.filter((i) => pressable(i) && (i.moveIndex ?? i.select) !== undefined);
           // Backwards from one legal place to all that lead to it, then forwards from it to the rest.
           const to = new Map(buttons.map((i) => [i, WAYS.flatMap((way) => towards(items, i, way) ?? [])]));
           const from = new Map<Item, Item[]>(buttons.map((i) => [i, []]));
@@ -41,7 +44,9 @@ for (const { name, seats, options = {} } of GAMES)
           assert.deepEqual(buttons.filter((i) => !i.unseen && !back.has(i)).map((i) => i.id), [], `${where}: these lead nowhere`);
           assert.deepEqual(legal.filter((i) => !on.has(i)).map((i) => i.id), [], `${where}: these can't be reached`);
         }
-        const res = game.applyMove(state, seat, frame.legalMoves[rng.int(frame.legalMoves.length)], rng);
+        // In chess, giving up or agreeing a draw would end the walk.
+        const picks = name === 'chess' ? frame.legalMoves.filter((m) => (m as { kind: string }).kind === 'move') : frame.legalMoves;
+        const res = game.applyMove(state, seat, picks[rng.int(picks.length)], rng);
         assert.ok(res.ok);
         state = res.state;
       }

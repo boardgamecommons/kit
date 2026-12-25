@@ -1,13 +1,18 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
+import chess from '@boardgamecommons/game-chess';
 import hearts from '@boardgamecommons/game-hearts';
 import hex from '@boardgamecommons/game-hex';
 import crokinole from '@boardgamecommons/game-crokinole';
 import go from '@boardgamecommons/game-go';
 import backgammon from '@boardgamecommons/game-backgammon';
 import cribbage from '@boardgamecommons/game-cribbage';
+import draughts from '@boardgamecommons/game-draughts';
 import loadedWords from '@boardgamecommons/game-loaded-words';
+import dominoes from '@boardgamecommons/game-dominoes';
 import euchre from '@boardgamecommons/game-euchre';
+import ohHell from '@boardgamecommons/game-oh-hell';
+import fiveHundred from '@boardgamecommons/game-five-hundred';
 import reversi from '@boardgamecommons/game-reversi';
 import spades from '@boardgamecommons/game-spades';
 import terraces from '@boardgamecommons/game-terraces';
@@ -16,7 +21,7 @@ import {
   type Game, type GameHost, type Json, type MatchInit, type SeatId,
 } from '../src/index.ts';
 
-const GAMES: Game[] = [hearts as unknown as Game, hex as unknown as Game, terraces as unknown as Game, go, reversi as unknown as Game, backgammon, spades as unknown as Game, cribbage as unknown as Game, loadedWords, euchre as unknown as Game, crokinole];
+const GAMES: Game[] = [hearts as unknown as Game, hex as unknown as Game, terraces as unknown as Game, go, reversi as unknown as Game, chess, draughts, backgammon, spades as unknown as Game, cribbage as unknown as Game, loadedWords, euchre as unknown as Game, fiveHundred as unknown as Game, crokinole, dominoes as unknown as Game, ohHell as unknown as Game];
 const seatsOf = (game: Game): SeatId[] => Array.from({ length: game.maxSeats }, (_, i) => `s${i}`);
 const seedHex = (suite: string, gameId: string, seed: number) => sha256Hex(`invariants:${suite}:${gameId}:${seed}`);
 const failCtx = (gameId: string, seed: number, seq: number, msg: string) => `[${gameId} seed=${seed} seq=${seq}] ${msg}`;
@@ -103,12 +108,13 @@ test('undo barriers: randomized undo restores stateHash before reveals and is re
     }
 
     // A turn of Backgammon throws the next player's dice, so it can't be undone. (Half a double could, but only a roll with over 1,200 ways
-    // to play it is played in halves.) In Spades and Euchre every call and card tells a partner something, so none can be taken back.
+    // to play it is played in halves.) In Spades, Euchre and 500 every call and card tells a partner something,
+    // and in Oh Hell every rival, so none can be taken back.
     // Every flick of Crokinole wobbles, so none can be undone.
-    if (['backgammon', 'spades', 'euchre', 'crokinole'].includes(game.id)) assert.equal(sawAcceptedUndo, false, failCtx(game.id, 0, 0, 'a final move was undone'));
+    if (['backgammon', 'spades', 'euchre', 'five-hundred', 'crokinole', 'oh-hell'].includes(game.id)) assert.equal(sawAcceptedUndo, false, failCtx(game.id, 0, 0, 'a final move was undone'));
     else assert.ok(sawAcceptedUndo, failCtx(game.id, 0, 0, 'never exercised an accepted undo'));
-    // Hex, Go and Reversi hide nothing and have no dice.
-    if (!['hex', 'go', 'reversi'].includes(game.id)) assert.ok(sawRevealBarrier, failCtx(game.id, 0, 0, 'never encountered a reveal barrier'));
+    // Hex, Go, Reversi, Chess and Draughts hide nothing and have no dice.
+    if (!['hex', 'go', 'reversi', 'chess', 'draughts'].includes(game.id)) assert.ok(sawRevealBarrier, failCtx(game.id, 0, 0, 'never encountered a reveal barrier'));
   }
 });
 

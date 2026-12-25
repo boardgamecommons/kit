@@ -92,7 +92,8 @@ const primaryBlock = mustMatch(appCss, /button\.primary,\s*\.btn\.primary\s*\{([
 const primaryWeight = mustMatch(primaryBlock, /font-weight:\s*(\d+)/, 'button.primary font-weight in apps/web/src/app.css')?.[1];
 const inputBlock = mustMatch(appCss, /input:not\(\[type="radio"\]\):not\(\[type="checkbox"\]\),\s*select,\s*textarea\s*\{([^}]+)\}/, 'input block in apps/web/src/app.css')?.[1] ?? '';
 const inputBorder = mustMatch(inputBlock, /border:\s*([0-9.]+)px\s+solid\s+var\(--bgc-ink-soft\)/, 'input border width in apps/web/src/app.css')?.[1];
-const backdropAlpha = mustMatch(appCss, /\.ballot-dialog::backdrop\s*\{\s*background:\s*rgb\(0 0 0 \/ ([0-9.]+)\)/, 'dialog backdrop alpha in apps/web/src/app.css')?.[1];
+const backdropAlpha = mustMatch(appCss, /:root \{[^}]*--shell-scrim-deep:\s*rgb\(0 0 0 \/ ([0-9.]+)\)/, 'dialog backdrop alpha in apps/web/src/app.css')?.[1];
+mustMatch(appCss, /\.ballot-dialog::backdrop\s*\{\s*background:\s*var\(--shell-scrim-deep\)/, 'dialog backdrop token in apps/web/src/app.css');
 const backdropPct = backdropAlpha !== undefined ? String(Math.round(Number(backdropAlpha) * 100)) : undefined;
 
 const designSection = (heading: string) => designMd.match(new RegExp(`${heading}[\\s\\S]*?(?=\\n## |$)`))?.[0] ?? '';

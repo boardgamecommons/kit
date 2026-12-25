@@ -4,7 +4,7 @@
   "steps": [
     {
       "text": "Euchre is played in pairs. Bot 2, across from you, is your partner, and you two are Gold. Everyone has just five cards.",
-      "point": ["seat:s2", "pair:Gold"]
+      "point": ["seat:s2", "pair:0"]
     },
     {
       "text": "Bot 3 dealt and turned up a heart, which offers hearts as trumps. Trumps beat every other suit, and their highest card is the Jack, the right bower.",
@@ -72,11 +72,11 @@
         { "seat": "s2", "move": { "kind": "play", "card": "QS" } },
         { "seat": "s3", "move": { "kind": "play", "card": "KS" } }
       ],
-      "point": ["pair:Gold", "pair:Silver"]
+      "point": ["pair:0", "pair:1"]
     },
     {
       "text": "With a very strong hand you may go alone. Your partner sits out, and all five tricks score 4. The first pair to 10 points wins.",
-      "point": ["seat:s2", "pair:Gold", "pair:Silver"]
+      "point": ["seat:s2", "pair:0", "pair:1"]
     }
   ]
 }

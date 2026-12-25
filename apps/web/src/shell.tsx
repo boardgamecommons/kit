@@ -1,7 +1,7 @@
 // The Board Game Commons platform shell (PRD §9): join, game landing, Your-turn queue, settings. Pages are full loads;
 // the only client state worth keeping across them is the seat tokens in store.ts. Published as
 // @boardgamecommons/shell (ticket 62): a host mounts <Shell />; the Reference host's own page is main.tsx.
-import { Suspense, lazy, useCallback, useContext, useEffect, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import { Suspense, createContext, lazy, useCallback, useContext, useEffect, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { useBackCloses } from './back.ts';
 import { BOT_DIFFICULTIES, SEAT_SHAPES, applySettings, type BotDifficulty, type Frame, type GameOption, type OptionValues, type Platform, type ServerMessage, type Settings } from '@boardgamecommons/core';
 import { SEAT_LOST, api, asTester, clearHotSeats, lastNickname, lastSeatToken, loadHotSeats, openSocket, playsLocally, pushWarnLowTime, removeSeat, request, saveHotSeats, saveSeat, saveSettings, seats, setApiBase, setLocalPlay, setPushWarnLowTime, settings, startTable, testerId, updateSeatMeta, type ApiError, type LocalSeat, type OpenTableListing, type SeatEntry, type TableVisibility } from './store.ts';
@@ -11,7 +11,8 @@ import { goToTable } from './local/games.ts';
 import { TOKEN as LOCAL_TOKEN, deleteLocalTable, hasLesson, isLesson, isLocal, shortId as shortTableId, type TableSocket } from './local/room.ts';
 import { BlockedPlayers } from './people.tsx';
 import { isCapError, RecoveryPanel } from './recovery.tsx';
-import { SHELL_RULEBOOKS, rulebookFor, type RuleSectionId } from './rules.ts';
+import type { RuleSectionId } from './rules.ts';
+import { useRules } from './use-rules.tsx';
 import { clampBotCount, formatBotDifficulty, landingSeatSummary, normalizeBotSeats, resizeBotSeats, seatPreviewEntries, toggleBotSeat, trailingBotIndices } from './seats.ts';
 import { computeMatchResult, formatCompletionDate, outcomeLabel, type MatchOutcomeResult } from './match-summary.ts';
 import { ModalShell } from './modal-shell.tsx';
@@ -52,8 +53,12 @@ export function useDocumentTitle(title: string | null) {
   }, [title]);
 }
 
+/** The shell is the whole page, so its header is the page's own. A site around it has one already, except at a table. */
+export const OwnPage = createContext(false);
+
 function App() {
   const path = location.pathname;
+  const ownPage = useContext(OwnPage);
   const [helpOpen, setHelpOpen] = useState(false);
   const [helpGame, setHelpGame] = useState<string>();
   let m: RegExpMatchArray | null;
@@ -72,6 +77,7 @@ function App() {
   };
   return (
     <ModalShell
+      banner={ownPage || /^\/[tg]\//.test(path)}
       header={(
         <>
           <a className="brand" href="/queue">Board Game Commons</a>
@@ -102,7 +108,7 @@ function HelpDialog({ game = 'harbour-watch', open, onClose }: { game?: string; 
   const ref = useRef<HTMLDialogElement>(null);
   const [gameId, setGameId] = useState(game);
   const [section, setSection] = useState<RuleSectionId>('overview');
-  const rulebook = rulebookFor(gameId);
+  const { rules, waiting } = useRules(open);
 
   useEffect(() => {
     const d = ref.current;
@@ -123,7 +129,9 @@ function HelpDialog({ game = 'harbour-watch', open, onClose }: { game?: string; 
         <h2 id="help-dialog-title">Game Rules</h2>
         <button type="button" className="secondary ballot-close" onClick={onClose}>Close</button>
       </div>
-      <div className="help-body">
+      <div className="help-body" aria-busy={!rules && !waiting}>
+        {waiting}
+        {rules && <>
         <label htmlFor="help-game-select">Game rulebook</label>
         <select
           id="help-game-select"
@@ -133,12 +141,12 @@ function HelpDialog({ game = 'harbour-watch', open, onClose }: { game?: string; 
             setSection('overview');
           }}
         >
-          {Object.values(SHELL_RULEBOOKS).filter((rb) => rb.listed !== false || rb.gameId === gameId).map((rb) => (
+          {Object.values(rules.SHELL_RULEBOOKS).filter((rb) => rb.listed !== false || rb.gameId === gameId).map((rb) => (
             <option key={rb.gameId} value={rb.gameId}>{rb.title} ({rb.seats})</option>
           ))}
         </select>
         <nav className="rule-pills" aria-label="Rulebook sections">
-          {rulebook.sections.map((sec) => (
+          {rules.rulebookFor(gameId).sections.map((sec) => (
             <button
               key={sec.id}
               type="button"
@@ -150,7 +158,7 @@ function HelpDialog({ game = 'harbour-watch', open, onClose }: { game?: string; 
             </button>
           ))}
         </nav>
-        {rulebook.sections.filter((s) => s.id === section).map((sec) => (
+        {rules.rulebookFor(gameId).sections.filter((s) => s.id === section).map((sec) => (
           <article key={sec.id} className="card rule-card">
             <div className="rule-card-head">
               <h3>{sec.label}</h3>
@@ -172,6 +180,7 @@ function HelpDialog({ game = 'harbour-watch', open, onClose }: { game?: string; 
             {sec.footnote && <p className="rule-footnote">{sec.footnote}</p>}
           </article>
         ))}
+        </>}
       </div>
     </dialog>
   );
@@ -1593,6 +1602,8 @@ function Settings() {
             </select>
           </label>
         )}
+        {/* A table puts its game's Display here when the header has no room for it. */}
+        <div id="settings-slot" className="slot" />
         <BlockedPlayers open={open} />
         <hr className="settings-divider" />
         <div className="settings-toggle">

@@ -1,0 +1,194 @@
+{
+  "seats": 2,
+  "you": "s0",
+  "seed": "learn-chess",
+  "steps": [
+    {
+      "text": "You are White, who always moves first. You win by trapping the black king. A pawn steps one square forward, or two on its first move. Move the pawn on e2 to e4.",
+      "point": [
+        "square:e2",
+        "square:e4"
+      ],
+      "moves": [
+        {
+          "kind": "move",
+          "from": "e2",
+          "to": "e4"
+        }
+      ],
+      "instead": "That is a fair first move too, but this lesson goes by e4."
+    },
+    {
+      "others": [
+        {
+          "seat": "s1",
+          "move": {
+            "kind": "move",
+            "from": "e7",
+            "to": "e5"
+          }
+        }
+      ],
+      "text": "Black answered in the middle. A bishop slides along diagonals, as far as the way is clear. Your pawn has opened one: bring the bishop from f1 to c4.",
+      "point": [
+        "square:f1",
+        "square:c4"
+      ],
+      "moves": [
+        {
+          "kind": "move",
+          "from": "f1",
+          "to": "c4"
+        }
+      ],
+      "instead": "Take the bishop on f1 along its diagonal, to c4."
+    },
+    {
+      "others": [
+        {
+          "seat": "s1",
+          "move": {
+            "kind": "move",
+            "from": "b8",
+            "to": "c6"
+          }
+        }
+      ],
+      "text": "A knight moves in an L: two squares one way, then one to the side. Only a knight jumps over other pieces. Move the one on g1 to f3, where it attacks the pawn on e5.",
+      "point": [
+        "square:g1",
+        "square:f3"
+      ],
+      "moves": [
+        {
+          "kind": "move",
+          "from": "g1",
+          "to": "f3"
+        }
+      ],
+      "instead": "Move the knight on g1 instead, to f3."
+    },
+    {
+      "others": [
+        {
+          "seat": "s1",
+          "move": {
+            "kind": "move",
+            "from": "d7",
+            "to": "d6"
+          }
+        }
+      ],
+      "text": "Nothing stands between your king and that rook now, and neither has moved, so you may castle. Move the king two squares, from e1 to g1. The rook comes round beside it.",
+      "point": [
+        "square:e1",
+        "square:g1"
+      ],
+      "moves": [
+        {
+          "kind": "move",
+          "from": "e1",
+          "to": "g1"
+        }
+      ],
+      "instead": "Keep the king safe first: move it from e1 to g1."
+    },
+    {
+      "others": [
+        {
+          "seat": "s1",
+          "move": {
+            "kind": "move",
+            "from": "c8",
+            "to": "g4"
+          }
+        }
+      ],
+      "text": "The black bishop attacks your knight. Ask it to leave: move the pawn on h2 to h3. Pawns move straight ahead but take diagonally, so this one now threatens g4.",
+      "point": [
+        "square:h2",
+        "square:h3"
+      ],
+      "moves": [
+        {
+          "kind": "move",
+          "from": "h2",
+          "to": "h3"
+        }
+      ],
+      "instead": "Push the pawn beside the bishop: h2 to h3."
+    },
+    {
+      "others": [
+        {
+          "seat": "s1",
+          "move": {
+            "kind": "move",
+            "from": "g4",
+            "to": "f3"
+          }
+        }
+      ],
+      "text": "It took your knight. You take by moving onto a piece, which leaves the board. A queen goes any distance in any straight line. Take back: d1 to f3.",
+      "point": [
+        "square:d1",
+        "square:f3"
+      ],
+      "moves": [
+        {
+          "kind": "move",
+          "from": "d1",
+          "to": "f3"
+        }
+      ],
+      "instead": "Take the bishop with your queen, from d1 to f3."
+    },
+    {
+      "others": [
+        {
+          "seat": "s1",
+          "move": {
+            "kind": "move",
+            "from": "c6",
+            "to": "d4"
+          }
+        }
+      ],
+      "text": "Black’s knight attacks your queen now. But look at f7. Your queen and your bishop both reach it, and only the black king guards it.",
+      "point": [
+        "square:f3",
+        "square:c4",
+        "square:f7"
+      ]
+    },
+    {
+      "text": "Take the pawn on f7 with your queen.",
+      "point": [
+        "square:f3",
+        "square:f7"
+      ],
+      "moves": [
+        {
+          "kind": "move",
+          "from": "f3",
+          "to": "f7"
+        }
+      ],
+      "instead": "Use the queen, from f3 to f7. The bishop then guards it."
+    },
+    {
+      "text": "Checkmate: you win. Your queen attacks the king. It can’t take her, because the bishop guards f7, and every square it could step to is attacked or taken.",
+      "point": [
+        "square:e8",
+        "square:f7",
+        "square:c4"
+      ]
+    },
+    {
+      "text": "A king that is attacked but can get away is only in check, and has to deal with it at once. If a player isn’t in check but has no move at all, that is stalemate, a draw."
+    },
+    {
+      "text": "One more thing: a pawn that reaches the far side becomes a queen, a rook, a bishop or a knight. So even a pawn is worth looking after."
+    }
+  ]
+}

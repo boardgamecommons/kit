@@ -61,7 +61,7 @@ keeps these roles and their contrast ratios.
 ## 5. Layout Principles
 - **Window classes:** compact is under 600 px, medium 600–839, expanded 840–1199 and large 1200 and up. Combine them
   with orientation and pointer type. The layout comes from the game's `model.ts`, never from guessing the device.
-- **Chrome budget:** one row at compact width (the turn pill, then contextual Undo and Confirm, then an overflow menu),
+- **Chrome budget:** one row at compact width (the turn pill, then the table menu, Help and Settings),
   padded by the safe-area insets and kept clear of the window controls. The stage takes the rest of the window with no
   document scroll.
 - **Spacing:** a 4 px base (4, 8, 12, 16 and 24 px). Use generous gaps around chrome so the table breathes.

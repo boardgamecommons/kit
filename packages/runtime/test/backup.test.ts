@@ -15,7 +15,7 @@ const DAY = 86_400_000;
 const tmp = mkdtempSync(join(tmpdir(), 'bgc-backup-'));
 const oldHost = join(tmp, 'old');
 const backup = join(tmp, 'host.bgcbackup');
-const SEATS = { hearts: 4, hex: 2, terraces: 2, reversi: 2 };
+const SEATS = { hearts: 4, hex: 2, terraces: 2, reversi: 2, chess: 2 };
 type Game = { name: string; tableId: string; linkToken: string; tokens: string[] };
 const games: Game[] = [];
 let exported: Awaited<ReturnType<typeof cli>>;

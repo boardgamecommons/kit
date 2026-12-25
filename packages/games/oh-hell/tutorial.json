@@ -1,0 +1,108 @@
+{
+  "seats": 4,
+  "seed": "learn-oh-hell-28105",
+  "options": { "order": "up", "most": "five", "scoring": "exact", "hook": true },
+  "steps": [
+    {
+      "text": "In Oh Hell you say how many tricks you will take, then take exactly that many. The turned-up card names trumps. It is a diamond, so any diamond beats the other suits.",
+      "point": ["turned", "hand:AD"]
+    },
+    {
+      "text": "This first hand has one card each, so one trick. You hold the Ace of diamonds, the highest trump of all. Bid 1.",
+      "point": ["bid:1", "hand:AD", "turned"],
+      "moves": [{ "kind": "bid", "tricks": 1 }],
+      "instead": "Bid 1: nothing can beat the Ace of trumps."
+    },
+    {
+      "text": "Everyone has bid. You bid first, so you lead. Play your Ace.",
+      "others": [
+        { "seat": "s1", "move": { "kind": "bid", "tricks": 0 } },
+        { "seat": "s2", "move": { "kind": "bid", "tricks": 1 } },
+        { "seat": "s3", "move": { "kind": "bid", "tricks": 0 } }
+      ],
+      "point": ["hand:AD"],
+      "moves": [{ "kind": "play", "card": "AD" }]
+    },
+    {
+      "text": "Exactly right scores 10, plus your bid: 11. Now you deal and bid last. The dealer can’t let the bids add up to the tricks, here 2. The others bid 1 in all, so you can’t bid 1. Bid 0.",
+      "others": [
+        { "seat": "s1", "move": { "kind": "play", "card": "6H" } },
+        { "seat": "s2", "move": { "kind": "play", "card": "8H" } },
+        { "seat": "s3", "move": { "kind": "play", "card": "3H" } },
+        { "seat": "s1", "move": { "kind": "bid", "tricks": 0 } },
+        { "seat": "s2", "move": { "kind": "bid", "tricks": 1 } },
+        { "seat": "s3", "move": { "kind": "bid", "tricks": 0 } }
+      ],
+      "point": ["bid:0", "said:s2"],
+      "moves": [{ "kind": "bid", "tricks": 0 }],
+      "instead": "Bid 0, and dodge both tricks."
+    },
+    {
+      "text": "Hearts are trumps now. A club is led and you have none, so you may play any card. Your King of diamonds can’t win here. Throw it away.",
+      "others": [
+        { "seat": "s1", "move": { "kind": "play", "card": "6C" } },
+        { "seat": "s2", "move": { "kind": "play", "card": "10C" } },
+        { "seat": "s3", "move": { "kind": "play", "card": "10S" } }
+      ],
+      "point": ["hand:KD", "trick:s2"],
+      "moves": [{ "kind": "play", "card": "KD" }],
+      "instead": "Throw the King of diamonds now, while it can’t win."
+    },
+    {
+      "text": "The Ten of clubs took that. Now the Ace of hearts, a trump, is led. Your last card can’t beat it, which is just what you want.",
+      "others": [
+        { "seat": "s2", "move": { "kind": "play", "card": "AH" } },
+        { "seat": "s3", "move": { "kind": "play", "card": "QH" } }
+      ],
+      "point": ["hand:3S", "trick:s2"],
+      "moves": [{ "kind": "play", "card": "3S" }]
+    },
+    {
+      "text": "You bid 0 and took nothing: 10 points. This hand has three cards and clubs are trumps. Your Six of clubs should win one trick. Bid 1.",
+      "others": [
+        { "seat": "s1", "move": { "kind": "play", "card": "JH" } },
+        { "seat": "s2", "move": { "kind": "bid", "tricks": 1 } },
+        { "seat": "s3", "move": { "kind": "bid", "tricks": 1 } }
+      ],
+      "point": ["bid:1", "hand:6C", "turned"],
+      "moves": [{ "kind": "bid", "tricks": 1 }],
+      "instead": "Bid 1, for your one trump."
+    },
+    {
+      "text": "A heart is led. You have a heart, so you must play it, even though you hold a trump. This is called following suit.",
+      "others": [
+        { "seat": "s1", "move": { "kind": "bid", "tricks": 1 } },
+        { "seat": "s2", "move": { "kind": "play", "card": "AH" } },
+        { "seat": "s3", "move": { "kind": "play", "card": "3H" } }
+      ],
+      "point": ["hand:8H", "trick:s2"],
+      "moves": [{ "kind": "play", "card": "8H" }]
+    },
+    {
+      "text": "Now a spade is led and you have no spades. Play your Six of clubs: a trump beats any card of another suit.",
+      "others": [
+        { "seat": "s1", "move": { "kind": "play", "card": "3S" } },
+        { "seat": "s2", "move": { "kind": "play", "card": "8S" } },
+        { "seat": "s3", "move": { "kind": "play", "card": "KD" } }
+      ],
+      "point": ["hand:6C", "trick:s2"],
+      "moves": [{ "kind": "play", "card": "6C" }],
+      "instead": "Play the Six of clubs to take this trick."
+    },
+    {
+      "text": "Your little Six won, even against an Ace. You have your 1 and want no more. Lead your Seven of diamonds and hope someone beats it.",
+      "others": [{ "seat": "s1", "move": { "kind": "play", "card": "AS" } }],
+      "point": ["hand:7D", "said:s0"],
+      "moves": [{ "kind": "play", "card": "7D" }]
+    },
+    {
+      "text": "A trump took it, so you were exactly right again: 11 more. Miss your bid, either way, and you score nothing. The most points after the last hand wins.",
+      "others": [
+        { "seat": "s1", "move": { "kind": "play", "card": "6D" } },
+        { "seat": "s2", "move": { "kind": "play", "card": "8C" } },
+        { "seat": "s3", "move": { "kind": "play", "card": "KC" } }
+      ],
+      "point": ["seat:s0"]
+    }
+  ]
+}

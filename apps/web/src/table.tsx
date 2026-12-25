@@ -19,15 +19,19 @@ import { createPace, type Pace } from './pace.ts';
 import { useGestures } from './gestures.ts';
 import { mergeFrameMessage, mergeSpectatorFrame, shouldAckMove } from './frame-sync.ts';
 import { describe } from './log.ts';
+import { useSeatColours } from './seat-colours.ts';
 import { FigureChoice, SeatFigure } from './seat-figure.tsx';
 import { TurningPoints, useStory } from './end-story.tsx';
 import { GameFrame } from './game-frame.tsx';
 import { buildStandings, computeMatchResult, formatDuration, levelLabel, outcomeLabel, sideResult } from './match-summary.ts';
-import { liveTurnPhaseBadge, rulebookFor, type RuleSectionId } from './rules.ts';
+import type { RuleSectionId } from './rules.ts';
+import { liveTurnPhaseBadge } from './turn-phase.ts';
+import { useRules } from './use-rules.tsx';
 import { useModalIsolation } from './modal-shell.tsx';
 import { Tablist, TabPanel, type TabItem } from './tablist.tsx';
 import { WaitingActions, stopWaiting, useWaitingHere } from './waiting.tsx';
 import { inlineToolAriaLabel } from './tool-label.ts';
+import { splitStatus } from './turn-status.ts';
 import { ChangedOptions, optionsText } from './options.tsx';
 import { useVoiceKit } from './use-voice.ts';
 import { loadNote, noteIn, offersVoice, sendNote } from './voice/wire.ts';
@@ -496,6 +500,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
 
   const handleIncomingReaction = useCallback((event: ReactionEvent) => {
     if (chatViewStateRef.current.chatMuted || chatViewStateRef.current.isHidden(event.seat)) return;
+    port.current?.postMessage({ t: 'reaction', seat: event.seat, reaction: event.reaction } satisfies ToHands);
     setReactionToast(event);
     if (reactionTimerRef.current) clearTimeout(reactionTimerRef.current);
     reactionTimerRef.current = setTimeout(() => {
@@ -720,7 +725,9 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
   const frameEl = useRef<HTMLIFrameElement>(null);
   const [flow, setFlow] = useState(false);
   // Frames can adopt the header on compact screens as well as in the roomier layouts.
-  const wideActions = useMedia('(min-width: 600px), (max-height: 500px)');
+  // Large text needs a wider header, so the turn buttons stay under the table for longer. A short window is a phone held sideways, not
+  // an upright one with its keyboard open.
+  const wideActions = useMedia(`(min-width: ${7.2 * textPct}px), (min-width: 480px) and (max-height: 500px)`);
   const frameConfirm = hudInfo?.actions === 'header-with-frame-confirm';
   const headerActions = hudInfo?.actions === 'header' || frameConfirm;
   // Game over drops the frame's header actions, so Rematch goes back to the thumb bar on compact portrait.
@@ -738,6 +745,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
     document.documentElement.classList.toggle('immersive', fits);
     return () => document.documentElement.classList.remove('immersive');
   }, [fits]);
+  const seatStyle = useSeatColours(frame?.seats, hudInfo?.seatColours, fits);
   // The card with the button a guest pressed is gone once they sit, so focus moves to what the table now says.
   const bannerRef = useRef<HTMLHeadingElement>(null);
   const wasArriving = useRef(arriving);
@@ -746,7 +754,11 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
     wasArriving.current = arriving;
   }, [arriving]);
   const [slot, setSlot] = useState<HTMLElement | null>(null);
-  useEffect(() => setSlot(document.getElementById('top-slot')), []);
+  const [settingsSlot, setSettingsSlot] = useState<HTMLElement | null>(null);
+  useEffect(() => {
+    setSlot(document.getElementById('top-slot'));
+    setSettingsSlot(document.getElementById('settings-slot'));
+  }, []);
 
   // A chosen move lapses with the frame it was chosen on, unless the game keeps it.
   useLayoutEffect(() => {
@@ -806,10 +818,36 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
   useEffect(() => {
     if (token === null || (drawerOpen && drawerTab === 'chat')) setUnreadCount(0);
   }, [token, drawerOpen, drawerTab]);
+  /** The newest message, also as the keyboard opens and leaves the messages less room. */
+  const showNewest = () => {
+    const feed = chatFeedRef.current;
+    if (!feed) return;
+    feed.scrollTop = feed.scrollHeight;
+    const drawer = drawerRef.current!;
+    if (document.activeElement?.closest('.chat-form')) drawer.scrollTop = drawer.scrollHeight;
+  };
   useEffect(() => {
-    if (drawerOpen && drawerTab === 'chat' && chatFeedRef.current) {
-      chatFeedRef.current.scrollTop = chatFeedRef.current.scrollHeight;
-    }
+    if (!drawerOpen || drawerTab !== 'chat' || !chatFeedRef.current) return;
+    const feed = chatFeedRef.current;
+    showNewest();
+    let atEnd = true;
+    let size = '';
+    const sizeNow = () => `${feed.clientWidth} ${feed.clientHeight}`;
+    // A scroll heard after the room has shrunk, and before the observer says so, is not the player leaving the newest message.
+    const scrolled = () => {
+      if (sizeNow() === size) atEnd = feed.scrollHeight - feed.scrollTop - feed.clientHeight < 8;
+    };
+    const resized = new ResizeObserver(() => {
+      if (atEnd) showNewest();
+      size = sizeNow();
+    });
+    feed.addEventListener('scroll', scrolled);
+    resized.observe(feed);
+    resized.observe(drawerRef.current!);
+    return () => {
+      feed.removeEventListener('scroll', scrolled);
+      resized.disconnect();
+    };
   }, [drawerOpen, drawerTab, shownMessages.length]);
   const toggleChatMute = () => {
     setChatMuted((prev) => {
@@ -969,7 +1007,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
       if (msg?.t === 'tool-closed') {
         const btn = inlineToolRefs.current[msg.id];
         if (btn && btn.offsetParent !== null) btn.focus();
-        else toolsTriggerRef.current?.focus();
+        else (toolsTriggerRef.current ?? document.querySelector<HTMLElement>('.settings summary'))?.focus();
         return;
       }
       if (msg?.t === 'contrast') {
@@ -1031,7 +1069,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
   /** What opened the drawer, the menu button or Help: focus goes back there. */
   const drawerOpenerRef = useRef<HTMLElement | null>(null);
   const drawerCloseRef = useRef<HTMLButtonElement>(null);
-  const drawerRef = useRef<HTMLElement>(null);
+  const drawerRef = useRef<HTMLDivElement>(null);
   const drawerWasOpen = useRef(false);
   const summaryRef = useRef<HTMLElement>(null);
   const summaryCloseRef = useRef<HTMLButtonElement>(null);
@@ -1173,6 +1211,12 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
     : hudInfo?.status ? hudInfo.status
     : yourTurn ? (pending ? 'Your turn · confirm move' : 'Your turn')
     : `Waiting for ${waitingLabel()}`;
+
+  // The turn buttons are under the table, so what to do goes there, in the place of a Confirm with nothing to confirm yet.
+  const turnBelow = !actionsUp && !frameConfirm && !frame?.outcome && !replayMode;
+  const waitingOn = frame?.activeSeats.length === 1 ? name(frame.activeSeats[0]) : null;
+  const split = turnBelow && token !== null && frame && ready && !leftTable && !revokedReason && !outdated && !(lesson && !yourTurn)
+    ? splitStatus(banner, yourTurn, waitingOn === 'Open seat' ? null : waitingOn) : null;
 
   const startWithBots = async () => {
     if (!token || startingMatch) return;
@@ -1665,7 +1709,8 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
   const gameId = (frame?.version ?? lobby?.version ?? info?.versionId ?? '').split('@')[0];
   const picture = useContext(GameArt)(gameId);
   const moreGames = useContext(MoreGamesLink);
-  const rulebook = rulebookFor(gameId);
+  const { rules, waiting: rulesWaiting } = useRules(drawerOpen && drawerTab === 'rules');
+  const rulebook = rules?.rulebookFor(gameId);
   const livePhaseBadge = liveTurnPhaseBadge(frame);
   const jumpToRuleSection = (sectionId: RuleSectionId) => {
     setActiveRuleSection(sectionId);
@@ -1803,7 +1848,10 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
     setToolsOpen(false);
     port.current?.postMessage({ t: 'tool', id } satisfies ToFrame);
   };
-  const gameTools = hudInfo?.tools ?? [];
+  // A menu with only Display in it is no use, so Settings has Display then.
+  const tools = hudInfo?.tools ?? [];
+  const display = !inlineTools && tools.length === 1 && tools[0].id === 'display' ? tools[0] : undefined;
+  const gameTools = display ? [] : tools;
 
   const bar = (
     <>
@@ -1816,6 +1864,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
         data-replay={replayMode || undefined}
         data-header-actions={headerActions || undefined}
         data-large-text={textPct >= 200 || undefined}
+        data-short={split ? true : undefined}
         aria-live="polite"
       >
         <span className="banner-dot" aria-hidden="true" />
@@ -1833,7 +1882,9 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
           <><span className="banner-badge">{hudInfo.badge}</span> </>
         )}
         <span className="banner-text">
-          {cutOff && !revokedReason && !(loadError && !info) ? 'Reconnecting…' : banner}
+          {cutOff && !revokedReason && !(loadError && !info) ? 'Reconnecting…'
+            : split ? <><span className={split.name.length > 6 ? 'turn-long' : undefined} aria-hidden="true">{split.name && <span className="turn-name">{split.name}</span>}{split.turn}</span><span className="btn-word">{split.whole}</span></>
+            : banner}
           {waitedAbsence && online && !cutOff && !revokedReason && <span className="sub" data-testid="waiting-absent"> · {ABSENCE_WORDS[waitedAbsence]}</span>}
         </span>
       </h1>
@@ -1843,7 +1894,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
             <circle cx="8" cy="8" r="6" />
             <path d="M8 4.75V8l2.25 1.5" />
           </svg>
-          <span>{lobbyTurnDuration} turn clock · Paused</span>
+          <span>{lobbyTurnDuration}<span className="lobby-timer-words"> turn clock · Paused</span></span>
         </span>
       )}
       {hasTimer && (
@@ -1987,8 +2038,21 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
   );
 
   return (
-    <div className={`table${fits ? '' : ' flow'}`} data-testid={arriving ? 'arrival-view' : 'seat-view'} data-seq={shown?.seq} data-your-turn={String(yourTurn)}>
+    <div className={`table${fits ? '' : ' flow'}`} style={seatStyle} data-testid={arriving ? 'arrival-view' : 'seat-view'} data-seq={shown?.seq} data-your-turn={String(yourTurn)}>
       {slot && !arriving && createPortal(bar, slot)}
+      {settingsSlot && !arriving && display && createPortal(
+        <button
+          type="button"
+          className="secondary"
+          data-tool-id="display"
+          onClick={() => {
+            document.querySelector<HTMLDetailsElement>('.settings[open]')!.open = false;
+            openGameTool('display');
+          }}
+        >
+          <ToolIcon icon="display" />
+          {display.label}
+        </button>, settingsSlot)}
       <div className="stagebox">
         {frame?.outcome && rematchTableId && !rematchDismissed && !revoked && (
           <div className="rematch-banner" data-testid="rematch-banner" role="region" aria-label="Rematch invitation" inert={overlayDrawer || summaryOpen}>
@@ -2029,12 +2093,12 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
         {overlayDrawer && (
           <div className="side-scrim" data-testid="drawer-scrim" aria-hidden="true" onClick={() => setDrawer(false)} />
         )}
-        <aside
+        <div
           ref={drawerRef}
           tabIndex={-1}
           id="table-drawer"
           className="side"
-          role={overlayDrawer ? 'dialog' : undefined}
+          role={overlayDrawer ? 'dialog' : 'complementary'}
           aria-modal={overlayDrawer || undefined}
           data-open={String(drawerOpen)}
           data-overlay={overlayDrawer ? 'true' : undefined}
@@ -2044,7 +2108,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
         >
           <div className="side-head">
             <div className="side-title">
-              <h2>{drawerTab === 'rules' ? `${rulebook.title} Rules` : drawerTab === 'report' ? 'Report Bug' : 'Table'}</h2>
+              <h2>{drawerTab === 'rules' ? (rulebook ? `${rulebook.title} Rules` : 'Rules') : drawerTab === 'report' ? 'Report Bug' : 'Table'}</h2>
               {seatList.length ? <p className="side-subtitle">{seatList.length} {seatList.length === 1 ? 'Player' : 'Players'}</p> : null}
               {(drawerTab === 'table' || drawerTab === 'rules') && <ChangedOptions changed={info?.changedOptions} />}
             </div>
@@ -2566,7 +2630,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
           </TabPanel>
           <TabPanel id="panel-rules" labelledBy="tab-rules" active={drawerTab === 'rules'} className="rules-panel" testId="rules-panel">
               <nav className="rule-pills" aria-label="Rulebook sections">
-                {rulebook.sections.map((sec) => (
+                {rulebook?.sections.map((sec) => (
                   <a
                     key={sec.id}
                     href={`#rule-${sec.id}`}
@@ -2582,7 +2646,8 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
                 ))}
               </nav>
               <div className="rule-cards">
-                {rulebook.sections.map((sec) => {
+                {rulesWaiting}
+                {rulebook?.sections.map((sec) => {
                   const badge = sec.id === 'turn-phases' ? livePhaseBadge : sec.badge;
                   return (
                     <article key={sec.id} id={`rule-${sec.id}`} className="card rule-card">
@@ -2622,7 +2687,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
           >
             <BugReport tableId={tableId} token={token} seq={frame?.seq ?? 0} revoked={Boolean(revoked)} />
           </TabPanel>
-        </aside>
+        </div>
         {summaryOpen && frame?.outcome && (() => {
           const { rows, hasScores } = buildStandings(frame.seats, frame.outcome, frame.teams);
           const level = levelLabel(frame.outcome);
@@ -2918,7 +2983,13 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
         ) : (
           <div className="actionbar" role="toolbar" aria-label={canTalk ? 'Table actions' : 'Turn actions'} inert={overlayDrawer || summaryOpen}>
             {sharedBar}
-            {!actionsUp && turnButtons}
+            {!actionsUp && (turnBelow && turnButtons ? (
+              <div className="turn-dock" data-ready={confirmReady || busy || undefined} data-undo={frame?.canUndo || undefined} data-large={textPct > 100 || undefined}>
+                {turnButtons}
+                {/* The header's status says it to a screen reader. */}
+                <p className="turn-note" data-testid="turn-note" aria-hidden="true">{split && (split.note || 'Choose a move')}</p>
+              </div>
+            ) : turnButtons)}
             {canTalk && (
               <voice.TalkBar
                 key={tableId}
@@ -3022,6 +3093,7 @@ function useMedia(query: string) {
   useEffect(() => {
     const m = matchMedia(query);
     const change = () => setOn(m.matches);
+    change(); // the query itself may have changed
     m.addEventListener('change', change);
     return () => m.removeEventListener('change', change);
   }, [query]);

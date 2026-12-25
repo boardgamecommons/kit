@@ -1,4 +1,4 @@
-// A card table for three or four, such as Hearts or Spades: where the players' hands, names, tricks and your own cards go, on a wide table and on
+// A card table for three to seven, such as Hearts, Spades or Oh Hell: where the players' hands, names, tricks and your own cards go, on a wide table and on
 // a phone, with an auction's bids and a hand laid face up; how those pieces are painted, and the pause that lets everyone see a finished trick.
 import { canonicalJson, SEAT_SHAPES, type Frame, type Json, type SeatId, type ToGame } from '@boardgamecommons/core';
 import { useEffect, useState } from 'react';
@@ -61,8 +61,9 @@ export interface CardSeat {
 
 export interface CardTableOptions {
   /** How many sit here. Default 4. */
-  players?: 3 | 4;
-  /** Set it during an auction: a wide table then clears its middle for the bids. */
+  players?: 3 | 4 | 5 | 6 | 7;
+  /** `auction` and `open` are for three or four.
+   * Set it during an auction: a wide table then clears its middle for the bids. */
   auction?: boolean;
   /** Whose hand lies face up, clockwise from you: 2 is your partner's. It takes the top of the table, and the others make room. */
   open?: number;
@@ -77,6 +78,10 @@ export interface CardTable {
   seat(k: number): CardSeat;
   /** The name and the points of a player, as labels. */
   words(k: number, seat: SeatId, name: string, points: string): Label[];
+  /** How big a card lies in a trick: as big as yours at a table of three or four, and smaller where more sit down. A Scene's `card`. */
+  played: { w: number; h: number };
+  /** Where a card turned up for trumps lies all through the hand. */
+  turned: { x: number; y: number; w: number; h: number };
   /** Where each player's card lies in a trick, by `k`. Cards are put down by hand, so no two lie quite straight. */
   spots: Place[];
   /** `count` places in a row across the middle. */
@@ -94,6 +99,22 @@ export interface CardTable {
   cloth(hand: Place[], rest: Place): Pick<Item, 'x' | 'y' | 'w' | 'h' | 'rest'>;
 }
 
+/** Where the fans of the other four, five or six go. */
+function round(narrow: boolean, players: number): { x: number; y: number }[] {
+  const [l, r] = narrow ? [4, 324] : [28, 1002];
+  const [upper, lower] = narrow ? [72, 206] : [62, 262];
+  if (players === 5) return [{ x: l, y: narrow ? 150 : 170 }, ...(narrow ? [{ x: 112, y: 26 }, { x: 216, y: 26 }] : [{ x: 240, y: 56 }, { x: 616, y: 56 }]), { x: r, y: narrow ? 150 : 170 }];
+  const top = players === 6 ? (narrow ? [{ x: 164, y: 26 }] : [{ x: 423, y: 56 }]) : narrow ? [{ x: 112, y: 26 }, { x: 216, y: 26 }] : [{ x: 240, y: 56 }, { x: 616, y: 56 }];
+  return [{ x: l, y: lower }, { x: l, y: upper }, ...top, { x: r, y: upper }, { x: r, y: lower }];
+}
+
+/** Where the cards of a bigger trick lie about the middle, on a phone and on a wide table. Each is near its player and none covers another. */
+const RING: Record<number, [phone: [number, number][], wide: [number, number][]]> = {
+  5: [[[0, 54], [-76, 6], [-38, -94], [38, -94], [76, 6]], [[0, 76], [-116, 76], [-58, -72], [58, -72], [116, 76]]],
+  6: [[[0, 54], [-76, 54], [-76, -44], [0, -96], [76, -44], [76, 54]], [[0, 76], [-116, 76], [-116, -72], [0, -72], [116, -72], [116, 76]]],
+  7: [[[0, 64], [-76, 82], [-76, -10], [-35, -100], [35, -100], [76, -10], [76, 82]], [[0, 76], [-116, 76], [-168, -72], [-56, -72], [56, -72], [168, -72], [116, 76]]],
+};
+
 export function cardTable(narrow: boolean, { players = 4, auction = false, open = 0 }: CardTableOptions = {}): CardTable {
   const [width, height] = narrow ? [420, 690] : [1200, 700];
   const card = narrow ? { w: 80, h: 114 } : { w: 108, h: 154 };
@@ -104,7 +125,10 @@ export function cardTable(narrow: boolean, { players = 4, auction = false, open 
   // An auction on a wide table needs the whole middle, so the player across keeps only a small fan along the edge.
   const strip = auction && !narrow;
   if (strip) [left.x, right.x] = [28, 936], Object.assign(across, { x: 500, y: 4, w: 64, h: 32 });
-  const boxes = [plate, ...(players === 3 ? [left, right] : [left, across, right])];
+  // Five or more sit close round the table, each with a smaller fan: up the left side, along the top and down the right.
+  const many = players > 4;
+  const near = narrow ? { w: 92, h: 48 } : { w: 170, h: 76 };
+  const boxes = [plate, ...(many ? round(narrow, players).map((at) => ({ ...at, ...near })) : players === 3 ? [left, right] : [left, across, right])];
   // A hand laid face up takes the top. Whoever is left goes to the sides, in the order they sit.
   if (open) {
     const small = narrow ? { y: 146, w: 92, h: 48 } : { y: 224, ...fan };
@@ -114,7 +138,8 @@ export function cardTable(narrow: boolean, { players = 4, auction = false, open 
     boxes[open] = narrow ? { x: 7, y: 2, w: 406, h: 130 } : { x: 282, y: 4, w: 636, h: 202 };
   }
   const heap = narrow ? { w: 24, h: 34 } : { w: 50, h: 71 };
-  const centre = { x: width / 2, y: open ? (narrow ? 308 : 364) : narrow ? 284 : 305 };
+  const centre = { x: width / 2, y: many ? (narrow ? 277 : 330) : open ? (narrow ? 308 : 364) : narrow ? 284 : 305 };
+  const played = many ? (narrow ? { w: 60, h: 86 } : { w: 92, h: 131 }) : card;
   const reach = narrow ? { x: 100, y: open ? 52 : 64 } : { x: 152, y: open ? 68 : 86 };
   const token = narrow ? { w: 40, h: 28 } : { w: 64, h: 44 };
   const seat = (k: number): CardSeat => {
@@ -138,6 +163,19 @@ export function cardTable(narrow: boolean, { players = 4, auction = false, open 
         bid: { ...(narrow ? { x: 262, y: 172 } : { x: 854, y: 222 }), ...token },
       };
     }
+    if (many) {
+      // The name, and under it one row: the tricks taken, the bid and the score. On a wide table they stand beside the fans along the top.
+      const beside = !narrow && box.y < 60 && box.x > 28 && box.x < 1000;
+      const [x, y] = beside ? [box.x + box.w + 14, box.y + 20] : [box.x, box.y + box.h + (narrow ? 12 : 20)];
+      const line = y + (narrow ? 24 : 38);
+      return {
+        box,
+        figure: { x: box.x + box.w / 2, y: box.y + box.h - (narrow ? 8 : 12), size: narrow ? 56 : 104 },
+        words: { x: x + box.w / 2, y, align: 'middle' },
+        pile: narrow ? { x: x + 1, y: line - 14, w: 20, h: 28 } : { x, y: line - 23, w: 34, h: 48 },
+        bid: narrow ? { x: x + 25, y: line - 13, w: 36, h: 26 } : { x: x + 44, y: line - 22, ...token },
+      };
+    }
     // The words of the player across sit beside the fan on a wide table, where there is room; everyone else's go under it.
     const beside = !narrow && !open && players === 4 && k === 2;
     const words = beside ? { x: box.x + box.w + 22, y: box.y + 38, align: 'start' as const } : { x: box.x + box.w / 2, y: box.y + box.h + (narrow ? 12 : 22), align: 'middle' as const };
@@ -153,22 +191,30 @@ export function cardTable(narrow: boolean, { players = 4, auction = false, open 
   const row = (count: number) => Array.from({ length: count }, (_, i) => ({ x: centre.x + (i - (count - 1) / 2) * (card.w + (narrow ? 14 : 26)) - card.w / 2, y: centre.y - card.h / 2, tilt: 0 }));
   const openCard = narrow ? { w: 56, h: 80 } : { w: 78, h: 108 };
   return {
-    narrow, width, height, card, centre, seat, row, openCard,
+    narrow, width, height, card, centre, seat, row, openCard, played,
+    turned: narrow ? { x: 352, y: 342, w: 60, h: 86 } : { x: 1076, y: 512, w: 100, h: 142 },
     // Two rows, each card clear enough of the next to be tapped with a finger, on a phone held sideways too.
     open: (count) => handLayout(count, narrow ? { x: width / 2, bottom: 130, width: 406, card: openCard, perRow: 7, peek: 48, step: 58 } : { x: width / 2, bottom: 204, width: 640, card: openCard, perRow: 7, peek: 92, step: 92 }),
-    kitty: narrow ? { x: 198, y: 4, ...heap } : { x: 842, y: 4, w: 26, h: 36 },
-    bids: narrow ? { x: 2, y: 178, w: 416, h: 250, most: { w: 84, h: 48 } } : { x: 276, y: 42, w: 648, h: 463, most: { w: 126, h: 91 } },
+    kitty: many ? (narrow ? { x: 324, y: 392, ...heap } : { x: 1016, y: 440, ...heap }) : narrow ? { x: 198, y: 4, ...heap } : { x: 842, y: 4, w: 26, h: 36 },
+    bids: many ? (narrow ? { x: 101, y: 132, w: 218, h: 280, most: { w: 84, h: 62 } } : { x: 230, y: 160, w: 740, h: 340, most: { w: 126, h: 91 } }) : narrow ? { x: 2, y: 178, w: 416, h: 250, most: { w: 84, h: 48 } } : { x: 276, y: 42, w: 648, h: 463, most: { w: 126, h: 91 } },
     calls: narrow ? { x: 292, y: 432, w: 126, h: 48 } : { x: 936, y: 398, w: 236, h: 91 },
     words(k, id, name, points) {
       const { x, y, align } = seat(k).words;
       if (align === 'start' && (k === open || strip)) return [{ id: `name:${id}`, x, y, text: `${name}  ${points}`, size: narrow ? 16 : 22, align, look: 'strong' }];
+      if (k && many) {
+        const room = near.w;
+        return [
+          { id: `name:${id}`, x, y, text: name, size: narrow ? 14 : 20, align, fit: room, look: 'plain' },
+          { id: `score:${id}`, x: x + room / 2, y: seat(k).bid.y + seat(k).bid.h / 2, text: points, size: narrow ? 17 : 28, align: 'end', look: 'strong' },
+        ];
+      }
       if (k === 0 && narrow) return [{ id: `name:${id}`, x, y, text: `${name}  ${points}`, size: 17, look: 'strong' }];
       return [
         { id: `name:${id}`, x, y, text: name, size: narrow ? 14 : 20, align, look: 'plain' },
         { id: `score:${id}`, x, y: y + (narrow ? 20 : 34), text: points, size: narrow ? 20 : 32, align, look: 'strong' },
       ];
     },
-    spots: [
+    spots: many ? RING[players][narrow ? 0 : 1].map(([x, y], k) => ({ x: centre.x + x - played.w / 2, y: centre.y + y - played.h / 2, tilt: [-2, 4, -3, 2, -4, 3, -5][k] })) : [
       { x: centre.x, y: centre.y + reach.y, tilt: -2 },
       { x: centre.x - reach.x, y: centre.y, tilt: 5 },
       { x: centre.x, y: centre.y - reach.y, tilt: 3 },
@@ -176,7 +222,7 @@ export function cardTable(narrow: boolean, { players = 4, auction = false, open 
     ].filter((_, k) => players === 4 || k !== 2).map((s) => ({ x: s.x - card.w / 2, y: s.y - card.h / 2, tilt: s.tilt })),
     hand: (count) => handLayout(count, narrow ? { x: width / 2, bottom: height - 6, width: width - 6, card, perRow: 7, peek: 66, step: 56 } : { x: width / 2 + 74, bottom: height - 6, width: 900, card, step: 70, arc: 16, spread: 7 }),
     // Anywhere above your hand counts as the table, so a card needs only a short pull.
-    cloth: (hand, rest) => ({ x: 0, y: 0, w: width, h: Math.min(...hand.map((l) => l.y), height - card.h) - card.h * 0.1, rest: { ...rest, ...card } }),
+    cloth: (hand, rest) => ({ x: 0, y: 0, w: width, h: Math.min(...hand.map((l) => l.y), height - card.h) - card.h * 0.1, rest: { ...rest, ...played } }),
   };
 }
 
@@ -200,7 +246,7 @@ export function trickItems(f: Frame, table: CardTable, around: readonly SeatId[]
     to: winner === null ? undefined : `taken:${winner}`,
     kind: 'card',
     ...table.spots[around.indexOf(seat)],
-    ...table.card,
+    ...table.played,
     card,
     shade: false,
     won: seat === winner,
@@ -230,6 +276,8 @@ export interface Bid {
   name: string;
   /** The suit it is printed in the colour of. */
   suit?: Suit;
+  /** A few characters under it, such as what the bid is worth: `200`. The bidder's shape takes their place once it is made. */
+  note?: string;
   /** True once a higher bid stands. */
   gone?: boolean;
   about?: string;
@@ -267,10 +315,12 @@ export function bidBox(f: Frame, table: CardTable, o: {
       label: `${b.name}${by === undefined ? '' : `, bid by ${formatSeat(f, by)}`}${state === 'stands' ? ', stands' : ''}`,
       data: { call: b.call },
     });
+    const alone = by === undefined && !b.note;
     // A bid nobody can make any more is dimmed, so its ink stays dark enough to read.
     const colour = state === 'gone' || !b.suit ? INK : SUIT_INK[b.suit];
-    labels.push({ id: `call:${b.call}`, x: x + w / 2, y: y + h * (by === undefined ? 0.5 : 0.4), text: b.text, size: sizeOf(b.text, w, h), within: { w: w - 6, h: h * (by === undefined ? 0.8 : 0.56) }, look: 'strong', colour });
+    labels.push({ id: `call:${b.call}`, x: x + w / 2, y: y + h * (alone ? 0.5 : b.note ? 0.37 : 0.4), text: b.text, size: sizeOf(b.text, w, h), within: { w: w - 6, h: h * (alone ? 0.8 : 0.56) }, look: 'strong', colour });
     if (by !== undefined) labels.push({ id: `by:${b.call}`, x: x + w / 2, y: y + h * 0.79, text: SEAT_SHAPES[f.seats.indexOf(by) % SEAT_SHAPES.length], size: h * 0.28, within: { w, h: h * 0.28 }, colour: INK });
+    else if (b.note) labels.push({ id: `note:${b.call}`, x: x + w / 2, y: y + h * 0.73, text: b.note, size: h * 0.25, within: { w: w - 6, h: h * 0.3 }, colour: INK });
   };
   const gap = 2;
   const across = Math.max(...o.rows.map((r) => r.length));
@@ -285,7 +335,10 @@ export function bidBox(f: Frame, table: CardTable, o: {
 
 /** The bid that was won, lying by the player who won it for as long as the hand lasts. */
 export function wonBid(f: Frame, table: CardTable, k: number, seat: SeatId, b: Bid): { item: CardThing; label: Label } {
-  const at = table.seat(k).bid;
+  const spot = table.seat(k).bid;
+  // `8NT` and `Open` need a wider piece than `7♥`. It grows to the left, where there is always room.
+  const more = Math.min(2, Math.max(0, b.text.length - 2)) * spot.w * 0.2;
+  const at = { ...spot, x: spot.x - more, w: spot.w + more };
   return {
     item: { id: 'bid', kind: 'call', piece: `call:${b.call}`, from: `seat:${seat}`, ...at, state: 'stands', label: `${formatSeat(f, seat)} plays ${b.name}` },
     label: { id: 'bid', x: at.x + at.w / 2, y: at.y + at.h / 2, text: b.text, size: sizeOf(b.text, at.w, at.h * 1.3), within: { w: at.w - 6, h: at.h * 0.86 }, look: 'strong', colour: b.suit ? SUIT_INK[b.suit] : INK },
@@ -306,17 +359,18 @@ export function scoreSheet(table: CardTable, rows: { id: string; name: string; t
   };
 }
 
-/** The two pairs' scores on plates at the top corners, yours first. Studs count something small towards a mark: bags, or points to win. */
-export function pairPlates(table: CardTable, pairs: { name: string; ink: string; total: string; lit?: number; of?: number; label: string }[]): { items: (CardThing & { kind: 'pair' })[]; labels: Label[] } {
+/** The two pairs' scores on plates at the top corners, yours first. `team` is the pair's number, the same on every player's screen, so that a finger
+ * on a plate can be shown to the others. Studs count something small towards a mark: bags, or points to win. */
+export function pairPlates(table: CardTable, pairs: { team: number; name: string; ink: string; total: string; lit?: number; of?: number; label: string }[]): { items: (CardThing & { kind: 'pair' })[]; labels: Label[] } {
   const { narrow, width } = table;
   const plate = narrow ? { w: 150, h: 42, y: 2 } : { w: 236, h: 84, y: 28 };
   const edge = narrow ? 4 : 28;
   const at = pairs.map((p, i) => ({ ...p, x: i ? width - plate.w - edge : edge, y: plate.y + plate.h * (p.of ? 0.37 : 0.52) }));
   return {
-    items: at.map(({ name, x, ink, lit = 0, of = 0, label }) => ({ id: `pair:${name}`, kind: 'pair', ...plate, x, ink, lit, of, label })),
+    items: at.map(({ team, x, ink, lit = 0, of = 0, label }) => ({ id: `pair:${team}`, kind: 'pair', ...plate, x, ink, lit, of, label })),
     labels: at.flatMap(({ name, x, y, ink, total }): Label[] => [
-      { id: `plate:${name}`, x: x + (narrow ? 18 : 26), y, text: name, size: narrow ? 15 : 22, align: 'start', tone: ink },
-      { id: `points:${name}`, x: x + plate.w - (narrow ? 10 : 18), y, text: total, size: narrow ? 20 : 34, align: 'end', look: 'strong' },
+      { id: `plate:${name}`, x: x + (narrow ? 18 : 26), y, text: name, size: narrow ? 15 : 22, within: { w: plate.w * 0.36, h: plate.h * 0.8 }, align: 'start', tone: ink },
+      { id: `points:${name}`, x: x + plate.w - (narrow ? 10 : 18), y, text: total, size: narrow ? 20 : 34, within: { w: plate.w * 0.4, h: plate.h * 0.8 }, align: 'end', look: 'strong' },
     ]),
   };
 }
@@ -410,9 +464,9 @@ export const cardArt = {
       const [w, h] = [t.w - 3, t.h - 6];
       tile(g, w, h, { colour: p.contrast ? (t.state === 'gone' ? '#b4b4b4' : '#ffffff') : t.state === 'stands' ? '#d9b56a' : t.state === 'gone' ? '#9a9c8b' : '#efe3c6', radius, side: 3 }, p);
       if (p.contrast) {
-        // Every tile has an edge, and the bid that stands a second one inside it.
+        // Every tile has an edge, and the bid that stands among the others a second one inside it.
         [g.lineWidth, g.strokeStyle] = [2, '#000000'];
-        for (const m of t.state === 'stands' ? [0, 5] : [0]) {
+        for (const m of t.state === 'stands' && t.id !== 'bid' ? [0, 5] : [0]) {
           g.beginPath();
           g.roundRect(m, m, w - m * 2, h - m * 2, radius);
           g.stroke();
@@ -503,18 +557,19 @@ export function useTrickHold(msg: ToGame): boolean {
 }
 
 /** What a player at a card table may be seen touching: whatever `name` names, and the cloth above the hand. Name only what everyone sees, so never
- * a card in the hand, or one laid out and not yet played. A tile of the bid box never has a name here, and the cloth is closed while it is out. */
+ * a card in the hand, or one laid out and not yet played. A tile never has a name here, and the cloth is closed while the bid box is out. A tile only one player
+ * has, such as a suit for their joker, must not close it: the others could tell who has it. */
 export function cardTouch<T extends Item>(scene: Scene<T>, f: Frame, name: (item: T) => string | undefined): TouchTable {
   const narrow = scene.width < scene.height;
   const open = scene.items.some((t) => t.id.startsWith('open:'));
-  const calls = scene.items.some((t) => t.kind === 'call' && t.id !== 'bid');
+  const calls = scene.items.some((t) => t.id.startsWith('call:'));
   const at = (seat: SeatId) => {
     const i = scene.items.find((t) => t.id === `seat:${seat}`)!;
     return seat === (f.seat ?? f.seats[0]) ? { x: scene.width / 2, y: scene.height } : { x: i.x + i.w / 2, y: i.y + i.h / 2 };
   };
   return sceneTouch<T>(scene, {
     seats: Object.fromEntries(f.seats.map((s) => [s, at(s)])),
-    top: calls ? { x: 0, y: 0, rx: 1, ry: 1 } : open ? (narrow ? { x: 210, y: 308, rx: 205, ry: 172 } : { x: 600, y: 364, rx: 540, ry: 146 }) : narrow ? { x: 210, y: 284, rx: 205, ry: 205 } : { x: 600, y: 305, rx: 540, ry: 205 },
+    top: calls ? { x: 0, y: 0, rx: 1, ry: 1 } : f.seats.length > 4 ? (narrow ? { x: 210, y: 277, rx: 106, ry: 136 } : { x: 600, y: 330, rx: 370, ry: 155 }) : open ? (narrow ? { x: 210, y: 308, rx: 205, ry: 172 } : { x: 600, y: 364, rx: 540, ry: 146 }) : narrow ? { x: 210, y: 284, rx: 205, ry: 205 } : { x: 600, y: 305, rx: 540, ry: 205 },
     // Its owner holds the cards of an open hand as their own, so on every screen a finger on one is a finger on that player.
     name: (t) => (t.kind === 'call' && t.id !== 'bid' ? undefined : t.id.startsWith('open:') ? t.from : name(t)),
   });
