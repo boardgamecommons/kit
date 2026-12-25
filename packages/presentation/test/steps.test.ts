@@ -114,3 +114,10 @@ test('a board turns to face the player, and a taller one still fits', () => {
     }
   }
 });
+
+test('room above the board is only for a phone, and moves everything below it down together', () => {
+  const o = { n: 9, on: 'squares' as const };
+  const [wide, plain, roomy] = [squareBoard({ ...o, narrow: false, above: 58 }), squareBoard({ ...o, narrow: true }), squareBoard({ ...o, narrow: true, above: 58 })];
+  assert.deepEqual([wide.y, wide.height], [squareBoard({ ...o, narrow: false }).y, 700]);
+  assert.deepEqual([roomy.y - plain.y, roomy.height - plain.height, roomy.plates.you.y - plain.plates.you.y, roomy.plates.rival.y - plain.plates.rival.y], [58, 58, 58, 0]);
+});

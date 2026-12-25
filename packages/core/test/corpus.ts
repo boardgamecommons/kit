@@ -35,6 +35,8 @@ const SETUPS: [game: string, seats: number, options?: OptionValues][] = [
   ['draughts', 2], ['draughts', 2, { rules: 'international' }],
   ['dominoes', 2], ['dominoes', 3, { rules: 'block', nine: true }], ['dominoes', 4, { rules: 'fives', pairs: true }], ['oh-hell', 3], ['oh-hell', 7], ['oh-hell', 5, { order: 'up', most: 'five', scoring: 'misses', hook: false }],
   ['five-hundred', 4], ['five-hundred', 3], ['five-hundred', 4, { misere: false }],
+  // New ones go last: each match's seed is its place here.
+  ['shogi', 2],
 ];
 const MOVES = 260;
 
@@ -51,8 +53,8 @@ if (import.meta.main) {
       const { activeSeats, outcome } = await host.status(rec.state);
       if (outcome) break;
       const seat = activeSeats[pick.int(activeSeats.length)];
-      // In chess, a player may give up or agree a draw on any turn, which would store a match of a few moves.
-      const legalMoves = (await host.view(rec.state, seat)).legalMoves.filter((m) => game !== 'chess' || (m as { kind: string }).kind === 'move');
+      // In chess and shogi, a player may give up on any turn, and in chess agree a draw, which would store a match of a few moves.
+      const legalMoves = (await host.view(rec.state, seat)).legalMoves.filter((m) => !['chess', 'shogi'].includes(game) || ['move', 'drop'].includes((m as { kind: string }).kind));
       const res = await act(host, rec, seat, { kind: 'move', move: legalMoves[pick.int(legalMoves.length)] });
       if (!res.ok) throw new Error(`${game}: ${res.error}`);
       rec = res.rec;

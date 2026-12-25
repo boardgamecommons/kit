@@ -21,7 +21,7 @@ export function problems(files: readonly string[], rows: readonly Credit[]): str
   const own = (r: Credit) => r.from === 'This project';
   return [
     ...media.filter((f) => !rows.some((r) => matchesGlob(f, r.file))).map((f) => `${f} has no row in CREDITS.md`),
-    ...rows.filter((r) => !media.some((f) => matchesGlob(f, r.file))).map((r) => `${r.file} is in CREDITS.md but there is no such file`),
+    ...rows.filter((r) => !files.some((f) => matchesGlob(f, r.file))).map((r) => `${r.file} is in CREDITS.md but there is no such file`),
     ...rows.filter((r) => !(own(r) ? r.licence === OWN : LICENCES.includes(r.licence))).map((r) => `${r.file} is under "${r.licence}", and the Kit ships only ${LICENCES.join(' or ')} from elsewhere`),
     ...rows.filter((r) => !own(r) && !/\]\(https:\/\/[^)]+\)/.test(r.from)).map((r) => `${r.file} has no link to the page it came from`),
     ...rows.filter((r) => !r.by).map((r) => `${r.file} names nobody`),

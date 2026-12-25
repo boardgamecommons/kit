@@ -9,12 +9,13 @@ import type { Page } from 'playwright-core';
 import type { Json, Tutorial } from '@boardgamecommons/core';
 import { browser, push, root, waitKept, withStack, type Stack } from '../../../checks/lib.ts';
 
-type Move = { kind: string; card?: string; cards?: string[]; q?: number; r?: number; tile?: string; x?: number; y?: number; path?: number[] };
+type Move = { kind: string; card?: string; cards?: string[]; q?: number; r?: number; tile?: string; x?: number; y?: number; path?: number[]; from?: string; to?: string; man?: string; promote?: true };
 /** What a player presses to make a move, in order. */
 const PRESSES: Record<string, (m: Move, point: string[]) => string[]> = {
   hearts: (m) => (m.cards ?? [m.card!]).map((c) => `hand:${c}`),
   hex: (m, point) => [m.kind === 'swap' ? point[0] : `cell:${m.q},${m.r}`],
   terraces: (m, point) => (m.kind === 'draw' ? ['bag'] : [...(m.tile ? [`tile:${m.tile}`] : point.filter((p) => p.startsWith('tile:')).slice(0, 1)), `cell:${m.x},${m.y}`]),
+  shogi: ({ man, from, to, promote }, point) => [man ? `hand:${man}` : `square:${from}`, `square:${to}`, ...(promote && point.includes('choice:promote') ? ['choice:promote'] : [])],
   draughts: ({ path }) => [path![0], path!.at(-1)!].map((n) => `square:${n}`),
 };
 const lessonOf = (name: string) => JSON.parse(readFileSync(join(root, 'packages/games', name, 'tutorial.json'), 'utf8')) as Tutorial;
@@ -51,10 +52,11 @@ async function learn(page: Page, stack: Stack, name: string, linkToken: string, 
     await page.waitForFunction(() => document.activeElement?.getAttribute('data-testid') === 'game-holder');
     // `Show me` has put the keyboard on something the step names.
     for (let k = 0; !(step.show ?? step.point!).includes((await held(page)) ?? ''); k++) await (assert.ok(k < 100, `step ${i + 1}: the keyboard went nowhere`), page.waitForTimeout(50));
-    // Where several moves count, a card or tile that an earlier step used is gone.
+    // Where several moves count, a card or tile that an earlier step used is gone. What a piece becomes is asked once it is there.
     const here = await onBoard(page);
-    const presses = step.moves.map((m) => PRESSES[name](m as Json as Move, step.point!)).find((ids) => ids.every((id) => here.includes(id)))!;
+    const presses = step.moves.map((m) => PRESSES[name](m as Json as Move, step.point!)).find((ids) => ids.every((id) => id.startsWith('choice:') || here.includes(id)))!;
     for (const id of presses) {
+      await page.frameLocator('iframe[data-testid=game-frame]').locator(`[data-item="${id}"]`).waitFor({ state: 'attached' });
       await tabTo(page, id);
       await page.keyboard.press('Enter');
     }
