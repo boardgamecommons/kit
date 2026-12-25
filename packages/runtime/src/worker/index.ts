@@ -1,7 +1,7 @@
 /// <reference path="./workerd.d.ts" />
 // Runs inside workerd. One MatchRoom Durable Object per table: it owns the MatchRecord, persists it to its
 // own SQLite storage after every accepted action, talks to seats over hibernatable WebSockets, and runs the
-// rules through env.SANDBOX (a Node function in the control plane). No timers: the turn clock is an alarm.
+// rules through env.SANDBOX (a Node function in the control plane). No timers: the turn clock is an alarm. The one wait is inside a job (RETRY_MS).
 import { DurableObject } from 'cloudflare:workers';
 import { CHAT_HISTORY_LIMIT, CHAT_MAX_LENGTH, RAISE_MS, REACTION_IDS, act, botMove, frameFor, frameFromView, hasMove, isFigureId, logFor, playersDue, startMatch, stateHash, teamTalk } from '@boardgamecommons/core';
 import type { Absence, Action, BotDifficulty, ChatMessage, ChatSettings, ChatVoice, ClientMessage, FigureId, Frame, GameEvent, GameHost, HandMoment, HandShown, Json, LobbyState, MatchRecord, OptionValues, ReactionId, SeatId, ServerMessage, Status } from '@boardgamecommons/core';
@@ -101,6 +101,8 @@ const HOLD_MS = 8_000;
 const BOT_HOLDS_SEAT = 'The match started without you, and a bot has that seat.';
 // One room action may chain this many bot moves; a game whose bots never yield stalls instead of hogging the room.
 const MAX_BOT_MOVES = 5000;
+/** The wait before the bots' second try, when the host failed and not the rules. */
+const RETRY_MS = 250;
 // Incoming WebSocket guardrails: cap frame size before decoding/parsing, bound queued room work, and rate-limit per seat/spectator socket.
 const MAX_WS_FRAME_BYTES = 16 * 1024;
 const MAX_PENDING_JOBS = 32;
@@ -663,8 +665,15 @@ export class MatchRoom extends DurableObject<Env> {
 
   host(version: string): GameHost {
     const call = async (op: string, args: object, cpuMs?: number): Promise<any> => {
-      const res = await this.env.SANDBOX.fetch('http://sandbox/run', { method: 'POST', body: JSON.stringify({ version, op, args: JSON.stringify(args), cpuMs }) });
-      const body = (await res.json()) as { value?: string; error?: string; code?: string };
+      let res: Response;
+      let body: { value?: string; error?: string; code?: string };
+      try {
+        res = await this.env.SANDBOX.fetch('http://sandbox/run', { method: 'POST', body: JSON.stringify({ version, op, args: JSON.stringify(args), cpuMs }) });
+        body = await res.json();
+      } catch (e) {
+        this.log('rules-failed', { version, op, ...fault(e), reason: 'host' });
+        throw new RulesError('The host could not run this game’s rules. Try again.', 503);
+      }
       if (!res.ok) this.log('rules-failed', { version, op, status: res.status, reason: body.code });
       if (!res.ok) throw new RulesError(body.error ?? `The rules sandbox answered ${res.status}.`, res.status);
       return JSON.parse(body.value!);
@@ -681,14 +690,29 @@ export class MatchRoom extends DurableObject<Env> {
   }
 
   /** Bots move until a human must act. A bot the sandbox refuses stalls the table rather than losing the human's move.
-   * `steps` is the match before them and after each of their moves. */
+   * `steps` is the match before them and after each of their moves. The room's job goes on through a second try, so nothing comes between. */
   async bots(host: GameHost, rec: MatchRecord, initialStatus?: Status): Promise<{ rec: MatchRecord; status?: Status; steps: MatchRecord[] }> {
+    let status = initialStatus;
+    const play = async () => playBotsInSteps(host, rec, MAX_BOT_MOVES, status ??= await host.status(rec.state));
     try {
-      return await playBotsInSteps(host, rec, MAX_BOT_MOVES, initialStatus);
+      return await play().catch(async (e) => {
+        if (!(e instanceof RulesError && e.status >= 500)) throw e;
+        // With no status, others may still have to answer a question. A wait would tell them that an answer came in, so ask again at once.
+        if (status || !this.meta!.asking) await scheduler.wait(RETRY_MS);
+        return play();
+      });
     } catch (e) {
       this.log('bots-stalled', { seq: rec.seq, ...fault(e) });
-      return { rec, status: initialStatus, steps: [rec] };
+      return { rec, status, steps: [rec] };
     }
+  }
+
+  /** Plays on from here if the match waits for no player: a hold is over, or the bots stalled. */
+  private async goOn(host: GameHost, rec: MatchRecord) {
+    const settled = await this.bots(host, rec);
+    if (settled.rec === rec) return;
+    await this.commitWithTimeouts(host, rec, settled.rec, settled.status);
+    await this.broadcastSteps(host, rec, settled.steps);
   }
 
   /** Persists `next` (new action rows plus a log-free snapshot) in one synchronous block, so it commits atomically,
@@ -1378,13 +1402,16 @@ export class MatchRoom extends DurableObject<Env> {
           this.send(server, { t: 'revoked', reason: 'A bot has taken over this seat.', kind: 'bot_takeover' });
           return this.letGo(server, 4410, 'abandoned');
         }
-        this.send(server, { t: 'frame', frame: await this.makeFrame(this.host(rec.version), rec, seat) });
+        const host = this.host(rec.version);
+        this.send(server, { t: 'frame', frame: await this.makeFrame(host, rec, seat) });
         this.sendChatSettings(server);
         const rematch = this.rematchMessage(seat);
         if (rematch) this.send(server, rematch);
         const history = this.chatHistory(seat);
         if (history.length > 0) this.send(server, { t: 'chat-history', messages: history });
         this.sendPresence(server);
+        // Stalled bots get another go. In a question everyone asked counts as due, so only the rules can say whether it waits for a player.
+        if (this.meta!.asking || !Object.keys(this.meta!.dueSince ?? {}).length) await this.goOn(host, rec);
       }, request).catch((e) => this.send(server, { t: 'error', error: (e as Error).message }));
       return new Response(null, { status: 101, webSocket: client } as ResponseInit);
     }
@@ -2317,10 +2344,7 @@ export class MatchRoom extends DurableObject<Env> {
     const { hold: _, ...open } = rec;
     this.keep(open);
     if (then !== null) await this.ctx.storage.setAlarm(then);
-    const settled = await this.bots(host, open);
-    if (settled.rec === open) return;
-    await this.commitWithTimeouts(host, open, settled.rec, settled.status);
-    await this.broadcastSteps(host, open, settled.steps);
+    await this.goOn(host, open);
   }
 
   private async playDueTurns() {

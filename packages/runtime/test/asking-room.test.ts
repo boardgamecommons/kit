@@ -7,10 +7,10 @@ import { Miniflare, Response as MfResponse } from 'miniflare';
 import { callGame, type Frame, type Game } from '@boardgamecommons/core';
 import { bundleWorker } from '../src/miniflare.ts';
 
-type S = { seats: string[]; by: number; open: boolean; can: string[]; said: Record<string, string>; round: number; next: number; void: boolean };
+type S = { id: string; seats: string[]; by: number; open: boolean; can: string[]; said: Record<string, string>; round: number; next: number; void: boolean };
 const game: Game<S, string> = {
   id: 'asking', name: 'Asking', minSeats: 4, maxSeats: 4,
-  setup: ({ seats, options }) => ({ seats: [...seats], by: 0, open: false, can: String((options as any)?.can ?? '').split('+'), said: {}, round: 0, next: Number((options as any)?.next ?? 0), void: !!(options as any)?.void }),
+  setup: ({ seats, options }) => ({ id: String((options as any)?.id), seats: [...seats], by: 0, open: false, can: String((options as any)?.can ?? '').split('+'), said: {}, round: 0, next: Number((options as any)?.next ?? 0), void: !!(options as any)?.void }),
   activeSeats: (s) => (s.round > 2 ? [] : s.open ? s.seats.filter((x, i) => i !== s.by && !(x in s.said)) : [s.seats[s.by]]),
   asking: (s) => s.open,
   getLegalMoves: (s, seat) => (!game.activeSeats(s).includes(seat) ? [] : !s.open ? ['put'] : s.can.includes(seat) ? ['take', 'pass'] : ['pass']),
@@ -36,6 +36,9 @@ const swap = (script: string, from: RegExp, to: string) => {
 let script = await bundleWorker(build, 'index.ts');
 script = swap(script, /HOLD_MS = [\de+_.* ]+;/, `HOLD_MS = ${HOLD};`);
 script = swap(script, /STALLED_MS = [\de+_.* ]+;/, `STALLED_MS = ${WEEK};`);
+/** Which calls to the rules fail: with a status, or with an answer that isn't the host's at all. `n` is 1 for the first. */
+type Fails = (op: string, n: number) => number | 'broken' | undefined;
+const rules = new Map<string, { calls: { op: string; at: number }[]; fails: Fails }>();
 const alerts: { tableId: string; kind: string; seats: string[] }[] = [];
 const mf = new Miniflare({
   modules: true,
@@ -46,6 +49,13 @@ const mf = new Miniflare({
   serviceBindings: {
     async SANDBOX(req: any) {
       const { op, args } = await req.json();
+      const { state, seat } = JSON.parse(args);
+      const watched = rules.get(state?.id);
+      if (watched) {
+        const fails = watched.fails(op, watched.calls.push({ op, at: Date.now() }));
+        if (fails === 'broken') return new MfResponse('error code: 1101', { status: 500 });
+        if (fails) return new MfResponse(JSON.stringify({ error: 'Not now.', code: fails < 500 ? 'cpu' : 'host' }), { status: fails });
+      }
       try {
         return new MfResponse(JSON.stringify({ value: JSON.stringify(callGame(game as unknown as Game, op, JSON.parse(args))) }));
       } catch (e) {
@@ -73,7 +83,7 @@ async function table(can: string[], { bots = [] as string[], turnSeconds = undef
     return { status: res.status, body: (await res.json()) as any };
   };
   const seats = ['s0', 's1', 's2', 's3'];
-  await ask('init', { version: 'v', seats, bots, seed: 'x', options: { can: can.join('+'), next, void: calledOff }, ...(turnSeconds ? { turnSeconds } : {}) });
+  await ask('init', { version: 'v', seats, bots, seed: 'x', options: { id, can: can.join('+'), next, void: calledOff }, ...(turnSeconds ? { turnSeconds } : {}) });
   if (4 - bots.length >= 2) {
     for (const seat of seats.filter((s) => !bots.includes(s))) await ask('seatname', { seat, nickname: `P${seat}` });
   }
@@ -106,6 +116,12 @@ async function table(can: string[], { bots = [] as string[], turnSeconds = undef
   };
   let from = Date.now();
   return {
+    /** Counts the table's calls to the rules from now, and lets some fail. */
+    rig(fails: Fails = () => undefined) {
+      const watched = { calls: [] as { op: string; at: number }[], fails };
+      rules.set(id, watched);
+      return watched.calls;
+    },
     id, ask, frame, say, put, until, connect, open,
     /** Forgets what came before now. */
     mark() { from = Date.now(); for (const list of heard.values()) list.length = 0; },
@@ -281,4 +297,107 @@ test('a game that calls the question off when somebody leaves goes on, and its n
   await u.until(() => u.frame('s2').asking === true);
   u.say('s2', 'pass');
   await u.until(() => u.frame('watcher').seq === 4);
+});
+
+/** A table where s2 has answered, and s3's answer is the last to wait for: s1 has no choice. The room's calls for it are 1 and 2 for the answer
+ * itself, 3 for how the question stands, 4 for what s1 can say, 5 to 7 to play all three and 8 for whose turn comes of it. */
+async function oneToGo() {
+  const t = await table(['s2', 's3']);
+  await t.put();
+  t.say('s2', 'pass');
+  await t.until(() => t.frame('s2').answered === true);
+  return t;
+}
+const LAST_CALLS = [3, 4, 5, 6, 7, 8];
+/** Long enough for a second try, had there been one. */
+const TRIED = 600;
+
+test('a question closes although one call to the rules fails', async () => {
+  await Promise.all(LAST_CALLS.flatMap((bad) => ([503, 'broken'] as const).map(async (how) => {
+    const t = await oneToGo();
+    t.rig((_, n) => (n === bad ? how : undefined));
+    t.say('s3', 'take');
+    await t.until(() => ['s0', 's1', 's2', 's3', 'watcher'].every((w) => t.frame(w).seq === 2));
+    assert.deepEqual(t.frame('watcher').log.map((e) => e.seat), ['s3'], `call ${bad}`);
+    assert.deepEqual(t.frame('watcher').log.at(-1)!.events, [{ type: 'took', seat: 's3' }]);
+  })));
+});
+
+test('a question that could not close does when anybody at the table loads it again, and once, though two do', async () => {
+  for (const back of [['s0'], ['s1', 's3']]) {
+    const t = await oneToGo();
+    t.rig((_, n) => (n === 4 || n === 5 ? 503 : undefined));
+    t.say('s3', 'take');
+    await t.until(() => t.frame('s3').answered === true);
+    await wait(TRIED);
+    assert.deepEqual([t.frame('watcher').seq, t.frame('watcher').turnDeadlineMs], [1, undefined], 'stuck, with no clock');
+    const calls = t.rig();
+    await Promise.all(back.map(t.connect));
+    await t.until(() => ['s0', 's1', 's2', 's3', 'watcher'].every((w) => t.frame(w).seq === 2));
+    await wait(100);
+    assert.equal(calls.filter((c) => c.op === 'apply').length, 3, 'each answer is played once');
+    assert.deepEqual(t.frame('watcher').log.map((e) => e.seat), ['s3']);
+    t.open.get('s0').send(JSON.stringify({ t: 'move', move: 'put', clientMoveId: 'again' }));
+    await t.until(() => t.frame('watcher').seq === 3);
+  }
+});
+
+test("a bot's turn is played although a call to the rules fails, or when somebody loads the table again", async () => {
+  // It is s0's turn, and s0 leaves.
+  const leaves = async (fails: Fails) => {
+    const t = await table(['s2']);
+    const calls = t.rig(fails);
+    assert.equal((await t.ask('leave', { seat: 's0' })).status, 200);
+    return { t, bots: () => calls.filter((c) => c.op === 'bot').length };
+  };
+  for (const how of [503, 'broken'] as const) {
+    let failed = false;
+    const { t, bots } = await leaves((op) => (op === 'bot' && !failed ? ((failed = true), how) : undefined));
+    await t.until(() => t.frame('watcher').seq === 2);
+    assert.equal(bots(), 2);
+  }
+  // Two tries for a host that may be back in a moment, and one for rules that say no or take too long.
+  for (const [status, tries] of [[503, 2], [422, 1]]) {
+    const { t, bots } = await leaves((op) => (op === 'bot' ? status : undefined));
+    await wait(TRIED);
+    assert.deepEqual([t.frame('watcher').seq, bots()], [1, tries]);
+    const calls = t.rig();
+    await Promise.all(['s1', 's3'].map(t.connect));
+    await t.until(() => ['s1', 's2', 's3', 'watcher'].every((w) => t.frame(w).seq === 2));
+    await wait(100);
+    assert.equal(calls.filter((c) => c.op === 'bot').length, 1, 'the bot moves once');
+    assert.deepEqual(t.frame('watcher').log.map((e) => e.seat), ['s0']);
+  }
+});
+
+test('a table that waits for a player does nothing when somebody loads it', async () => {
+  const t = await table(['s2', 's3']);
+  const loads = async (allowed: string[]) => {
+    await wait(100);
+    t.mark();
+    const calls = t.rig();
+    await t.connect('s1');
+    await wait(TRIED);
+    assert.deepEqual([...new Set(calls.map((c) => c.op))].sort(), allowed);
+    for (const w of ['s0', 's2', 's3', 'watcher']) assert.deepEqual(t.heard(w), [], `${w} heard something`);
+  };
+  await loads(['view']);
+  await t.put();
+  t.say('s2', 'pass');
+  await t.until(() => t.frame('s2').answered === true);
+  await loads(['status', 'view']);
+  assert.equal(t.frame('watcher').seq, 1);
+});
+
+test('a call that fails while others are still to answer holds up nothing, as that would tell them of the answer', async () => {
+  const t = await table(['s2', 's3']);
+  await t.put();
+  await wait(100);
+  t.mark();
+  const calls = t.rig((_, n) => (n === 3 ? 503 : undefined));
+  t.say('s2', 'pass');
+  await t.until(() => t.frame('s2').answered === true);
+  assert.deepEqual(calls.map((c) => c.op), ['status', 'apply', 'status', 'status', 'view']);
+  assert.ok(calls[3].at - calls[2].at < 150, `the next call came after ${calls[3].at - calls[2].at} ms`);
+  for (const w of ['s0', 's1', 's3', 'watcher']) assert.deepEqual(t.heard(w), [], `${w} heard something`);
 });
