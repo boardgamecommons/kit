@@ -42,8 +42,9 @@ export interface SquareBoard {
 
 /** `on` says whether pieces lie on the crossings of lines, as in Go, or inside squares. `rim` is the room for a wooden frame, letters included.
  * `rows` is for a board that is not square, which has no closer look. `turned` seats the player at the other side: you still ask for a place by
- * the game's own column and row, and only where it lies changes. */
-export function squareBoard(o: { n: number; rows?: number; narrow: boolean; on: 'crossings' | 'squares'; rim?: number; close?: Close | null; turned?: boolean }): SquareBoard {
+ * the game's own column and row, and only where it lies changes. `above` leaves that much more room over the board on a phone, for a row of pieces
+ * the other player holds. */
+export function squareBoard(o: { n: number; rows?: number; narrow: boolean; on: 'crossings' | 'squares'; rim?: number; close?: Close | null; turned?: boolean; above?: number }): SquareBoard {
   const { n, narrow, on, close, turned } = o;
   const rows = o.rows ?? n;
   if (close && rows !== n) throw new Error('only a square board has a closer look');
@@ -52,8 +53,9 @@ export function squareBoard(o: { n: number; rows?: number; narrow: boolean; on: 
   const rim = o.rim ?? (narrow ? 6 : 26);
   const size = narrow ? 420 - rim * 2 : (684 - rim * 2) / Math.max(1, long);
   const tall = size * long;
-  const [width, height] = narrow ? [420, 690 + tall - size] : [1200, 700];
-  const [x, y] = [(width - size) / 2, narrow ? 116 + rim : (height - tall) / 2];
+  const above = narrow ? (o.above ?? 0) : 0;
+  const [width, height] = narrow ? [420, 690 + tall - size + above] : [1200, 700];
+  const [x, y] = [(width - size) / 2, narrow ? 116 + above + rim : (height - tall) / 2];
   const from = close ?? { x: 0, y: 0 };
   const shown = close?.shown ?? n;
   // Lines stop half a stone or so inside the edge; squares fill it.

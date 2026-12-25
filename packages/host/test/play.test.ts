@@ -46,7 +46,7 @@ async function publish(to: typeof call, name: string) {
   return pub.body.linkToken as string;
 }
 
-for (const [name, seats] of [['hearts', 4], ['hex', 2], ['terraces', 2], ['go', 2], ['reversi', 2], ['chess', 2], ['draughts', 2], ['backgammon', 2], ['spades', 4], ['cribbage', 2], ['euchre', 4], ['crokinole', 2], ['dominoes', 3], ['oh-hell', 7]] as const) {
+for (const [name, seats] of [['hearts', 4], ['hex', 2], ['terraces', 2], ['go', 2], ['reversi', 2], ['chess', 2], ['shogi', 2], ['draughts', 2], ['backgammon', 2], ['spades', 4], ['cribbage', 2], ['euchre', 4], ['crokinole', 2], ['dominoes', 3], ['oh-hell', 7]] as const) {
   test(`${name} passes admission and plays a match on the hosted host`, async () => {
     const t = performance.now();
     const linkToken = await publish(call, name);

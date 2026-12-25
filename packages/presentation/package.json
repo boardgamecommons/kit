@@ -7,6 +7,7 @@
     ".": "./src/index.ts",
     "./figures": "./src/figures/index.ts",
     "./faces/mahjong": "./src/faces/mahjong.ts",
+    "./faces/shogi": "./src/faces/shogi.ts",
     "./men/chess": "./src/men/chess.ts",
     "./men/draughts": "./src/men/draughts.ts",
     "./recorded/cards": "./src/recorded/cards.ts",
