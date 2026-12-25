@@ -187,6 +187,8 @@
     "exports": {
       ".": "./src/index.ts",
       "./faces/mahjong": "./src/faces/mahjong.ts",
+      "./faces/shogi": "./src/faces/shogi.ts",
+      "./faces/xiangqi": "./src/faces/xiangqi.ts",
       "./figures": "./src/figures/index.ts",
       "./men/chess": "./src/men/chess.ts",
       "./men/draughts": "./src/men/draughts.ts",
@@ -338,15 +340,21 @@
         "SceneTouch": "interface SceneTouch<I extends Item = Item> { seats: TouchTable['seats']; top: TouchTable['top']; fixed?: boolean; name(item: I): string | undefined; printed?(item: I): boolean; }",
         "scoreSheet": "(table: CardTable, rows: { id: string; name: string; total: string; won: boolean; }[], label: string) => { item: CardThing; labels: Label[]; }",
         "Shade": "type Shade = 'white' | 'black';",
+        "SHOGI_LETTERS": "Record<ShogiKind, string>",
+        "shogiEdge": "(g: CanvasRenderingContext2D, w: number, h: number, o: Pick<ShogiLook, \"kind\" | \"theirs\">) => void",
+        "ShogiFace": "type ShogiFace = ShogiKind | 'ruler' | 'tokin' | 'promoted lance' | 'promoted knight' | 'promoted silver' | 'horse' | 'dragon';",
+        "ShogiKind": "type ShogiKind = 'pawn' | 'lance' | 'knight' | 'silver' | 'gold' | 'bishop' | 'rook' | 'king';",
+        "ShogiLook": "interface ShogiLook { kind: ShogiKind; promoted?: boolean; theirs?: boolean; ruler?: boolean; simple?: boolean; faces?: Record<ShogiFace, string>; wood?: string; }",
+        "shogiPiece": "(g: CanvasRenderingContext2D, w: number, h: number, o: ShogiLook, p: Paint) => void",
         "Showing": "class Showing { constructor(first: ToGame); add: (msg: ToGame, still: boolean, steps: (next: ToGame, prev: ToGame) => ShownStep[]) => void; ms: number | null; next: () => void; now: Shown }",
         "Shown": "interface Shown { msg: ToGame; step: string | null; }",
         "ShownStep": "interface ShownStep { name: string; ms: number; }",
         "socket": "(g: CanvasRenderingContext2D, path: (g: CanvasRenderingContext2D) => void, o: { colour: string; depth?: number | undefined; }, p: Paint) => void",
         "Spot": "type Spot = string | { x: number; y: number; };",
         "spotOf": "(t: TouchTable, seat: string, touch: Touch) => XY | null",
-        "squareBoard": "(o: { n: number; rows?: number | undefined; narrow: boolean; on: \"crossings\" | \"squares\"; rim?: number | undefined; close?: Close | null | undefined; turned?: boolean | undefined; }) => SquareBoard",
+        "squareBoard": "(o: { n: number; rows?: number | undefined; narrow: boolean; on: \"crossings\" | \"squares\"; rim?: number | undefined; close?: Close | null | undefined; turned?: boolean | undefined; above?: number | undefined; }) => SquareBoard",
         "SquareBoard": "interface SquareBoard { width: number; height: number; x: number; y: number; size: number; tall: number; cell: number; from: { x: number; y: number; }; shown: number; centre(x: number, y: number): [ number, number ]; box(x: number, y: number): { x: number; y: number; w: number; h: number; }; shows(x: number, y: number): boolean; plates: Record<'you' | 'rival', { x: number; y: number; w: number; h: number; feet: Pick<FigureSpot, 'x' | 'y' | 'size'>; }>; heap: { x: number; y: number; size: number; }; trays: Record<'you' | 'rival', { x: number; y: number; w: number; h: number; }>; tags: { x: number; y: number; w: number; h: number; }[]; map: { x: number; y: number; w: number; h: number; }; }",
-        "squareMark": "(g: CanvasRenderingContext2D, w: number, h: number, mark: SquareMark, p: Paint) => void",
+        "squareMark": "(g: CanvasRenderingContext2D, w: number, h: number, mark: SquareMark, p: Paint, round?: boolean) => void",
         "SquareMark": "type SquareMark = 'from' | 'to' | 'held' | 'go' | 'take' | 'check';",
         "standing": "({ x, y, w, h }: Box) => Box",
         "startsAt": "(t: TouchTable, seat: string, x: number, y: number, finger?: number) => \"hold\" | \"tap\" | null",
@@ -382,10 +390,22 @@
         "wallLayout": "(left: number, o: { x: number; y: number; width: number; long: number; }) => RackPlace[]",
         "wonBid": "(f: Frame, table: CardTable, k: number, seat: string, b: Bid) => { item: CardThing; label: Label; }",
         "words": "(g: CanvasRenderingContext2D, text: string, o: { cx: number; top: number; width: number; height: number; size: number; colour: string; font?: string | undefined; weight?: number | undefined; }, p: Paint) => number",
+        "XIANGQI_LETTERS": "Record<XiangqiKind, string>",
+        "xiangqiEdge": "(g: CanvasRenderingContext2D, w: number, h: number) => void",
+        "XiangqiKind": "type XiangqiKind = 'general' | 'advisor' | 'elephant' | 'horse' | 'chariot' | 'cannon' | 'soldier';",
+        "XiangqiLook": "interface XiangqiLook { kind: XiangqiKind; side: 'red' | 'black'; simple?: boolean; faces?: Record<'red' | 'black', Record<XiangqiKind, string>>; wood?: string; }",
+        "xiangqiPiece": "(g: CanvasRenderingContext2D, w: number, h: number, o: XiangqiLook, p: Paint) => void",
         "XY": "interface XY { x: number; y: number; }"
       },
       "./faces/mahjong": {
         "mahjongFaces": "string"
+      },
+      "./faces/shogi": {
+        "shogiFaces": "Record<ShogiFace, string>"
+      },
+      "./faces/xiangqi": {
+        "xiangqiFaces": "Record<\"black\" | \"red\", Record<XiangqiKind, string>>",
+        "xiangqiRiver": "readonly string[]"
       },
       "./figures": {
         "ActId": "type ActId = keyof typeof ACTS;",
@@ -685,6 +705,7 @@
         "Duel": "interface Duel<P, M> { moves(position: P): M[]; after(position: P, move: M): P; score(position: P, over: boolean): number; drawn?(position: P): boolean; promise?(position: P, move: M): number; loud?(position: P, move: M): boolean; }",
         "graphMap": "{ create: (nodes: readonly string[], edges: readonly (readonly [string, string])[]) => GraphMap; neighbours: (g: GraphMap, node: string) => string[]; shortestPath: (g: GraphMap, from: string, to: string) => string[] | null; }",
         "GraphMap": "type GraphMap = { nodes: string[]; edges: [ string, string ][]; };",
+        "Ground": "interface Ground { key(): number; moves(loud: boolean): number[]; play(move: number): boolean; back(): void; check(): boolean; pass?(): void; weigh(low: number, high: number): number; gain(move: number): number; risk(move: number): number; habit(move: number): number; foolish?(move: number): boolean; }",
         "hand": "{ add: (h: Hand, ...ids: string[]) => Hand; remove: (h: Hand, id: string) => Hand; has: (h: Hand, id: string) => boolean; audiences: (hands: { readonly [seat: string]: readonly string[]; }, stock?: readonly string[] | undefined, open?: readonly string[] | undefined) => Record<string, string[]>; }",
         "Hand": "type Hand = string[];",
         "HexCoord": "type HexCoord = { id: string; q: number; r: number; };",
@@ -704,6 +725,8 @@
         "PlacedTile": "type PlacedTile = { x: number; y: number; tileId: string; rot: Rotation; edges: TileEdges; };",
         "Play": "type Play = { seat: SeatId; card: string; };",
         "playingCards": "{ suits: readonly [\"C\", \"D\", \"S\", \"H\"]; ranks: readonly [\"2\", \"3\", \"4\", \"5\", \"6\", \"7\", \"8\", \"9\", \"10\", \"J\", \"Q\", \"K\", \"A\"]; ids: readonly string[]; pack: ({ from, copies, jokers }?: PackOptions | undefined) => string[]; joker: string; bowers: (s: string) => string[]; suit: (card: string) => string; rank: (card: string) => number; name: (card: string) => string; compare: (a: string, b: string) => number; number: (card: string) => number; at: (n: number) => string; masks: (numbers: readonly number[]) => number[]; }",
+        "ponder": "(ground: Ground, legal: readonly number[], options: PonderOptions) => { move: number; value: number; deep: number; } | undefined",
+        "PonderOptions": "interface PonderOptions { budget: number; ahead?: number; blur?: number; past?: readonly { key: number; check: boolean; }[]; perpetualLoses?: boolean; pawn?: number; rng: Rng; }",
         "Pos": "type Pos = [ number, number ];",
         "ResourcePool": "type ResourcePool = { [resource: string]: number; };",
         "resources": "{ create: (keys?: readonly string[] | undefined, initial?: number | undefined) => ResourcePool; add: (pool: ResourcePool, delta: ResourcePool) => ResourcePool; canAfford: (pool: ResourcePool, cost: ResourcePool) => boolean; sub: (pool: ResourcePool, cost: ResourcePool) => ResourcePool; total: (pool: ResourcePool) => number; nonEmpty: (pool: ResourcePool) => boolean; }",

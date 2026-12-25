@@ -122,6 +122,8 @@ test('on a phone Display is in Settings, and chat keeps its box and the newest m
       await page.getByText('Good luck').waitFor();
       for (const [width, height, typing] of [[390, 508, false], [390, 508, true], [360, 400, true], [844, 390, false], [844, 390, true]] as const) {
         await page.setViewportSize({ width: 390, height: 844 });
+        // Two turns of the phone between two frames are none at all to the page, and on a busy machine these were.
+        await drawn(page);
         if (typing) await page.locator('#chat-input').focus();
         else await page.locator('[data-testid=tab-chat]').focus();
         await page.setViewportSize({ width, height });

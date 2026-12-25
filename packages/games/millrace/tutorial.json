@@ -1,0 +1,253 @@
+{
+  "seats": 4,
+  "you": "s0",
+  "seed": "mill-15423",
+  "options": {
+    "valley": 1,
+    "level": 1
+  },
+  "steps": [
+    {
+      "text": "Three ponds step down a hill, each with a mill. Alder’s order is 3+, so it wants 3 or more drops through its gate in one round. Fill every order and the four of you win together.",
+      "point": [
+        "pond:0",
+        "mill:0"
+      ]
+    },
+    {
+      "text": "A card does two things. It brings rain, which everyone can see on its back. It opens a gate, which only you can see. This one drops 2 on Alder, and opens Alder’s gate by 3.",
+      "point": [
+        "card:4"
+      ]
+    },
+    {
+      "text": "The others have laid a card each. You see their rain but not their gates, and nobody may say what they hold. Choose your card, then open Alder with it.",
+      "point": [
+        "card:4"
+      ],
+      "show": [
+        "card:4",
+        "mill:0"
+      ],
+      "others": [
+        {
+          "seat": "s1",
+          "move": {
+            "kind": "lay",
+            "card": 13,
+            "use": "open"
+          }
+        },
+        {
+          "seat": "s2",
+          "move": {
+            "kind": "lay",
+            "card": 10,
+            "use": "open"
+          }
+        },
+        {
+          "seat": "s3",
+          "move": {
+            "kind": "lay",
+            "card": 18,
+            "use": "open"
+          }
+        }
+      ],
+      "moves": [
+        {
+          "kind": "lay",
+          "card": 4,
+          "use": "open"
+        }
+      ],
+      "instead": "Use the card that rains on Alder and opens it by 3."
+    },
+    {
+      "text": "First all the rain fell. Then the gates opened from the top down, so Alder’s water ran on to Birch, and Birch’s to Cedar. All three filled an order.",
+      "point": [
+        "mill:0",
+        "mill:1",
+        "mill:2"
+      ]
+    },
+    {
+      "text": "A partner lit a lantern, so everyone can read that card until the round is over. It opens Alder by 3, and drops 2 there.",
+      "point": [
+        "card:27",
+        "lanterns"
+      ],
+      "others": [
+        {
+          "seat": "s2",
+          "move": {
+            "kind": "show",
+            "card": 27
+          }
+        }
+      ]
+    },
+    {
+      "text": "Alder is looked after. But 3 drops are falling on Cedar, more may run down to it, and it holds only 5. Each drop over costs a sandbag, so fill one with your card that has no rain.",
+      "point": [
+        "pond:2",
+        "bags"
+      ],
+      "show": [
+        "card:7",
+        "bags"
+      ],
+      "others": [
+        {
+          "seat": "s1",
+          "move": {
+            "kind": "lay",
+            "card": 14,
+            "use": "open"
+          }
+        },
+        {
+          "seat": "s2",
+          "move": {
+            "kind": "lay",
+            "card": 27,
+            "use": "open"
+          }
+        },
+        {
+          "seat": "s3",
+          "move": {
+            "kind": "lay",
+            "card": 28,
+            "use": "open"
+          }
+        }
+      ],
+      "moves": [
+        {
+          "kind": "lay",
+          "card": 7,
+          "use": "bag"
+        }
+      ],
+      "instead": "More rain could make it worse. Use the card with no rain to fill a sandbag."
+    },
+    {
+      "text": "One drop went over Cedar’s bank, and your sandbag stopped it. If you run out, the valley floods and you all lose. You also lose when a mill has more orders left than there are rounds, and there are nine.",
+      "point": [
+        "pond:2",
+        "bags"
+      ]
+    },
+    {
+      "text": "Now light a lantern yourself. Show everyone your card that drops 1 on Birch and opens it by 4, so that they leave Birch to you.",
+      "point": [
+        "card:22"
+      ],
+      "show": [
+        "card:22",
+        "lanterns"
+      ],
+      "moves": [
+        {
+          "kind": "show",
+          "card": 22
+        }
+      ],
+      "instead": "Show the card that rains on Birch and opens it by 4."
+    },
+    {
+      "text": "They left Birch to you and laid for the others. Lay the card you showed, and open Birch.",
+      "point": [
+        "card:22"
+      ],
+      "show": [
+        "card:22",
+        "mill:1"
+      ],
+      "others": [
+        {
+          "seat": "s1",
+          "move": {
+            "kind": "lay",
+            "card": 33,
+            "use": "open"
+          }
+        },
+        {
+          "seat": "s2",
+          "move": {
+            "kind": "lay",
+            "card": 16,
+            "use": "open"
+          }
+        },
+        {
+          "seat": "s3",
+          "move": {
+            "kind": "lay",
+            "card": 1,
+            "use": "open"
+          }
+        }
+      ],
+      "moves": [
+        {
+          "kind": "lay",
+          "card": 22,
+          "use": "open"
+        }
+      ],
+      "instead": "They are counting on the card you showed."
+    },
+    {
+      "text": "Two orders are left. Alder’s pond is empty, but 4 rain is on its way there and the order is for 3. Open Alder far enough, and trust the others with Cedar.",
+      "point": [
+        "mill:0",
+        "pond:0"
+      ],
+      "show": [
+        "card:23",
+        "mill:0"
+      ],
+      "others": [
+        {
+          "seat": "s1",
+          "move": {
+            "kind": "lay",
+            "card": 5,
+            "use": "open"
+          }
+        },
+        {
+          "seat": "s2",
+          "move": {
+            "kind": "lay",
+            "card": 30,
+            "use": "open"
+          }
+        },
+        {
+          "seat": "s3",
+          "move": {
+            "kind": "lay",
+            "card": 21,
+            "use": "open"
+          }
+        }
+      ],
+      "moves": [
+        {
+          "kind": "lay",
+          "card": 23,
+          "use": "open"
+        }
+      ],
+      "instead": "Alder’s order needs its gate open by 3 or more."
+    },
+    {
+      "text": "Every order is filled, so you all win. There are ten valleys, each with something new, and five levels. You can’t say what you hold, but the rain you lay and when you lay it are both hints."
+    }
+  ]
+}

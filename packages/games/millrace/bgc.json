@@ -1,0 +1,19 @@
+{
+  "id": "millrace",
+  "name": "Millrace",
+  "version": "1.0.0",
+  "rules": "src/index.ts",
+  "ui": "ui/index.html",
+  "ai": {
+    "art": "generated",
+    "audio": "none",
+    "text": "generated",
+    "code": "generated"
+  },
+  "licence": "Apache-2.0",
+  "assetLicences": [
+    "CC-BY-4.0"
+  ],
+  "hostProtocol": 1,
+  "botDifficulty": true
+}

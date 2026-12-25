@@ -49,12 +49,16 @@ const GAMES = [
   { game: 'terraces', seats: 2, moves: 6, said: /^Bot 1 (placed \w+ at Row \d, Column \d|drew a tile)/ },
   { game: 'reversi', seats: 2, moves: 4, said: /^Bot 1 placed at [a-h][1-8] and turned \d+\.$/ },
   { game: 'chess', seats: 2, moves: 4, said: /^Bot 1 moved the \w+ from [a-h][1-8] to [a-h][1-8]/ },
+  { game: 'xiangqi', seats: 2, moves: 4, said: /^Bot 1 moved the \w+ on file [1-9] (across to file|forward( to file)?|back( to file)?) [1-9]/ },
+  { game: 'shogi', seats: 2, moves: 4, said: /^Bot 1 (moved the [\w ]+ from [1-9][a-i] to [1-9][a-i]|dropped a \w+ on [1-9][a-i])/ },
   { game: 'hearts', seats: 4, moves: 5, said: /Bot \d played \w+ of (clubs|diamonds|spades|hearts)\./ },
   { game: 'spades', seats: 4, moves: 4, said: /Bot \d played \w+ of (clubs|diamonds|spades|hearts)/ },
   { game: 'euchre', seats: 4, moves: 4, said: /Bot \d (passed|ordered up|named|played \w+ of) ?(clubs|diamonds|spades|hearts)?/ },
   { game: 'five-hundred', seats: 4, moves: 4, said: /Bot \d (passed|bid|played \w+ of|laid)/ },
   { game: 'dominoes', seats: 2, moves: 4, said: /Bot 1 (played the (double )?\d|drew a tile)/ },
   { game: 'cribbage', seats: 2, moves: 4, said: /Bot 1 played \w+ of (clubs|diamonds|spades|hearts)/ },
+  { game: 'bridge', seats: 4, moves: 4, said: /Bot \d (passed|bid|doubled|played \w+ of)/ },
+  { game: 'gin-rummy', seats: 2, moves: 4, said: /Bot 1 (discarded|took) \w+ of (clubs|diamonds|spades|hearts)/ },
   { game: 'oh-hell', seats: 7, moves: 4, said: /Bot \d played \w+ of (clubs|diamonds|spades|hearts)/ },
 ] as const;
 
@@ -123,6 +127,8 @@ for (const { game: name, seats, moves, said } of GAMES)
           await waitSeq(page, seq + 1, Infinity);
         }
         await waitYourTurn(page);
+        // As above: with a won trick on show there is nothing to press, and the keyboard comes back once there is.
+        await game.locator('.mirror [data-move-index]').first().waitFor();
         assert.ok(await on(), `${name}: the keyboard is still on the board`);
         const heard: string[] = await game.evaluate(() => (window as any).heard);
         assert.ok(heard.filter((h) => said.test(h)).length >= 2, `${name} said: ${heard.join(' | ')}`);

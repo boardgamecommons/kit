@@ -27,15 +27,15 @@ test('the simulator is deterministic for a seed', async () => {
   assert.deepEqual(a, b);
 });
 
-test('determinism and leak fuzz pass on every reference game', async () => {
-  for (const g of EVERY_GAME) {
+// A test each, with a limit each: random players take thousands of moves to finish a match of Gin rummy, and every new game would eat into one limit.
+for (const g of EVERY_GAME)
+  test(`determinism and leak fuzz pass on ${g}`, async () => {
     const run = await cli(['fuzz', g, '--seeds', '20', '--json']);
     assert.equal(run.code, 0, run.stderr);
     const out = jsonOut(run);
     assert.equal(out.leaks, 0);
     assert.equal(out.nondeterministic, 0);
-  }
-});
+  });
 
 test('the fuzzer catches a deliberately leaky projectView', async () => {
   const run = await cli(['fuzz', `${root}/checks/fixtures/leaky`, '--seeds', '5', '--json']);

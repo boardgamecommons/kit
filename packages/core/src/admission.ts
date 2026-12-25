@@ -41,7 +41,10 @@ const visible = (events: GameEvent[], seat: SeatId | null) => events.filter((e) 
 async function leaksAfterMove(host: GameHost, rec: MatchRecord, alt: GameEvent[] | null, before: Map<SeatId | null, Set<string>>, visibleBefore: Map<SeatId | null, Set<string>>, logSeen: number): Promise<{ found: string[]; frames: Map<SeatId | null, Frame> }> {
   const found: string[] = [];
   const viewers: (SeatId | null)[] = [...rec.seats, null];
-  const frames = new Map(await Promise.all(viewers.map(async (v) => [v, await frameFor(host, rec, v)] as const)));
+  // Each frame carries only the log since the last search. What came before was searched then and never changes, and going through it again after
+  // every move would make a long match take the square of its length.
+  const logAfterSeq = logSeen ? rec.log[logSeen - 1].seq : undefined;
+  const frames = new Map(await Promise.all(viewers.map(async (v) => [v, await frameFor(host, rec, v, { logAfterSeq })] as const)));
   const declared = new Map(await Promise.all(viewers.map(async (v) => [v, new Set(host.secrets ? await host.secrets(rec.state, v) : [])] as const)));
   const audiences = new Map(Object.entries(await host.secretAudiences?.(rec.state) ?? {}));
   const stateTokens = strings(rec.state);
@@ -68,8 +71,8 @@ async function leaksAfterMove(host: GameHost, rec: MatchRecord, alt: GameEvent[]
       const name = secret.length > 2 && names.find((n) => n !== secret && n.toLowerCase().includes(secret.toLowerCase()));
       if (name) found.push(`${JSON.stringify(secret)} is hidden from ${who}, and the team name ${JSON.stringify(name)} tells it, at move ${rec.seq}`);
     }
-    const fresh = frame.log.slice(logSeen).map((e) => {
-      const entry = rec.log.find((x) => x.seq === e.seq)!;
+    const fresh = frame.log.map((e) => {
+      const entry = rec.log.findLast((x) => x.seq === e.seq)!;
       return { events: JSON.stringify(e.events), exempt: entry.reveal ? JSON.stringify(entry.move) : '' };
     });
     const prior = before.get(viewer) ?? secrets;
