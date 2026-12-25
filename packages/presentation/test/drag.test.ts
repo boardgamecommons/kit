@@ -27,7 +27,8 @@ async function table(stack: Stack, page: Page, name: GameName, seats: number): P
       constructor() {
         super();
         this.port1.addEventListener('message', (e) => {
-          if (!(window as any).deaf) return;
+          // React wakes itself through a channel too, and never draws again if it loses one message.
+          if (!(window as any).deaf || !e.data?.t) return;
           e.stopImmediatePropagation();
           if (e.data?.t === 'propose') (window as any).missed = true;
         });
@@ -425,6 +426,29 @@ for (const [name, play] of [['Spades', spades], ['Cribbage', cribbage], ['Euchre
       }
     }),
   );
+
+// A phone that is busy may draw nothing between the lift and the letting go. The piece still goes where it was let go.
+test('a stone let go before the page could draw it held lands where the finger was', { timeout: 120_000 }, () =>
+  withStack(async (stack) => {
+    const b = await browser();
+    try {
+      const page = await (await b.newContext(WIDE)).newPage();
+      const game = await table(stack, page, 'hex', 2);
+      const at = await seq(page);
+      const [heap, cell] = [await spot(game, '.mirror-handle[data-drag]'), await spot(game, '[data-cell="5,5"]')];
+      await game.evaluate(() => {
+        const draw = window.requestAnimationFrame;
+        window.requestAnimationFrame = (f) => draw((t) => ((window as any).busy ? window.requestAnimationFrame(f) : f(t)));
+        (window as any).busy = true;
+      });
+      await drag(page, mouse(page), heap, cell);
+      await game.evaluate(() => ((window as any).busy = false));
+      await waitSeq(page, at + 1, at + 2);
+      assert.match((await game.locator('[data-cell="5,5"]').getAttribute('aria-label'))!, /occupied by/);
+    } finally {
+      await b.close();
+    }
+  }));
 
 /** ADR 0005's budget for one frame, in ms. */
 const FRAME = 16.6;
