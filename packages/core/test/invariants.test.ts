@@ -13,6 +13,7 @@ import millrace from '@boardgamecommons/game-millrace';
 import dominoes from '@boardgamecommons/game-dominoes';
 import euchre from '@boardgamecommons/game-euchre';
 import bridge from '@boardgamecommons/game-bridge';
+import ginRummy from '@boardgamecommons/game-gin-rummy';
 import ohHell from '@boardgamecommons/game-oh-hell';
 import fiveHundred from '@boardgamecommons/game-five-hundred';
 import reversi from '@boardgamecommons/game-reversi';
@@ -25,7 +26,7 @@ import {
   type Game, type GameHost, type Json, type MatchInit, type SeatId,
 } from '../src/index.ts';
 
-const GAMES: Game[] = [hearts as unknown as Game, hex as unknown as Game, terraces as unknown as Game, go, reversi as unknown as Game, chess, xiangqi, shogi, draughts, backgammon, spades as unknown as Game, cribbage as unknown as Game, loadedWords, euchre as unknown as Game, fiveHundred as unknown as Game, crokinole, dominoes as unknown as Game, ohHell as unknown as Game, bridge as unknown as Game, millrace as unknown as Game];
+const GAMES: Game[] = [hearts as unknown as Game, hex as unknown as Game, terraces as unknown as Game, go, reversi as unknown as Game, chess, xiangqi, shogi, draughts, backgammon, spades as unknown as Game, cribbage as unknown as Game, loadedWords, euchre as unknown as Game, fiveHundred as unknown as Game, crokinole, dominoes as unknown as Game, ohHell as unknown as Game, bridge as unknown as Game, millrace as unknown as Game, ginRummy as unknown as Game];
 const seatsOf = (game: Game): SeatId[] => Array.from({ length: game.maxSeats }, (_, i) => `s${i}`);
 const seedHex = (suite: string, gameId: string, seed: number) => sha256Hex(`invariants:${suite}:${gameId}:${seed}`);
 const failCtx = (gameId: string, seed: number, seq: number, msg: string) => `[${gameId} seed=${seed} seq=${seq}] ${msg}`;

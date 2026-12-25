@@ -169,7 +169,7 @@ const pool = createSandboxPool({ size: 1 });
 after(() => pool.close());
 const SLOW = new Set(['setup', 'bot']);
 
-for (const [name, seats] of [['hearts', 4], ['hex', 2], ['terraces', 2], ['go', 2], ['reversi', 2], ['chess', 2], ['xiangqi', 2], ['shogi', 2], ['draughts', 2], ['backgammon', 2], ['spades', 4], ['cribbage', 2], ['loaded-words', 10], ['euchre', 4], ['five-hundred', 4], ['crokinole', 2], ['dominoes', 4], ['oh-hell', 7], ['bridge', 4], ['millrace', 4]] as const) {
+for (const [name, seats] of [['hearts', 4], ['hex', 2], ['terraces', 2], ['go', 2], ['reversi', 2], ['chess', 2], ['xiangqi', 2], ['shogi', 2], ['draughts', 2], ['backgammon', 2], ['spades', 4], ['cribbage', 2], ['loaded-words', 10], ['euchre', 4], ['five-hundred', 4], ['crokinole', 2], ['dominoes', 4], ['oh-hell', 7], ['bridge', 4], ['millrace', 4], ['gin-rummy', 2]] as const) {
   test(`${name} answers every call the same on both hosts`, async () => {
     const rules = Buffer.from((await bundleGame(join(root, 'packages/games', name))).files['rules.js']).toString();
     const recorded: { call: RealmCall; value: string }[] = [];
@@ -324,6 +324,51 @@ test('the hard Dominoes bot thinks well inside the hosted limit with every set, 
   const most = (op: string) => Math.max(...results.filter((_, i) => i > 1 && list[i].op === op).map((r) => r.ms));
   console.log(`the hard Dominoes bot used ${most('bot').toFixed(0)} of 1000 ms at most, a view ${most('view').toFixed(1)} of 25`);
   assert.ok(most('bot') < 700 && most('view') < 10);
+});
+
+test('Gin rummy has time for the hands with the most ways to meld, and Hard thinks well inside the hosted limit', async () => {
+  const rules = Buffer.from((await bundleGame(join(root, 'packages/games/gin-rummy'))).files['rules.js']).toString();
+  const { default: game } = await import('../../games/gin-rummy/src/index.ts');
+  const list: RealmCall[] = [];
+  const ask = (op: string, args: object) => list.push({ digest: 'gin-rummy-hard', bundle: rules, op, argsJson: JSON.stringify({ rngSeed: 'x', ...args }), cpuMs: op === 'bot' ? 1000 : 25 });
+  // One long run, blocks where sets and runs fight over the same cards, and whole hands as they are played.
+  const HANDS = ['AC 2C 3C 4C 5C 6C 7C 8C 9C 10C JC', '3C 3D 3H 3S 4C 4D 4H 4S 5C 5D 5H', 'AC AD AH 2C 2D 2H 3C 3D 3H 4C 4D', 'AC AD AH AS 2C 2D 2H 2S 3C 3D KS'].map((h) => h.split(' '));
+  const base = game.setup({ seats: ['s0', 's1'], rng: createRng('cost') });
+  ask('status', { state: base });
+  for (const mine of HANDS) {
+    const rest = Object.values(base.zones).flat().filter((c) => !mine.includes(c));
+    // The other player's hand has as many ways as this one where the pack allows.
+    const theirs = rest.sort((a, b) => parseInt(a) - parseInt(b) || a.localeCompare(b)).slice(0, 10);
+    const [pile, stock] = [rest.slice(10, 13), rest.slice(13)];
+    const turns = [{ seat: 's1', offered: null, took: false, threw: pile[0] }];
+    const held = { ...base, phase: 'discard' as const, turn: 's0', turns, zones: { ...base.zones, 'hand:s0': mine, 'hand:s1': theirs, pile, stock } };
+    const waiting = { ...held, phase: 'draw' as const, zones: { ...held.zones, 'hand:s0': mine.slice(0, 10), stock: [...stock, mine[10]] } };
+    for (const state of [held, waiting]) {
+      ask('view', { state, seat: 's0' });
+      ask('bot', { state, seat: 's0', difficulty: 'hard' });
+    }
+    for (const card of [mine[0], mine[10]]) {
+      ask('apply', { state: held, seat: 's0', move: { kind: 'knock', card } });
+      const res = game.applyMove(held, 's0', { kind: 'knock', card }, createRng('x'));
+      if (res.ok && res.state.phase === 'layoff') {
+        ask('bot', { state: res.state, seat: 's1', difficulty: 'hard' });
+        ask('apply', { state: res.state, seat: 's1', move: { kind: 'done' } });
+      }
+    }
+  }
+  for (let k = 0, state = base, rng = createRng('cost'); k < 80 && !game.outcome(state); k++) {
+    const seat = game.activeSeats(state)[0];
+    if (game.getLegalMoves(state, seat).length > 1) ask('bot', { state, seat, difficulty: 'hard' });
+    ask('view', { state, seat });
+    const res = game.applyMove(state, seat, game.computeBotMove(state, seat, rng, 'normal'), rng);
+    assert.ok(res.ok);
+    state = res.state;
+  }
+  const results = await calls(list);
+  results.forEach((r, i) => assert.ok(r.outcome.ok, `${list[i].op}: ${JSON.stringify(r.outcome).slice(0, 200)}`));
+  const most = (op: string) => Math.max(...results.filter((_, i) => i > 1 && list[i].op === op).map((r) => r.ms));
+  console.log(`the hard Gin rummy bot used ${most('bot').toFixed(0)} of 1000 ms at most, a view ${most('view').toFixed(1)} and a move ${most('apply').toFixed(1)} of 25`);
+  assert.ok(most('bot') < 700 && most('view') < 12 && most('apply') < 12);
 });
 
 test('no roll of Backgammon has more ways to play it than the hosted limit has time for', async () => {

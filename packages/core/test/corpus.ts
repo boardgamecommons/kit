@@ -39,6 +39,7 @@ const SETUPS: [game: string, seats: number, options?: OptionValues][] = [
   ['shogi', 2], ['xiangqi', 2],
   ['bridge', 4], ['bridge', 4, { scoring: 'rubber' }],
   ['millrace', 1, { valley: 7, level: 2 }], ['millrace', 3, { valley: 10, level: 4 }], ['millrace', 4],
+  ['gin-rummy', 2], ['gin-rummy', 2, { target: 50, oklahoma: true }],
 ];
 const MOVES = 260;
 
