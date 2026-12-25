@@ -58,14 +58,16 @@ animation code and no PixiJS code.
 - **Give every player a figure.** The Scene's `figures` says where each seat's character stands: its feet at `x, y`, and a `size`. The Kit draws
   it on the seat's shape and colour, puts a key on a bot, turns its front to the table, and has it wait for its turn, play, win and lose from the frame. Keep it
   clear of every face-up card, space, score and name. `perform(seat, 'laugh')` asks for something more. A game whose seats have
-  portraits of their own leaves `figures` out.
+  portraits of their own leaves `figures` out. A figure's `tone` is that seat's colour in this game, and the panels around the table take it too.
 - Lay hands out with `handLayout`, boards with `hexLayout`.
-- **A card game for three or four** starts from `cardTable(narrow, { players, auction, open })` with `trickItems` and `cardArt`. `bidBox` lays out an
-  auction, up to seven bids across and five down, `wonBid` keeps the winning bid by its bidder, `kittyItem` is the kitty face down, and `openHand` a
-  hand laid face up. In a doubled pack, name the cards of a hand with `copies` and give `trickItems` its `left`. `pairPlates` puts two pairs' scores
+- **A card game for three to seven** starts from `cardTable(narrow, { players, auction, open })` with `trickItems` and `cardArt`. From five up the
+  cards of a trick are smaller than your own: set the Scene's `card` to the table's `played`. `turned` is the place of a card turned up for trumps, and
+  `auction` and `open` are for three or four. `bidBox` lays out an auction, up to seven bids across and five down (`note` prints what a bid is
+  worth under it), `wonBid` keeps the winning bid by its bidder, `kittyItem` is the kitty face down, and `openHand` a hand laid face up. In a doubled pack, name the cards of a hand with `copies` and give `trickItems` its `left`. `pairPlates` puts two pairs' scores
   in the corners. When the last trick deals the next hand, show that trick from the log first, as `packages/games/euchre/ui/hold.ts` does.
 - Words in a colour of their own on the bare table take `tone`, not `colour`: high contrast then draws them in the page's ink.
-- Words printed on a small piece take `within`, the room they have: enlarged text then grows only that far and stays on its piece.
+- Words printed on a piece take the piece's `id`, so they go with it when it is dragged. On a small one they also take `within`, the
+  room they have: enlarged text then grows only that far and stays on its piece.
 
 ## Help the player decide
 
@@ -83,7 +85,8 @@ animation code and no PixiJS code.
 - **Prove that hidden pieces stay hidden**, tiles, dominoes and cards alike. A player's browser is sent the whole view, so a Scene that looks right is not enough. Swap
   every hidden piece in the state for another: the view, `legalMoves`, the events that player may see and the Scene must all come out the same. Make each hidden
   value a string, such as `d5.2`, and list it in `secretsFor`: `bgc fuzz` looks only for strings, so it never finds a leaked number.
-- **Dominoes**: `domino` paints one, and `chainLayout` lays the line, which turns at the edges and always fits its box. Its `ends` are the drop targets.
+- **Dominoes**: `domino` paints one, and `chainLayout` lays the line, which turns at the edges and always fits its box. Its `ends` are the drop targets. `dominoRack` stands a hand on end in as few rows as keep each
+  tile wide enough for a finger, and `packages/games/dominoes` uses them all.
 - **Chips**: `chipStacks` makes up an amount, `chipRow` sets the stacks out, `chips` paints one, and `chipWords` counts them for the label.
 - **`choose(msg, local, ['card', 'wreck'])`** makes a move in several taps. It narrows `legalMoves` a field at a time, so
   the table never offers a step that leads nowhere. Spread `c.tap(field, value)` into the item. `settle` proposes one of the
@@ -103,8 +106,9 @@ animation code and no PixiJS code.
 Give `mount()` a `touch(scene, frame)` and a finger on the bare table shows as a hand on every other screen: a tap knocks, a hold points and a
 wiggle waves. Make it with `sceneTouch`, which needs each player's place, the bare table as an ellipse, and `name(item)`.
 
-- **`name` is what keeps secrets.** Name only an item that everyone at the table sees, the same on every screen: a kind, then a number, a
-  place or a seat, such as `trick:s1`. Return `undefined` for the rest, such as a card in the hand. What a player can choose now is
+- **`name` is what keeps secrets.** Name only an item that everyone at the table sees, the same on every screen: a kind, then a number of
+  up to two digits, a place or a seat, such as `pair:0`, `cell:6,-3` or `trick:s1`. A room drops a name of any other shape, such as
+  `pair:Gold`, and nobody is shown the touch. Return `undefined` for the rest, such as a card in the hand. What a player can choose now is
   never sent, named or not.
 - Leave out an empty place where a finger would show what the player is thinking of.
 - `fixed: true` says the board lies the same way up for everyone. Without it, a place is turned to each player's own side.
@@ -134,7 +138,8 @@ finished board reads well with no seat of its own.
   - `onto` limits a piece to some places. `rest` on a large area says where a piece dropped anywhere in it lies, such as
     the next place in a trick.
   - `swing: true` for a card: it hangs from the finger, and a flick throws it.
-  - `brings` on a space or a bag names the piece a finger there picks up. An `unseen` piece shows only in the hand.
+  - `brings` on a space or a bag names the piece a finger there picks up. An `unseen` piece shows only in the hand. An empty
+    space that brings a piece from elsewhere only aims it: letting go chooses, and Confirm plays.
   - For a move made in steps, such as several pieces and one Confirm, each place's `select` holds the steps so far and only
     the last place has the `move` too. Where a tap and a drag on the same place mean different things, `lifts` is the
     `select` that picking up from it chooses.

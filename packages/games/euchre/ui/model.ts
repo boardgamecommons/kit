@@ -64,7 +64,7 @@ function callSpots(table: CardTable) {
   const x = narrow ? 112 : 477;
   const y = narrow ? 194 : 164;
   return {
-    turned: { x: narrow ? 10 : 334, y: y + (3 * h + 2 * gap - card.h) / 2 },
+    turned: { x: narrow ? 10 : 334, y: y + (3 * h + 2 * gap - card.h) / 2, w: card.w, h: card.h },
     bids: { x, y, w, h: 2 * h + gap, most: { w, h } },
     calls: { x, y: y + 2 * (h + gap), w, h },
   };
@@ -92,7 +92,7 @@ export function model({ frame: f, pending }: ToGame, narrow: boolean, _local: st
   const plates = pairPlates(table, [teamOf(around[0]), teamOf(around[1])].map((team) => {
     const seats = v.seats.filter((s) => teamOf(s) === team);
     const took = playing ? `, took ${plural(seats.reduce((n, s) => n + v.taken[s], 0), 'trick')}` : '';
-    return { name: team, ink: PAIR_INK[team], total: String(v.scores[team]), lit: v.scores[team], of: v.house.target, label: `${team}, ${seats.map((s) => formatSeat(f, s)).join(' and ')}: ${plural(v.scores[team], 'point')} of ${v.house.target}${took}` };
+    return { team: TEAMS.indexOf(team), name: team, ink: PAIR_INK[team], total: String(v.scores[team]), lit: v.scores[team], of: v.house.target, label: `${team}, ${seats.map((s) => formatSeat(f, s)).join(' and ')}: ${plural(v.scores[team], 'point')} of ${v.house.target}${took}` };
   }));
   items.push(...plates.items);
   labels.push(...plates.labels);

@@ -4,10 +4,10 @@ import assert from 'node:assert/strict';
 import {
   HARBOUR_WATCH_RULES_SPEC,
   SHELL_RULEBOOKS,
-  liveTurnPhaseBadge,
   rulebookFor,
   type GameRulebook,
 } from '../src/rules.ts';
+import { liveTurnPhaseBadge } from '../src/turn-phase.ts';
 
 function rulebookText(rb: GameRulebook): string {
   return [

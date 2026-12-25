@@ -13,8 +13,9 @@ const names = { s0: 'You', s1: 'Maya', s2: 'Bot 2', s3: 'Leo' };
 const SEATS = ['s0', 's1', 's2', 's3'];
 
 test('no card in a hand, and no bid, is ever shared by touching it', async () => {
-  const { told, looked, shared } = await touched({ game, players: 4, seed: 'touch-1', model, touch, secret: (i) => i.id.startsWith('hand:') || i.id.startsWith('bid:'), moves: 62 });
+  const { told, looked, shared, unread } = await touched({ game, players: 4, seed: 'touch-1', model, touch, secret: (i) => i.id.startsWith('hand:') || i.id.startsWith('bid:'), moves: 62 });
   assert.deepEqual(told.slice(0, 5), []);
+  assert.deepEqual([...unread], [], 'a room passes on every name');
   assert.ok(looked > 1000, `only ${looked} things pressed`);
   assert.deepEqual([...shared].sort(), ['pair', 'seat', 'taken', 'trick']);
 });

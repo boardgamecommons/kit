@@ -9,12 +9,13 @@ import type { Page } from 'playwright-core';
 import type { Json, Tutorial } from '@boardgamecommons/core';
 import { browser, push, root, waitKept, withStack, type Stack } from '../../../checks/lib.ts';
 
-type Move = { kind: string; card?: string; cards?: string[]; q?: number; r?: number; tile?: string; x?: number; y?: number };
+type Move = { kind: string; card?: string; cards?: string[]; q?: number; r?: number; tile?: string; x?: number; y?: number; path?: number[] };
 /** What a player presses to make a move, in order. */
 const PRESSES: Record<string, (m: Move, point: string[]) => string[]> = {
   hearts: (m) => (m.cards ?? [m.card!]).map((c) => `hand:${c}`),
   hex: (m, point) => [m.kind === 'swap' ? point[0] : `cell:${m.q},${m.r}`],
   terraces: (m, point) => (m.kind === 'draw' ? ['bag'] : [...(m.tile ? [`tile:${m.tile}`] : point.filter((p) => p.startsWith('tile:')).slice(0, 1)), `cell:${m.x},${m.y}`]),
+  draughts: ({ path }) => [path![0], path!.at(-1)!].map((n) => `square:${n}`),
 };
 const lessonOf = (name: string) => JSON.parse(readFileSync(join(root, 'packages/games', name, 'tutorial.json'), 'utf8')) as Tutorial;
 

@@ -267,6 +267,41 @@ export const SHELL_RULEBOOKS: Record<string, GameRulebook> = {
       },
     ],
   },
+  draughts: {
+    gameId: 'draughts',
+    title: 'Draughts',
+    seats: '2 players',
+    listed: false,
+    sections: [
+      { id: 'overview', label: 'Overview', badge: '2P', summary: 'Jump over the other player’s men to take them. Take them all, or leave them no move, to win.' },
+      {
+        id: 'roles-setup',
+        label: 'Roles & Setup',
+        summary: 'Men stand on the dark squares at each end of the board.',
+        bullets: [
+          { term: 'English', text: '12 men each on 8×8. Black plays first.' },
+          { term: 'International', text: '20 men each on 10×10. White plays first.' },
+        ],
+      },
+      {
+        id: 'turn-phases',
+        label: 'Turn Phases',
+        summary: 'Take turns to move one man.',
+        steps: ['If you can take, you have to. Jump over a man next to yours to the empty square behind it, and go on while the same man can take again.', 'If you can’t take, move a man one square forwards along a diagonal.', 'A man that ends its move on the far row becomes a king.'],
+        footnote: 'International: you have to take the most men you can.',
+      },
+      {
+        id: 'actions',
+        label: 'Actions',
+        summary: 'Move a man or a king, or take with one.',
+        bullets: [
+          { term: 'Men', text: 'Move forwards. They take forwards only in the English game, and backwards too in the international one.' },
+          { term: 'Kings', text: 'Move and take both ways: one square at a time in the English game, any distance in the international one.' },
+        ],
+      },
+      { id: 'win-conditions', label: 'Win Conditions', badge: 'Core', summary: 'You win when the other player can’t move. It is a draw if a position comes up three times, or after a long run of king moves with nothing taken.' },
+    ],
+  },
   reversi: {
     gameId: 'reversi',
     title: 'Reversi',
@@ -284,6 +319,53 @@ export const SHELL_RULEBOOKS: Record<string, GameRulebook> = {
       },
       { id: 'actions', label: 'Actions', summary: 'Place a disc where it turns over at least one.' },
       { id: 'win-conditions', label: 'Win Conditions', badge: 'Core', summary: 'The game ends when neither player can move. Most discs wins, and equal discs is a draw.' },
+    ],
+  },
+  chess: {
+    gameId: 'chess',
+    title: 'Chess',
+    seats: '2 players',
+    listed: false,
+    sections: [
+      { id: 'overview', label: 'Overview', badge: '2P', summary: 'Trap the other king. When it is attacked and can’t get away, it is checkmate, and you win.' },
+      {
+        id: 'roles-setup',
+        label: 'Roles & Setup',
+        summary: 'Each player has a king, a queen, two rooks, two bishops, two knights and eight pawns. White plays first.',
+      },
+      {
+        id: 'turn-phases',
+        label: 'Turn Phases',
+        summary: 'Take turns to move one piece.',
+        steps: ['Move a piece to an empty square, or onto one of theirs to take it.', 'If your king is in check, your move has to get it out.', 'A pawn that reaches the far row becomes a queen, rook, bishop or knight.'],
+        footnote: 'You can never make a move that leaves your own king in check.',
+      },
+      {
+        id: 'actions',
+        label: 'Actions',
+        summary: 'Only the knight jumps over other pieces.',
+        bullets: [
+          { term: 'King', text: 'One square in any direction.' },
+          { term: 'Queen', text: 'Any distance along a row, a column or a diagonal.' },
+          { term: 'Rook', text: 'Any distance along a row or a column.' },
+          { term: 'Bishop', text: 'Any distance along a diagonal.' },
+          { term: 'Knight', text: 'Two squares along a row or a column, then one to the side.' },
+          { term: 'Pawn', text: 'One square forward, or two from where it started. It takes one square diagonally forward.' },
+          { term: 'Castling', text: 'The king moves two squares towards a rook, and the rook lands on its other side. Neither may have moved, nothing may stand between them, and the king can’t start in, cross or land on an attacked square.' },
+          { term: 'Taking in passing', text: 'When a pawn moves two squares and lands beside yours, your next move may take it as if it had moved one.' },
+        ],
+      },
+      {
+        id: 'win-conditions',
+        label: 'Win Conditions',
+        badge: 'Core',
+        summary: 'Checkmate wins. A player may also resign on their turn.',
+        bullets: [
+          { term: 'Drawn at once', text: 'A player who isn’t in check has no move, neither side has enough left to give mate, the same position comes up five times, or seventy-five moves each go by with nothing taken and no pawn moved.' },
+          { term: 'Claim a draw', text: 'On your turn, when the same position has come up three times, or fifty moves each have gone by with nothing taken and no pawn moved, or your next move can make it so.' },
+          { term: 'Offer a draw', text: 'On your turn, before you move. The other player accepts, or turns it down by moving. Then wait ten of your moves to offer again.' },
+        ],
+      },
     ],
   },
   backgammon: {
@@ -345,6 +427,34 @@ export const SHELL_RULEBOOKS: Record<string, GameRulebook> = {
           { term: 'Bid missed', text: 'Lose 10 for each trick bid.' },
           { term: 'Nil', text: '100 for taking no trick, or −100 for taking any.' },
           { term: 'Bags', text: 'Every tenth bag costs 100.' },
+        ],
+      },
+    ],
+  },
+  'oh-hell': {
+    gameId: 'oh-hell',
+    title: 'Oh Hell',
+    seats: '3 to 7 players',
+    listed: false,
+    sections: [
+      { id: 'overview', label: 'Overview', badge: '3–7P', summary: 'Say how many tricks you will take, then take exactly that many.' },
+      { id: 'roles-setup', label: 'Roles & Setup', summary: 'Everyone plays alone. The number of cards dealt changes each hand, and one card is turned up to name trumps.' },
+      {
+        id: 'turn-phases',
+        label: 'Turn Phases',
+        summary: 'Deal, bid once each, play every trick, then score.',
+        steps: ['Bid from 0 to the number of cards you hold. The player to the dealer’s left bids first and leads first.', 'Follow the suit led if you can. The highest trump takes the trick, or the highest card of the suit led.', 'Score each player’s tricks against their own bid.'],
+        footnote: 'The dealer may not bid what would make the bids add up to the number of tricks, unless the table turns that off.',
+      },
+      { id: 'actions', label: 'Actions', summary: 'Bid, or play one legal card on your turn.' },
+      {
+        id: 'win-conditions',
+        label: 'Win Conditions',
+        badge: 'Core',
+        summary: 'The most points after the last hand wins. Players level at the top share the win.',
+        bullets: [
+          { term: 'Bid exactly', text: '10, plus your bid.' },
+          { term: 'Bid missed', text: 'Nothing. A table may instead give 1 for each trick taken, or take 1 for each trick over or under.' },
         ],
       },
     ],
@@ -441,6 +551,92 @@ export const SHELL_RULEBOOKS: Record<string, GameRulebook> = {
       },
     ],
   },
+  'five-hundred': {
+    gameId: 'five-hundred',
+    title: '500',
+    seats: '3–4 players',
+    listed: false,
+    sections: [
+      { id: 'overview', label: 'Overview', badge: '3–4P', summary: 'Bid how many of the ten tricks your side will take, then take them.' },
+      { id: 'roles-setup', label: 'Roles & Setup', summary: 'Four play in pairs, who sit across from each other. Three play for themselves. Everyone gets ten cards, and three go face down in the kitty.' },
+      {
+        id: 'turn-phases',
+        label: 'Turn Phases',
+        summary: 'Bid, take the kitty, play ten tricks, then score.',
+        steps: [
+          'From the dealer’s left, bid higher than the last bid or pass. A pass puts you out of the bidding. If everyone passes, the next player deals.',
+          'The highest bidder takes the kitty and lays three cards away.',
+          'The bidder leads. Follow the suit led if you can. The highest trump takes the trick, or the highest card of the suit led.',
+        ],
+      },
+      {
+        id: 'actions',
+        label: 'Actions',
+        summary: 'Bid, lay cards away, or play one legal card on your turn.',
+        bullets: [
+          { term: 'Trumps', text: 'The joker is highest, then the jack of trumps, then the other jack of that colour.' },
+          { term: 'Joker without trumps', text: 'A bidder who holds it may give it a suit before the first lead. Otherwise it wins any trick, but you can play it only when you can’t follow suit.' },
+          { term: 'Leading the joker', text: 'Without trumps or a suit of its own, lead it as a suit nobody has led, or as your last card.' },
+          { term: 'Misère', text: 'Promise to take no tricks, over a bid of seven. In pairs your partner sits out.' },
+          { term: 'Open misère', text: 'The same, with your hand face up after the first trick. It beats every bid up to ten diamonds.' },
+        ],
+      },
+      {
+        id: 'win-conditions',
+        label: 'Win Conditions',
+        badge: 'Core',
+        summary: 'Make a bid that brings you to 500. Fall to −500 and you lose.',
+        bullets: [
+          { term: 'Six spades', text: '40. Clubs, diamonds, hearts and no trumps each add 20 more, and each extra trick adds 100.' },
+          { term: 'Misère', text: '250, or 500 when open.' },
+          { term: 'Bid made', text: 'Score its value. All ten tricks score at least 250.' },
+          { term: 'Bid failed', text: 'Lose its value.' },
+          { term: 'Other sides', text: '10 for each trick they take, and nothing in a misère.' },
+        ],
+      },
+    ],
+  },
+  dominoes: {
+    gameId: 'dominoes',
+    title: 'Dominoes',
+    seats: '2 to 4 players, or two pairs',
+    listed: false,
+    sections: [
+      { id: 'overview', label: 'Overview', badge: '2–4P', summary: 'Match the ends of the line, and be the first to play all your tiles.' },
+      { id: 'roles-setup', label: 'Roles & Setup', summary: 'Two players take seven tiles each, and three or four take five. Partners take seven. The rest are the boneyard. With a double nine set everyone takes more.' },
+      {
+        id: 'turn-phases',
+        label: 'Turn Phases',
+        summary: 'Join one tile to the line, or draw.',
+        steps: [
+          'The highest double begins the first hand. After that, whoever went out begins with any tile.',
+          'Join a tile to either end, so that the numbers that touch are the same. If one fits, you must play.',
+          'If none fits, draw until one does. The last two tiles stay in the boneyard, and then you pass.',
+        ],
+      },
+      {
+        id: 'actions',
+        label: 'Actions',
+        summary: 'Play, draw or pass.',
+        bullets: [
+          { term: 'Block', text: 'Nobody draws. Pass if nothing fits.' },
+          { term: 'Fives', text: 'When the two ends add up to a multiple of five, score that many at once. A double at an end counts both halves.' },
+          { term: 'Partners', text: 'You may not tell your partner what you hold.' },
+        ],
+      },
+      {
+        id: 'win-conditions',
+        label: 'Win Conditions',
+        badge: 'Core',
+        summary: 'First to 100 wins, or to the total the table chose.',
+        bullets: [
+          { term: 'Going out', text: 'Score the pips left in the other hands. In pairs, your partner’s don’t count.' },
+          { term: 'Blocked', text: 'If nobody can go on, the fewest pips score what the others hold, less their own. If two are level, nobody scores.' },
+          { term: 'In Fives', text: 'Points at the end of a hand are rounded to the nearest five.' },
+        ],
+      },
+    ],
+  },
   terraces: {
     gameId: 'terraces',
     title: 'Terraces',
@@ -491,23 +687,6 @@ export const SHELL_RULEBOOKS: Record<string, GameRulebook> = {
     ],
   },
 };
-
-/** Derives a live Turn Phases badge when a match is in progress, or undefined outside/after a match. */
-export function liveTurnPhaseBadge(frame: { outcome?: unknown; view?: unknown } | null | undefined): string | undefined {
-  if (!frame || frame.outcome) return undefined;
-  const rawPhase =
-    frame.view && typeof frame.view === 'object' && 'phase' in frame.view
-      ? (frame.view as { phase?: unknown }).phase
-      : undefined;
-  if (typeof rawPhase === 'string') {
-    const trimmed = rawPhase.trim();
-    if (trimmed && trimmed.toLowerCase() !== 'over') {
-      const label = trimmed.replace(/[-_]+/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
-      return `In play · ${label}`;
-    }
-  }
-  return 'In play';
-}
 
 export function rulebookFor(gameId: string): GameRulebook {
   if (SHELL_RULEBOOKS[gameId]) return SHELL_RULEBOOKS[gameId];

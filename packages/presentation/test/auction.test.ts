@@ -53,8 +53,9 @@ test('a view stays the same whichever hidden cards are where', async () => {
 
 test('touching a bid, a card in hand or a card laid away is never shared', async () => {
   for (const players of [3, 4]) {
-    const { told, looked, shared } = await touched({ game, players, seed: 'auction-touch', model, touch, secret: (i) => /^(hand|laid|call):/.test(i.id) });
+    const { told, looked, shared, unread } = await touched({ game, players, seed: 'auction-touch', model, touch, secret: (i) => /^(hand|laid|call):/.test(i.id) });
     assert.deepEqual(told.slice(0, 5), []);
+  assert.deepEqual([...unread], [], 'a room passes on every name');
     assert.ok(looked > 1000, `only ${looked} things pressed`);
     assert.ok(shared.has('kitty') && shared.has('trick') && !shared.has('call'), [...shared].join());
   }

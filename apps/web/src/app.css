@@ -1,5 +1,16 @@
 /* Shell styles. Powered by --bgc-* tokens from packages/core/src/frame-kit.ts, so shell and game frames share one button & surface system. */
 *, *::before, *::after { box-sizing: border-box; }
+/* A scrim or a shadow darkens what is behind a panel in every theme, a light one too. High Contrast needs more scrim, and lines
+ * in place of shadows. A QR code is on white in every theme, so a camera can read it. */
+:root {
+  --shell-scrim: rgb(0 0 0 / 0.56); --shell-scrim-deep: rgb(0 0 0 / 0.72);
+  --shell-shadow: rgb(0 0 0 / 0.42); --shell-shadow-deep: rgb(0 0 0 / 0.6);
+  --shell-figure-shade: #0b0f0d; --shell-qr-bg: #fff;
+}
+:root[data-contrast="more"] { --shell-scrim: rgb(0 0 0 / 0.78); --shell-scrim-deep: rgb(0 0 0 / 0.78); --shell-shadow: transparent; --shell-shadow-deep: transparent; }
+@media (prefers-contrast: more) {
+  :root:not([data-contrast="standard"]) { --shell-scrim: rgb(0 0 0 / 0.78); --shell-scrim-deep: rgb(0 0 0 / 0.78); --shell-shadow: transparent; --shell-shadow-deep: transparent; }
+}
 /* Keep scrolled-to and focused content clear of the sticky action bar (its target height plus padding). */
 html {
   scroll-padding-bottom: calc(var(--bgc-target) + 2 * var(--bgc-space-2) + var(--bgc-space-2));
@@ -107,7 +118,7 @@ button[aria-busy="true"]::before {
     padding: 4px 8px; border-radius: 6px; white-space: nowrap; pointer-events: none;
     background: var(--shell-surface, var(--bgc-ink)); color: var(--shell-ink, var(--bgc-surface));
     border: 1px solid var(--shell-line, var(--bgc-line));
-    font-size: 0.78rem; font-weight: 600; box-shadow: 0 6px 18px rgb(0 0 0 / 0.35);
+    font-size: 0.78rem; font-weight: 600; box-shadow: 0 6px 18px var(--shell-shadow);
   }
   details[open] > .icon-btn[data-tooltip]::after { display: none; }
 }
@@ -156,7 +167,7 @@ label { font-weight: 600; }
   /* Anchored to .top's bottom-right so it sits above <main> even when .top has backdrop-filter and never runs off the left. */
   position: absolute; top: calc(100% + 6px); right: max(var(--bgc-space-2), env(safe-area-inset-right)); z-index: 25; display: grid; gap: var(--bgc-space-3); padding: var(--bgc-space-4); width: max-content; min-width: min(19rem, calc(100vw - 16px)); max-width: calc(100vw - 16px);
   max-height: calc(100dvh - 64px); overflow-y: auto; touch-action: pan-y; overscroll-behavior: contain;
-  background: var(--bgc-surface); color: var(--bgc-ink); border: 1.5px solid var(--bgc-line); border-radius: var(--bgc-radius); box-shadow: 0 12px 32px rgb(0 0 0 / .4);
+  background: var(--bgc-surface); color: var(--bgc-ink); border: 1.5px solid var(--bgc-line); border-radius: var(--bgc-radius); box-shadow: 0 12px 32px var(--shell-shadow);
 }
 .settings-body label { display: grid; gap: var(--bgc-space-1); }
 .settings-divider { width: 100%; border: 0; border-top: 1px solid var(--bgc-line); margin: 2px 0; }
@@ -324,7 +335,7 @@ main { max-width: 1200px; margin: 0 auto; padding: var(--bgc-space-4); }
 .invite-qr[open] > summary::before { transform: rotate(90deg); }
 .invite-qr summary::-webkit-details-marker { display: none; }
 .invite-status { margin: 0; color: var(--bgc-ink-soft); font-size: var(--bgc-text-sm); }
-.invite img { background: #fff; padding: var(--bgc-space-3); border-radius: var(--bgc-radius); box-sizing: content-box; }
+.invite img { background: var(--shell-qr-bg); padding: var(--bgc-space-3); border-radius: var(--bgc-radius); box-sizing: content-box; }
 .invite .url { overflow-wrap: anywhere; color: var(--bgc-ink-soft); font-size: var(--bgc-text-sm); margin: 0; }
 .invite-fallback { display: grid; gap: var(--bgc-space-1); width: 100%; }
 .invite-url-input { font-size: var(--bgc-text-sm); }
@@ -426,12 +437,15 @@ main { max-width: 1200px; margin: 0 auto; padding: var(--bgc-space-4); }
 .banner-badge {
   flex: none; padding: 1px 6px; border-radius: 999px; font-size: 0.74rem; font-weight: 700;
   font-variant-numeric: tabular-nums; letter-spacing: 0.02em;
-  background: rgb(255 255 255 / 0.1); color: var(--shell-accent, var(--bgc-accent));
-  border: 1px solid rgb(232 196 104 / 0.45);
+  background: color-mix(in srgb, currentColor 10%, transparent); color: var(--shell-accent, var(--bgc-accent));
+  border: 1px solid color-mix(in srgb, currentColor 45%, transparent);
 }
 .banner-text {
   min-width: 0; overflow-wrap: break-word; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden;
 }
+/* A long name gives way to the "’s turn" after it, which goes under it where there is not room for both. */
+.turn-long { display: inline-flex; flex-wrap: wrap; max-width: 100%; white-space: nowrap; vertical-align: bottom; }
+.turn-long > .turn-name { flex: 1 1 2em; max-width: max-content; overflow: hidden; text-overflow: ellipsis; }
 .banner:is([data-header-actions], [data-large-text]) .banner-text { display: block; overflow: visible; }
 @media (max-width: 479px), (max-height: 460px) and (orientation: landscape) {
   .slot .banner[data-large-text] {
@@ -450,6 +464,21 @@ main { max-width: 1200px; margin: 0 auto; padding: var(--bgc-space-4); }
   }
   /* The button's accessible name still says "Rate this game"; the visible pill would crowd the status out. */
   html.immersive .top:has(.banner[data-large-text]) .drawer-toggle .toggle-pill { display: none; }
+}
+/* Sideways, large text leaves the turn buttons in the header their icons, and a name once there is a move to confirm. */
+@media (min-width: 480px) and (max-height: 500px) {
+  .top .banner[data-large-text] ~ .actionbar :is(.undo-btn, .confirm-btn:not([data-ready])) .turn-action-label { position: absolute; font-size: 1px; clip-path: inset(50%); white-space: nowrap; }
+  .top .banner[data-large-text] ~ .actionbar .confirm-btn > .btn-icon { display: block; }
+}
+@media (max-width: 479px) {
+  .slot .banner[data-short] { min-width: 0; padding-inline: 8px; gap: 6px; }
+  .slot .banner[data-short][data-large-text] > .banner-dot { display: none; }
+  /* A clock takes the room of Help, whose rules are a tab of the table menu too. */
+  html.immersive .top:has(.turn-timer-badge) .help-nav { display: none; }
+  .turn-timer-badge { padding-inline: 8px; }
+  .lobby-timer-words { position: absolute; font-size: 1px; clip-path: inset(50%); white-space: nowrap; }
+  .slot .banner[data-large-text] ~ .turn-timer-badge { padding-inline: 6px; font-size: min(var(--bgc-text-sm), 20px); }
+  .slot .banner[data-large-text] ~ .turn-timer-badge .timer-icon { display: none; }
 }
 /* OS-aware keyboard badges shown ONLY on fine-pointer hover devices (never on touch) */
 .kbd-badge {
@@ -518,9 +547,21 @@ main { max-width: 1200px; margin: 0 auto; padding: var(--bgc-space-4); }
   background: var(--bgc-sheet-bg, var(--shell-surface, var(--bgc-surface)));
   backdrop-filter: var(--bgc-sheet-blur, none); -webkit-backdrop-filter: var(--bgc-sheet-blur, none);
   color: var(--shell-ink, var(--bgc-ink)); border: 1.5px solid var(--bgc-chrome-border, var(--shell-line, var(--bgc-line)));
-  border-radius: var(--bgc-radius); box-shadow: var(--bgc-chrome-highlight, none), 0 12px 32px rgb(0 0 0 / 0.48);
+  border-radius: var(--bgc-radius); box-shadow: var(--bgc-chrome-highlight, none), 0 12px 32px var(--shell-shadow);
 }
 .tools-item { justify-content: flex-start; width: 100%; padding: 0 12px; gap: 8px; }
+
+/* A table sets its players' colours as its board shows them (seat-colours.ts). High Contrast keeps the Kit's own. */
+html[data-contrast="more"] .table {
+  --bgc-seat-0: inherit !important; --bgc-seat-1: inherit !important; --bgc-seat-2: inherit !important; --bgc-seat-3: inherit !important;
+  --bgc-seat-4: inherit !important; --bgc-seat-5: inherit !important; --bgc-seat-6: inherit !important; --bgc-seat-7: inherit !important;
+}
+@media (prefers-contrast: more) {
+  html:not([data-contrast="standard"]) .table {
+    --bgc-seat-0: inherit !important; --bgc-seat-1: inherit !important; --bgc-seat-2: inherit !important; --bgc-seat-3: inherit !important;
+    --bgc-seat-4: inherit !important; --bgc-seat-5: inherit !important; --bgc-seat-6: inherit !important; --bgc-seat-7: inherit !important;
+  }
+}
 
 /* Dark theater palette shared by immersive tables AND shared-device handoff covers (no blinding light flash between turns) */
 html.immersive, html.shared-cover {
@@ -638,7 +679,7 @@ html.immersive[data-contrast="more"] .tools-menu,
 html.immersive[data-contrast="more"] .side,
 html.immersive[data-contrast="more"] .summary-dialog,
 html.immersive[data-contrast="more"] .rematch-banner { box-shadow: none; border-width: 2px; }
-html.immersive[data-contrast="more"] .summary-backdrop { background: rgb(0 0 0 / 0.78); backdrop-filter: none; -webkit-backdrop-filter: none; }
+html.immersive[data-contrast="more"] .summary-backdrop { backdrop-filter: none; -webkit-backdrop-filter: none; }
 html.immersive[data-contrast="more"] .rematch-banner { border-left-width: 4px; }
 @media (prefers-contrast: more) {
   html.immersive:not([data-contrast="standard"]), html.shared-cover:not([data-contrast="standard"]) {
@@ -739,20 +780,24 @@ html.immersive .top .help-nav {
   html.immersive .top:has(.view-summary-btn):has(.actionbar) .banner { position: absolute; width: 1px; height: 1px; min-width: 0; padding: 0; overflow: hidden; clip-path: inset(50%); }
 }
 @media (max-width: 359px) {
+  .slot .banner[data-short] { padding-inline: 6px; }
+  .slot .banner[data-short][data-large-text]:has(~ .turn-timer-badge), .slot .banner[data-short][data-large-text] ~ .turn-timer-badge { font-size: min(1rem, 15px); }
+  .slot .banner[data-short]:has(~ .turn-timer-badge) > .banner-dot, .slot .banner[data-short] ~ .turn-timer-badge .timer-icon { display: none; }
   html.immersive .top:has(.view-summary-btn) .banner { position: absolute; width: 1px; height: 1px; min-width: 0; padding: 0; overflow: hidden; clip-path: inset(50%); }
 }
 @media (min-width: 720px) {
   html.immersive .drawer-toggle .toggle-pill { display: none; }
 }
-/* A phone held sideways and an upright tablet keep the icons alone, so the status has room to be read beside the turn buttons. */
-@media (max-width: 1023px) {
+/* A phone held sideways and an upright tablet keep the icons alone, so the status has room to be read beside the turn buttons. Large text does at
+ * any width. */
+html.immersive .top:has(.banner[data-large-text]) :is(.settings-label, .help-nav-label, .icon-btn-label) { position: absolute; font-size: 1px; clip-path: inset(50%); white-space: nowrap; }
+@media (max-width: 1199px) {
   html.immersive .top :is(.settings-label, .help-nav-label) { position: absolute; font-size: 1px; clip-path: inset(50%); white-space: nowrap; }
   html.immersive .top .banner-badge:not(.spectator-badge, .replay-badge) { display: none; }
 }
-@media (min-width: 1024px) {
-  html.immersive .drawer-toggle .icon-btn-label { position: static; font-size: inherit; clip-path: none; }
-  html.immersive .top .settings summary,
-  html.immersive .top .help-nav { width: auto; padding: 0 12px; }
+@media (min-width: 1200px) {
+  html.immersive .top:not(:has(.banner[data-large-text])) .drawer-toggle .icon-btn-label { position: static; font-size: inherit; clip-path: none; }
+  html.immersive .top:not(:has(.banner[data-large-text])) :is(.settings summary, .help-nav) { width: auto; padding: 0 12px; }
   html.immersive .icon-btn[data-tooltip]:hover::after,
   html.immersive .icon-btn[data-tooltip]:focus-visible::after { display: none; }
 }
@@ -770,7 +815,7 @@ html.immersive .settings-body, html.shared-cover .settings-body {
   background: var(--bgc-sheet-bg, var(--shell-surface));
   backdrop-filter: var(--bgc-sheet-blur, none);
   -webkit-backdrop-filter: var(--bgc-sheet-blur, none);
-  box-shadow: var(--bgc-chrome-highlight, none), 0 12px 32px rgb(0 0 0 / .45);
+  box-shadow: var(--bgc-chrome-highlight, none), 0 12px 32px var(--shell-shadow);
   color: var(--shell-ink); border-color: var(--bgc-chrome-border, var(--shell-line));
 }
 html.immersive .settings-body select, html.shared-cover .settings-body select {
@@ -791,9 +836,9 @@ html.immersive .settings-body select, html.shared-cover .settings-body select {
 
 .table { height: 100%; display: flex; flex-direction: column; }
 .stagebox { position: relative; flex: 1; min-height: 0; }
-.stagebox .game { position: absolute; inset: 0; display: block; width: 100%; height: 100%; border: 0; background: #141311; }
+.stagebox .game { position: absolute; inset: 0; display: block; width: 100%; height: 100%; border: 0; background: var(--shell-bg, var(--bgc-bg)); }
 .stagebox .game[data-loading] { opacity: 0; pointer-events: none; }
-.stage-picture { position: absolute; inset: 0; background: #141311; }
+.stage-picture { position: absolute; inset: 0; background: var(--shell-bg, var(--bgc-bg)); }
 .stage-picture :is(img, picture) { display: block; width: 100%; height: 100%; object-fit: cover; }
 .stagebox:not(:has(> .dock)) .stage-picture :is(img, picture) { opacity: 0.35; }
 
@@ -855,11 +900,11 @@ form .playing-as, .dock .playing-as { margin: 0; overflow-wrap: anywhere; }
 .load-error-actions { display: flex; flex-wrap: wrap; gap: var(--bgc-space-2); }
 .live { position: absolute; top: var(--bgc-space-2); left: 50%; transform: translateX(-50%); z-index: 3; width: min(92%, 32rem); display: grid; gap: var(--bgc-space-2); pointer-events: none; }
 .live .msg {
-  pointer-events: auto; box-shadow: 0 8px 24px rgba(0, 0, 0, .35);
+  pointer-events: auto; box-shadow: 0 8px 24px var(--shell-shadow);
   display: flex; align-items: center; justify-content: space-between; gap: var(--bgc-space-2); margin: 0;
 }
 .live .recovery-panel {
-  pointer-events: auto; box-shadow: 0 8px 24px rgba(0, 0, 0, .35);
+  pointer-events: auto; box-shadow: 0 8px 24px var(--shell-shadow);
   max-height: calc(100dvh - 5rem); overflow-y: auto; touch-action: pan-y; overscroll-behavior: contain;
 }
 .live .msg-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
@@ -873,24 +918,23 @@ form .playing-as, .dock .playing-as { margin: 0; overflow-wrap: anywhere; }
   color: var(--shell-ink, var(--bgc-ink));
   border: 1px solid var(--bgc-chrome-border, var(--shell-line, var(--bgc-line)));
   border-left: 4px solid var(--shell-legal, var(--bgc-legal));
-  box-shadow: var(--bgc-chrome-highlight, none), 0 10px 28px rgb(0 0 0 / 0.42);
+  box-shadow: var(--bgc-chrome-highlight, none), 0 10px 28px var(--shell-shadow);
 }
-/* Behind the end screen or the drawer, which make it inert. */
-.rematch-banner[inert] { z-index: 2; }
+/* The end screen and the drawer let what is behind them show through. It comes back when they close. */
+.rematch-banner[inert] { visibility: hidden; }
 .rematch-banner-copy { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .rematch-banner-copy p { margin: 0; font-size: var(--bgc-text-sm); line-height: 1.35; }
 .rematch-banner-icon { flex: none; color: var(--shell-legal, var(--bgc-legal)); }
 .rematch-banner-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; flex: none; margin-left: auto; }
 .rematch-banner-actions button, .rematch-banner-actions .btn { font-size: var(--bgc-text-sm); }
 .table.flow .rematch-banner { position: static; margin: var(--bgc-space-2); }
-.side-scrim { position: absolute; inset: 0; z-index: 3; background: rgb(0 0 0 / 0.52); }
-html.immersive[data-contrast="more"] .side-scrim { background: rgb(0 0 0 / 0.72); }
+.side-scrim { position: absolute; inset: 0; z-index: 3; background: var(--shell-scrim); }
 .side { position: absolute; z-index: 4; display: flex; flex-direction: column; gap: var(--bgc-space-4); overflow-y: auto; touch-action: pan-y; overscroll-behavior: contain;
   padding: var(--bgc-space-4); padding-bottom: max(var(--bgc-space-4), env(safe-area-inset-bottom));
   background: var(--bgc-sheet-bg, var(--shell-bg, var(--bgc-bg)));
   backdrop-filter: var(--bgc-sheet-blur, none); -webkit-backdrop-filter: var(--bgc-sheet-blur, none);
   color: var(--shell-ink, var(--bgc-ink)); border: 1px solid var(--bgc-chrome-border, var(--shell-line, var(--bgc-line)));
-  box-shadow: var(--bgc-chrome-highlight, none), 0 16px 40px rgba(0, 0, 0, .45); }
+  box-shadow: var(--bgc-chrome-highlight, none), 0 16px 40px var(--shell-shadow); }
 .side[hidden] { display: none; }
 .side-head { display: flex; align-items: center; gap: var(--bgc-space-2); flex-wrap: wrap; border-bottom: 1px solid var(--shell-line, var(--bgc-line)); padding-bottom: var(--bgc-space-2); flex: none; }
 .side-title { margin-right: auto; min-width: 0; }
@@ -948,9 +992,12 @@ html.immersive[data-contrast="more"] .side-scrim { background: rgb(0 0 0 / 0.72)
   flex: 1; min-height: 0; overflow-y: auto; touch-action: pan-y; overscroll-behavior: contain;
   display: flex; flex-direction: column; gap: var(--bgc-space-2); padding-right: 2px;
 }
-/* A phone on its side has no height left for the messages, so the drawer scrolls instead of squeezing them to nothing. */
-@media (max-height: 460px) and (orientation: landscape) {
+/* A phone on its side, or with its keyboard open, has no height left for the messages, so the drawer scrolls instead of squeezing them to
+ * nothing, and the message box stays at its foot. */
+@media (max-height: 500px) {
+  .side[data-tab="chat"] { overflow-y: auto; padding-bottom: 0; scroll-padding-bottom: 7rem; }
   .drawer-panel-chat { flex: none; }
+  .side .chat-footer { position: sticky; bottom: 0; z-index: 1; padding-bottom: max(var(--bgc-space-2), env(safe-area-inset-bottom)); background: var(--shell-surface, var(--bgc-surface)); }
   .chat-feed { flex: none; min-height: 7rem; max-height: 60dvh; }
 }
 .chat-empty {
@@ -1034,7 +1081,7 @@ html.immersive[data-contrast="more"] .side-scrim { background: rgb(0 0 0 / 0.72)
   backdrop-filter: var(--bgc-sheet-blur, none); -webkit-backdrop-filter: var(--bgc-sheet-blur, none);
   color: var(--shell-ink, var(--bgc-ink));
   border: 1px solid var(--bgc-chrome-border, var(--shell-line, var(--bgc-line)));
-  box-shadow: var(--bgc-chrome-highlight, none), 0 8px 24px rgb(0 0 0 / 0.42);
+  box-shadow: var(--bgc-chrome-highlight, none), 0 8px 24px var(--shell-shadow);
   font-size: var(--bgc-text-sm);
 }
 .reaction-toast-icon { display: inline-flex; color: var(--shell-accent, var(--bgc-accent)); flex: none; }
@@ -1056,12 +1103,31 @@ html.immersive .side .invite .url, html.immersive .side .invite .invite-status {
 .table > .actionbar > button { flex: 1 1 auto; padding: 0 14px; }
 .table > .actionbar > button.primary { flex: 2 1 auto; }
 .table > .actionbar > .undo-btn { flex: 0 0 auto; min-width: 92px; padding: 0 16px; }
+/* Under the table, what to do stands where Confirm comes once there is something to confirm. All of it shares one row, whose height
+ * stays as it is while they change places. A button that can't be used yet is out of sight, and a screen reader still finds it. */
+.turn-dock { flex: 1 1 12rem; min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px; }
+.turn-dock > * { grid-row: 1; }
+.turn-dock > .confirm-btn { grid-column: 1 / -1; }
+.turn-dock > .undo-btn { grid-column: 2; min-width: 92px; }
+.turn-dock[data-undo] > .confirm-btn { grid-column: 1; }
+.turn-dock:not([data-ready]) > .confirm-btn, .turn-dock:not([data-undo]) > .undo-btn { opacity: 0; pointer-events: none; }
+.turn-note { grid-column: 1 / -1; margin: 0; font-weight: 600; line-height: 1.25; text-align: center; text-wrap: balance; overflow-wrap: anywhere; color: var(--shell-ink, var(--bgc-ink)); }
+.turn-dock[data-undo] > .turn-note { grid-column: 1; text-align: start; }
+.turn-dock[data-ready] > .turn-note { visibility: hidden; }
+.turn-dock[data-large] { min-height: calc(3 * 1.2 * var(--bgc-text-sm)); }
+@media (min-width: 600px) { .turn-dock[data-large] { min-height: calc(2 * 1.2 * var(--bgc-text-sm)); } }
+@media (max-width: 359px) { .turn-note { font-size: var(--bgc-text-sm); } }
+.turn-dock[data-large] > .turn-note { font-size: var(--bgc-text-sm); line-height: 1.2; }
+.turn-dock[data-large] > .undo-btn { min-width: var(--bgc-target); padding: 0; }
+.turn-dock[data-large] > .undo-btn .turn-action-label { position: absolute; font-size: 1px; clip-path: inset(50%); white-space: nowrap; }
 .confirm-btn[data-ready="true"] {
   box-shadow: 0 0 0 2px var(--shell-bg, var(--bgc-bg)), 0 0 0 4px var(--shell-accent, var(--bgc-accent));
 }
 .table.flow > .actionbar { position: sticky; bottom: 0; z-index: 1; }
 @media (max-width: 767px) { .side { left: 0; right: 0; bottom: 0; max-height: 75%; border-radius: var(--bgc-radius) var(--bgc-radius) 0 0; } }
 @media (min-width: 768px) { .side { top: var(--bgc-space-2); right: var(--bgc-space-2); bottom: var(--bgc-space-2); width: 21rem; border-radius: var(--bgc-radius); } }
+/* With the keyboard open, chat takes all the height that is left. */
+@media (max-width: 767px) and (max-height: 600px) { .side[data-tab="chat"] { max-height: 100%; padding-top: var(--bgc-space-2); gap: var(--bgc-space-2); } }
 /* Where there is room, the open drawer sits beside the game instead of over it, so no game control is hidden. */
 @media (min-width: 1024px) {
   .stagebox:has(> .side:not([hidden])) .game { width: calc(100% - 21rem - 2 * var(--bgc-space-2)); }
@@ -1076,7 +1142,7 @@ html.immersive .side .invite .url, html.immersive .side .invite .invite-status {
 .seats li.seat-timed-out { border-color: var(--bgc-danger); }
 .seat-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--bgc-space-2); min-height: calc(var(--bgc-target) - 2 * var(--bgc-space-2)); }
 .seats .shape { color: var(--seat); font-size: 1.05em; flex: none; }
-.seat-figure { --tone: var(--seat); --deep: color-mix(in srgb, var(--seat) 38%, #0b0f0d); flex: none; width: 40px; height: 50px; }
+.seat-figure { --tone: var(--seat); --deep: color-mix(in srgb, var(--seat) 38%, var(--shell-figure-shade)); flex: none; width: 40px; height: 50px; }
 .seat-figure svg { display: block; width: 100%; height: 100%; overflow: visible; transform: translateY(-9%); }
 .figure-choice > div { display: grid; grid-template-columns: repeat(auto-fill, minmax(76px, 1fr)); gap: var(--bgc-space-2); margin: var(--bgc-space-2) 0 var(--bgc-space-4); }
 .figure-choice > div > button { flex-direction: column; gap: 2px; padding: var(--bgc-space-2) 4px; font-size: var(--bgc-text-sm); }
@@ -1103,7 +1169,7 @@ html.immersive .side .invite .url, html.immersive .side .invite .invite-status {
 .storage-warn {
   pointer-events: auto; margin-top: var(--bgc-space-2); padding: var(--bgc-space-3); border-radius: var(--bgc-radius);
   background: var(--shell-ready-bg, var(--bgc-surface)); border: 1.5px solid var(--shell-accent, var(--bgc-accent));
-  color: var(--shell-ink, var(--bgc-ink)); box-shadow: 0 8px 24px rgba(0, 0, 0, .35);
+  color: var(--shell-ink, var(--bgc-ink)); box-shadow: 0 8px 24px var(--shell-shadow);
   display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--bgc-space-2);
 }
 .storage-warn p { margin: 0; flex: 1 1 14rem; font-size: var(--bgc-text-sm); font-weight: 600; }
@@ -1374,9 +1440,9 @@ html.immersive .side .invite .url, html.immersive .side .invite .invite-status {
   backdrop-filter: var(--bgc-sheet-blur, none); -webkit-backdrop-filter: var(--bgc-sheet-blur, none);
   color: var(--shell-ink, var(--bgc-ink));
   border: 1.5px solid var(--shell-accent, var(--bgc-line)); border-radius: var(--bgc-radius);
-  box-shadow: var(--bgc-chrome-highlight, none), 0 20px 56px rgb(0 0 0 / 0.65);
+  box-shadow: var(--bgc-chrome-highlight, none), 0 20px 56px var(--shell-shadow-deep);
 }
-.ballot-dialog::backdrop { background: rgb(0 0 0 / .72); }
+.ballot-dialog::backdrop { background: var(--shell-scrim-deep); }
 .ballot-head {
   display: flex; align-items: center; justify-content: space-between; gap: var(--bgc-space-2);
   padding-bottom: var(--bgc-space-2); margin-bottom: var(--bgc-space-2);
@@ -1449,7 +1515,7 @@ html.immersive .side .invite .url, html.immersive .side .invite .invite-status {
   /* From the top, not centred: the dialog grows when the story comes, and its buttons must not move. */
   display: flex; align-items: flex-start; justify-content: center;
   padding: max(var(--bgc-space-4), 8dvh - 1.5rem) var(--bgc-space-4) var(--bgc-space-4); overflow-y: auto;
-  background: rgb(0 0 0 / 0.56);
+  background: var(--shell-scrim);
   backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px);
 }
 .summary-dialog {
@@ -1460,7 +1526,7 @@ html.immersive .side .invite .url, html.immersive .side .invite .invite-status {
   background: var(--bgc-sheet-bg, var(--shell-surface, var(--bgc-surface)));
   color: var(--shell-ink, var(--bgc-ink));
   border: 1.5px solid var(--bgc-chrome-border, var(--shell-line, var(--bgc-line)));
-  box-shadow: var(--bgc-chrome-highlight, none), 0 20px 56px rgb(0 0 0 / 0.55);
+  box-shadow: var(--bgc-chrome-highlight, none), 0 20px 56px var(--shell-shadow-deep);
 }
 .summary-dialog > * { flex-shrink: 0; }
 .summary-dialog:focus { outline: none; }

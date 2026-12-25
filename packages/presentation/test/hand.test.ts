@@ -1,7 +1,7 @@
 // The hand is arithmetic: what it is over, how a place pulls, and what letting go means, with no browser and no clock.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { Hand, type Grip } from '../src/hand.ts';
+import { Hand, onlyAims, type Grip } from '../src/hand.ts';
 import { Motion } from '../src/motion.ts';
 import type { Moment } from '../src/pulses.ts';
 import type { Item, Scene } from '../src/scene.ts';
@@ -117,4 +117,12 @@ test('a stone put down is the same stone under its new name, and the next one is
   assert.ok(at('stone:5').y < 200, 'it did not travel from anywhere else');
   assert.equal(at('stone:5').alpha, 1);
   assert.deepEqual([at('supply').y, at('supply').alpha], [920, 1]);
+});
+
+test('a piece brought from elsewhere to an empty space only aims; one that lies there, or comes from a bag, is carried', () => {
+  const space = item('space', 500, 500, { dropTarget: true, brings: 'heap' });
+  assert.equal(onlyAims(item('heap', 0, 900, { draggable: true }), space), true);
+  assert.equal(onlyAims(item('heap', 0, 900, { draggable: true })), false, 'taken from the heap itself');
+  assert.equal(onlyAims(item('man', 500, 500, { draggable: true }), space), false, 'the man on a square that also takes men');
+  assert.equal(onlyAims(item('next', 0, 0), item('bag', 0, 0, { brings: 'next' })), false);
 });

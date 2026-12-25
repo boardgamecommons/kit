@@ -1,0 +1,81 @@
+{
+  "seats": 3,
+  "seed": "learn-dominoes-6366",
+  "steps": [
+    {
+      "text": "Be the first to play all your tiles. Everyone has five, and the rest lie face down in the boneyard.",
+      "point": ["yard", "seat:s1", "seat:s2"]
+    },
+    {
+      "text": "The highest double begins the first hand, and you hold it. Play the double 6.",
+      "point": ["hand:6-6"],
+      "moves": [{ "kind": "lead", "tile": "6-6" }],
+      "instead": "Begin with the double 6."
+    },
+    {
+      "text": "Each tile joins one end of the line, where the numbers match. The ends are now 1 and 5, and you hold neither. Draw a tile.",
+      "others": [
+        { "seat": "s1", "move": { "kind": "play", "tile": "6-5", "end": "right" } },
+        { "seat": "s2", "move": { "kind": "play", "tile": "6-1", "end": "left" } }
+      ],
+      "point": ["yard", "line:6-1", "line:6-5"],
+      "moves": [{ "kind": "draw" }]
+    },
+    {
+      "text": "The 5 2 fits the 5, so play it. If it had not fitted, you would draw again.",
+      "point": ["hand:5-2"],
+      "moves": [{ "kind": "play", "tile": "5-2", "end": "right" }]
+    },
+    {
+      "text": "A double lies across the line. Both ends are 2 now, so your 6 2 can go at either. Put it by the double 2.",
+      "others": [
+        { "seat": "s1", "move": { "kind": "play", "tile": "2-1", "end": "left" } },
+        { "seat": "s2", "move": { "kind": "play", "tile": "2-2", "end": "right" } }
+      ],
+      "point": ["hand:6-2", "line:2-2"],
+      "moves": [{ "kind": "play", "tile": "6-2", "end": "right" }],
+      "instead": "It fits there too, but put it by the double 2 this time."
+    },
+    {
+      "text": "You left a 6, and you hold another. Leave numbers you can go on from. Play the 6 3.",
+      "others": [
+        { "seat": "s1", "move": { "kind": "play", "tile": "4-2", "end": "left" } },
+        { "seat": "s2", "move": { "kind": "play", "tile": "4-1", "end": "left" } }
+      ],
+      "point": ["hand:6-3"],
+      "moves": [{ "kind": "play", "tile": "6-3", "end": "right" }]
+    },
+    {
+      "text": "Bot 1 had to draw, so it held no 1 and no 3. Remember what others can’t play. You have two that fit. Play the double 4, because a double fits only one number.",
+      "others": [
+        { "seat": "s1", "move": { "kind": "draw" } },
+        { "seat": "s1", "move": { "kind": "play", "tile": "4-3", "end": "right" } },
+        { "seat": "s2", "move": { "kind": "play", "tile": "3-1", "end": "left" } }
+      ],
+      "point": ["hand:4-4", "seat:s1"],
+      "moves": [{ "kind": "play", "tile": "4-4", "end": "right" }],
+      "instead": "The 3 0 fits, but the double 4 is harder to play later."
+    },
+    {
+      "text": "Your last tile fits both ends. Play it at either one to go out.",
+      "others": [
+        { "seat": "s1", "move": { "kind": "play", "tile": "4-0", "end": "right" } },
+        { "seat": "s2", "move": { "kind": "draw" } },
+        { "seat": "s2", "move": { "kind": "play", "tile": "0-0", "end": "right" } }
+      ],
+      "point": ["hand:3-0"],
+      "moves": [
+        { "kind": "play", "tile": "3-0", "end": "left" },
+        { "kind": "play", "tile": "3-0", "end": "right" }
+      ]
+    },
+    {
+      "text": "You went out, so you score the pips the others still hold: 10 and 9 make 19. The first to 100 wins.",
+      "point": ["shown:5-5", "shown:5-4", "seat:s0"]
+    },
+    {
+      "text": "If nobody can play or draw, the hand is blocked, and the fewest pips win. The last two tiles in the boneyard are never drawn.",
+      "point": ["yard"]
+    }
+  ]
+}

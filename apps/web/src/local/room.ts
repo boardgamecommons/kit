@@ -4,8 +4,8 @@
 // The player's own browser holds the whole state, other hands included. That is fine for one person playing alone, and it
 // is why such a table takes no other player, has no link, and can never move to a host.
 import { TUTORIAL_FILE, act, changedOptions, frameFor, lessonOver, logFor, playInLesson, readOn, resolveOptions, startLesson, startMatch, stateHash, tutorialProblem } from '@boardgamecommons/core';
-import type { BotDifficulty, ClientMessage, Json, LessonResult, MatchRecord, OptionValues, SeatId, ServerMessage, Status, Tutorial, TutorialStep } from '@boardgamecommons/core';
-import { countGame, createRoomReplay, moveSession, passedFrame, playBotsInSteps, rematchSeats, type RoomReplay, type Session } from '@boardgamecommons/core/room';
+import type { BotDifficulty, ClientMessage, FigureId, GameEvent, Json, LessonResult, MatchRecord, OptionValues, SeatId, ServerMessage, Status, Tutorial, TutorialStep } from '@boardgamecommons/core';
+import { countGame, createRoomReplay, moveFigures, moveSession, passedFrame, playBotsInSteps, rematchSeats, type RoomReplay, type Session } from '@boardgamecommons/core/room';
 import { api, markStorageFailed, myFigure, removeSeat, saveSeat, seats as savedSeats, type ApiError } from '../store.ts';
 import type { TableInfo } from '../table.tsx';
 import { mustRead, readAll, remove, write } from './db.ts';
@@ -34,6 +34,8 @@ type LocalTable = {
   rematchTableId?: string;
   /** On a rematch: the score its seats began with. */
   session?: Session;
+  /** On a rematch: the figures its seats kept from the last table. */
+  figures?: Record<SeatId, FigureId>;
   /** Why the version was withdrawn, once the host has said so. */
   withdrawn?: string;
   /** On a lesson's table: what is being taught, and how far it has got. Other tables have none. */
@@ -61,7 +63,7 @@ const seatNames = (t: LocalTable) => ({ [you(t.rec)]: t.nickname });
 /** The player's figure is this browser's own choice, so a table here only looks it up. */
 const figures = (t: LocalTable) => {
   const mine = myFigure();
-  return mine && { [you(t.rec)]: mine };
+  return mine ? { ...t.figures, [you(t.rec)]: mine } : t.figures;
 };
 
 // One job at a time per table, in every tab: what is stored is the truth, and each job reads it afresh.
@@ -337,11 +339,11 @@ export type LocalStart = {
   options?: OptionValues;
 };
 
-async function create(game: LocalGame, linkToken: string, nickname: string, { session, ...init }: Pick<MatchRecord, 'seats' | 'bots' | 'botDifficulty' | 'options'> & { session?: Session }): Promise<LocalTable> {
+async function create(game: LocalGame, linkToken: string, nickname: string, { session, figures, ...init }: Pick<MatchRecord, 'seats' | 'bots' | 'botDifficulty' | 'options'> & Pick<LocalTable, 'session' | 'figures'>): Promise<LocalTable> {
   const seed = [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, '0')).join('');
   const now = Date.now();
   const rec = await startMatch(rulesHost(game), { ...init, version: game.versionId, seed });
-  const t: LocalTable = { tableId: newId(), linkToken, gameName: game.name, nickname, rec, created: now, saved: now, ...(session ? { session } : {}) };
+  const t: LocalTable = { tableId: newId(), linkToken, gameName: game.name, nickname, rec, created: now, saved: now, ...(session ? { session } : {}), ...(figures ? { figures } : {}) };
   // The bots' first moves wait for the table's page, which loads after this one has gone.
   if (!(await write('tables', t.tableId, t))) {
     await remove('tables', t.tableId);
@@ -486,7 +488,7 @@ export async function localApi(method: string, path: string, body?: string): Pro
         const { seats, bots, botDifficulty, options } = now.rec;
         const from = rematchSeats(seats, !!body && JSON.parse(body).swap === true);
         const next = await create(game, now.linkToken, now.nickname, {
-          seats, bots: seats.filter((seat) => bots.includes(from[seat])), botDifficulty, options, session: moveSession(scoreAt(now)!, from),
+          seats, bots: seats.filter((seat) => bots.includes(from[seat])), botDifficulty, options, session: moveSession(scoreAt(now)!, from), figures: moveFigures(figures(now), from),
         });
         saveSeat(next.tableId, TOKEN, now.nickname, now.gameName, { remember: false });
         await save({ ...now, rematchTableId: next.tableId });

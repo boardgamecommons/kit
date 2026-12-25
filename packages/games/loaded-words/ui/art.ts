@@ -1,7 +1,7 @@
 // Loaded Words' look: a grocer's counter in oxblood leather, letterpress words on cream card, and two pairs of scales, one brass and one
 // blued steel. Brass is always round and Slate always six-sided, so neither team leans on colour alone.
 import { cardStock, darker, lighter, outline, words, type G, type Paint, type TableArt } from '@boardgamecommons/presentation';
-import { INK, type Team, type Thing, type WordsScene } from './model.ts';
+import { INK, plateOf, type Team, type Thing, type WordsScene } from './model.ts';
 
 const METAL: Record<Team, string> = { Brass: '#c8963c', Slate: '#5f87a8' };
 const CARD = '#f6ecd6';
@@ -180,8 +180,8 @@ export const art: TableArt<WordsScene> = {
     for (const [team, r] of Object.entries(next.ended.results)) {
       if (!r.right) continue;
       const colour = INK[team as Team];
-      fx.burst(`team:${team}`, { colour, count: 18 });
-      fx.rise(`team:${team}`, `${r.named} +${r.points}`, { colour, size: next.narrow ? 24 : 38 });
+      fx.burst(plateOf(team as Team), { colour, count: 18 });
+      fx.rise(plateOf(team as Team), `${r.named} +${r.points}`, { colour, size: next.narrow ? 24 : 38 });
     }
   },
 };

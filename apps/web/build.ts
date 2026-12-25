@@ -31,13 +31,13 @@ async function bundle(options: BuildOptions) {
   for (const f of (await build({ ...common, ...options, write: false })).outputFiles) put(f.path, f.contents);
 }
 
-// What only a finished game needs, and the figures, are files of their own, which the page asks for by name. Splitting the bundle would put React in a third file.
+// What only a finished game needs, the figures and the written rules are files of their own, which the page asks for by name. Splitting the bundle would put React in a third file.
 const later: Plugin = {
   name: 'later',
-  setup: (b) => b.onResolve({ filter: /^\.\/(story|figure|voice)-kit\.ts$/ }, ({ path }) => ({ path: `/${path.slice(2, -3)}.js`, external: true })),
+  setup: (b) => b.onResolve({ filter: /^\.\/(story|figure|voice|rules)-kit\.ts$/ }, ({ path }) => ({ path: `/${path.slice(2, -3)}.js`, external: true })),
 };
 await bundle({ entryPoints: { app: join(src, 'main.tsx') }, outdir: dist, format: 'esm', jsx: 'automatic', plugins: [later] });
-await bundle({ entryPoints: { 'story-kit': join(src, 'story-kit.ts'), 'figure-kit': join(src, 'figure-kit.ts') }, outdir: dist, format: 'esm' });
+await bundle({ entryPoints: { 'story-kit': join(src, 'story-kit.ts'), 'figure-kit': join(src, 'figure-kit.ts'), 'rules-kit': join(src, 'rules-kit.ts') }, outdir: dist, format: 'esm' });
 // Voice notes are React too, so their file borrows the page's own copy (main.tsx).
 const borrowed: Plugin = {
   name: 'borrowed',
@@ -162,9 +162,9 @@ self.addEventListener('notificationclick', (event) => {
 );
 put(
   join(dist, 'index.html'),
-  '<!doctype html><html lang="en-AU"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">' +
+  '<!doctype html><html lang="en-AU"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,interactive-widget=resizes-content">' +
     '<meta name="theme-color" content="#141311"><title>Board Game Commons</title><link rel="manifest" href="/manifest.webmanifest"><link rel="icon" type="image/svg+xml" href="/icon.svg"><link rel="stylesheet" href="/app.css"><script type="module" src="/app.js"></script></head>' +
-    '<body><div id="root"></div></body></html>',
+    '<body><div id="root"></div>', // the closing tags are optional, and this page has a byte budget
 );
 
 // The frame CSP allows scripts only from the sandbox origin, so the script is a file next to the page.

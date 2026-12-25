@@ -11,6 +11,8 @@ const TABLES = [
   { game: 'hex', seats: 2, bots: [1] },
   { game: 'terraces', seats: 2, bots: [1] },
   { game: 'reversi', seats: 2, bots: [1] },
+  { game: 'chess', seats: 2, bots: [1] },
+  { game: 'draughts', seats: 2, bots: [1] },
   { game: 'backgammon', seats: 2, bots: [1] },
   { game: 'crokinole', seats: 2, bots: [1] },
 ];

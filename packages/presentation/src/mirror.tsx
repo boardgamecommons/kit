@@ -117,11 +117,13 @@ export function Mirror({ scene, label, hand, onPick, onConfirm, onDrop, onAim, p
     letGoOf.current?.();
     hand.lift(item, { x, y, fromX: x, fromY: y, unit, touch: e.pointerType !== 'mouse', still: motionOff(), brought: from === item ? undefined : from });
     root.current!.dataset.holding = '';
+    let seen = e;
     const move = (p: globalThis.PointerEvent) => {
       if (p.pointerId !== e.pointerId) return;
       // A phone reports several positions a frame. All of them count towards how fast a card was thrown.
       const all = p.getCoalescedEvents?.() ?? [];
       for (const c of all.length ? all : [p]) hand.move(at(c).x, at(c).y, c.timeStamp);
+      seen = p;
     };
     let last = performance.now();
     let frame = 0;
@@ -135,10 +137,17 @@ export function Mirror({ scene, label, hand, onPick, onConfirm, onDrop, onAim, p
     frame = requestAnimationFrame(beat);
     const key = (k: KeyboardEvent) => k.key === 'Escape' && letGoOf.current?.();
     // The drag library lets go when the frame changes size, which a longer status line or a phone's address bar does. So the hand has its own end.
-    const up = (p: globalThis.PointerEvent) => p.pointerId === e.pointerId && release(p.timeStamp);
+    const up = (p: globalThis.PointerEvent) => {
+      if (p.pointerId !== e.pointerId) return;
+      // A busy page may have drawn nothing since the finger moved, or have heard none of its moves, so the hand catches up before it lets go.
+      if (p.clientX !== seen.clientX || p.clientY !== seen.clientY) move(p);
+      hand.step(Math.max(8, performance.now() - last), latest.current.scene);
+      release(p.timeStamp);
+    };
     const lost = (p: Event) => (p instanceof PointerEvent ? p.pointerId === e.pointerId : document.hidden) && letGoOf.current?.();
     window.addEventListener('pointermove', move);
-    window.addEventListener('pointerup', up);
+    // On the way down, so it comes before the drag library's own end.
+    window.addEventListener('pointerup', up, true);
     window.addEventListener('pointercancel', lost);
     document.addEventListener('visibilitychange', lost);
     window.addEventListener('keydown', key);
@@ -146,7 +155,7 @@ export function Mirror({ scene, label, hand, onPick, onConfirm, onDrop, onAim, p
       letGoOf.current = null;
       cancelAnimationFrame(frame);
       window.removeEventListener('pointermove', move);
-      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointerup', up, true);
       window.removeEventListener('pointercancel', lost);
       document.removeEventListener('visibilitychange', lost);
       window.removeEventListener('keydown', key);
