@@ -38,6 +38,7 @@ export class MatchRoom extends Room {
         if (room.alarm === null) return;
         const meta = this.get('meta');
         for (const k of ['turnDeadlineMs', 'warningSentDeadlineMs']) if (typeof meta?.[k] === 'number') meta[k] += pausedMs;
+        if (meta?.hold) meta.hold = { until: meta.hold.until + pausedMs, then: meta.hold.then && meta.hold.then + pausedMs };
         this.put('meta', meta);
       });
       if (room.alarm !== null) await this.ctx.storage.setAlarm(room.alarm + pausedMs);
