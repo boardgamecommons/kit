@@ -15,6 +15,7 @@ const PRESSES: Record<string, (m: Move, point: string[]) => string[]> = {
   hearts: (m) => (m.cards ?? [m.card!]).map((c) => `hand:${c}`),
   hex: (m, point) => [m.kind === 'swap' ? point[0] : `cell:${m.q},${m.r}`],
   terraces: (m, point) => (m.kind === 'draw' ? ['bag'] : [...(m.tile ? [`tile:${m.tile}`] : point.filter((p) => p.startsWith('tile:')).slice(0, 1)), `cell:${m.x},${m.y}`]),
+  xiangqi: ({ from, to }) => [`point:${from}`, `point:${to}`],
   shogi: ({ man, from, to, promote }, point) => [man ? `hand:${man}` : `square:${from}`, `square:${to}`, ...(promote && point.includes('choice:promote') ? ['choice:promote'] : [])],
   draughts: ({ path }) => [path![0], path!.at(-1)!].map((n) => `square:${n}`),
 };

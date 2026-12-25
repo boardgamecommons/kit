@@ -368,6 +368,53 @@ export const SHELL_RULEBOOKS: Record<string, GameRulebook> = {
       },
     ],
   },
+  xiangqi: {
+    gameId: 'xiangqi',
+    title: 'Chinese Chess',
+    seats: '2 players',
+    listed: false,
+    sections: [
+      { id: 'overview', label: 'Overview', badge: '2P', summary: 'Trap the other general. Pieces stand where the lines cross, and a river runs between the two sides.' },
+      {
+        id: 'roles-setup',
+        label: 'Roles & Setup',
+        summary: 'Each player has a general, two advisors, two elephants, two horses, two chariots, two cannons and five soldiers. Red plays first.',
+        footnote: 'The square with crossed lines at each end is that player’s palace.',
+      },
+      {
+        id: 'turn-phases',
+        label: 'Turn Phases',
+        summary: 'Take turns to move one piece.',
+        steps: ['Choose a piece.', 'Move it to an empty point, or onto one of theirs to take it.'],
+        footnote: 'If your general is in check, your move has to end it. The two generals may never face each other along a file with nothing between them.',
+      },
+      {
+        id: 'actions',
+        label: 'Actions',
+        summary: 'Only the cannon jumps, and only when it takes.',
+        bullets: [
+          { term: 'General', text: 'One point along a line, inside the palace.' },
+          { term: 'Advisor', text: 'One point diagonally, inside the palace.' },
+          { term: 'Elephant', text: 'Exactly two points diagonally, never across the river. A piece in the middle of the step blocks it.' },
+          { term: 'Horse', text: 'One point along a line, then one diagonally outward. A piece on that first point blocks it.' },
+          { term: 'Chariot', text: 'Any distance along a line.' },
+          { term: 'Cannon', text: 'Moves like a chariot. To take, it has to jump over exactly one piece, of either side.' },
+          { term: 'Soldier', text: 'One point forward. Once across the river, also one point sideways. Never back.' },
+        ],
+      },
+      {
+        id: 'win-conditions',
+        label: 'Win Conditions',
+        badge: 'Core',
+        summary: 'Checkmate wins. So does leaving the other player without a move.',
+        bullets: [
+          { term: 'Same position again', text: 'The third time ends the game. A player who gave check with every move since the first time loses. So does one who kept chasing the same piece. Otherwise it is a draw.' },
+          { term: 'Fifty moves', text: 'The game is a draw after fifty moves each with nothing taken.' },
+          { term: 'By choice', text: 'A player may resign or offer a draw on their turn.' },
+        ],
+      },
+    ],
+  },
   shogi: {
     gameId: 'shogi',
     title: 'Shogi',

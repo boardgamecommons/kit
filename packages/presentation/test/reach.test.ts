@@ -8,7 +8,7 @@ import type { Item } from '../src/scene.ts';
 import { towards } from '../src/keys.ts';
 
 const WAYS: [number, number][] = [[-1, 0], [1, 0], [0, -1], [0, 1]];
-const GAMES = [{ name: 'hex', seats: 2 }, { name: 'terraces', seats: 2 }, { name: 'reversi', seats: 2 }, { name: 'draughts', seats: 2 }, { name: 'draughts', seats: 2, options: { rules: 'international' } }, { name: 'backgammon', seats: 2, options: { cube: true } }, { name: 'go', seats: 2, options: { size: 'small' } }, { name: 'chess', seats: 2 }, { name: 'shogi', seats: 2 }, { name: 'hearts', seats: 4 }, { name: 'spades', seats: 4 }, { name: 'euchre', seats: 4 }, { name: 'five-hundred', seats: 4 }, { name: 'five-hundred', seats: 3 }, { name: 'cribbage', seats: 2 }, { name: 'oh-hell', seats: 3 }, { name: 'oh-hell', seats: 7 }, { name: 'cribbage', seats: 4, options: { muggins: true } }, { name: 'loaded-words', seats: 4 }, { name: 'dominoes', seats: 2 }, { name: 'dominoes', seats: 4, options: { rules: 'fives', nine: true } }];
+const GAMES = [{ name: 'hex', seats: 2 }, { name: 'terraces', seats: 2 }, { name: 'reversi', seats: 2 }, { name: 'draughts', seats: 2 }, { name: 'draughts', seats: 2, options: { rules: 'international' } }, { name: 'backgammon', seats: 2, options: { cube: true } }, { name: 'go', seats: 2, options: { size: 'small' } }, { name: 'chess', seats: 2 }, { name: 'xiangqi', seats: 2 }, { name: 'shogi', seats: 2 }, { name: 'hearts', seats: 4 }, { name: 'spades', seats: 4 }, { name: 'euchre', seats: 4 }, { name: 'five-hundred', seats: 4 }, { name: 'five-hundred', seats: 3 }, { name: 'cribbage', seats: 2 }, { name: 'oh-hell', seats: 3 }, { name: 'oh-hell', seats: 7 }, { name: 'cribbage', seats: 4, options: { muggins: true } }, { name: 'loaded-words', seats: 4 }, { name: 'dominoes', seats: 2 }, { name: 'dominoes', seats: 4, options: { rules: 'fives', nine: true } }];
 
 for (const { name, seats, options = {} } of GAMES)
   test(`the arrow keys reach every legal move of ${name} for ${seats} from anywhere, through whole games`, async () => {
@@ -44,8 +44,8 @@ for (const { name, seats, options = {} } of GAMES)
           assert.deepEqual(buttons.filter((i) => !i.unseen && !back.has(i)).map((i) => i.id), [], `${where}: these lead nowhere`);
           assert.deepEqual(legal.filter((i) => !on.has(i)).map((i) => i.id), [], `${where}: these can't be reached`);
         }
-        // In chess and shogi, giving up or agreeing a draw would end the walk.
-        const picks = ['chess', 'shogi'].includes(name) ? frame.legalMoves.filter((m) => ['move', 'drop'].includes((m as { kind: string }).kind)) : frame.legalMoves;
+        // In chess and its relatives, giving up or agreeing a draw would end the walk.
+        const picks = ['chess', 'shogi', 'xiangqi'].includes(name) ? frame.legalMoves.filter((m) => ['move', 'drop'].includes((m as { kind: string }).kind)) : frame.legalMoves;
         const res = game.applyMove(state, seat, picks[rng.int(picks.length)], rng);
         assert.ok(res.ok);
         state = res.state;
