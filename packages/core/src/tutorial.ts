@@ -1,6 +1,6 @@
 // A tutorial teaches a game by playing it: a fixed seed, scripted moves for the other seats, and steps that each say one thing.
 // It is data beside the game (`tutorial.json`), so nothing here knows any game. A lesson is a tutorial being played.
-import { act, frameFor, startMatch, type GameHost } from './index.ts';
+import { act, answerForced, frameFor, startMatch, type GameHost } from './index.ts';
 import { canonicalJson, jsonEqual, stateHash } from './rng.ts';
 import type { Frame, Json, MatchRecord, OptionValues, SeatId } from './types.ts';
 
@@ -83,10 +83,11 @@ const learner = (t: Tutorial): SeatId => t.you ?? 's0';
 
 /** Plays what the other seats do as step `step` begins. Throws the rules' own reason when one of their moves is refused. */
 async function enter(host: GameHost, tutorial: Tutorial, rec: MatchRecord, step: number): Promise<Lesson> {
+  rec = await answerForced(host, rec, await host.status(rec.state), []);
   for (const { seat, move } of tutorial.steps[step].others ?? []) {
     const res = await act(host, rec, seat, { kind: 'move', move });
     if (!res.ok) throw new Error(`Step ${step + 1}: ${seat} can't play ${canonicalJson(move)}. ${res.error}`);
-    rec = res.rec;
+    rec = await answerForced(host, res.rec, await host.status(res.rec.state), []); // the script names only answers that were a choice
   }
   return { tutorial, rec, step };
 }

@@ -181,12 +181,12 @@ test('every Reference game starts on the device, and its state matches both host
 });
 
 /** Publishes a two-seat game from its source files. */
-async function publish(stack: Stack, id: string, files: Record<string, string>) {
+async function publish(stack: Stack, id: string, files: Record<string, string>, seats = 2) {
   const res = await fetch(`${stack.apiUrl}/api/v1/publish`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify({
-      manifest: { id, name: id, version: '1.0.0', licence: 'MIT', assetLicences: ['CC0-1.0'], ai: { art: 'none', audio: 'none', text: 'none', code: 'none' }, minSeats: 2, maxSeats: 2, ...(files['ui/index.html'] ? { ui: 'ui/index.html' } : {}) },
+      manifest: { id, name: id, version: '1.0.0', licence: 'MIT', assetLicences: ['CC0-1.0'], ai: { art: 'none', audio: 'none', text: 'none', code: 'none' }, minSeats: seats, maxSeats: seats, ...(files['ui/index.html'] ? { ui: 'ui/index.html' } : {}) },
       files: Object.fromEntries(Object.entries(files).map(([path, text]) => [path, Buffer.from(text).toString('base64')])),
     }),
   });
@@ -657,6 +657,55 @@ test("a player's figure is theirs at a table on the device, and changes there to
       await page.getByTestId('figure-ante').click();
       await board.locator('.figure[data-figure=ante]').waitFor();
       assert.equal(await board.locator('.figure[data-figure=vigil]').count(), 0);
+      assert.deepEqual(errors, []);
+    } finally {
+      await b.close();
+    }
+  });
+});
+
+test('a question whose answerers are a secret is asked, answered and closed on the device, among bots', async () => {
+  // Each player in turn puts a tile down and the other two are asked. The player here always has a choice, and s1 never does.
+  const asks = `globalThis.__bgc = (op, json) => {
+    const { state: s, seat, seats } = JSON.parse(json);
+    const by = (s) => s.seats[s.round % 3];
+    const status = (s) => {
+      const activeSeats = s.round > 3 ? [] : s.open ? s.seats.filter((x) => x !== by(s) && !s.said.includes(x)) : [by(s)];
+      return { activeSeats, ...(s.open ? { asking: true, choosing: activeSeats.filter((x) => x !== 's1') } : {}), outcome: s.round > 3 ? { winners: ['s0'] } : null };
+    };
+    const moves = () => (!status(s).activeSeats.includes(seat) ? [] : !s.open ? ['put'] : seat === 's1' ? ['pass'] : ['pass', 'take']);
+    const run = () => {
+      if (op === 'setup') return { seats, round: 0, open: false, said: [] };
+      if (op === 'status') return status(s);
+      if (op === 'view') return { ...status(s), view: { round: s.round, open: s.open }, legalMoves: moves() };
+      if (op === 'bot') return moves()[0];
+      if (op === 'abandon') return s;
+      if (op !== 'apply') return op === 'secrets' ? [] : {};
+      if (!s.open) return { ok: true, legal: true, reveal: true, state: { ...s, open: true, said: [] }, events: [] };
+      const said = [...s.said, seat];
+      return { ok: true, legal: true, reveal: true, state: said.length < 2 ? { ...s, said } : { ...s, open: false, said: [], round: s.round + 1 }, events: [] };
+    };
+    return JSON.stringify(run());
+  };`;
+  await withStack(async (stack) => {
+    const { linkToken } = await publish(stack, 'asks', { 'rules.js': asks }, 3);
+    const b = await browser();
+    try {
+      const page = await (await b.newContext({ reducedMotion: 'reduce' })).newPage();
+      const errors = watch(page);
+      const tableId = await start(page, stack, linkToken);
+      const board = page.frameLocator('iframe[data-testid=game-frame]');
+      // It puts one down, answers the two bots' tiles, and puts another down.
+      for (const [move, after] of [['put', 3], ['take', 5], ['pass', 6], ['put', 8]] as const) {
+        await waitYourTurn(page);
+        await board.getByRole('button', { name: move }).click();
+        await confirmMove(page);
+        await waitSeq(page, after);
+      }
+      await page.getByTestId('post-game-summary').waitFor();
+      const { rec } = await stored(page, tableId);
+      assert.deepEqual(rec.log.map((e: { kind?: string }) => e.kind ?? 'move'), Array.from({ length: 8 }, (_, i) => (i % 2 ? 'answers' : 'move')));
+      assert.equal(rec.held, undefined);
       assert.deepEqual(errors, []);
     } finally {
       await b.close();

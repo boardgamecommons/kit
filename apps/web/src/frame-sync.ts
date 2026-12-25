@@ -5,7 +5,7 @@ export type FrameMessage = Extract<ServerMessage, { t: 'frame' }>;
 
 /** Checks whether an incoming frame (delta or full snapshot) acknowledges an in-flight move. */
 export function shouldAckMove(unacked: { seq: number } | null, frame: Frame): boolean {
-  return Boolean(unacked && frame.log.some((x) => x.seq > unacked.seq && (x.seat === frame.seat || x.mine)));
+  return Boolean(unacked && (frame.answered || frame.log.some((x) => x.seq > unacked.seq && (x.seat === frame.seat || x.mine))));
 }
 
 /** Merges a WebSocket frame message into the local frame, or signals a sync request on sequence mismatch. */

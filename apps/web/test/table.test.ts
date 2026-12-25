@@ -72,7 +72,8 @@ test('shouldAckMove clears unacked move on delta frames in O(1)', () => {
   assert.equal(shouldAckMove({ seq: 2 }, makeFrame(3, [e3], 's0')), false, 'other seat move does not ack ours');
   assert.equal(shouldAckMove({ seq: 2 }, makeFrame(2, [e2], 's0')), false, 'entry at or before unacked.seq does not ack');
   assert.equal(shouldAckMove(null, makeFrame(2, [e2], 's0')), false);
-  // An answer nobody else is told of (Game.asking) has no seat on it, only a mark for its own player.
+  // An answer to a question (Game.asking) is taken before the match moves on, and closes with the others' under no one's name.
+  assert.equal(shouldAckMove({ seq: 2 }, { ...makeFrame(2, [e2], 's0'), answered: true }), true);
   assert.equal(shouldAckMove({ seq: 1 }, makeFrame(2, [{ seq: 2, seat: '', events: [], mine: true }], 's0')), true);
   assert.equal(shouldAckMove({ seq: 1 }, makeFrame(2, [{ seq: 2, seat: '', events: [] }], 's0')), false);
 });

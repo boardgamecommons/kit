@@ -119,7 +119,8 @@ async function tellMoves(game: LocalGame, t: LocalTable, from: number, steps: Ma
     try {
       const made = await frameFor(rulesHost(game), rec, you(rec), { seatNames: seatNames(t), figures: figures(t), logAfterSeq: from });
       if (made.outcome && !ended) return; // told once the table says it is over, or the page would read it as still in play
-      const frame = made.activeSeats.some((s) => rec.bots.includes(s)) ? passedFrame(made) : made;
+      const more = rec !== steps.at(-1) || (!ended && (made.asking || made.activeSeats.some((s) => rec.bots.includes(s))));
+      const frame = more ? passedFrame(made) : made;
       for (const s of [...open]) s.hear({ t: 'frame', frame, logFromSeq: from });
     } catch (e) {
       if (rec === steps.at(-1)) throw e;
@@ -475,8 +476,7 @@ export async function localApi(method: string, path: string, body?: string): Pro
     // As on a host, a withdrawn version's logs and replays stop being served.
     if (t.withdrawn && /^GET (log|replay)/.test(op)) return no(410, `This game version was withdrawn: ${t.withdrawn}`);
     if (op === 'GET log') {
-      const ids = rec.log.map((e) => (e.asked ? undefined : e.clientMoveId));
-      return Response.json({ log: logFor(rec.log, null).map((e, i) => ({ ...e, clientMoveId: ids[i] })) });
+      return Response.json({ log: logFor(rec.log, null).map((e, i) => ({ ...e, clientMoveId: rec.log[i].clientMoveId })) });
     }
     if (op === 'POST rematch') {
       if (!t.ended) return no(409, 'This match has not finished, so a rematch cannot start yet.');

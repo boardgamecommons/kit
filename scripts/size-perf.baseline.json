@@ -3,7 +3,7 @@
   "sizeHeadroomPct": 5,
   "perfHeadroomMultiplier": 4,
   "tarballs": {
-    "core": { "bytes": 35255, "budgetBytes": 37018 },
+    "core": { "bytes": 37787, "budgetBytes": 39677 },
     "tabletop": { "bytes": 16111, "budgetBytes": 16917 },
     "sandbox": { "bytes": 7397, "budgetBytes": 7767 },
     "runtime": { "bytes": 378139, "budgetBytes": 397046 },

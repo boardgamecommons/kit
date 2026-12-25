@@ -1,6 +1,6 @@
 // What every room needs besides the kernel, wherever it runs: a host's MatchRoom, or a table on the player's own device
 // (apps/web/src/local). Both must treat a game's rules the same way, or the same moves could end differently.
-import { frameFromView, playBotsWithStatus } from './index.ts';
+import { applyEntry, frameFromView, playBotsWithStatus } from './index.ts';
 import type { GameHost, Status } from './index.ts';
 import { figureOf, type FigureId } from './figures.ts';
 import type { Frame, HandMoment, Json, MatchRecord, SeatId, Touch } from './types.ts';
@@ -75,7 +75,6 @@ export function passedFrame({ turnDeadlineMs, serverNowMs, ...frame }: Frame): F
 // GameHost, so a game's rules never leave their sandbox.
 
 const setupSeed = (seed: string) => `${seed}:setup`;
-const moveSeed = (seed: string, seq: number) => `${seed}:move:${seq}`;
 
 export interface ReplayFrameResult {
   moveIndex: number;
@@ -126,16 +125,7 @@ export function createRoomReplay(
 
     let current: Json = state!;
     for (let i = baseIndex; i < clamped; i++) {
-      const entry = rec.log[i];
-      if (entry.kind === 'abandon') {
-        current = await host.abandon(current, entry.seat);
-      } else {
-        const res = await host.apply(current, entry.seat, entry.move, moveSeed(rec.seed, entry.seq));
-        if (!res.ok) {
-          throw new Error(`Replay diverged at move ${entry.seq}: ${res.error}`);
-        }
-        current = res.state;
-      }
+      current = await applyEntry(host, current, rec.seed, rec.log[i]);
       const step = i + 1;
       if (step % checkpointInterval === 0) {
         checkpoints.set(step, current);

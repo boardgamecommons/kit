@@ -5,16 +5,16 @@ import assert from 'node:assert/strict';
 import type { Frame } from '@boardgamecommons/core';
 import { api, createTable, join, Seat, withStack } from '../../../checks/lib.ts';
 
-// s2 puts a tile down first, then s0. The other three are asked, and of those only s2 and s3 ever have anything to answer.
+// s2 puts a tile down first, then s0. The other three are asked, and of those only s2 and s3 ever have a choice.
 const RULES = `
 globalThis.__bgc = (op, raw) => {
   const a = JSON.parse(raw);
   const seats = ['s0', 's1', 's2', 's3'];
   const by = (s) => seats[s.round === 0 ? 2 : 0];
-  const due = (s) => (s.round > 1 ? [] : s.open ? ['s2', 's3'].filter((x) => x !== by(s) && !s.said.includes(x)) : [by(s)]);
+  const due = (s) => (s.round > 1 ? [] : s.open ? seats.filter((x) => x !== by(s) && !s.said.includes(x)) : [by(s)]);
   const status = (s) => ({
     activeSeats: due(s),
-    ...(s.open ? { asking: seats.filter((x) => x !== by(s)) } : {}),
+    ...(s.open ? { asking: true, choosing: due(s).filter((x) => x !== 's0' && x !== 's1') } : {}),
     outcome: s.round > 1 ? { winners: ['s0'] } : null,
     turnSeconds: s.open || s.round === 0 ? 3 : null,
   });
@@ -22,7 +22,7 @@ globalThis.__bgc = (op, raw) => {
   switch (op) {
     case 'setup': return JSON.stringify({ round: 0, open: false, said: [] });
     case 'status': return JSON.stringify(status(s));
-    case 'view': return JSON.stringify({ ...status(s), view: { round: s.round, open: s.open }, legalMoves: a.seat !== null && due(s).includes(a.seat) ? ['ok'] : [] });
+    case 'view': return JSON.stringify({ ...status(s), view: { round: s.round, open: s.open }, legalMoves: a.seat !== null && due(s).includes(a.seat) ? (s.open && a.seat > 's1' ? ['ok', 'no'] : ['ok']) : [] });
     case 'apply': {
       if (!due(s).includes(a.seat)) return JSON.stringify({ ok: false, error: 'not yours' });
       if (!s.open) return JSON.stringify({ ok: true, legal: true, reveal: true, state: { ...s, open: true, said: [] }, events: [{ type: 'put', seat: a.seat }] });
@@ -69,24 +69,27 @@ test('nothing the room sends says who has an answer to give, who gave one, or wh
       assert.deepEqual(f.timedOutSeats, ['s2'], 's3 is not marked');
       const last = f.log.at(-1)!;
       if (i === 3) assert.deepEqual([last.mine, last.events.map((e) => e.type)], [true, ['turn-timeout']], 'only s3 is told');
-      else assert.deepEqual(last, { seq: 2, seat: '', events: [] });
+      else assert.deepEqual(last, { seq: 2, seat: '', events: [], ...(i < 2 ? { mine: true } : {}) });
     }
 
-    // Both s2 and s3 have an answer now. s2 gives one: its mark from before stays, as losing it would say whose answer came in.
+    // Both s2 and s3 have a choice now. s2 makes one, and nobody else hears a thing.
     s0.send({ t: 'move', move: 'ok', clientMoveId: 'put' });
-    frames = await at(3);
-    const clock = frames[0].turnDeadlineMs;
+    await at(3);
+    const before = [s0, s1, s3, watcher].map((s) => s.raw.length);
     s2.send({ t: 'move', move: 'ok', clientMoveId: 'secret' });
+    const own = (await s2.next((m) => m.t === 'frame')) as { frame: Frame };
+    assert.deepEqual([own.frame.answered, own.frame.activeSeats, own.frame.timedOutSeats], [true, ['s1', 's3'], ['s2']]);
+    await new Promise((done) => setTimeout(done, 200));
+    assert.deepEqual([s0, s1, s3, watcher].map((s) => s.raw.length), before);
+    s3.send({ t: 'move', move: 'no', clientMoveId: 'also' });
     frames = await at(4);
     for (const [i, f] of frames.entries()) {
-      assert.deepEqual(f.timedOutSeats, ['s2']);
-      assert.equal(f.turnDeadlineMs, clock);
-      assert.deepEqual(f.log.at(-1), { seq: 4, seat: '', events: [], ...(i === 2 ? { mine: true } : {}) });
-      assert.deepEqual(f.activeSeats, ['s1', 's2', 's3'].filter((x) => !((i === 1 && x === 's1') || (i === 2 && x === 's2'))));
+      assert.deepEqual(f.timedOutSeats, ['s2'], 'its mark from before stays, as losing it would say that it had a choice');
+      assert.deepEqual(f.log.at(-1), { seq: 4, seat: '', events: [], ...(i > 0 && i < 4 ? { mine: true } : {}) });
     }
     const { body } = await api(stack, 'GET', `/api/v1/tables/${tableId}/log`);
     assert.deepEqual(body.log.map((e: { seat: string }) => e.seat), ['s2', '', 's0', '']);
-    assert.ok(!JSON.stringify(body).includes('secret'), 'the log keeps back the id a page gave its answer');
+    assert.ok(!/secret|also/.test(JSON.stringify(body)), 'the log keeps back the ids that pages gave their answers');
     assert.equal(body.log[2].clientMoveId, 'put');
 
     // Everything sent to the others from the first frame to now, whatever message it came in.

@@ -1,7 +1,7 @@
 // Admission (PRD R-7): what a version must pass before the runtime accepts it. A few seeded matches of random
 // legal moves run through the same kernel and host the rooms use; every frame is searched for leaks, and each
 // match must rerun and replay to the same states. Runs through any GameHost, so the runtime runs it in the sandbox.
-import { act, frameFor, replay, startMatch, type GameHost } from './index.ts';
+import { act, frameFor, replay, seatsDue, startMatch, type GameHost } from './index.ts';
 import { togetherHolds } from './teams.ts';
 import type { OptionRun } from './options.ts';
 import { createRng, sha256Hex, stateHash } from './rng.ts';
@@ -128,7 +128,7 @@ async function play(host: GameHost, seats: SeatId[], options: OptionRun['options
   for (let n = 0; ; n++) {
     hashes.push(stateHash(rec.state));
     let frames: Map<SeatId | null, Frame> | undefined;
-    if (check) {
+    if (check && !rec.held) {
       const checked = await leaksAfterMove(host, rec, alt, before, visibleBefore, logSeen);
       frames = checked.frames;
       for (const message of checked.found) problems.push({ kind: 'leak', message, seed: i, seq: rec.seq });
@@ -138,8 +138,8 @@ async function play(host: GameHost, seats: SeatId[], options: OptionRun['options
     if (!togetherHolds(status.outcome, seats)) problems.push({ kind: 'stuck', message: 'together.won needs every seat in winners', seed: i, seq: rec.seq });
     if (status.outcome || n >= moves) break;
     const ready: { seat: SeatId; legal: Json[] }[] = [];
-    for (const seat of status.activeSeats) {
-      const legal = frames?.get(seat)?.legalMoves ?? (await host.view(rec.state, seat)).legalMoves;
+    for (const seat of seatsDue(rec, status)) {
+      const legal = (status.asking ? null : frames?.get(seat)?.legalMoves) ?? (await host.view(rec.state, seat)).legalMoves;
       if (legal.length) ready.push({ seat, legal });
     }
     if (!ready.length) {
@@ -154,8 +154,8 @@ async function play(host: GameHost, seats: SeatId[], options: OptionRun['options
       if (check && n === 0 && typeof legal[0] === 'object' && legal[0] !== null && !Array.isArray(legal[0]) && (await host.apply(rec.state, seat, { ...legal[0], unknown: 'field' }, `${seed}:extra`)).ok)
         problems.push({ kind: 'leak', message: 'allowsMove took a move with a field the game does not have, and everyone can read the log: refuse unknown fields', seed: i, seq: rec.seq });
     }
-    const other = check ? await host.apply(rec.state, seat, move, `${seed}:counterfactual:${rec.seq + 1}`) : null;
-    alt = other?.ok ? other.events : null;
+    const other = check ? await act(host, { ...rec, seed: `${seed}:counterfactual` }, seat, { kind: 'move', move }, [], status) : null;
+    alt = other?.ok ? other.rec.log.at(-1)?.events ?? null : null;
     const res = await act(host, rec, seat, { kind: 'move', move }, [], status);
     if (!res.ok) {
       problems.push({ kind: 'stuck', message: `a legal move by ${seat} was refused at move ${rec.seq + 1}: ${res.error}`, seed: i, seq: rec.seq + 1 });
