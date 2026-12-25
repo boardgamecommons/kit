@@ -112,7 +112,7 @@ async function table(can: string[], { bots = [] as string[], turnSeconds = undef
   const say = (who: string, move: string) => open.get(who).send(JSON.stringify({ t: 'move', move, clientMoveId: `${who}-${move}` }));
   const put = async () => {
     say('s0', 'put');
-    await until(() => frame('watcher').seq >= 1);
+    await until(() => [...latest.values()].every((f) => f.seq >= 1)); // everybody, as a test forgets what came before its next step
   };
   let from = Date.now();
   return {
@@ -135,6 +135,7 @@ type Table = Awaited<ReturnType<typeof table>>;
 async function same(who: string[], tables: Promise<Table>[], play: (t: Table) => Promise<void>, slack = 450) {
   const [a, b] = await Promise.all(tables);
   await Promise.all([a, b].map(play));
+  for (const t of [a, b]) await t.until(() => who.every((w) => t.frame(w).seq === t.frame('watcher').seq));
   await wait(100); // the last message, to whoever hears it last
   for (const w of who) {
     const [x, y] = [a.heard(w), b.heard(w)];

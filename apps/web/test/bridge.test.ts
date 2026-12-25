@@ -140,9 +140,9 @@ describe('a Bridge table', { concurrency: 2 }, () => {
             const top = game.locator(`[data-call="${kind === 'call' ? await seven(game) : ''}"][data-legal=true]`);
             const piece = kind !== 'call' ? legal.first() : (await top.count()) ? top : game.locator('[data-call=pass]');
             const { width, height } = (await piece.boundingBox())!;
+            // The card the keyboard left its ring on lies over its neighbours, and would be the one picked up or tapped.
+            await game.locator('body').evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
             if (way === 'drag') {
-              // The card the keyboard left its ring on lies over its neighbours, and would be the one picked up.
-              await game.locator('body').evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
               const from = (await piece.boundingBox())!;
               const onto = (await game.locator('.mirror-zone').first().boundingBox())!;
               await page.mouse.move(from.x + from.width * 0.2, from.y + from.height * 0.2);
