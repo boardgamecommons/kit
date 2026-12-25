@@ -4,7 +4,7 @@
   "steps": [
     {
       "text": "Spades is played in pairs. Bot 2, across from you, is your partner, and you two are Gold. Spades beat every other suit.",
-      "point": ["seat:s2", "pair:Gold", "hand:AS"]
+      "point": ["seat:s2", "pair:0", "hand:AS"]
     },
     {
       "text": "First, bid how many tricks you expect to take. Count the Ace and King of diamonds and the Ace of spades, and one more for your long spades. Bid 4.",
@@ -19,7 +19,7 @@
         { "seat": "s2", "move": { "kind": "bid", "tricks": 3 } },
         { "seat": "s3", "move": { "kind": "bid", "tricks": 3 } }
       ],
-      "point": ["seat:s2", "pair:Gold"]
+      "point": ["seat:s2", "pair:0"]
     },
     {
       "text": "You bid first, so you lead first. The highest card of the suit led takes the trick. Lead your Ace of diamonds.",
@@ -76,11 +76,11 @@
         { "seat": "s2", "move": { "kind": "play", "card": "5S" } },
         { "seat": "s3", "move": { "kind": "play", "card": "2S" } }
       ],
-      "point": ["seat:s0", "seat:s2", "pair:Gold"]
+      "point": ["seat:s0", "seat:s2", "pair:0"]
     },
     {
       "text": "With a very weak hand you may bid nil, a promise to take no tricks. It wins or loses 100 points. The first pair to 500 wins.",
-      "point": ["pair:Gold", "pair:Silver"]
+      "point": ["pair:0", "pair:1"]
     }
   ]
 }

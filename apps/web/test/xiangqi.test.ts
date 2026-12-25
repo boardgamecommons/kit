@@ -24,14 +24,14 @@ const WAYS = (process.env.BGC_EVERY
 
 const point = (game: Frame, name: string) => game.locator(`[data-point="${name}"]`);
 
-/** How far below a piece the finger that holds it is, in CSS px. */
-const LIFT = 85;
+/** How far below a small piece's middle the finger that holds it is, in CSS px: half the piece as it is drawn in the hand, and a gap. */
+const below = (piece: number) => piece * 0.725 + 34;
 
 async function drag(page: Page, touch: boolean, game: Frame, from: string, to: string) {
   const [a, b] = await Promise.all([from, to].map(async (name) => (await point(game, name).boundingBox())!));
   const start = { x: a.x + a.width / 2, y: a.y + a.height / 2 };
   // A finger holds a man from below, clear of it.
-  const end = { x: b.x + b.width / 2, y: b.y + b.height / 2 + (touch ? LIFT : 0) };
+  const end = { x: b.x + b.width / 2, y: b.y + b.height / 2 + (touch ? below(b.height) : 0) };
   if (!touch) {
     await page.mouse.move(start.x, start.y);
     await page.mouse.down();
@@ -42,7 +42,7 @@ async function drag(page: Page, touch: boolean, game: Frame, from: string, to: s
   const cdp = await page.context().newCDPSession(page);
   const send = (type: 'touchStart' | 'touchMove' | 'touchEnd', p?: { x: number; y: number }) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: p ? [p] : [] });
   await send('touchStart', start);
-  // The man rides so far above the finger that two squares on may be only a few pixels of finger, which alone would be a tap.
+  // The man rides so far above the finger that two points on may be only a few pixels of finger, which alone would be a tap.
   await send('touchMove', { x: start.x + 24, y: start.y + 24 });
   for (let i = 1; i <= 12; i++) await send('touchMove', { x: start.x + ((end.x - start.x) * i) / 12, y: start.y + ((end.y - start.y) * i) / 12 });
   await page.waitForTimeout(200);
