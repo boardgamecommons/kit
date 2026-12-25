@@ -767,7 +767,7 @@ export class MatchRoom extends DurableObject<Env> {
       if (prev && hasRunningAlarm && this.meta!.timerSeconds === effectiveTurnSeconds) {
         if (nextPhase !== undefined) {
           preserve = this.meta!.timerPhase === nextPhase;
-        } else if (next.log.length > prev.log.length) {
+        } else if (next.log.length > prev.log.length && !answered) { // a turn that comes of a question is a new one
           const prior = (await getPriorStatus())!;
           preserve =
             status.activeSeats.length > 0 &&
@@ -811,7 +811,7 @@ export class MatchRoom extends DurableObject<Env> {
         if (notLooking.length) {
           try {
             const prior = await getPriorStatus();
-            const priorActive = prior?.activeSeats ?? [];
+            const priorActive = prior ? playersDue(prev!, prior) : []; // one who was asked and had no choice has not been told of a turn yet
             const newlyActive = notLooking.filter((s) => !priorActive.includes(s));
             if (newlyActive.length) {
               this.called = newlyActive;
@@ -971,14 +971,17 @@ export class MatchRoom extends DurableObject<Env> {
 
   async abandonSeat(host: GameHost, rec: MatchRecord, seat: SeatId, events: GameEvent[], closeReason: string) {
     let res;
+    let open = false;
     try {
       res = await act(host, rec, seat, { kind: 'abandon' }, events);
+      // The game may have called the question off, and then there is nothing to hold.
+      if (res.ok && this.meta!.asking) open = !!(await host.status(res.rec.state)).asking;
     } catch (e) {
       if (e instanceof RulesError) return { ok: false as const, status: e.status === 503 ? 503 : 422, error: e.message };
       throw e;
     }
     if (!res.ok) return { ok: false as const, status: 409, error: res.error };
-    if (this.meta!.asking) {
+    if (open) {
       res.rec.hold = true;
       if (!this.meta!.hold) this.meta = { ...this.meta, hold: { until: Date.now() + HOLD_MS, then: await this.ctx.storage.getAlarm() } }; // saved with the match
     }
@@ -1189,6 +1192,8 @@ export class MatchRoom extends DurableObject<Env> {
   async broadcastSteps(host: GameHost, prev: MatchRecord, steps: MatchRecord[]) {
     let from = prev;
     for (const step of steps.slice(0, -1)) {
+      // An answer that others' then closed. A frame with nothing new in it would say that some of those asked had no choice.
+      if (step.log === from.log) continue;
       try {
         await this.broadcast(host, from, step, steps.at(-1)!);
       } catch {}

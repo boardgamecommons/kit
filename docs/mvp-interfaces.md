@@ -55,12 +55,13 @@ undo crosses a roll or a draw. A version built with an older Kit never says `dre
   gets anything. Bots answer only once every player with a choice has. Then all the answers go in together, in seat order, as one entry of the log
   (`kind: 'answers'`). The entry's `seat` is the one its first public event names, or `''` when there is none. Everyone asked has `mine: true` on it.
 - The room refuses every nudge with `ms: 0`, and nobody can undo. A clock that runs out plays for whoever was due, and tells that player alone: no other
-  frame or log has the `turn-timeout`, and `timedOutSeats` neither gains nor loses a seat.
+  frame or log has the `turn-timeout`, and `timedOutSeats` neither gains nor loses a seat. The turn that comes of a question has a whole clock.
 - When a player leaves, is expelled or never arrived, the question stays open for 8 seconds more, or until the clock runs out, whether or not their seat had a
   choice. No answer counts as a first move, and anyone asked who never arrived loses the seat.
 - With no clock, everyone asked is marked as timed out after 7 days. Expelling one of them ends the question with bots' answers for whoever hasn't given one,
   and takes the seat only if its player had no page open in all that time.
-- What it can't hide: a pause says that some player, and not a bot, has a choice. With one other player at the table, the wait is theirs. The view,
+- What it can't hide: a pause says that some player, and not a bot, has a choice. With one other player at the table, the wait is theirs. A bot thinks only once
+  the last player has answered, so one that takes long says that a bot had a choice: keep `computeBotMove` quick for an answer. The view,
   `getLegalMoves`' refusals and `applyMove`'s `error` stay the game's to keep clean. The whole log is public once the match is over, as in every game, and has every answer.
 - The kernel is in each version's `rules.js`, but the room does the rest, so a host built before this shows who is due. `hostProtocol` stays 1.
 

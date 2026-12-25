@@ -7,10 +7,10 @@ import { Miniflare, Response as MfResponse } from 'miniflare';
 import { callGame, type Frame, type Game } from '@boardgamecommons/core';
 import { bundleWorker } from '../src/miniflare.ts';
 
-type S = { seats: string[]; by: number; open: boolean; can: string[]; said: Record<string, string>; round: number };
+type S = { seats: string[]; by: number; open: boolean; can: string[]; said: Record<string, string>; round: number; next: number; void: boolean };
 const game: Game<S, string> = {
   id: 'asking', name: 'Asking', minSeats: 4, maxSeats: 4,
-  setup: ({ seats, options }) => ({ seats: [...seats], by: 0, open: false, can: String((options as any)?.can ?? '').split('+'), said: {}, round: 0 }),
+  setup: ({ seats, options }) => ({ seats: [...seats], by: 0, open: false, can: String((options as any)?.can ?? '').split('+'), said: {}, round: 0, next: Number((options as any)?.next ?? 0), void: !!(options as any)?.void }),
   activeSeats: (s) => (s.round > 2 ? [] : s.open ? s.seats.filter((x, i) => i !== s.by && !(x in s.said)) : [s.seats[s.by]]),
   asking: (s) => s.open,
   getLegalMoves: (s, seat) => (!game.activeSeats(s).includes(seat) ? [] : !s.open ? ['put'] : s.can.includes(seat) ? ['take', 'pass'] : ['pass']),
@@ -19,11 +19,11 @@ const game: Game<S, string> = {
     const said = { ...s.said, [seat]: move };
     if (Object.keys(said).length < 3) return { ok: true, reveal: true, state: { ...s, said }, events: [] };
     const taker = s.seats.find((x) => said[x] === 'take');
-    return { ok: true, reveal: true, state: { ...s, open: false, said: {}, by: 0, round: s.round + 1 }, events: taker ? [{ type: 'took', seat: taker }] : [] };
+    return { ok: true, reveal: true, state: { ...s, open: false, said: {}, by: s.next, round: s.round + 1 }, events: taker ? [{ type: 'took', seat: taker }] : [] };
   },
   projectView: (s) => ({ by: s.by, open: s.open, round: s.round }),
   computeBotMove: (s, seat) => (s.open ? 'pass' : game.getLegalMoves(s, seat)[0]),
-  handleAbandon: (s) => s,
+  handleAbandon: (s) => (s.void ? { ...s, open: false } : s),
   outcome: (s) => (s.round > 2 ? { winners: ['s0'] } : null),
 };
 
@@ -64,15 +64,16 @@ const wait = (ms: number) => new Promise((done) => setTimeout(done, ms));
 type Heard = { at: number; msg: any };
 let tables = 0;
 
-/** A table where only the seats in `can` could take what s0 puts down. */
-async function table(can: string[], { bots = [] as string[], turnSeconds = undefined as number | undefined, away = [] as string[] } = {}) {
+/** A table where only the seats in `can` could take what s0 puts down. The turn then goes to the seat at `next`. With `void`, a departure calls
+ * the question off. */
+async function table(can: string[], { bots = [] as string[], turnSeconds = undefined as number | undefined, away = [] as string[], next = 0, void: calledOff = false } = {}) {
   const id = `t${++tables}`;
   const ask = async (op: string, body: object = {}) => {
     const res = await mf.dispatchFetch(`http://room/room/${id}/${op}`, { method: 'POST', headers: { 'x-bgc-key': 'key' }, body: JSON.stringify(body) });
     return { status: res.status, body: (await res.json()) as any };
   };
   const seats = ['s0', 's1', 's2', 's3'];
-  await ask('init', { version: 'v', seats, bots, seed: 'x', options: { can: can.join('+') }, ...(turnSeconds ? { turnSeconds } : {}) });
+  await ask('init', { version: 'v', seats, bots, seed: 'x', options: { can: can.join('+'), next, void: calledOff }, ...(turnSeconds ? { turnSeconds } : {}) });
   if (4 - bots.length >= 2) {
     for (const seat of seats.filter((s) => !bots.includes(s))) await ask('seatname', { seat, nickname: `P${seat}` });
   }
@@ -236,4 +237,48 @@ test('the alert goes to a player with a choice alone, and an answer kept by the 
   t.say('s1', 'pass');
   await t.until(() => t.frame('watcher').seq === 2);
   assert.deepEqual(t.frame('watcher').log.at(-1)!.events, [{ type: 'took', seat: 's2' }]);
+});
+
+test('how many had a choice does not show in how the question closes', async () => {
+  // Every player with a choice gives an answer: all three asked at the first table, and two at the second. Then a clock closes it for whoever has not.
+  await same(['s0', 'watcher'], [table(['s1', 's2', 's3']), table(['s2', 's3'])], async (t) => {
+    await t.put();
+    await wait(50);
+    t.mark();
+    for (const s of ['s1', 's2', 's3']) if (t.frame(s).legalMoves.length) t.say(s, 'pass');
+    await t.until(() => t.frame('watcher').seq === 2);
+  });
+  await same(['s0', 'watcher'], [table(['s1', 's2', 's3'], { turnSeconds: 1 }), table(['s2'], { turnSeconds: 1 })], async (t) => {
+    await t.put();
+    t.mark();
+    await t.until(() => t.frame('watcher').seq === 2);
+  });
+});
+
+test('whoever has the turn after a question gets a whole clock and an alert, though they were asked and had no choice', async () => {
+  const t = await table(['s2'], { turnSeconds: 3, away: ['s1'], next: 1 });
+  await t.put();
+  await wait(1200);
+  alerts.length = 0;
+  t.say('s2', 'pass');
+  await t.until(() => t.frame('watcher').seq === 2);
+  const { activeSeats, turnDeadlineMs, serverNowMs } = t.frame('watcher');
+  assert.deepEqual(activeSeats, ['s1']);
+  assert.ok(turnDeadlineMs! - serverNowMs! > 2800, `s1 has ${turnDeadlineMs! - serverNowMs!} of 3000 ms`);
+  await wait(100);
+  assert.deepEqual(alerts.filter((x) => x.kind === 'turn').map((x) => x.seats), [['s1']]);
+});
+
+test('a game that calls the question off when somebody leaves goes on, and its next question closes', async () => {
+  const t = await table([], { void: true });
+  await t.put();
+  await t.until(() => t.frame('watcher').seq === 2); // nobody had a choice
+  const u = await table(['s2'], { void: true });
+  await u.put();
+  assert.equal((await u.ask('leave', { seat: 's3' })).status, 200);
+  await u.until(() => u.frame('s0').seq === 2 && !u.frame('s0').asking);
+  u.open.get('s0').send(JSON.stringify({ t: 'move', move: 'put', clientMoveId: 'again' }));
+  await u.until(() => u.frame('s2').asking === true);
+  u.say('s2', 'pass');
+  await u.until(() => u.frame('watcher').seq === 4);
 });
