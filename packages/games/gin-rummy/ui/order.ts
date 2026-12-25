@@ -7,16 +7,18 @@ export type Held = {
   /** The card last touched, and the turn it was touched in: one from an earlier turn is no longer chosen. */
   chosen: string;
   at: string;
+  /** It was picked up, not pressed: only then does the table hold places to drop it. */
+  lifted: boolean;
   /** The hand and the cards as you laid them, for `own`. */
   hand: number;
   own: string[];
 };
 
-export const NOTHING: Held = { sort: 'melds', chosen: '', at: '', hand: 0, own: [] };
-export const keep = (h: Held): string => [h.sort, h.chosen, h.at, h.hand, h.own.join(',')].join('|');
+export const NOTHING: Held = { sort: 'melds', chosen: '', at: '', lifted: false, hand: 0, own: [] };
+export const keep = (h: Held): string => [h.sort, h.chosen, h.at, h.lifted ? 1 : 0, h.hand, h.own.join(',')].join('|');
 export function held(local: string | null): Held {
-  const [sort, chosen, at, hand, own] = (local ?? keep(NOTHING)).split('|');
-  return { sort: sort as Sort, chosen, at, hand: Number(hand), own: own ? own.split(',') : [] };
+  const [sort, chosen, at, lifted, hand, own] = (local ?? keep(NOTHING)).split('|');
+  return { sort: sort as Sort, chosen, at, lifted: lifted === '1', hand: Number(hand), own: own ? own.split(',') : [] };
 }
 
 /** The next way to sort, for the button that goes round them. */

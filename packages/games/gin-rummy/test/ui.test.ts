@@ -76,7 +76,7 @@ test('every legal move can be pressed or chosen, everything pressed is at least 
           assert.equal(new Set(scene.labels.map((l: any) => l.id)).size, scene.labels.length, where);
           // Pressing each card in turn, the moves on offer come to every legal one.
           const offered = new Set<number>();
-          for (const local of [null, ...scene.items.map((i: any) => i.lifts).filter(Boolean)]) for (const i of draw(frame, narrow, local).items) if (i.moveIndex !== undefined) offered.add(i.moveIndex);
+          for (const local of [null, ...scene.items.map((i: any) => i.select ?? i.lifts).filter(Boolean)]) for (const i of draw(frame, narrow, local).items) if (i.moveIndex !== undefined) offered.add(i.moveIndex);
           assert.deepEqual([...offered].sort((a, b) => a - b), frame.legalMoves.map((_, i) => i), where);
           for (const i of scene.items) if (i.onto) for (const id of i.onto) assert.ok(scene.items.some((x: any) => x.id === id && x.dropTarget), `${where}: ${i.id} onto ${id}`);
           seen.add(v.phase);
@@ -88,10 +88,10 @@ test('a hand lies in melds, by rank, by suit or as its player lays it, and a new
   const hand = ['AC', '2C', '3C', 'KD', '5D', '5H', '5S', '9H', 'KC', '2S'];
   const by = (local: string, cards = hand, no = 0) => arranged(cards, held(local), no).map((x: any) => x.card);
   assert.deepEqual(arranged(hand, held(null), 0).slice(0, 6).map((x: any) => x.meld), [0, 0, 0, 1, 1, 1]);
-  assert.deepEqual(by('rank||||').slice(0, 3), ['AC', '2C', '2S']);
-  assert.deepEqual(by('suit||||').slice(0, 4), ['AC', '2C', '3C', 'KC']);
+  assert.deepEqual(by('rank|||||').slice(0, 3), ['AC', '2C', '2S']);
+  assert.deepEqual(by('suit|||||').slice(0, 4), ['AC', '2C', '3C', 'KC']);
   const own = [...hand].reverse();
-  const mine = keep({ sort: 'own', chosen: '', at: '', hand: 0, own });
+  const mine = keep({ sort: 'own', chosen: '', at: '', lifted: false, hand: 0, own });
   assert.deepEqual(by(mine), own);
   assert.deepEqual(by(mine, [...hand.slice(1), '7H']), [...own.slice(0, -1), '7H']);
   assert.notDeepEqual(by(mine, hand, 1), own, 'a new hand is sorted afresh');
@@ -114,7 +114,7 @@ test('the move log is in plain words, and said aloud without signs', () => {
   const say = (e: object) => [describeEvent(e as GameEvent, names), sayEvent(e as GameEvent, names)];
   assert.deepEqual(say({ type: 'gin-rummy.take', card: '8D' }), ['took Eight of diamonds (8♦)', 'took Eight of diamonds']);
   assert.deepEqual(say({ type: 'gin-rummy.draw' }), ['drew from the stock', 'drew from the stock']);
-  assert.deepEqual(say({ type: 'gin-rummy.drew', card: 'AS' })[0], 'You drew Ace of spades (A♠)');
+  assert.deepEqual(say({ type: 'gin-rummy.drew', card: 'AS' })[0], 'Your new card is Ace of spades (A♠)');
   assert.deepEqual(say({ type: 'gin-rummy.knock', card: 'KS', seat: 's1', gin: false, deadwood: 4 })[1], 'knocked with 4, discarding King of spades');
   assert.deepEqual(say({ type: 'gin-rummy.knock', card: 'KS', seat: 's1', gin: true, deadwood: 0 })[1], 'went gin, discarding King of spades');
   const over = { type: 'gin-rummy.hand-over', hand: 2, how: 'undercut', winner: 's1', points: 28, bonus: 25, scores: { s0: 4, s1: 40 } };

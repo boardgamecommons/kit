@@ -15,7 +15,7 @@ function words(event: GameEvent, names: Record<SeatId, string>, card: (c: string
     case 'gin-rummy.draw':
       return 'drew from the stock';
     case 'gin-rummy.drew':
-      return `You drew ${it()}`;
+      return `Your new card is ${it()}`;
     case 'gin-rummy.discard':
       return `discarded ${it()}`;
     case 'gin-rummy.knock':

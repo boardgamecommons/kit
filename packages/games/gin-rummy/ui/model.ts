@@ -89,8 +89,9 @@ export function model({ frame: f, pending: sent }: ToGame, narrow: boolean, loca
   const playing = mine && !open;
   const discarding = playing && v.phase === 'discard';
   const laying = mine && v.phase === 'layoff';
-  const lifted = h.at === turnKey && v.hand.includes(h.chosen) ? h.chosen : undefined;
-  const chosen = chosenCard && v.hand.includes(chosenCard) ? chosenCard : lifted;
+  const pressed = h.at === turnKey && v.hand.includes(h.chosen) ? h.chosen : undefined;
+  const lifted = h.lifted && pending === null ? pressed : undefined;
+  const chosen = chosenCard && v.hand.includes(chosenCard) ? chosenCard : pressed;
   const sorted = arranged(v.hand, h, v.handNo);
   const showOwn = !(open && (v.result?.hands || v.knock?.seat === own));
   const lay = table.hand(f.seat === null ? v.handSizes[own] : sorted.length);
@@ -148,10 +149,10 @@ export function model({ frame: f, pending: sent }: ToGame, narrow: boolean, loca
 
     if (discarding) {
       // A card is knocked with by letting go of it over the plate or near it.
-      const [knock, { x, y, w, h: tall }]: [Move | undefined, typeof at.plate] = [lifted !== undefined && pending === null ? { kind: 'knock', card: lifted } : undefined, at.plate];
+      const [knock, { x, y, w, h: tall }]: [Move | undefined, typeof at.plate] = [lifted !== undefined ? { kind: 'knock', card: lifted } : undefined, at.plate];
       items.push({ id: 'knock:zone', kind: 'zone', unseen: true, x: x - 10, y: y - 40, w: w + 20, h: tall + 80, rest: { ...at.plate }, label: knock ? `Knock, discarding ${cardShortName(lifted!)}` : '', dropTarget: true, ...(knock && { move: knock as Json, moveIndex: legal(knock) }) });
       // Anywhere above your hand counts as the discards, so a card needs only a short pull. It holds the move while a card is in the hand.
-      const move: Move | undefined = lifted !== undefined && pending === null ? { kind: 'discard', card: lifted } : undefined;
+      const move: Move | undefined = lifted !== undefined ? { kind: 'discard', card: lifted } : undefined;
       items.push({ id: 'discard', kind: 'zone', unseen: true, ...table.cloth(lay, at.pile as unknown as Place), label: move ? `Discard ${cardShortName(lifted!)}` : '', dropTarget: true, ...(move && { move: move as Json, moveIndex: legal(move) }) });
     }
   }
@@ -209,19 +210,18 @@ export function model({ frame: f, pending: sent }: ToGame, narrow: boolean, loca
   // Your hand. You may lay it in any order, at any time.
   if (showOwn && f.seat !== null) {
     const drew = playing && v.phase === 'discard' ? (v.taken ?? f.log.at(-1)?.events.find((e) => e.type === 'gin-rummy.drew')?.card) : undefined;
-    const moving = pending === null ? lifted : undefined;
     const gaps = sorted.map((_, i) => `gap:${i}`);
-    const rest = sorted.map((s) => s.card).filter((c) => c !== moving);
-    // Under the cards, so that a press finds the card.
+    const rest = sorted.map((s) => s.card).filter((c) => c !== lifted);
+    // Under the cards, so that a press finds the card, and a little lower, so that an arrow key does.
     sorted.forEach((s, i) => {
-      const own_ = moving && [...rest.slice(0, i), moving, ...rest.slice(i)];
+      const own_ = lifted && [...rest.slice(0, i), lifted, ...rest.slice(i)];
       items.push({
-        id: gaps[i], kind: 'zone', unseen: true, x: lay[i].x, y: lay[i].y, ...card, label: moving ? `Move ${cardShortName(moving)} to place ${i + 1}` : '', dropTarget: true,
-        ...(own_ && s.card !== moving && { select: keep({ sort: 'own', chosen: '', at: '', hand: v.handNo, own: own_ }) }),
+        id: gaps[i], kind: 'zone', unseen: true, x: lay[i].x, y: lay[i].y + 6, ...card, label: lifted ? `Move ${cardShortName(lifted)} to place ${i + 1}` : '', dropTarget: true,
+        ...(own_ && s.card !== lifted && { select: keep({ sort: 'own', chosen: '', at: '', lifted: false, hand: v.handNo, own: own_ }) }),
       });
     });
     sorted.forEach(({ card: c, meld }, i) => {
-      const lifts = keep({ ...h, chosen: c, at: turnKey });
+      const [select, lifts] = [false, true].map((up) => keep({ ...h, chosen: c, at: turnKey, lifted: up }));
       const melds = laying ? v.knock!.melds.flatMap((m, n) => (extensions(m).includes(c) ? [n] : [])) : [];
       const move: Move | undefined = discarding ? { kind: 'discard', card: c } : laying ? { kind: 'lay', card: c, meld: melds[0] ?? 0 } : undefined;
       const moveIndex = move && legal(move);
@@ -230,7 +230,7 @@ export function model({ frame: f, pending: sent }: ToGame, narrow: boolean, loca
         ...face, id: `hand:${c}`, piece: `card:${c}`, from: 'stock', to: 'stock', ...lay[i], ...card, y: lay[i].y - (c === drew || melds.length ? (narrow ? 8 : 16) : 0),
         card: c, shade: laying && !melds.length,
         ...(meld >= 0 && !laying && { join: !near(i - 1) ? ('left' as const) : near(i + 1) ? ('inner' as const) : ('right' as const), tone: meld % 2 }),
-        ...(move && { move: move as Json, moveIndex, select: lifts }),
+        ...(move && { move: move as Json, moveIndex, select }),
         lifts,
         about: discarding ? 'Your rival may take it.' : 'A card fits a set of its rank, or either end of a run.',
         draggable: true,
@@ -244,7 +244,7 @@ export function model({ frame: f, pending: sent }: ToGame, narrow: boolean, loca
     });
     const sort = NEXT[h.sort === 'own' && h.hand !== v.handNo ? 'melds' : h.sort];
     const now = h.sort === 'own' && h.hand !== v.handNo ? 'melds' : h.sort;
-    items.push({ id: 'sort', kind: 'plate', ...at.sort, raise: 0, stuff: 'wood', select: keep({ ...h, sort, chosen: '', at: '' }), label: `${SORT[now]}: your cards lie ${SORTED[now]}. Sort ${SORTED[sort]}` });
+    items.push({ id: 'sort', kind: 'plate', ...at.sort, raise: 0, stuff: 'wood', select: keep({ ...h, sort, chosen: '', at: '', lifted: false }), label: `${SORT[now]}: your cards lie ${SORTED[now]}. Sort ${SORTED[sort]}` });
     labels.push({ id: 'sort', x: at.sort.x + at.sort.w / 2, y: at.sort.y + at.sort.h / 2, text: SORT[now], size: narrow ? 16 : 24, within: { w: at.sort.w - 10, h: at.sort.h * 0.7 }, look: 'strong', colour: INK });
   } else if (showOwn) lay.forEach((l, i) => items.push({ id: `back:${i}`, kind: 'taken', ...l, ...card, tricks: 1, label: '' }));
 
