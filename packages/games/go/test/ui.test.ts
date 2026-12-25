@@ -125,8 +125,9 @@ test('the stones are told apart, and the lines from the board, in every theme', 
 });
 
 test('No empty point is ever shared by touching it, on either turn', async () => {
-  const { told, looked, shared } = await touched({ game, players: 2, seed: 'touch-1', model, touch, secret: (i) => i.id.startsWith('point:') && !(i as any).stone, moves: 40 });
+  const { told, looked, shared, unread } = await touched({ game, players: 2, seed: 'touch-1', model, touch, secret: (i) => i.id.startsWith('point:') && !(i as any).stone, moves: 40 });
   assert.deepEqual(told.slice(0, 5), []);
+  assert.deepEqual([...unread], [], 'a room passes on every name');
   assert.ok(looked > 1000, `only ${looked} things pressed`);
   assert.deepEqual([...shared].sort(), ['seat', 'stone']);
 });

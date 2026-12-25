@@ -1,6 +1,7 @@
 // Spades' look: the Kit's ivory cards on midnight blue baize, with a brass or a steel plate for each pair and bone tiles to bid with.
 import { cardArt, cardBack, outline, tile, type G, type Paint, type TableArt } from '@boardgamecommons/presentation';
-import { signed, type SpadesScene } from './model.ts';
+import { TEAMS } from '../src/score.ts';
+import { signed, type Pair, type SpadesScene } from './model.ts';
 
 const back = (g: G, w: number, h: number, p: Paint) => cardBack(g, w, h, { colour: '#23375f' }, p);
 
@@ -22,6 +23,6 @@ export const art: TableArt<SpadesScene> = {
   moments(next, prev, fx) {
     if (next.taken && !prev.taken) fx.ring(`trick:${next.taken}`, { radius: next.card.h * 0.8 });
     if (next.scored && next.scored.hand !== prev.scored?.hand)
-      for (const [pair, points] of Object.entries(next.scored.points)) fx.rise(`pair:${pair}`, signed(points), { colour: points < 0 ? '#ffb3b3' : '#fff6dd', size: next.card.w * 0.4 });
+      for (const [pair, points] of Object.entries(next.scored.points)) fx.rise(`pair:${TEAMS.indexOf(pair as Pair)}`, signed(points), { colour: points < 0 ? '#ffb3b3' : '#fff6dd', size: next.card.w * 0.4 });
   },
 };

@@ -62,9 +62,8 @@ animation code and no PixiJS code.
 - Lay hands out with `handLayout`, boards with `hexLayout`.
 - **A card game for three to seven** starts from `cardTable(narrow, { players, auction, open })` with `trickItems` and `cardArt`. From five up the
   cards of a trick are smaller than your own: set the Scene's `card` to the table's `played`. `turned` is the place of a card turned up for trumps, and
-  `auction` and `open` are for three or four. `bidBox` lays out an
-  auction, up to seven bids across and five down, `wonBid` keeps the winning bid by its bidder, `kittyItem` is the kitty face down, and `openHand` a
-  hand laid face up. In a doubled pack, name the cards of a hand with `copies` and give `trickItems` its `left`. `pairPlates` puts two pairs' scores
+  `auction` and `open` are for three or four. `bidBox` lays out an auction, up to seven bids across and five down (`note` prints what a bid is
+  worth under it), `wonBid` keeps the winning bid by its bidder, `kittyItem` is the kitty face down, and `openHand` a hand laid face up. In a doubled pack, name the cards of a hand with `copies` and give `trickItems` its `left`. `pairPlates` puts two pairs' scores
   in the corners. When the last trick deals the next hand, show that trick from the log first, as `packages/games/euchre/ui/hold.ts` does.
 - Words in a colour of their own on the bare table take `tone`, not `colour`: high contrast then draws them in the page's ink.
 - Words printed on a piece take the piece's `id`, so they go with it when it is dragged. On a small one they also take `within`, the
@@ -110,8 +109,9 @@ animation code and no PixiJS code.
 Give `mount()` a `touch(scene, frame)` and a finger on the bare table shows as a hand on every other screen: a tap knocks, a hold points and a
 wiggle waves. Make it with `sceneTouch`, which needs each player's place, the bare table as an ellipse, and `name(item)`.
 
-- **`name` is what keeps secrets.** Name only an item that everyone at the table sees, the same on every screen: a kind, then a number, a
-  place or a seat, such as `trick:s1`. Return `undefined` for the rest, such as a card in the hand. What a player can choose now is
+- **`name` is what keeps secrets.** Name only an item that everyone at the table sees, the same on every screen: a kind, then a number of
+  up to two digits, a place or a seat, such as `pair:0`, `cell:6,-3` or `trick:s1`. A room drops a name of any other shape, such as
+  `pair:Gold`, and nobody is shown the touch. Return `undefined` for the rest, such as a card in the hand. What a player can choose now is
   never sent, named or not.
 - Leave out an empty place where a finger would show what the player is thinking of.
 - `fixed: true` says the board lies the same way up for everyone. Without it, a place is turned to each player's own side.
