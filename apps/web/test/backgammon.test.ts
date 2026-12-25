@@ -9,7 +9,8 @@ import { browser, confirmMove, createTable, push, root, waitSeq, withStack, wait
 type At = readonly [number, number];
 const seqOf = async (page: Page) => Number(await page.locator('[data-testid=seat-view]').getAttribute('data-seq'));
 /** The status in full. A phone shows it in two places, and keeps the whole of it here for a screen reader. */
-const status = (page: Page) => page.locator('[data-testid=seated]').evaluate((h) => (h.querySelector('.banner-text > .btn-word') ?? h).textContent);
+const WHOLE = '[data-testid=seated] .banner-text > .btn-word, [data-testid=seated]:not(:has(.banner-text > .btn-word))';
+const status = (page: Page) => page.locator(WHOLE).textContent();
 
 async function sit(b: Browser, joinUrl: string, options: object) {
   const page = await b.newPage(options);
@@ -31,7 +32,8 @@ async function sit(b: Browser, joinUrl: string, options: object) {
   const step = async (act: () => Promise<unknown>) => {
     const before = await status(page);
     await act();
-    await page.waitForFunction((was) => document.querySelector('[data-testid=seated]')?.textContent !== was, before);
+    // The same words that `status` reads. The whole heading says more than those on a phone, so it was never what it had been.
+    await page.waitForFunction(([whole, was]) => ![null, was].includes(document.querySelector(whole!)?.textContent ?? null), [WHOLE, before]);
     if (!/left to play/.test((await status(page))!)) await page.locator('[data-testid=confirm-move]:enabled').waitFor();
   };
   return { page, game, middle, open, goes, confirms, step };

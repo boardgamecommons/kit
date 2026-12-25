@@ -1,0 +1,199 @@
+{
+  "seats": 2,
+  "you": "s0",
+  "seed": "learn-xiangqi",
+  "steps": [
+    {
+      "text": "You are Red, who moves first. You win by trapping the black general, 將. Pieces stand where lines cross, not in the squares. A horse, 傌, goes one point along a line, then one diagonally outward. Move this one out.",
+      "point": [
+        "point:b1",
+        "point:c3"
+      ],
+      "moves": [
+        {
+          "kind": "move",
+          "from": "b1",
+          "to": "c3"
+        }
+      ],
+      "instead": "Bring out the horse on your left first: one point up, then one diagonally to the right."
+    },
+    {
+      "others": [
+        {
+          "seat": "s1",
+          "move": {
+            "kind": "move",
+            "from": "b8",
+            "to": "b4"
+          }
+        }
+      ],
+      "text": "Black advanced a cannon. A chariot, 俥, goes any distance along a line, and is your strongest piece. Your horse has made room for this one. Move it one point across.",
+      "point": [
+        "point:a1",
+        "point:b1"
+      ],
+      "moves": [
+        {
+          "kind": "move",
+          "from": "a1",
+          "to": "b1"
+        }
+      ],
+      "instead": "Move the chariot in the corner one point to the right, where the horse was."
+    },
+    {
+      "others": [
+        {
+          "seat": "s1",
+          "move": {
+            "kind": "move",
+            "from": "a7",
+            "to": "a6"
+          }
+        }
+      ],
+      "text": "A soldier, 兵, steps one point forward. Across the river it may also step sideways, but it never goes back. Move this one forward.",
+      "point": [
+        "point:g4",
+        "point:g5"
+      ],
+      "moves": [
+        {
+          "kind": "move",
+          "from": "g4",
+          "to": "g5"
+        }
+      ],
+      "instead": "Push the soldier that is marked, one point forward."
+    },
+    {
+      "others": [
+        {
+          "seat": "s1",
+          "move": {
+            "kind": "move",
+            "from": "i7",
+            "to": "i6"
+          }
+        }
+      ],
+      "text": "Your cannons, 炮, move like chariots. Bring this one to the middle, in line with the black general.",
+      "point": [
+        "point:h3",
+        "point:e3"
+      ],
+      "moves": [
+        {
+          "kind": "move",
+          "from": "h3",
+          "to": "e3"
+        }
+      ],
+      "instead": "Slide the cannon on the right along its row to the middle."
+    },
+    {
+      "others": [
+        {
+          "seat": "s1",
+          "move": {
+            "kind": "move",
+            "from": "i6",
+            "to": "i5"
+          }
+        }
+      ],
+      "text": "A cannon takes in its own way: it has to jump over exactly one piece, yours or theirs. Your own soldier is in between here. Jump it, and take the black soldier.",
+      "point": [
+        "point:e3",
+        "point:e4",
+        "point:e7"
+      ],
+      "moves": [
+        {
+          "kind": "move",
+          "from": "e3",
+          "to": "e7"
+        }
+      ],
+      "instead": "Use the cannon in the middle: it jumps your soldier and lands on the black one."
+    },
+    {
+      "others": [
+        {
+          "seat": "s1",
+          "move": {
+            "kind": "move",
+            "from": "h8",
+            "to": "b8"
+          }
+        }
+      ],
+      "text": "Your other cannon can jump too. The black cannon in front of it is the one piece in between. Take the one behind.",
+      "point": [
+        "point:b3",
+        "point:b4",
+        "point:b8"
+      ],
+      "moves": [
+        {
+          "kind": "move",
+          "from": "b3",
+          "to": "b8"
+        }
+      ],
+      "instead": "Take with the cannon on the left: it jumps the first black cannon and lands on the second."
+    },
+    {
+      "others": [
+        {
+          "seat": "s1",
+          "move": {
+            "kind": "move",
+            "from": "a10",
+            "to": "a7"
+          }
+        }
+      ],
+      "text": "Now look at the middle. If a second cannon stood in front of your first, the first could jump it and take the general.",
+      "point": [
+        "point:e7",
+        "point:e8",
+        "point:e10"
+      ]
+    },
+    {
+      "text": "Slide your cannon across to the middle.",
+      "point": [
+        "point:b8",
+        "point:e8"
+      ],
+      "moves": [
+        {
+          "kind": "move",
+          "from": "b8",
+          "to": "e8"
+        }
+      ],
+      "instead": "Move the cannon on the left along its row, to stand between your other cannon and the general."
+    },
+    {
+      "text": "Checkmate: you win. The general can’t step away from the line, and a piece put in between gives the front cannon something to jump.",
+      "point": [
+        "point:e10",
+        "point:e8",
+        "point:e7"
+      ]
+    },
+    {
+      "text": "A general, 帥, stays in the palace, the square with crossed lines. So do the advisors, 仕, who step diagonally. The two generals may never face each other along a file with nothing between them."
+    },
+    {
+      "text": "An elephant, 相, goes exactly two points diagonally, and never crosses the river. A piece in the middle of its step blocks it. A horse is blocked too, by a piece on the first point of its move."
+    },
+    {
+      "text": "One last rule: you can’t repeat your way out of trouble. If the same position comes up three times because you kept giving check, you lose."
+    }
+  ]
+}

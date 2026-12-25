@@ -1,0 +1,195 @@
+{
+  "seats": 2,
+  "you": "s0",
+  "seed": "learn-shogi",
+  "steps": [
+    {
+      "text": "You win by trapping the other king. Your pieces point away from you, and theirs point at you. A pawn steps one square straight ahead. Move the pawn on 7g to 7f.",
+      "point": [
+        "square:7g",
+        "square:7f"
+      ],
+      "moves": [
+        {
+          "kind": "move",
+          "from": "7g",
+          "to": "7f"
+        }
+      ],
+      "instead": "That is a fair first move too, but this lesson opens the way for your bishop: 7g to 7f."
+    },
+    {
+      "others": [
+        {
+          "seat": "s1",
+          "move": {
+            "kind": "move",
+            "from": "3c",
+            "to": "3d"
+          }
+        }
+      ],
+      "text": "Your bishop slides along diagonals, and its way is clear right across the board. Take their bishop: move yours from 8h to 2b, and promote it.",
+      "point": [
+        "square:8h",
+        "square:2b",
+        "choice:promote"
+      ],
+      "moves": [
+        {
+          "kind": "move",
+          "from": "8h",
+          "to": "2b",
+          "promote": true
+        }
+      ],
+      "instead": "Take the bishop on 2b with yours, and choose the promoted side."
+    },
+    {
+      "text": "Two things happened. A piece that moves into, out of or within the far three ranks may be promoted: your bishop is a horse now, and also steps one square straight. And the bishop you took is yours, in your hand.",
+      "point": [
+        "square:2b",
+        "hand:bishop"
+      ]
+    },
+    {
+      "others": [
+        {
+          "seat": "s1",
+          "move": {
+            "kind": "move",
+            "from": "6a",
+            "to": "7b"
+          }
+        }
+      ],
+      "text": "They left your horse alone. Step it straight ahead, from 2b to 2a, to take the knight.",
+      "point": [
+        "square:2b",
+        "square:2a"
+      ],
+      "moves": [
+        {
+          "kind": "move",
+          "from": "2b",
+          "to": "2a"
+        }
+      ],
+      "instead": "Take the knight on 2a with your horse."
+    },
+    {
+      "others": [
+        {
+          "seat": "s1",
+          "move": {
+            "kind": "move",
+            "from": "5c",
+            "to": "5d"
+          }
+        }
+      ],
+      "text": "Instead of moving, you may drop a piece from your hand on any empty square. Drop the bishop on 3c. It attacks the king on 5a at once, which is check.",
+      "point": [
+        "hand:bishop",
+        "square:3c"
+      ],
+      "moves": [
+        {
+          "kind": "drop",
+          "man": "bishop",
+          "to": "3c"
+        }
+      ],
+      "instead": "Pick up the bishop in your hand and drop it on 3c."
+    },
+    {
+      "others": [
+        {
+          "seat": "s1",
+          "move": {
+            "kind": "move",
+            "from": "5a",
+            "to": "6a"
+          }
+        }
+      ],
+      "text": "The king stepped away. A knight jumps two squares ahead and one to the side, and only ahead. Dropped on 5c, it attacks the king on 6a and the gold on 4a.",
+      "point": [
+        "hand:knight",
+        "square:5c"
+      ],
+      "moves": [
+        {
+          "kind": "drop",
+          "man": "knight",
+          "to": "5c"
+        }
+      ],
+      "instead": "Drop the knight from your hand on 5c."
+    },
+    {
+      "others": [
+        {
+          "seat": "s1",
+          "move": {
+            "kind": "move",
+            "from": "6a",
+            "to": "5b"
+          }
+        }
+      ],
+      "text": "Take the gold on 4a with the knight. It could never move again from the last rank, so there it has to be promoted. It moves like a gold from now on.",
+      "point": [
+        "square:5c",
+        "square:4a"
+      ],
+      "moves": [
+        {
+          "kind": "move",
+          "from": "5c",
+          "to": "4a",
+          "promote": true
+        }
+      ],
+      "instead": "Jump the knight from 5c to 4a, and take the gold."
+    },
+    {
+      "others": [
+        {
+          "seat": "s1",
+          "move": {
+            "kind": "move",
+            "from": "5b",
+            "to": "4a"
+          }
+        }
+      ],
+      "text": "The king took it, but you have a gold in hand. A gold steps one square any way except diagonally back. Drop it on 5a, right beside the king, where your bishop guards it.",
+      "point": [
+        "hand:gold",
+        "square:5a",
+        "square:3c"
+      ],
+      "moves": [
+        {
+          "kind": "drop",
+          "man": "gold",
+          "to": "5a"
+        }
+      ],
+      "instead": "Drop the gold from your hand on 5a."
+    },
+    {
+      "text": "Checkmate: you win. The king can’t take the gold, because the bishop guards it. Your gold, your bishop and your horse cover every square it could step to.",
+      "point": [
+        "square:4a",
+        "square:5a",
+        "square:3c",
+        "square:2a"
+      ]
+    },
+    {
+      "text": "Pawns have two rules of their own when they are dropped. Never drop one on a file where you already have a pawn that isn’t promoted, and never drop one to give checkmate."
+    }
+  ]
+}

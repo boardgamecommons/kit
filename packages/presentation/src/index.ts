@@ -19,6 +19,8 @@ export * from './choose.ts';
 export * from './shown.ts';
 export * from './steps.ts';
 export * from './men.ts';
+export * from './shogi.ts';
+export * from './xiangqi.ts';
 export * from './mahjong.ts';
 export * from './dominoes.ts';
 export * from './chips.ts';

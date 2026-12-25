@@ -12,6 +12,8 @@ test('a credited file passes, by name or by pattern', () => {
   assert.deepEqual(check([at('card-1.wav'), at('card-2.wav')], row(at('card-*.wav'))), []);
 });
 
+test('outlines kept in code may have a row too', () => assert.deepEqual(check([at('faces/shogi.ts')], row(at('faces/shogi.ts'))), []));
+
 test('a picture or sound without a row fails, in the Kit and in a game', () => {
   assert.match(check([at('a.wav')])[0], /a\.wav has no row/);
   assert.match(check(['packages/games/chess/assets/king.webp'])[0], /king\.webp has no row/);

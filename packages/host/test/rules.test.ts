@@ -169,7 +169,7 @@ const pool = createSandboxPool({ size: 1 });
 after(() => pool.close());
 const SLOW = new Set(['setup', 'bot']);
 
-for (const [name, seats] of [['hearts', 4], ['hex', 2], ['terraces', 2], ['go', 2], ['reversi', 2], ['chess', 2], ['draughts', 2], ['backgammon', 2], ['spades', 4], ['cribbage', 2], ['loaded-words', 10], ['euchre', 4], ['five-hundred', 4], ['crokinole', 2], ['dominoes', 4], ['oh-hell', 7]] as const) {
+for (const [name, seats] of [['hearts', 4], ['hex', 2], ['terraces', 2], ['go', 2], ['reversi', 2], ['chess', 2], ['xiangqi', 2], ['shogi', 2], ['draughts', 2], ['backgammon', 2], ['spades', 4], ['cribbage', 2], ['loaded-words', 10], ['euchre', 4], ['five-hundred', 4], ['crokinole', 2], ['dominoes', 4], ['oh-hell', 7], ['bridge', 4], ['millrace', 4], ['gin-rummy', 2]] as const) {
   test(`${name} answers every call the same on both hosts`, async () => {
     const rules = Buffer.from((await bundleGame(join(root, 'packages/games', name))).files['rules.js']).toString();
     const recorded: { call: RealmCall; value: string }[] = [];
@@ -241,6 +241,64 @@ test('Chess stays inside its limits with 218 moves to choose from, and on Hard i
   console.log(`218 moves: a view used ${view.ms.toFixed(1)} and a move ${Math.max(...played.map((r) => r.ms)).toFixed(1)} of 25 ms; Hard used at most ${Math.max(...thought.map((r) => r.ms)).toFixed(0)} of 1000 ms`);
 });
 
+test('Shogi stays inside its limits with 593 moves to choose from, and on Hard in the busiest positions', async () => {
+  const bundled = Buffer.from((await bundleGame(join(root, 'packages/games/shogi'))).files['rules.js']).toString();
+  /** A state from a position in SFEN. Every piece is named by its place in the list, which is all the rules need. */
+  const at = (sfen: string) => {
+    const [rows, turn, held] = sfen.split(' ');
+    let n = 0;
+    const named = (man: string) => `${man}${(n % 9) + 1}${'abcdefghi'[Math.floor(n++ / 9)]}`;
+    const board = [...rows.replaceAll('/', '').matchAll(/\d|\+?[a-zA-Z]/g)].flatMap(([t]) => (/\d/.test(t) ? Array(Number(t)).fill(null) : [named(t)]));
+    const hands: string[][] = [[], []];
+    for (const [, count, letter] of held.matchAll(/(\d*)([a-zA-Z])/g)) for (let k = 0; k < Number(count || 1); k++) hands[letter > 'Z' ? 1 : 0].push(named(letter));
+    const side = Number(turn === 'w');
+    return { seat: `s${side}`, state: { signs: 'characters', board, hands, seats: ['s0', 's1'], toMove: `s${side}`, ply: 200 + side, positions: Array.from({ length: 201 + side }, (_, i) => i + 9e15), checks: '0'.repeat(201 + side), end: null } };
+  };
+  const ask = (where: object, op: string, args: object = {}): RealmCall => ({ digest: 'shogi', bundle: bundled, op, argsJson: JSON.stringify({ rngSeed: 'x', ...where, ...args }), cpuMs: op === 'bot' ? 1000 : 25 });
+  // The most moves any position is known to have.
+  const most = at('R8/2K1S1SSk/4B4/9/9/9/9/9/1L1L1L3 b RBGSNLP3g3n17p 1');
+  const [, view] = await calls([{ ...ask(most, 'status'), cpuMs: 1000 }, ask(most, 'view')]);
+  assert.ok(view.outcome.ok, JSON.stringify(view.outcome));
+  const { legalMoves } = JSON.parse(view.outcome.value);
+  assert.equal(legalMoves.filter((m: any) => m.kind !== 'resign').length, 593);
+  const played = await calls([legalMoves[0], legalMoves[592]].map((move) => ask(most, 'apply', { move })));
+  const busy = [
+    most, at('lnsgkgsnl/1r5b1/ppppppppp/9/9/9/PPPPPPPPP/1B5R1/LNSGKGSNL b - 1'), at('l6nl/5+P1gk/2np1S3/p1p4Pp/3P2Sp1/1PPb2P1P/P5GS1/R8/LN4bKL w RGgsn5p 1'),
+    at('ln1gk1snl/1r1s1gb2/p1pppp1pp/1p4p2/9/2P6/PPSPPPP1P/1BG4R1/LN2KGSNL b Pp 1'), at('4k4/9/4p4/9/9/9/4P4/9/4K4 b 2R2B4G4S4N4L16P 1'),
+  ];
+  const thought = await calls(busy.map((where) => ask(where, 'bot', { difficulty: 'hard' })));
+  for (const r of [...played, ...thought]) assert.ok(r.outcome.ok, JSON.stringify(r.outcome).slice(0, 300));
+  console.log(`593 moves: a view used ${view.ms.toFixed(1)} and a move ${Math.max(...played.map((r) => r.ms)).toFixed(1)} of 25 ms; Hard used ${thought.map((r) => r.ms.toFixed(0)).join(', ')} of 1000 ms`);
+});
+
+test('Chinese Chess stays inside its limits in the fullest positions, with a history that repeats, and on Hard in the busiest', async () => {
+  const bundled = Buffer.from((await bundleGame(join(root, 'packages/games/xiangqi'))).files['rules.js']).toString();
+  const { default: game } = await import('../../games/xiangqi/src/index.ts');
+  const { fromFen } = await import('../../games/xiangqi/src/board.ts');
+  const seats = ['s0', 's1'];
+  /** `ply` moves in, with a long history behind it. */
+  const at = (fen: string, ply = 100) => {
+    let n = 0;
+    const cells = [...fen.split(' ')[0].replaceAll('/', '').replace(/\d/g, (d) => '.'.repeat(Number(d)))].map((c) => (n++, c === '.' ? null : `${c}${'abcdefghi'[(n - 1) % 9]}${10 - Math.floor((n - 1) / 9)}`));
+    // Eight of the moves lead to a position that has come up often already, so each has to be judged.
+    const b = fromFen(fen);
+    const again = b.legal().filter((m) => !b.at[m >> 8]).slice(0, 8).map((m) => (b.play(m), [b.key, b.back()][0]));
+    const positions = Array.from({ length: 99 }, (_, i) => (i % 2 ? again[(i >> 1) % 8]! : i + 9e15));
+    return { ...(game.setup({ seats, rng: createRng('at') }) as object), board: { w: 9, h: 10, cells }, ply, quiet: 98, positions, did: positions.map((_, i) => (i % 2 ? 'ra10 hb10' : '')) };
+  };
+  const ask = (state: object, op: string, args: object = {}): RealmCall => ({ digest: 'xiangqi', bundle: bundled, op, argsJson: JSON.stringify({ state, seat: 's0', rngSeed: 'x', ...args }), cpuMs: op === 'bot' ? 1000 : 25 });
+  // Every man still on the board, and out in the open, where they have the most to do.
+  const full = ['rheagaehr/9/1c5c1/s1s1s1s1s/9/9/S1S1S1S1S/1C5C1/9/RHEAGAEHR w', '2e1gae2/4a4/1ch1c1h2/s1s1s1s1s/r7r/2S3S2/S3S3S/1C1CH1H2/4A4/R1E1GAE1R w', '3ag4/4a4/4e4/2R2R3/2H1S1H2/2C1C4/2r2r3/2h1s1h2/2c1c4/3AGA3 w'].map((f) => at(f));
+  const [, ...views] = await calls([{ ...ask(full[0], 'status'), cpuMs: 1000 }, ...full.map((s) => ask(s, 'view'))]);
+  for (const v of views) assert.ok(v.outcome.ok, JSON.stringify(v.outcome).slice(0, 300));
+  const moves = views.map((v) => JSON.parse((v.outcome as { value: string }).value).legalMoves.filter((m: any) => m.kind === 'move'));
+  const played = await calls(full.flatMap((s, i) => [0, moves[i].length >> 1, moves[i].length - 1].map((k) => ask(s, 'apply', { move: moves[i][k] }))));
+  const thought = await calls(full.map((s) => ask({ ...s, quiet: 0, positions: s.positions.slice(-1), did: [''] }, 'bot', { difficulty: 'hard' })));
+  for (const r of [...played, ...thought]) assert.ok(r.outcome.ok, JSON.stringify(r.outcome).slice(0, 300));
+  const most = (list: { ms: number }[]) => Math.max(...list.map((r) => r.ms));
+  console.log(`${moves.map((m) => m.length).join(', ')} moves: a view used ${most(views).toFixed(1)} and a move ${most(played).toFixed(1)} of 25 ms; Hard used ${thought.map((r) => r.ms.toFixed(0)).join(', ')} of 1000 ms`);
+});
+
 test('the hard Dominoes bot thinks well inside the hosted limit with every set, and the longest hand has time to be shown', async () => {
   const rules = Buffer.from((await bundleGame(join(root, 'packages/games/dominoes'))).files['rules.js']).toString();
   const { default: game } = await import('../../games/dominoes/src/index.ts');
@@ -266,6 +324,51 @@ test('the hard Dominoes bot thinks well inside the hosted limit with every set, 
   const most = (op: string) => Math.max(...results.filter((_, i) => i > 1 && list[i].op === op).map((r) => r.ms));
   console.log(`the hard Dominoes bot used ${most('bot').toFixed(0)} of 1000 ms at most, a view ${most('view').toFixed(1)} of 25`);
   assert.ok(most('bot') < 700 && most('view') < 10);
+});
+
+test('Gin rummy has time for the hands with the most ways to meld, and Hard thinks well inside the hosted limit', async () => {
+  const rules = Buffer.from((await bundleGame(join(root, 'packages/games/gin-rummy'))).files['rules.js']).toString();
+  const { default: game } = await import('../../games/gin-rummy/src/index.ts');
+  const list: RealmCall[] = [];
+  const ask = (op: string, args: object) => list.push({ digest: 'gin-rummy-hard', bundle: rules, op, argsJson: JSON.stringify({ rngSeed: 'x', ...args }), cpuMs: op === 'bot' ? 1000 : 25 });
+  // One long run, blocks where sets and runs fight over the same cards, and whole hands as they are played.
+  const HANDS = ['AC 2C 3C 4C 5C 6C 7C 8C 9C 10C JC', '3C 3D 3H 3S 4C 4D 4H 4S 5C 5D 5H', 'AC AD AH 2C 2D 2H 3C 3D 3H 4C 4D', 'AC AD AH AS 2C 2D 2H 2S 3C 3D KS'].map((h) => h.split(' '));
+  const base = game.setup({ seats: ['s0', 's1'], rng: createRng('cost') });
+  ask('status', { state: base });
+  for (const mine of HANDS) {
+    const rest = Object.values(base.zones).flat().filter((c) => !mine.includes(c));
+    // The other player's hand has as many ways as this one where the pack allows.
+    const theirs = rest.sort((a, b) => parseInt(a) - parseInt(b) || a.localeCompare(b)).slice(0, 10);
+    const [pile, stock] = [rest.slice(10, 13), rest.slice(13)];
+    const turns = [{ seat: 's1', offered: null, took: false, threw: pile[0] }];
+    const held = { ...base, phase: 'discard' as const, turn: 's0', turns, zones: { ...base.zones, 'hand:s0': mine, 'hand:s1': theirs, pile, stock } };
+    const waiting = { ...held, phase: 'draw' as const, zones: { ...held.zones, 'hand:s0': mine.slice(0, 10), stock: [...stock, mine[10]] } };
+    for (const state of [held, waiting]) {
+      ask('view', { state, seat: 's0' });
+      ask('bot', { state, seat: 's0', difficulty: 'hard' });
+    }
+    for (const card of [mine[0], mine[10]]) {
+      ask('apply', { state: held, seat: 's0', move: { kind: 'knock', card } });
+      const res = game.applyMove(held, 's0', { kind: 'knock', card }, createRng('x'));
+      if (res.ok && res.state.phase === 'layoff') {
+        ask('bot', { state: res.state, seat: 's1', difficulty: 'hard' });
+        ask('apply', { state: res.state, seat: 's1', move: { kind: 'done' } });
+      }
+    }
+  }
+  for (let k = 0, state = base, rng = createRng('cost'); k < 80 && !game.outcome(state); k++) {
+    const seat = game.activeSeats(state)[0];
+    if (game.getLegalMoves(state, seat).length > 1) ask('bot', { state, seat, difficulty: 'hard' });
+    ask('view', { state, seat });
+    const res = game.applyMove(state, seat, game.computeBotMove(state, seat, rng, 'normal'), rng);
+    assert.ok(res.ok);
+    state = res.state;
+  }
+  const results = await calls(list);
+  results.forEach((r, i) => assert.ok(r.outcome.ok, `${list[i].op}: ${JSON.stringify(r.outcome).slice(0, 200)}`));
+  const most = (op: string) => Math.max(...results.filter((_, i) => i > 1 && list[i].op === op).map((r) => r.ms));
+  console.log(`the hard Gin rummy bot used ${most('bot').toFixed(0)} of 1000 ms at most, a view ${most('view').toFixed(1)} and a move ${most('apply').toFixed(1)} of 25`);
+  assert.ok(most('bot') < 700 && most('view') < 12 && most('apply') < 12);
 });
 
 test('no roll of Backgammon has more ways to play it than the hosted limit has time for', async () => {

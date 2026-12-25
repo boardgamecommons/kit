@@ -99,9 +99,16 @@ export function draughtsman(g: G, w: number, h: number, o: { crowned?: boolean; 
  * would take there, and a king in check. */
 export type SquareMark = 'from' | 'to' | 'held' | 'go' | 'take' | 'check';
 
-/** Marks a square, painted from (0, 0). Each mark has a shape of its own and never leans on colour. */
-export function squareMark(g: G, w: number, h: number, mark: SquareMark, p: Paint): void {
+/** Marks a square, painted from (0, 0). Each mark has a shape of its own and never leans on colour. `round` is for a board whose men stand on
+ * crossings, where there is no square to mark. */
+export function squareMark(g: G, w: number, h: number, mark: SquareMark, p: Paint, round = false): void {
   const u = w / 100;
+  /** The edge of the place, so far in. */
+  const edge = (inset: number) => {
+    g.beginPath();
+    if (round) g.arc(w / 2, h / 2, w / 2 - inset * u, 0, Math.PI * 2);
+    else g.rect(inset * u, inset * u, w - inset * 2 * u, h - inset * 2 * u);
+  };
   const line = (width: number, colour: string) => {
     if (p.contrast) {
       [g.lineWidth, g.strokeStyle] = [(width + 6) * u, HC_MARK.halo];
@@ -134,8 +141,7 @@ export function squareMark(g: G, w: number, h: number, mark: SquareMark, p: Pain
     corners(7, 22);
     line(7, p.contrast ? HC_MARK.legal : '#fff3c9');
   } else if (mark === 'held') {
-    g.beginPath();
-    g.rect(4 * u, 4 * u, w - 8 * u, h - 8 * u);
+    edge(4);
     g.fillStyle = p.contrast ? 'transparent' : 'rgba(255, 207, 92, 0.45)';
     g.fill();
     line(6, p.contrast ? HC_MARK.chosen : '#ffcf5c');
@@ -145,22 +151,22 @@ export function squareMark(g: G, w: number, h: number, mark: SquareMark, p: Pain
       glow.addColorStop(0, 'rgba(214, 40, 40, 0.95)');
       glow.addColorStop(1, 'rgba(214, 40, 40, 0.25)');
       g.fillStyle = glow;
-      g.fillRect(0, 0, w, h);
+      edge(0);
+      g.fill();
     }
-    for (const inset of [5, 15]) {
-      g.beginPath();
-      g.rect(inset * u, inset * u, w - inset * 2 * u, h - inset * 2 * u);
+    for (const inset of round ? [2, 8] : [5, 15]) {
+      edge(inset);
       line(4, p.contrast ? HC_MARK.chosen : '#ffd9d0');
     }
   } else {
     if (!p.contrast) {
       g.fillStyle = mark === 'to' ? 'rgba(120, 190, 140, 0.5)' : 'rgba(120, 190, 140, 0.3)';
-      g.fillRect(0, 0, w, h);
+      edge(0);
+      g.fill();
     }
     // Where it came from is dashed: the square is empty now.
     if (mark === 'from') g.setLineDash([9 * u, 11 * u]);
-    g.beginPath();
-    g.rect(4 * u, 4 * u, w - 8 * u, h - 8 * u);
+    edge(4);
     line(4, p.contrast ? HC_MARK.legal : '#d5f0dc');
   }
   g.restore();

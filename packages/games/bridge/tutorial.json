@@ -1,0 +1,89 @@
+{
+  "seats": 4,
+  "seed": "learn-bridge-621",
+  "steps": [
+    {
+      "text": "Bridge is played in pairs. Bot 2, across from you, is your partner, and you two are North–South. First you bid for a number of tricks, then you try to take them.",
+      "point": ["seat:s2", "pair:0"]
+    },
+    {
+      "text": "Count 4 for an Ace, 3 for a King, 2 for a Queen and 1 for a Jack. You have 17 points, and about 12 are enough to open. Name your long suit: bid 1 heart. It promises six tricks and one more.",
+      "others": [
+        { "seat": "s2", "move": { "kind": "call", "call": "pass" } },
+        { "seat": "s3", "move": { "kind": "call", "call": "pass" } }
+      ],
+      "point": ["call:1-H", "hand:AH", "hand:KS", "hand:KD", "hand:KC"],
+      "moves": [{ "kind": "call", "call": "1-H" }],
+      "instead": "Bid 1 heart: your five hearts are the news your partner needs."
+    },
+    {
+      "text": "Your partner’s 3 hearts means 10 to 12 points and at least three hearts. The table always tells you what the last bid means. You two have 27 or more, and 25 are enough for a game, which scores a bonus. Bid 4 hearts: ten tricks.",
+      "others": [
+        { "seat": "s1", "move": { "kind": "call", "call": "pass" } },
+        { "seat": "s2", "move": { "kind": "call", "call": "3-H" } },
+        { "seat": "s3", "move": { "kind": "call", "call": "pass" } }
+      ],
+      "point": ["call:4-H", "call:3-H"],
+      "moves": [{ "kind": "call", "call": "4-H" }],
+      "instead": "Bid 4 hearts, the game in your suit."
+    },
+    {
+      "text": "Three passes, so you play 4 hearts, with hearts as trumps. Bot 1 led the Queen of diamonds. Now your partner’s hand lies open. It is called dummy, and you play its cards as well as your own. Win with dummy’s Ace.",
+      "others": [
+        { "seat": "s1", "move": { "kind": "call", "call": "pass" } },
+        { "seat": "s2", "move": { "kind": "call", "call": "pass" } },
+        { "seat": "s3", "move": { "kind": "call", "call": "pass" } },
+        { "seat": "s1", "move": { "kind": "play", "card": "QD" } }
+      ],
+      "point": ["open:AD", "trick:s1"],
+      "moves": [{ "kind": "play", "card": "AD" }],
+      "instead": "Take this trick with dummy’s Ace of diamonds."
+    },
+    {
+      "text": "Everybody follows the suit led if they can. The Ace has won already, so keep your King for later and play your Five of diamonds.",
+      "others": [{ "seat": "s3", "move": { "kind": "play", "card": "2D" } }],
+      "point": ["hand:5D", "trick:s2"],
+      "moves": [{ "kind": "play", "card": "5D" }],
+      "instead": "Play the Five, and save your King."
+    },
+    {
+      "text": "The winner of a trick leads the next, so dummy leads. The other pair holds four hearts that could trump your winners. Take them away: lead dummy’s King of hearts.",
+      "point": ["open:KH"],
+      "moves": [{ "kind": "play", "card": "KH" }],
+      "instead": "Lead the King of hearts from dummy."
+    },
+    {
+      "text": "Your King is winning, so play a low heart from your own hand.",
+      "others": [{ "seat": "s3", "move": { "kind": "play", "card": "5H" } }],
+      "point": ["hand:3H", "hand:4H"],
+      "moves": [{ "kind": "play", "card": "3H" }, { "kind": "play", "card": "4H" }],
+      "instead": "A low heart will do. Keep the high ones."
+    },
+    {
+      "text": "Two of their four hearts have gone. Lead dummy’s Two of hearts, so that your own Ace can win.",
+      "others": [{ "seat": "s1", "move": { "kind": "play", "card": "6H" } }],
+      "point": ["open:2H"],
+      "moves": [{ "kind": "play", "card": "2H" }],
+      "instead": "Lead the Two of hearts from dummy."
+    },
+    {
+      "text": "Bot 3 threw a spade, so Bot 3 has no hearts left. Win with your Ace.",
+      "others": [{ "seat": "s3", "move": { "kind": "play", "card": "2S" } }],
+      "point": ["hand:AH", "trick:s3"],
+      "moves": [{ "kind": "play", "card": "AH" }],
+      "instead": "Play the Ace of hearts."
+    },
+    {
+      "text": "One heart is still out, the Eight. Lead your Queen and it must fall.",
+      "others": [{ "seat": "s1", "move": { "kind": "play", "card": "7H" } }],
+      "point": ["hand:QH"],
+      "moves": [{ "kind": "play", "card": "QH" }],
+      "instead": "Lead the Queen of hearts to take their last trump."
+    },
+    {
+      "text": "Only your side has trumps now. Ten tricks here score 420. If you fall short, the other pair scores. After each hand all the cards are laid open, and you can step through every trick. The higher score after the last hand wins.",
+      "others": [{ "seat": "s1", "move": { "kind": "play", "card": "8H" } }],
+      "point": ["seat:s0", "bid"]
+    }
+  ]
+}

@@ -1,0 +1,44 @@
+{
+  "seats": 2,
+  "seed": "learn-gin-1062",
+  "steps": [
+    {
+      "text": "In Gin rummy you put your cards into melds: three or four of a rank, or three or more of a suit in a row. You have a run already, the Three, Four and Five of spades.",
+      "point": ["hand:3S", "hand:4S", "hand:5S"]
+    },
+    {
+      "text": "Cards in no meld are deadwood. Aces count 1, court cards 10, and the rest their number. One card is turned up to start, and Bot 1 dealt, so you choose first. The King goes with your two. Take it.",
+      "point": ["pile:KC"],
+      "moves": [{ "kind": "take" }],
+      "instead": "Take the King: with your other two it makes a set."
+    },
+    {
+      "text": "Every turn ends with a discard. The Jack is worth 10 and fits nothing, so let it go.",
+      "point": ["hand:JC"],
+      "moves": [{ "kind": "discard", "card": "JC" }],
+      "instead": "Discard the Jack. It is your heaviest loose card."
+    },
+    {
+      "text": "Bot 1 drew a card and discarded the Nine of clubs. It doesn’t help you, so draw from the stock.",
+      "others": [{ "seat": "s1", "move": { "kind": "draw" } }, { "seat": "s1", "move": { "kind": "discard", "card": "9C" } }],
+      "point": ["stock"],
+      "moves": [{ "kind": "draw" }],
+      "instead": "The Nine fits nothing you hold. Draw from the stock."
+    },
+    {
+      "text": "A third Seven! With 10 or less in deadwood you may knock. Discard the Eight that way, and only the Four of diamonds is left over.",
+      "point": ["knock"],
+      "moves": [{ "kind": "knock", "card": "8H" }],
+      "instead": "Knock with the Eight of hearts."
+    },
+    {
+      "text": "Bot 1 may lay cards off on your melds, and put the Two on your run. It still had 12 in deadwood to your 4, so you score 8.",
+      "others": [{ "seat": "s1", "move": { "kind": "lay", "card": "2S", "meld": 2 } }],
+      "point": ["open:2S", "seat:s0"]
+    },
+    {
+      "text": "Take care: if your rival has as little deadwood as you or less, they score 25 and the difference. With no deadwood at all you go gin, for 25 more. The first to 100 wins.",
+      "point": ["seat:s1", "seat:s0"]
+    }
+  ]
+}

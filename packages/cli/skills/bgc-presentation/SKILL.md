@@ -78,7 +78,12 @@ animation code and no PixiJS code.
   `choices` holds what a man may become. List the men before the squares, so the squares take the taps.
 - **Men and marks**: `chessman` and `draughtsman` paint them, with pictures from `@boardgamecommons/presentation/men/chess` and `/men/draughts`. A chessman's item
   goes in `standing(square)`. `squareMark` shows the last move, the man in hand, where it may go, what it would take and a check.
-- **`squareBoard({ turned })`** seats the player at the other side of the board, `rows` makes it taller than it is wide, and `inTray` sets out taken pieces.
+- **Shogi pieces**: `shogiPiece` paints one with a Japanese character, from the `faces` in `@boardgamecommons/presentation/faces/shogi`. With `simple`, or
+  without `faces`, it has a letter and an arrow for each way it goes. It points up, or down with `theirs`. The point is the only thing that says whose a piece is, so never turn a rival's upright.
+- **Chinese Chess pieces**: `xiangqiPiece` paints a disc with a Chinese character, from the `faces` in `@boardgamecommons/presentation/faces/xiangqi`. With
+  `simple`, or without `faces`, it has a picture and a letter. On a board of crossings, pass `round` to `squareMark`.
+- **`squareBoard({ turned })`** seats the player at the other side of the board, `rows` makes it taller than it is wide, and `inTray` sets out taken pieces. `above` leaves
+  room over the board on a phone, such as for what the rival has in hand.
 - **Mahjong tiles**: `mahjongTile` paints one, `rackLayout` stands up to 14 where a finger can hit each, and `wallLayout` stacks a wall. Pass `mahjongFaces` from
   `@boardgamecommons/presentation/faces/mahjong`, and offer `corner` for players who don't read Chinese. A hidden tile has `face: null` and an `id` made from its
   place. Drawing one shows its player something new, so that move returns `reveal: true`, or undo would let them draw again.
