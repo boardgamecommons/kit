@@ -45,6 +45,12 @@ async function kindOf(game: FrameLocator): Promise<Kind> {
   return card.y + card.height / 2 < all.y + all.height * 0.6 ? 'dummy' : 'card';
 }
 
+/** A bid of seven, which leaves this player to play the hand: in a suit their partner hasn't named, or the partner would play it. */
+async function seven(game: FrameLocator): Promise<string> {
+  for (const strain of ['N', 'S', 'H', 'D']) if (!(await game.locator(`[data-call$="-${strain}"][aria-label*="bid by Bot 2"]`).count())) return `7-${strain}`;
+  return '7-C';
+}
+
 /** Words over other words or cut off by the edge, and calls too small to press. */
 const unreadable = (game: FrameLocator) => game.locator('.stage').evaluate(() => {
   const out: string[] = [];
@@ -80,9 +86,10 @@ describe('a Bridge table', { concurrency: 2 }, () => {
       if (!seen.has(kind)) assert.deepEqual(await unreadable(game), [], kind);
       seen.add(kind);
       const at = await seqOf(page);
-      // Nobody can outbid seven no trumps, so the first hand has a dummy to play.
-      const bid = hand === 0 && (await game.locator('[data-call="7-N"][data-legal=true]').count()) > 0;
-      await (kind === 'call' ? game.locator(`[data-call="${bid ? '7-N' : 'pass'}"]`) : legal.last()).tap();
+      // The first hand has a dummy to play.
+      const bid = kind === 'call' && hand === 0 ? await seven(game) : 'pass';
+      const call = game.locator(`[data-call="${bid}"][data-legal=true]`);
+      await (kind !== 'call' ? legal.last() : (await call.count()) ? call : game.locator('[data-call=pass]')).tap();
       if (kind === 'next') hand++;
       await confirmMove(page);
       // The last card of the match is the last move, whoever plays it.
@@ -134,8 +141,8 @@ describe('a Bridge table', { concurrency: 2 }, () => {
             assert.deepEqual(await unreadable(game), [], where);
             if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${graphics}-${name}-${round}${n}-${kind}-${way}.png` });
             const at = await seqOf(page);
-            // Nobody can outbid it, but somebody may double it, and then there is only a pass to give.
-            const top = game.locator('[data-call="7-N"][data-legal=true]');
+            // Somebody may double it, and then there is only a pass to give.
+            const top = game.locator(`[data-call="${kind === 'call' ? await seven(game) : ''}"][data-legal=true]`);
             const piece = kind !== 'call' ? legal.first() : (await top.count()) ? top : game.locator('[data-call=pass]');
             const { width, height } = (await piece.boundingBox())!;
             if (way === 'drag') {
@@ -147,8 +154,21 @@ describe('a Bridge table', { concurrency: 2 }, () => {
               await page.mouse.down();
               await page.mouse.move(onto.x + onto.width / 2, onto.y + onto.height / 2, { steps: 12 });
               // A busy machine draws the place it will land a while after the hand is over it, and a piece let go before that goes back.
-              // A call lies over your own plate, which is wider than the tile and has no outline.
-              await (kind === 'call' ? page.waitForTimeout(400) : game.locator('.landing [data-over]').waitFor().catch((e) => assert.fail(`${where}: ${e.message}`)));
+              // A call has no outline, since your own plate is wider than the tile. Its words must be over the plate and at rest.
+              if (kind === 'call') {
+                const words = game.locator('.label', { hasText: /^(7(NT|[♣♦♥♠])|Pass)$/ });
+                const over = () => words.evaluateAll((all) => {
+                  const at = document.querySelector('.mirror-zone')!.getBoundingClientRect();
+                  return all.map((e) => e.getBoundingClientRect()).find((r) => Math.abs(r.x + r.width / 2 - at.x - at.width / 2) < at.width / 2 && Math.abs(r.y + r.height / 2 - at.y - at.height / 2) < at.height)?.y;
+                });
+                for (let was: number | undefined, i = 0; ; i++) {
+                  const now = await over();
+                  if (now !== undefined && now === was) break;
+                  assert.ok(i < 100, `${where}: the tile goes with the hand`);
+                  was = now;
+                  await page.waitForTimeout(150);
+                }
+              } else await game.locator('.landing [data-over]').waitFor().catch((e) => assert.fail(`${where}: ${e.message}`));
               if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${graphics}-${name}-${round}${n}-held.png` });
               await page.mouse.up();
             } else if (way === 'tap') {

@@ -307,11 +307,12 @@ const fiveHundred: Play = async (stack, page, f, small) => {
   await waitSeq(page, then + 1, then + 12);
 };
 
-/** The highest bid there is laid on your own plate, so that this player always plays the hand. Then a card to the trick. */
+/** A bid of seven laid on your own plate, in a suit your partner hasn't named, so that this player always plays the hand. Then a card to the trick. */
 const bridge: Play = async (stack, page, f, small) => {
   const game = await table(stack, page, 'bridge', 4);
   const at = await seq(page);
-  const bid = '[data-call="7-N"]';
+  const theirs = await game.locator('[data-call][aria-label*="bid by Bot 2"]').evaluateAll((all) => all.map((e) => (e as HTMLElement).dataset.call!.slice(2)));
+  const bid = `[data-call="7-${['N', 'S', 'H', 'D', 'C'].find((s) => !theirs.includes(s))}"]`;
   await drag(page, f, await spot(game, bid), await stage(game, 0.5, 0.05));
   await page.waitForTimeout(400);
   assert.equal(await seq(page), at, 'a bid let go anywhere else goes back');
