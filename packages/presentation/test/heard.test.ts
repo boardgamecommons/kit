@@ -127,6 +127,8 @@ for (const { game: name, seats, moves, said } of GAMES)
           await waitSeq(page, seq + 1, Infinity);
         }
         await waitYourTurn(page);
+        // As above: with a won trick on show there is nothing to press, and the keyboard comes back once there is.
+        await game.locator('.mirror [data-move-index]').first().waitFor();
         assert.ok(await on(), `${name}: the keyboard is still on the board`);
         const heard: string[] = await game.evaluate(() => (window as any).heard);
         assert.ok(heard.filter((h) => said.test(h)).length >= 2, `${name} said: ${heard.join(' | ')}`);
