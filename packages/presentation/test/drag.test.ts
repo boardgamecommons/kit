@@ -1,9 +1,12 @@
 // Every Reference game played by dragging, with a finger and with a mouse, on the real shell: a drop is the whole move.
+import { selectPart } from '../../../scripts/test-parts.ts';
 import assert from 'node:assert/strict';
 import { existsSync } from 'node:fs';
 import { test } from 'node:test';
 import { firefox, webkit, type Frame, type Page } from 'playwright-core';
 import { browser, confirmMove, createTable, push, root, waitSeq, waitYourTurn, withStack, type GameName, type Stack } from '../../../checks/lib.ts';
+
+const part = selectPart(import.meta.filename);
 
 type At = { x: number; y: number };
 interface Finger { down(p: At): Promise<void>; to(p: At, steps?: number): Promise<void>; up(): Promise<void>; cancel?(): Promise<void> }
@@ -471,6 +474,7 @@ for (const [name, small, engine, games] of [
   ['a mouse in Firefox', false, firefox, ['Hex', 'Terraces', 'Hearts']],
   ['a mouse in WebKit', false, webkit, ['Hex', 'Terraces', 'Hearts']],
 ] as const) {
+  if (!part(engine?.name() ?? (small ? 'finger' : 'mouse'))) continue;
   const skip = engine !== null && !process.env.CI && !existsSync(engine.executablePath()) && `${engine.name()} is not installed: npx playwright-core install ${engine.name()}`;
   for (const game of games)
     test(`${game} is played by dragging with ${name}`, { timeout: 180_000, skip }, () =>
@@ -487,7 +491,7 @@ for (const [name, small, engine, games] of [
 }
 
 for (const [name, play] of [['Spades', spades], ['Cribbage', cribbage], ['Euchre', euchre], ['Bridge', bridge], ['500', fiveHundred], ['Dominoes', dominoes], ['Gin rummy', ginRummy]] as const)
-  test(`${name} is played by dragging with a finger and with a mouse`, { timeout: 180_000 }, () =>
+  if (part(name)) test(`${name} is played by dragging with a finger and with a mouse`, { timeout: 180_000 }, () =>
     withStack(async (stack) => {
       const b = await browser();
       try {
@@ -502,7 +506,7 @@ for (const [name, play] of [['Spades', spades], ['Cribbage', cribbage], ['Euchre
   );
 
 // A phone that is busy may draw nothing between the lift and the letting go. The piece still goes where it was let go.
-test('a stone let go before the page could draw it held lands where the finger was', { timeout: 120_000 }, () =>
+if (part('frames')) test('a stone let go before the page could draw it held lands where the finger was', { timeout: 120_000 }, () =>
   withStack(async (stack) => {
     const b = await browser();
     try {
@@ -529,7 +533,7 @@ const FRAME = 16.6;
 
 // What the page itself does for each frame while a piece is held: its script, styles and layout. Drawing the picture is left out, because
 // a test machine has no graphics card, and draws in software what a phone's own chip would; that still has to be measured on real phones.
-test("the page's own work stays within the frame budget while a piece is held", { timeout: 180_000 }, () =>
+if (part('frames')) test("the page's own work stays within the frame budget while a piece is held", { timeout: 180_000 }, () =>
   withStack(async (stack) => {
     const b = await browser();
     try {

@@ -1,5 +1,6 @@
 // Gin rummy in a browser: a whole match on a 390 px phone, and every kind of move by dragging, tapping and keyboard on a phone held either way and on
 // a wide screen, on both renderers and in every theme. Both share one host.
+import { selectPart } from '../../../scripts/test-parts.ts';
 import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -7,6 +8,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { Browser, FrameLocator, Page } from 'playwright-core';
 import { api, browser, confirmMove, createTable, push, root, waitSeq, waitYourTurn, withStack, type Stack } from '../../../checks/lib.ts';
+
+const part = selectPart(import.meta.filename);
 
 const GAME = join(root, 'packages/games/gin-rummy');
 
@@ -88,7 +91,7 @@ const unreadable = (game: FrameLocator) => game.locator('.stage').evaluate(() =>
 const press = (game: FrameLocator, name: RegExp) => game.getByRole('button', { name });
 
 describe('a table for two', { concurrency: 2 }, () => {
-  test('a match plays through on a 390 px phone', { timeout: 240_000 }, async () => {
+  if (part('match')) test('a match plays through on a 390 px phone', { timeout: 240_000 }, async () => {
     const { page, game, tableId, errors } = await sit(link, { target: 50 }, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
     const over = game.locator('#board-facts', { hasText: 'Final scores: ' });
     const mine = page.locator('[data-testid=seat-view][data-your-turn=true]');
@@ -123,7 +126,7 @@ describe('a table for two', { concurrency: 2 }, () => {
   const ALL = { take: 3, draw: 3, discard: 3, knock: 3, lay: 3, pass: 2, done: 2, next: 2 };
   type Kind = keyof typeof ALL;
 
-  for (const graphics of ['Compatibility', 'Ultra'])
+  for (const graphics of ['Compatibility', 'Ultra'].filter(part))
     test(`every move is made by dragging, tapping and keyboard at every size and in every theme on ${graphics}`, { timeout: 300_000 }, async () => {
       await Promise.all(SIZES.map(async ({ name, ...context }) => {
         const { page, game, tableId, errors } = await sit(arrangedLink, { target: 150 }, context, graphics.toLowerCase());

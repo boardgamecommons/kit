@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 // Runs one acceptance check per P0 and P1 row in the PRD's §7, plus the §9 Tier A gate (A-1).
-// Usage: node scripts/mvp-check [--only C-1,T-5] [--verbose]
+// Usage: node scripts/mvp-check [--only C-1,T-5 | --shard=i/n] [--verbose] [--dry-run]
 // Exits non-zero while any row fails. Proxy rows print "PASS (proxy)": they are not literally verified.
+import { shard } from './test-parts.ts';
 import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -43,6 +44,16 @@ const onlyArg = args.find((a) => a.startsWith('--only'));
 const only = onlyArg ? (onlyArg.includes('=') ? onlyArg.split('=')[1] : args[args.indexOf(onlyArg) + 1]).split(',') : null;
 const verbose = args.includes('--verbose');
 
+const files = rows.filter(({ id }) => !only || only.includes(id)).map(({ id }) => `checks/${id}.test.ts`);
+const arg = args.find((a) => a.startsWith('--shard'));
+if (arg && only) throw new Error('Choose --only or --shard');
+const plan = arg && shard(files, arg);
+if (args.includes('--dry-run')) {
+  console.log(JSON.stringify(plan || files));
+  process.exit(0);
+}
+if (plan) process.env.BGC_TEST_PARTS = JSON.stringify(plan.parts);
+
 // Build the shell fresh, so the browser rows never test a stale apps/web/dist.
 const web = spawnSync(process.execPath, [join(root, 'apps/web/build.ts'), '--test-hooks'], { cwd: root, encoding: 'utf8' });
 if (web.status !== 0) console.log(`apps/web build failed, browser rows will fail:
@@ -50,6 +61,7 @@ ${web.stderr || web.stdout}`);
 
 const results = [];
 for (const row of rows) {
+  if (plan && !plan.parts[`checks/${row.id}.test.ts`]) continue;
   if (only && !only.includes(row.id)) continue;
   const file = join(root, 'checks', `${row.id}.test.ts`);
   const started = Date.now();

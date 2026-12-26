@@ -10,7 +10,28 @@ concurrency:
   group: check-${{ github.event.pull_request.number || github.sha }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 jobs:
-  check:
+  suites:
+    strategy:
+      fail-fast: false
+      matrix:
+        suite:
+          - static
+          - timed
+          - test 1/10
+          - test 2/10
+          - test 3/10
+          - test 4/10
+          - test 5/10
+          - test 6/10
+          - test 7/10
+          - test 8/10
+          - test 9/10
+          - test 10/10
+          - acceptance 1/5
+          - acceptance 2/5
+          - acceptance 3/5
+          - acceptance 4/5
+          - acceptance 5/5
     runs-on: ubuntu-24.04 # playwright-core 1.65 --with-deps has no package list for ubuntu-latest (26.04)
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -20,9 +41,25 @@ jobs:
           cache: npm
       - uses: astral-sh/setup-uv@d0cc045d04ccac9d8b7881df0226f9e82c39688e # v6
       - run: npm ci
-      - run: npx playwright-core install --with-deps chromium-headless-shell firefox webkit
-      - run: npm run typecheck
-      - run: npm run check -- --verbose
+      - if: startsWith(matrix.suite, 'test ') || startsWith(matrix.suite, 'acceptance ')
+        run: npx playwright-core install --with-deps chromium-headless-shell firefox webkit
+      - name: Run suite
+        env:
+          SUITE: ${{ matrix.suite }}
+        run: |
+          case "$SUITE" in
+            static) npm run typecheck && npm run check:static ;;
+            timed) node scripts/test.ts --timed ;;
+            test*) node scripts/test.ts --shard="${SUITE#* }" ;;
+            acceptance*) node scripts/mvp-check --verbose --shard="${SUITE#* }" ;;
+            *) exit 1 ;;
+          esac
+  check:
+    needs: [suites, bench, load]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - run: test "${{ needs.suites.result }}" = success && test "${{ needs.bench.result }}" = success && test "${{ needs.load.result }}" = success
   bench:
     runs-on: ubuntu-24.04
     steps:

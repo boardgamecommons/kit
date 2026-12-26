@@ -1,5 +1,6 @@
 // Every Reference game's lesson (ticket 119), in a real browser and by keyboard alone: no mouse, no script pressing a button. It keeps its
 // place through a reload and with the host out of reach, stays out of the player's tables, and says why a move can't be played.
+import { selectPart } from '../../../scripts/test-parts.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { cpSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
@@ -8,6 +9,8 @@ import { join } from 'node:path';
 import type { Page } from 'playwright-core';
 import type { Json, Tutorial } from '@boardgamecommons/core';
 import { browser, push, root, waitKept, withStack, type Stack } from '../../../checks/lib.ts';
+
+const part = selectPart(import.meta.filename);
 
 type Move = { kind: string; card?: string; cards?: string[]; q?: number; r?: number; tile?: string; x?: number; y?: number; path?: number[]; from?: string; to?: string; man?: string; promote?: true };
 /** What a player presses to make a move, in order. */
@@ -67,7 +70,7 @@ async function learn(page: Page, stack: Stack, name: string, linkToken: string, 
   }
 }
 
-for (const name of Object.keys(PRESSES))
+if (part('keyboard')) for (const name of Object.keys(PRESSES))
   test(`the ${name} lesson is finished by keyboard alone`, async () => {
     await withStack(async (stack) => {
       const { linkToken } = await push(stack, `${root}/packages/games/${name}`);
@@ -93,7 +96,7 @@ for (const name of Object.keys(PRESSES))
     });
   });
 
-test('a lesson keeps its place, refuses other moves with a reason, and can be skipped or started again', async () => {
+if (part('progress')) test('a lesson keeps its place, refuses other moves with a reason, and can be skipped or started again', async () => {
   await withStack(async (stack) => {
     const { linkToken } = await push(stack, `${root}/packages/games/hex`);
     const b = await browser();
@@ -146,7 +149,7 @@ test('a lesson keeps its place, refuses other moves with a reason, and can be sk
   });
 });
 
-test("a game's page offers its lesson, and a game without one says so", async () => {
+if (part('progress')) test("a game's page offers its lesson, and a game without one says so", async () => {
   await withStack(async (stack) => {
     const { linkToken } = await push(stack, `${root}/packages/games/hex`);
     const cwd = mkdtempSync(join(tmpdir(), 'bgc-lesson-'));
