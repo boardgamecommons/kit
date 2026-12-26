@@ -1,5 +1,6 @@
 // A table on this device (ticket 118), in a real browser: played to the end with the host out of reach, reloaded halfway,
 // and with the final state a host would reach from the same seed and moves.
+import { selectPart } from '../../../scripts/test-parts.ts';
 import { after, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
@@ -13,6 +14,8 @@ import { GLOBALS, REALM } from '../src/local/realm.ts';
 import { bundleGame } from '../../../packages/cli/src/bundle.ts';
 import { workerModules } from '../../../packages/host/test/worker.ts';
 import { browser, confirmMove, openDrawer, push, root, waitKept, waitSeq, waitUntil, waitYourTurn, withStack, type Stack } from '../../../checks/lib.ts';
+
+const part = selectPart(import.meta.filename);
 
 const pool = createSandboxPool({ size: 1 });
 const hosted = new Miniflare({ ...(await workerModules('test/fixtures/probe.ts')), compatibilityDate: '2026-07-01' });
@@ -99,7 +102,7 @@ async function playOne(page: Page) {
   await waitSeq(page, before + 1, Infinity);
 }
 
-test('Hearts against bots plays to the end with no host, through a reload halfway, and ends as it would on a host', async () => {
+if (part('hosts')) test('Hearts against bots plays to the end with no host, through a reload halfway, and ends as it would on a host', async () => {
   await withStack(async (stack) => {
     const { linkToken } = await push(stack, `${root}/packages/games/hearts`);
     const b = await browser();
@@ -154,7 +157,7 @@ test('Hearts against bots plays to the end with no host, through a reload halfwa
   });
 });
 
-test('every Reference game starts on the device, and its state matches both hosts', async () => {
+if (part('hosts')) test('every Reference game starts on the device, and its state matches both hosts', async () => {
   await withStack(async (stack) => {
     const b = await browser();
     try {
@@ -212,7 +215,7 @@ const rules = ({ view = 'null', apply = '', bot = '' } = {}) => `globalThis.__bg
 };`;
 
 // Other engines are stricter about what a page with no origin may do: Firefox once left every one of these on "Connecting…".
-for (const engine of [firefox, webkit]) {
+if (part('engines')) for (const engine of [firefox, webkit]) {
   const name = engine.name();
   test(`every Reference game opens in ${name}, and a bot answers there`, { skip: !process.env.CI && !existsSync(engine.executablePath()) && `${name} is not installed: npx playwright-core install ${name}` }, async () => {
     await withStack(async (stack) => {
@@ -239,7 +242,7 @@ for (const engine of [firefox, webkit]) {
   });
 }
 
-test("a game on the device can't reach the site, its storage or the network, from its rules or its page", async () => {
+if (part('hosts')) test("a game on the device can't reach the site, its storage or the network, from its rules or its page", async () => {
   await withStack(async (stack) => {
     // What the rules find around them, sent out as the view.
     const seen = `Object.fromEntries(['fetch','XMLHttpRequest','WebSocket','importScripts','indexedDB','caches','BroadcastChannel','setTimeout','navigator','crypto','Date','document','localStorage'].map((name) => [name, typeof globalThis[name]]))`;
@@ -288,7 +291,7 @@ test("a game on the device can't reach the site, its storage or the network, fro
   });
 });
 
-test('rules that never answer are stopped, a withdrawn game closes its table, and a table the browser lost says so', async () => {
+if (part('hosts')) test('rules that never answer are stopped, a withdrawn game closes its table, and a table the browser lost says so', async () => {
   await withStack(async (stack) => {
     // Only in a browser, so that the host's own checks let the game in: the realm there has no stacks.
     const stuck = rules({ apply: `while (a.seat === "s0" && a.state.turn === 2 && typeof new Error().stack !== 'string');` });
@@ -326,7 +329,7 @@ test('rules that never answer are stopped, a withdrawn game closes its table, an
   });
 });
 
-test('two tabs on one table agree, and a browser that keeps nothing plays at the host instead', async () => {
+if (part('hosts')) test('two tabs on one table agree, and a browser that keeps nothing plays at the host instead', async () => {
   await withStack(async (stack) => {
     const { linkToken } = await publish(stack, 'plain', { 'rules.js': rules() });
     const b = await browser();
@@ -396,7 +399,7 @@ const PROBE = `globalThis.__bgc = () => {
   });
 };`;
 
-test("the rules' realm on the device answers as QuickJS does", async () => {
+if (part('hosts')) test("the rules' realm on the device answers as QuickJS does", async () => {
   const host = JSON.parse(await pool.run(PROBE, 'x', '{}', { cpuMs: 5000 }));
   const b = await browser();
   try {
@@ -451,7 +454,7 @@ const inStore = (page: Page, store: string, change: string) => page.evaluate(`ne
   };
 })`);
 
-test('a game counts as kept only once its files are on disk, and a half-downloaded version leaves the last one playable', async () => {
+if (part('storage')) test('a game counts as kept only once its files are on disk, and a half-downloaded version leaves the last one playable', async () => {
   await withStack(async (stack) => {
     const { linkToken } = await push(stack, `${root}/packages/games/hex`);
     const b = await browser();
@@ -489,7 +492,7 @@ test('a game counts as kept only once its files are on disk, and a half-download
   });
 });
 
-test("a move is saved before the bots think, a rematch can't bring back a table that has gone, and a lost seat is found again", async () => {
+if (part('storage')) test("a move is saved before the bots think, a rematch can't bring back a table that has gone, and a lost seat is found again", async () => {
   await withStack(async (stack) => {
     // As above, only in a browser.
     const slowBot = rules({ bot: "while (a.state.turn === 1 && typeof new Error().stack !== 'string');" });
@@ -540,7 +543,7 @@ test("a move is saved before the bots think, a rematch can't bring back a table 
   });
 });
 
-test('a table on the device plays with the options it was given, as a host does, and one from before options still opens', async () => {
+if (part('storage')) test('a table on the device plays with the options it was given, as a host does, and one from before options still opens', async () => {
   await withStack(async (stack) => {
     const { linkToken } = await push(stack, `${root}/packages/games/hex`);
     const b = await browser();
@@ -619,7 +622,7 @@ test('a table on the device plays with the options it was given, as a host does,
   });
 });
 
-test("a view that fails after the player's move leaves the bots to move, and the table catches up", async () => {
+if (part('storage')) test("a view that fails after the player's move leaves the bots to move, and the table catches up", async () => {
   await withStack(async (stack) => {
     // Only in a browser, as above: the host's own checks let the game in.
     const { linkToken } = await publish(stack, 'blink', { 'rules.js': rules({ view: `(() => { if (a.state.turn === 1 && typeof new Error().stack !== 'string') throw new Error('no view'); return null; })()` }) });
@@ -638,7 +641,7 @@ test("a view that fails after the player's move leaves the bots to move, and the
   });
 });
 
-test("a player's figure is theirs at a table on the device, and changes there too", async () => {
+if (part('storage')) test("a player's figure is theirs at a table on the device, and changes there too", async () => {
   await withStack(async (stack) => {
     const { linkToken } = await push(stack, `${root}/packages/games/hex`);
     const b = await browser();
@@ -664,7 +667,7 @@ test("a player's figure is theirs at a table on the device, and changes there to
   });
 });
 
-test('a question whose answerers are a secret is asked, answered and closed on the device, among bots', async () => {
+if (part('storage')) test('a question whose answerers are a secret is asked, answered and closed on the device, among bots', async () => {
   // Each player in turn puts a tile down and the other two are asked. The player here always has a choice, and s1 never does.
   const asks = `globalThis.__bgc = (op, json) => {
     const { state: s, seat, seats } = JSON.parse(json);

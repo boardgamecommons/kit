@@ -1,5 +1,6 @@
 // "Play with people" (boardgamecommons#117): strangers who arrive together share tables, a player who left never keeps one waiting, and a
 // bot is only ever shown as a bot.
+import { selectPart } from '../../../scripts/test-parts.ts';
 import assert from 'node:assert/strict';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -11,6 +12,8 @@ import { api, createTable, join, push, root, Seat, withStack, type Stack } from 
 import { openCatalog } from '../src/catalog-node.ts';
 import { base64UrlEncode } from '../src/push.ts';
 import { startStack } from '../src/stack.ts';
+
+const part = selectPart(import.meta.filename);
 
 const HEX = `${root}/packages/games/hex`;
 const play = (stack: Stack, link: string, who: string, pace: Pace = 'live') =>
@@ -30,7 +33,7 @@ async function sit(stack: Stack, tableId: string, token: string) {
 }
 const lobbyOf = (seat: Seat) => (seat.messages.findLast((m) => m.t === 'lobby') as any)?.lobby;
 
-test('50 people who arrive at once share the fewest tables, and nobody is seated twice', async () => {
+if (part('finding')) test('50 people who arrive at once share the fewest tables, and nobody is seated twice', async () => {
   await withStack(async (stack) => {
     for (const [game, seats] of [['hex', 2], ['hearts', 4]] as const) {
       const { linkToken } = await push(stack, `${root}/packages/games/${game}`);
@@ -52,7 +55,7 @@ test('50 people who arrive at once share the fewest tables, and nobody is seated
   });
 });
 
-test('finding a table', async (t) => {
+if (part('finding')) test('finding a table', async (t) => {
   await withStack(async (stack) => {
     const [hex, hearts] = [(await push(stack, HEX)).linkToken, (await push(stack, `${root}/packages/games/hearts`)).linkToken];
     await t.test('the number of people playing is a real one, and nothing at all below three', async () => {
@@ -143,7 +146,7 @@ test('finding a table', async (t) => {
   });
 });
 
-test('people who are not there', async (t) => {
+if (part('finding')) test('people who are not there', async (t) => {
   await withStack(async (stack) => {
     const hex = (await push(stack, HEX)).linkToken;
     await t.test('whoever closed the page gives way to the next person, and whoever is there stays', async () => {
@@ -192,7 +195,7 @@ test('people who are not there', async (t) => {
   }, { paces: { live: { goneMs: 1500, goneWithAlertsMs: 60_000, firstMoveSeconds: 1, turnSeconds: 20 } } });
 });
 
-test('a late report that a seat was given up never takes it from the next player', () => {
+if (part('finding')) test('a late report that a seat was given up never takes it from the next player', () => {
   const c = openCatalog(':memory:');
   c.addTable({ table_id: 't', version_id: 'v', link_token: 'l', seats: 2, bots: '[]', turn_seconds: 120, visibility: 'public', pace: 'live' });
   c.addSeat({ token: 'a', table_id: 't', seat: 's0', nickname: 'Ana', link_token: 'l', joined: 1 });
@@ -204,7 +207,7 @@ test('a late report that a seat was given up never takes it from the next player
   c.close();
 });
 
-test('someone who waits elsewhere is told when a person sits down and when the game starts, and keeps the seat longer', async () => {
+if (part('waiting')) test('someone who waits elsewhere is told when a person sits down and when the game starts, and keeps the seat longer', async () => {
   const sent: string[] = [];
   const dataDir = mkdtempSync(pathJoin(tmpdir(), 'bgc-people-'));
   const stack = await startStack({ dataDir, push: { send: async (r) => (sent.push(`${r.seat} ${r.payload.kind}`), { status: 201 }) }, paces: { live: { goneMs: 0, goneWithAlertsMs: 60_000 } } });
@@ -249,7 +252,7 @@ test('someone who waits elsewhere is told when a person sits down and when the g
   }
 });
 
-test('a press that went wrong', async (t) => {
+if (part('waiting')) test('a press that went wrong', async (t) => {
   await withStack(async (stack) => {
     const { linkToken, versionId } = await push(stack, HEX);
     await t.test('a player whose answer was lost gets the same seat, also when the match has started, until they open it', async () => {
@@ -297,7 +300,7 @@ test('a press that went wrong', async (t) => {
   });
 });
 
-test('strangers have no hold over each other', async (t) => {
+if (part('waiting')) test('strangers have no hold over each other', async (t) => {
   await withStack(async (stack) => {
     const [hex, hearts] = [(await push(stack, HEX)).linkToken, (await push(stack, `${root}/packages/games/hearts`)).linkToken];
     await t.test('nobody gets a link to a seat that is not theirs', async () => {
@@ -341,7 +344,7 @@ test('strangers have no hold over each other', async (t) => {
   });
 });
 
-test('at a public table made by hand', async (t) => {
+if (part('waiting')) test('at a public table made by hand', async (t) => {
   await withStack(async (stack) => {
     const { linkToken } = await push(stack, HEX);
     const make = async (who: string, extra = {}) => {
@@ -380,7 +383,7 @@ test('at a public table made by hand', async (t) => {
   }, { paces: { live: { goneMs: 1500, goneWithAlertsMs: 60_000, firstMoveSeconds: 1, turnSeconds: 20 } } });
 });
 
-test('a catalogue from before this gains its columns, and its waiting tables are left alone', () => {
+if (part('waiting')) test('a catalogue from before this gains its columns, and its waiting tables are left alone', () => {
   const dir = mkdtempSync(pathJoin(tmpdir(), 'bgc-people-old-'));
   const file = pathJoin(dir, 'catalog.sqlite');
   try {

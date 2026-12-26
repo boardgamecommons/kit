@@ -2,6 +2,7 @@
 // touch targets >= 44x44 on mobile; contrast 4.5:1; INP <= 200 ms. ADR 0005 replaced ADR 0001's 150 KB gzipped cap
 // with PRD §9's gate, which puts presentation quality before a byte ceiling: initial JS+CSS is measured and
 // printed, and real-device startup is S-5's to validate.
+import { selectPart } from '../scripts/test-parts.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -77,6 +78,7 @@ async function audit(frame: any, mobile: boolean, where: string) {
 }
 
 // bypassCSP lets axe be injected into the frame; R-2 checks the frame's CSP itself.
+const part = selectPart(import.meta.filename);
 const TABLES = [
   { game: 'hearts', seats: 4, bots: [1, 2, 3] },
   { game: 'hex', seats: 2, bots: [1] },
@@ -97,9 +99,9 @@ const TABLES = [
   { game: 'backgammon', seats: 2, bots: [1] },
   { game: 'crokinole', seats: 2, bots: [1] },
   { game: 'dominoes', seats: 4, bots: [1, 2, 3] },
-];
+].filter((_, i) => part(['first', 'second', 'third'][i % 3]));
 
-test('join page, a seated table of every reference game, and the queue pass Tier A at three viewports', async () => {
+if (TABLES.length) test('join page, a seated table of every reference game, and the queue pass Tier A at three viewports', async () => {
   await withStack(async (stack) => {
     const links: Record<string, string> = {};
     await Promise.all(TABLES.map(async (t) => void (links[t.game] = (await push(stack, `${root}/packages/games/${t.game}`)).linkToken)));
@@ -146,7 +148,7 @@ test('join page, a seated table of every reference game, and the queue pass Tier
   });
 });
 
-test('a game laid out for the viewport gets the whole play area and the page never scrolls; one that spills gets the flow layout', async () => {
+if (part('other')) test('a game laid out for the viewport gets the whole play area and the page never scrolls; one that spills gets the flow layout', async () => {
   await withStack(async (stack) => {
     const full = (await push(stack, `${root}/checks/fixtures/fullscreen`)).linkToken;
     const spill = (await push(stack, `${root}/checks/fixtures/spill`)).linkToken;
@@ -186,7 +188,7 @@ test('a game laid out for the viewport gets the whole play area and the page nev
   });
 });
 
-test('initial JS+CSS for a seated table is measured, and interactions stay under 200 ms', async () => {
+if (part('other')) test('initial JS+CSS for a seated table is measured, and interactions stay under 200 ms', async () => {
   await withStack(async (stack) => {
     const { linkToken } = await push(stack, `${root}/packages/games/hearts`);
     const { joinUrl } = await createTable(stack, linkToken, 4, [1, 2, 3]);
@@ -296,7 +298,7 @@ test('initial JS+CSS for a seated table is measured, and interactions stay under
   });
 });
 
-test('fine-pointer targets stay at least 24x24 CSS px without overlap on zoomed and drawer-split desktop viewports', async () => {
+if (part('other')) test('fine-pointer targets stay at least 24x24 CSS px without overlap on zoomed and drawer-split desktop viewports', async () => {
   await withStack(async (stack) => {
     const hex = (await push(stack, `${root}/packages/games/hex`)).linkToken;
     const b = await browser();
@@ -351,7 +353,7 @@ test('fine-pointer targets stay at least 24x24 CSS px without overlap on zoomed 
   });
 });
 
-test('Hearts pass cards satisfy label-in-name and expose aria-pressed in both batch-pass and non-batch pass modes', async () => {
+if (part('other')) test('Hearts pass cards satisfy label-in-name and expose aria-pressed in both batch-pass and non-batch pass modes', async () => {
   await withStack(async (stack) => {
     const hearts = (await push(stack, `${root}/packages/games/hearts`)).linkToken;
     // Two human seats and two bots: after seat 0 confirms 3 pass cards, the table stays in pass phase with v.myPicks populated.

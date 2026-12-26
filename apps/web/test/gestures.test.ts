@@ -1,9 +1,12 @@
 // Shaking the table, high fives and nudges between two real pages (boardgamecommons#171). The room's own limits are in
 // packages/runtime/test/hands.test.ts.
+import { selectPart } from '../../../scripts/test-parts.ts';
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Page } from 'playwright-core';
 import { GAMES, api, browser, createTable, join, openDrawer, push, root, withStack } from '../../../checks/lib.ts';
+
+const part = selectPart(import.meta.filename);
 
 const game = (page: Page) => page.frameLocator('iframe[data-testid=game-frame], iframe').first();
 const canvas = (page: Page) => game(page).locator('canvas.hands');
@@ -18,11 +21,12 @@ const told = (page: Page, seat: string, hand: object) => page.evaluate(([s, h]) 
 }, [seat, hand] as const);
 const forget = (page: Page) => canvas(page).evaluate((el: HTMLElement) => void delete el.dataset.shook);
 
-test('a shake is felt at the other player’s table, and leaves every piece where it was', async () => {
+if (part('cards') || part('boards')) test('a shake is felt at the other player’s table, and leaves every piece where it was', async () => {
   await withStack(async (stack) => {
     const b = await browser();
     try {
       for (const name of GAMES) {
+        if (!part(name === 'hearts' || name === 'hex' ? 'cards' : 'boards')) continue;
         const { linkToken } = await push(stack, `${root}/packages/games/${name}`);
         const table = await createTable(stack, linkToken, name === 'hearts' ? 4 : 2, name === 'hearts' ? [2, 3] : []);
         const open = async (nickname: string, viewport = { width: 1280, height: 800 }, more = {}) => {
@@ -192,7 +196,7 @@ test('a shake is felt at the other player’s table, and leaves every piece wher
   });
 });
 
-test('a game built before shakes and high fives is offered none, and never takes one for a wave', async () => {
+if (part('timing')) test('a game built before shakes and high fives is offered none, and never takes one for a wave', async () => {
   await withStack(async (stack) => {
     const files = {
       'rules.js': `globalThis.__bgc = (op, json) => {
@@ -259,7 +263,7 @@ test('a game built before shakes and high fives is offered none, and never takes
   });
 });
 
-test('on a device slow to paint, a shake takes no longer', async () => {
+if (part('timing')) test('on a device slow to paint, a shake takes no longer', async () => {
   await withStack(async (stack) => {
     const { linkToken } = await push(stack, `${root}/packages/games/terraces`);
     const { tableId, joinUrl } = await createTable(stack, linkToken, 2);

@@ -1,10 +1,13 @@
 // Bridge in a browser: a whole match on a 390 px phone, and calls, cards and dummy's cards by finger, tap and keyboard on a phone held either way and
 // on a wide screen, on both renderers and in every theme. One push serves both: it takes a while to admit.
+import { selectPart } from '../../../scripts/test-parts.ts';
 import { after, before, describe, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import type { Browser, FrameLocator, Page } from 'playwright-core';
 import { api, browser, confirmMove, createTable, push, root, waitSeq, waitYourTurn, withStack, type Stack } from '../../../checks/lib.ts';
+
+const part = selectPart(import.meta.filename);
 
 let [stack, b, link, done]: [Stack, Browser, string, () => void] = [] as never;
 let stopped: Promise<void>;
@@ -69,7 +72,7 @@ const unreadable = (game: FrameLocator) => game.locator('.stage').evaluate(() =>
 
 // The match is mostly waiting, so it shares its time with the rest.
 describe('a Bridge table', { concurrency: 2 }, () => {
-  test('four hands play through on a 390 px phone', { timeout: 240_000 }, async () => {
+  if (part('match')) test('four hands play through on a 390 px phone', { timeout: 240_000 }, async () => {
     const { page, game, tableId, errors } = await sit({ hands: 'four' }, { viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
     const legal = game.locator('.mirror-target[data-legal=true]');
     const seen = new Set<Kind>();
@@ -109,7 +112,7 @@ describe('a Bridge table', { concurrency: 2 }, () => {
   const THEMES = [{ colorScheme: 'dark', contrast: 'no-preference' }, { colorScheme: 'light', contrast: 'no-preference' }, { colorScheme: 'dark', contrast: 'more' }, { colorScheme: 'light', contrast: 'more' }] as const;
   const WAYS = ['drag', 'tap', 'keyboard'] as const;
 
-  for (const graphics of ['Compatibility', 'Ultra'])
+  for (const graphics of ['Compatibility', 'Ultra'].filter(part))
     test(`calls, cards and dummy's cards go by dragging, tapping and keyboard at every size and in every theme on ${graphics}`, { timeout: 360_000 }, async () => {
       await Promise.all(SIZES.map(async ({ name, ...context }) => {
         const did: Record<string, Set<string>> = { call: new Set(), card: new Set(), dummy: new Set() };

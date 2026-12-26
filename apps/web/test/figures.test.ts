@@ -1,19 +1,22 @@
 // The players' figures at real tables: one at every seat, clear of the cards you can read, the squares, the scores and the names, on a
 // phone held either way and on a wide screen.
+import { selectPart } from '../../../scripts/test-parts.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join } from 'node:path';
 import { browser, createTable, join as sit, push, root, withStack } from '../../../checks/lib.ts';
 
+const part = selectPart(import.meta.filename);
+
 const SIZES = [['a phone', 390, 844], ['a phone on its side', 844, 390], ['a wide screen', 1440, 900]] as const;
 const TABLES = [['hearts', 4], ['hex', 2], ['terraces', 2], ['terraces', 4], ['reversi', 2], ['xiangqi', 2], ['shogi', 2], ['draughts', 2], ['backgammon', 2], ['spades', 4], ['cribbage', 2], ['cribbage', 3], ['cribbage', 4], ['euchre', 4], ['five-hundred', 3], ['five-hundred', 4], ['crokinole', 2], ['crokinole', 4], ['dominoes', 2], ['dominoes', 3], ['dominoes', 4], ['oh-hell', 5], ['oh-hell', 6], ['oh-hell', 7], ['bridge', 4], ['gin-rummy', 2]] as const;
 const LONG = 'Wilhelmina Featherston';
 
-const GAMES = [...new Set(TABLES.map(([g]) => g))];
+const GAMES = [...new Set(TABLES.map(([g]) => g))].filter((game) => part(game));
 const EACH = 120_000;
 
 // One game after another, each with its own limit: all of them at once is some 60 pages, and every new game would slow the rest.
-test('every seat has its figure, and none covers what a player reads', { timeout: (GAMES.length + 1) * EACH }, async (t) => {
+if (GAMES.length) test('every seat has its figure, and none covers what a player reads', { timeout: (GAMES.length + 1) * EACH }, async (t) => {
   await withStack(async (stack) => {
     const b = await browser();
     try {
@@ -73,7 +76,7 @@ test('every seat has its figure, and none covers what a player reads', { timeout
   });
 });
 
-test('the lobby and the seat list show the same figures as the game, and none at an open seat', { timeout: 90_000 }, async () => {
+if (part('lobby')) test('the lobby and the seat list show the same figures as the game, and none at an open seat', { timeout: 90_000 }, async () => {
   await withStack(async (stack) => {
     const { linkToken } = await push(stack, join(root, 'packages/games/hearts'));
     const { tableId, joinUrl } = await createTable(stack, linkToken, 4, [2, 3]);
@@ -101,7 +104,7 @@ test('the lobby and the seat list show the same figures as the game, and none at
   });
 });
 
-test('a player changes their own figure, everyone at the table sees it, and the browser keeps it for the next table', { timeout: 110_000 }, async () => {
+if (part('lobby')) test('a player changes their own figure, everyone at the table sees it, and the browser keeps it for the next table', { timeout: 110_000 }, async () => {
   await withStack(async (stack) => {
     const { linkToken } = await push(stack, join(root, 'packages/games/hearts'));
     const first = await createTable(stack, linkToken, 4, [2, 3]);

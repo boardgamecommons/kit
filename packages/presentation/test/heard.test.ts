@@ -1,4 +1,5 @@
 // A table played by keyboard and by ear: the arrow keys, where the keyboard goes when its piece leaves, and every rival's move said aloud.
+import { selectPart } from '../../../scripts/test-parts.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Frame, GameEvent } from '@boardgamecommons/core';
@@ -7,9 +8,11 @@ import { nearestTo, towards } from '../src/keys.ts';
 import type { Item } from '../src/scene.ts';
 import { newMoves } from '../src/speak.ts';
 
+const part = selectPart(import.meta.filename);
+
 const at = (id: string, x: number, y: number, move: unknown = id): Item => ({ id, kind: 'cell', x, y, w: 10, h: 10, label: id, move: move as Item['move'] });
 
-test('an arrow key goes to the nearest thing to press that way, and nowhere at the edge', () => {
+if (part('keys')) test('an arrow key goes to the nearest thing to press that way, and nowhere at the edge', () => {
   const a = at('a1', 0, 0);
   const items = [a, at('b1', 10, 0), at('fact', 11, 0, undefined), at('a2', 0, 10), at('b2', 10, 10), at('bag', 80, 25)];
   delete items[2].move;
@@ -22,7 +25,7 @@ test('an arrow key goes to the nearest thing to press that way, and nowhere at t
   assert.equal(go('a1', [0, -1]), undefined);
 });
 
-test('a card a little higher in a fanned hand is beside, never above', () => {
+if (part('keys')) test('a card a little higher in a fanned hand is beside, never above', () => {
   const hand = [at('left', 0, 2), at('mid', 8, 0), at('right', 16, 2)];
   assert.equal(towards(hand, hand[0], [0, -1]), undefined);
   assert.equal(towards(hand, hand[0], [1, 0])?.id, 'mid');
@@ -33,7 +36,7 @@ const frame = (seq: number, log: Frame['log'], seat: string | null = 's0') => ({
 const words = (e: GameEvent) => (typeof e.say === 'string' ? e.say : null);
 const entry = (seq: number, seat: string, ...say: (string | null)[]) => ({ seq, seat, events: say.map((s) => ({ type: 'x', say: s })) }) as Frame['log'][number];
 
-test('new moves are said once: a rival’s in full, yours only for what it led to', () => {
+if (part('keys')) test('new moves are said once: a rival’s in full, yours only for what it led to', () => {
   const first = frame(1, [entry(0, 's1', 'played A')]);
   assert.equal(newMoves(null, first, words), '', 'joining does not read the past');
   const next = frame(3, [...first.log, entry(1, 's0', 'played B', 'You won the trick'), entry(2, 's1', 'played C')]);
@@ -63,7 +66,7 @@ const GAMES = [
 ] as const;
 
 // One after another, each with its own limit: together they were more pages than the machine could keep up with.
-for (const { game: name, seats, moves, said } of GAMES)
+for (const { game: name, seats, moves, said } of GAMES.filter(({ game }) => part(game)))
   test(`${name} plays by keyboard alone, keeps the keyboard on the board, and says each rival’s move`, { timeout: 120_000 }, async () => {
     await withStack(async (stack) => {
       const b = await browser();

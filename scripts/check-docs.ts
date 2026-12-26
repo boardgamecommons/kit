@@ -2,7 +2,7 @@
 // 1. CLI commands registered in packages/cli/src/main.ts vs AGENTS.md and docs/mvp-interfaces.md
 // 2. Published packages and SOURCE_EXPORTS subpaths in scripts/pack-kit.ts vs AGENTS.md and docs/mvp-interfaces.md
 // 3. Key numeric CSS tokens in packages/core/src/frame-kit.ts and apps/web/src/app.css vs DESIGN.md
-// 4. scripts/check-*.ts entries in package.json scripts.check vs AGENTS.md ## Rules
+// 4. scripts/check-*.ts entries in package.json scripts.check:static vs AGENTS.md ## Rules
 // 5. Optional Game interface hooks in packages/core/src/types.ts vs packages/cli/skills/bgc-engine/SKILL.md
 // 6. case '...' route handlers in packages/runtime/src/api.ts vs docs/mvp-interfaces.md ## HTTP API
 // Usage: node scripts/check-docs.ts   (npm run check runs it)
@@ -121,10 +121,11 @@ if (backdropPct && !dialogsBullet.includes(`${backdropPct}%`))
 if (inputBorder && !pxRe(inputBorder).test(inputsBullet))
   problems.push(`DESIGN.md Inputs does not match input border (${inputBorder}px)`);
 
-// 4. scripts/check-*.ts entries in package.json scripts.check vs AGENTS.md ## Rules
-const pkgJson = JSON.parse(read('package.json')) as { scripts?: { check?: string } };
-const checkScripts = [...new Set(pkgJson.scripts?.check?.match(/scripts\/check-[a-z0-9-]+\.ts/g) ?? [])];
-if (!checkScripts.length) problems.push('could not parse scripts/check-*.ts entries in package.json scripts.check');
+// 4. scripts/check-*.ts entries in package.json scripts.check:static vs AGENTS.md ## Rules
+const pkgJson = JSON.parse(read('package.json')) as { scripts: Record<string, string> };
+if (!pkgJson.scripts.check.includes('npm run check:static')) problems.push('npm run check must run check:static');
+const checkScripts = [...new Set(pkgJson.scripts['check:static']?.match(/scripts\/check-[a-z0-9-]+\.ts/g) ?? [])];
+if (!checkScripts.length) problems.push('could not parse scripts/check-*.ts entries in package.json scripts.check:static');
 const agentsRulesSection = agentsMd.match(/## Rules\n([\s\S]*?)(?:\n## |$)/)?.[1] ?? '';
 for (const script of checkScripts) {
   if (!agentsRulesSection.includes(script)) {

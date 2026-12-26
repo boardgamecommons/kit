@@ -1,10 +1,13 @@
 // Crokinole in a browser: a disc is flicked by dragging, by tapping and by keyboard, on every screen, renderer and theme it is made for. Then a
 // last flick, whose result waits for the discs to lie still. One push serves all of it.
+import { selectPart } from '../../../scripts/test-parts.ts';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { join as path } from 'node:path';
 import type { Browser, Page } from 'playwright-core';
 import { api, browser, createTable, join, push, root, Seat, waitSeq, waitYourTurn, withStack, type Stack } from '../../../checks/lib.ts';
+
+const part = selectPart(import.meta.filename);
 
 const SCREENS = [
   { width: 390, height: 844, isMobile: true, hasTouch: true },
@@ -31,9 +34,9 @@ test('a disc is flicked by dragging, tapping and keyboard on every screen, rende
     const { linkToken } = await push(stack, path(root, 'packages/games/crokinole'));
     const b = await browser();
     try {
-      for (const screen of SCREENS)
+      for (const screen of SCREENS.filter((s) => part(s.isMobile ? 'phone' : 'wide')))
         await Promise.all((['pixi', 'compat'] as const).map((renderer) => everyWay(stack, linkToken, b, screen, renderer)));
-      await lastFlick(stack, linkToken, b);
+      if (part('wide')) await lastFlick(stack, linkToken, b);
     } finally {
       await b.close();
     }

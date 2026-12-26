@@ -1,3 +1,4 @@
+import { selectPart } from '../../../scripts/test-parts.ts';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import { join as pathJoin } from 'node:path';
@@ -6,6 +7,8 @@ import { test } from 'node:test';
 import { api, browser, createTable, drawn, join, push, root, Seat, withStack } from '../../../checks/lib.ts';
 import { figureOf } from '@boardgamecommons/core';
 import { openCatalog } from '../src/catalog-node.ts';
+
+const part = selectPart(import.meta.filename);
 
 async function finishHexMatch(stack: Parameters<typeof createTable>[0], tableId: string, t0: string, t1: string) {
   const s0 = new Seat(stack, tableId, t0);
@@ -27,7 +30,7 @@ async function finishHexMatch(stack: Parameters<typeof createTable>[0], tableId:
   }
 }
 
-test('server-linked rematch deduplicates concurrent clicks, broadcasts live, and replays on sync and reconnect', async () => {
+if (part('seats')) test('server-linked rematch deduplicates concurrent clicks, broadcasts live, and replays on sync and reconnect', async () => {
   await withStack(async (stack) => {
     const { linkToken } = await push(stack, `${root}/packages/games/hex`);
     const { tableId } = await createTable(stack, linkToken, 2, [], { turnSeconds: 120 });
@@ -90,7 +93,7 @@ test('server-linked rematch deduplicates concurrent clicks, broadcasts live, and
   });
 });
 
-test('a rematch of a public table is told to its players only, and never shows the creator link token', async () => {
+if (part('seats')) test('a rematch of a public table is told to its players only, and never shows the creator link token', async () => {
   await withStack(async (stack) => {
     const { linkToken } = await push(stack, `${root}/packages/games/hex`);
     const { tableId } = await createTable(stack, linkToken, 2, [], { visibility: 'public' });
@@ -138,7 +141,7 @@ test('a rematch of a public table is told to its players only, and never shows t
   });
 });
 
-test("a rematch keeps each player's seat for them, moves everyone round when asked, and carries their wins", async () => {
+if (part('seats')) test("a rematch keeps each player's seat for them, moves everyone round when asked, and carries their wins", async () => {
   await withStack(async (stack) => {
     const { linkToken } = await push(stack, `${root}/packages/games/hex`);
     const { tableId } = await createTable(stack, linkToken, 2);
@@ -182,7 +185,7 @@ test("a rematch keeps each player's seat for them, moves everyone round when ask
   });
 });
 
-test('a signed-in player keeps their seat in the rematch on each of their devices, and it stays in their account', async () => {
+if (part('seats')) test('a signed-in player keeps their seat in the rematch on each of their devices, and it stays in their account', async () => {
   await withStack(async (stack) => {
     const { linkToken } = await push(stack, `${root}/packages/games/hex`);
     const { tableId } = await createTable(stack, linkToken, 2);
@@ -221,7 +224,7 @@ test('a signed-in player keeps their seat in the rematch on each of their device
   });
 });
 
-test('everybody keeps their figure through seat swaps, whether they chose it or not', async () => {
+if (part('seats')) test('everybody keeps their figure through seat swaps, whether they chose it or not', async () => {
   await withStack(async (stack) => {
     const { linkToken } = await push(stack, `${root}/packages/games/hex`);
     const { tableId } = await createTable(stack, linkToken, 2);
@@ -252,7 +255,7 @@ test('everybody keeps their figure through seat swaps, whether they chose it or 
   });
 });
 
-test('kept seats open to anyone after ten minutes, and a wins count does not pass to whoever takes one', async () => {
+if (part('swaps')) test('kept seats open to anyone after ten minutes, and a wins count does not pass to whoever takes one', async () => {
   await withStack(async (stack) => {
     const { linkToken } = await push(stack, `${root}/packages/games/hex`);
     const { tableId } = await createTable(stack, linkToken, 2);
@@ -286,7 +289,7 @@ test('kept seats open to anyone after ten minutes, and a wins count does not pas
   });
 });
 
-test('a swap moves the bots too, and a bot that takes a seat does not take its wins', async () => {
+if (part('swaps')) test('a swap moves the bots too, and a bot that takes a seat does not take its wins', async () => {
   await withStack(async (stack) => {
     const { linkToken } = await push(stack, `${root}/packages/games/terraces`);
     const { tableId } = await createTable(stack, linkToken, 3, [1, 2]);
@@ -323,7 +326,7 @@ test('a swap moves the bots too, and a bot that takes a seat does not take its w
   });
 });
 
-test('a rematch opened by its link still gives a returning player their seat, and everyone is told of a swap', async () => {
+if (part('swaps')) test('a rematch opened by its link still gives a returning player their seat, and everyone is told of a swap', async () => {
   await withStack(async (stack) => {
     const { linkToken } = await push(stack, `${root}/packages/games/hex`);
     const b = await browser();
@@ -386,7 +389,7 @@ test('a rematch opened by its link still gives a returning player their seat, an
   });
 });
 
-test('browser rematch broadcasts live banner, joins in one click with saved nickname, survives reload, and preserves shared mode', async () => {
+if (part('swaps')) test('browser rematch broadcasts live banner, joins in one click with saved nickname, survives reload, and preserves shared mode', async () => {
   await withStack(async (stack) => {
     const { linkToken } = await push(stack, `${root}/packages/games/hex`);
     const { tableId, joinUrl } = await createTable(stack, linkToken, 2);
