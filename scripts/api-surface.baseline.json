@@ -197,6 +197,7 @@
       "./faces/shogi": "./src/faces/shogi.ts",
       "./faces/xiangqi": "./src/faces/xiangqi.ts",
       "./figures": "./src/figures/index.ts",
+      "./live-announcer": "./src/live-announcer.ts",
       "./men/chess": "./src/men/chess.ts",
       "./men/draughts": "./src/men/draughts.ts",
       "./recorded/cards": "./src/recorded/cards.ts",
@@ -419,6 +420,16 @@
         "Figure": "class Figure { constructor(host: HTMLElement, make: Make, look: { seat: number; bot: boolean; flip?: boolean | undefined; }); look: (at: Point | null) => void; perform: (id: \"alert\" | \"clap\" | \"high-five\" | \"knock\" | \"laugh\" | \"lose\" | \"play\" | \"point\" | \"shrug\" | \"suspicious\" | \"thumbs-up\" | \"wave\" | \"win\" | \"wobble\", { towards }?: { towards?: Point | undefined; }) => void; remove: () => void; set: (state: \"away\" | \"here\" | \"offline\" | \"turn\") => void; step: (dt: number) => boolean; svg: SVGSVGElement; talk: (level: number) => void }",
         "FigureState": "type FigureState = keyof typeof STATES;",
         "woodcuts": "Record<\"ante\" | \"dash\" | \"deuce\" | \"dogear\" | \"hinge\" | \"inky\" | \"latch\" | \"mica\" | \"penny\" | \"sidestep\" | \"sleeper\" | \"vigil\", Make>"
+      },
+      "./live-announcer": {
+        "AnnounceOptions": "interface AnnounceOptions { debounceMs?: number; }",
+        "createLiveAnnouncerController": "(schedulers?: LiveAnnouncerSchedulers) => LiveAnnouncerController",
+        "LiveAnnouncer": "({ message, of }: { message?: string | undefined; of?: string | undefined; }) => DetailedReactHTMLElement<{ role: \"status\"; 'aria-live': \"polite\"; 'aria-atomic': \"true\"; 'data-live-announcer': string; style: CSSProperties; }, HTMLElement>",
+        "LiveAnnouncerContextValue": "interface LiveAnnouncerContextValue { announce: (message: string, options?: AnnounceOptions) => void; clear: () => void; message: string; }",
+        "LiveAnnouncerController": "interface LiveAnnouncerController { announce: (message: string, options?: AnnounceOptions) => void; clear: () => void; getMessage: () => string; subscribe: (listener: (message: string) => void) => () => void; dispose: () => void; }",
+        "LiveAnnouncerProvider": "({ children }: { children?: ReactNode; }) => FunctionComponentElement<ProviderProps<LiveAnnouncerContextValue>>",
+        "LiveAnnouncerSchedulers": "interface LiveAnnouncerSchedulers { setTimeout?: (callback: () => void, delayMs: number) => unknown; clearTimeout?: (handle: unknown) => void; scheduleFrame?: (callback: () => void) => unknown; cancelFrame?: (handle: unknown) => void; }",
+        "useLiveAnnouncer": "() => LiveAnnouncerContextValue"
       },
       "./men/chess": {
         "chessmen": "Pictures<\"bishop\" | \"king\" | \"knight\" | \"pawn\" | \"queen\" | \"rook\">"

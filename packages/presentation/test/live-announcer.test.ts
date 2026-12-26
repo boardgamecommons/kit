@@ -6,7 +6,7 @@ import {
   LiveAnnouncer,
   LiveAnnouncerProvider,
   createLiveAnnouncerController,
-} from '../src/live-announcer.ts';
+} from '@boardgamecommons/presentation/live-announcer';
 
 function createFakeSchedulers() {
   let nextId = 1;

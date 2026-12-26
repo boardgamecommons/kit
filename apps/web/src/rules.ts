@@ -22,50 +22,6 @@ export type GameRulebook = {
   sections: RuleSection[];
 };
 
-/** Locked Harbour Watch rules specification (harbour-watch/rules.json). */
-export const HARBOUR_WATCH_RULES_SPEC = {
-  schemaVersion: '1',
-  gameId: 'harbour-watch',
-  seats: { min: 5, max: 8 },
-  status: 'locked',
-  state: [
-    { name: 'seats', initial: 'The seats in join order.' },
-    { name: 'roles', initial: "One role id each, shuffled: 2 Smugglers (x1, x2) at 5-6 seats, 3 at 7-8 (2 if the table sets the Smugglers option to Two); the rest Wardens (w1...). Smugglers also see each other's, unless the table turns that option off." },
-    { name: 'master', initial: 'A random seat, by the match rng.' },
-    { name: 'deck', initial: 'All 26 crates from cards.csv (16 clean, 10 contraband), shuffled, less those dealt.' },
-    { name: 'discard', initial: 'Empty; reshuffled into the deck when it holds fewer than 5.' },
-    { name: 'hands', initial: '2 crates each.' },
-  ],
-  phases: [
-    { id: 'nominate', active: 'turn' },
-    { id: 'vote', active: 'simultaneous' },
-    { id: 'stamp', active: 'simultaneous' },
-    { id: 'search', active: 'turn' },
-    { id: 'detain', active: 'turn' },
-    { id: 'over', active: 'turn' },
-  ],
-  actions: [
-    { kind: 'nominate', phases: ['nominate'], params: { seat: 'A free seat other than the Harbourmaster and the last Inspector.' }, revealsHidden: false },
-    { kind: 'vote', phases: ['vote'], params: { vote: 'aye or nay' }, revealsHidden: true },
-    { kind: 'stamp', phases: ['stamp'], params: { card: "A crate id in the acting seat's hand." }, revealsHidden: true },
-    { kind: 'search', phases: ['search'], params: { seat: 'Another free seat.' }, revealsHidden: true },
-    { kind: 'detain', phases: ['detain'], params: { seat: 'Another free seat.' }, revealsHidden: true },
-  ],
-  invariants: [
-    { id: 'roles-stay-hidden', rule: "A Warden never sees another seat's role until it is detained or the game ends; a Smuggler sees only the other Smugglers', and not even those when the crew option is off." },
-    { id: 'stamps-anonymous', rule: 'A pending vote or stamp is in no frame; a revealed inspection lists its crates sorted, never by seat.' },
-    { id: 'crates-conserved', rule: 'Deck plus hands plus pending stamps plus discard always holds all 26 crates.' },
-    { id: 'game-ends', rule: 'Every third round at the latest moves a track, and a track at 5 ends the game.' },
-  ],
-  decisions: [
-    { id: 'teams', resolution: '2 Smugglers at 5–6 seats, 3 Smugglers at 7–8 seats.' },
-    { id: 'vote-pass', resolution: 'A strict majority of free seats passes a nomination vote.' },
-    { id: 'powers', resolution: "Search triggers at 2 and 4 cleared inspections; Detain triggers at 3 and 4 smuggled crates; a detained seat's role is revealed." },
-    { id: 'blind-landing', resolution: 'After 3 failed votes in a row, the top crate lands unexamined and scores with no power.' },
-    { id: 'all-detained', resolution: 'Wardens win immediately if every Smuggler is detained.' },
-  ],
-} as const;
-
 function buildHarbourWatchRulebook(): GameRulebook {
   return {
     gameId: 'harbour-watch',

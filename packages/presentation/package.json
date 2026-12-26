@@ -6,6 +6,7 @@
   "exports": {
     ".": "./src/index.ts",
     "./figures": "./src/figures/index.ts",
+    "./live-announcer": "./src/live-announcer.ts",
     "./faces/mahjong": "./src/faces/mahjong.ts",
     "./faces/shogi": "./src/faces/shogi.ts",
     "./faces/xiangqi": "./src/faces/xiangqi.ts",

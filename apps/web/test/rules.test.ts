@@ -2,7 +2,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  HARBOUR_WATCH_RULES_SPEC,
   SHELL_RULEBOOKS,
   rulebookFor,
   type GameRulebook,
@@ -61,8 +60,6 @@ test('Terraces rulebook matches the implemented 6x6 garden bed game and drops ir
 });
 
 test('Harbour Watch rulebook uses plain language with zero internal engine identifiers', () => {
-  assert.equal(HARBOUR_WATCH_RULES_SPEC.gameId, 'harbour-watch', 'HARBOUR_WATCH_RULES_SPEC remains exported');
-
   const rb = SHELL_RULEBOOKS['harbour-watch'];
   assert.ok(rb, 'harbour-watch rulebook exists');
   const text = rulebookText(rb);
