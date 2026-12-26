@@ -1,6 +1,8 @@
 // Verifies that the packed public API surface of all published Kit packages (manifests, exports,
 // CLI binaries, peerDependencies, and TypeScript symbol signatures) matches the committed baseline.
 // Usage: node scripts/check-api-surface.ts [--update]
+import assert from 'node:assert/strict';
+import { build } from 'esbuild';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -112,6 +114,22 @@ try {
     if (manifest.peerDependencies && Object.keys(manifest.peerDependencies).length) entry.peerDependencies = sortObj(manifest.peerDependencies);
     snapshot[manifest.name] = entry;
   }
+
+  // Bundle the packed subpath as a browser consumer would, with React provided by the consumer.
+  const announcer = await build({
+    stdin: {
+      contents: "export * from '@boardgamecommons/presentation/live-announcer';",
+      resolveDir: join(stage, 'presentation'),
+    },
+    bundle: true,
+    format: 'esm',
+    external: ['react'],
+    metafile: true,
+    write: false,
+  });
+  const [output] = Object.values(announcer.metafile.outputs);
+  assert.deepEqual(output.imports.map(({ path }) => path), ['react'], 'The packed live-announcer must only import React.');
+  assert.equal(Object.keys(announcer.metafile.inputs).length, 2, 'The live-announcer must bundle only its own module.');
 
   // Expose only declared package dependencies/peers plus Node and peer @types/* inside stage/node_modules,
   // never unrelated root devDependencies like @types/qrcode.
