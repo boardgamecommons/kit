@@ -36,8 +36,12 @@ npx bgc rules check .        # rules.json is locked and unchanged
 npx bgc sim .                # play one seeded match with bots
 npx bgc fuzz .               # search for leaks and nondeterminism
 npx bgc bots .               # many bot matches; deadlocks fail
+npx bgc tutorial draft .     # create tutorial.json from a bot opening
+npx bgc tutorial check .     # check your lesson after each edit
 npx bgc push . --registry <url>
 \`\`\`
+
+To teach your own move, open **Lesson Studio** from \`npx bgc dev .\`, finish a bot game and choose **Watch replay** → **Make a lesson**.
 
 ${cards ? 'The cards are in \`src/cards.ts\` (images in \`assets/\`); the' : 'The'} rules are \`src/index.ts\`. The table is \`ui/model.ts\` (what is where) and \`ui/art.ts\` (how it looks).
 Agent skills are in \`.agents/skills/\` (Claude Code reads the same folder as \`.claude/skills\`). Start with \`bgc-brief\`.

@@ -929,6 +929,17 @@ form .playing-as, .dock .playing-as { margin: 0; overflow-wrap: anywhere; }
 @media (max-width: 719px) and (min-height: 501px) { .lesson-text { min-height: calc(4 * 1.45em); } }
 .lesson-actions { margin-top: var(--bgc-space-2); display: flex; flex-wrap: wrap; align-items: center; gap: var(--bgc-space-2); }
 .lesson-actions > .primary { flex: 1 1 auto; margin: 0; }
+.lesson-mode { font-size: var(--bgc-text-sm); color: var(--bgc-accent); }
+.lesson-return { flex: none; align-self: center; margin: var(--bgc-space-1) 0; }
+.lesson-import { margin-top: var(--bgc-space-3); }
+.lesson-import summary { cursor: pointer; min-height: var(--bgc-target); line-height: var(--bgc-target); }
+.lesson-import input { max-width: 100%; }
+.lesson-studio .lesson-steps { display: flex; align-items: center; justify-content: space-between; gap: var(--bgc-space-1); font-size: var(--bgc-text-sm); }
+.lesson-studio textarea { display: block; width: 100%; resize: vertical; margin-top: var(--bgc-space-1); font: inherit; font-weight: 400; }
+.lesson-studio :is(.ballot-intro, .lesson-actions) { margin-block: 0; }
+.lesson-studio .lesson-actions > button { flex: 1 1 auto; margin: 0; }
+.lesson-studio [role="status"]:empty { margin: 0; }
+.lesson-studio [role="alert"] { overflow-wrap: anywhere; }
 .table.flow .stagebox { flex: none; }
 .table.flow .stagebox .game { position: static; }
 .load-error-wrap {
@@ -948,6 +959,9 @@ form .playing-as, .dock .playing-as { margin: 0; overflow-wrap: anywhere; }
 .live .recovery-panel {
   pointer-events: auto; box-shadow: 0 8px 24px var(--shell-shadow);
   max-height: calc(100dvh - 5rem); overflow-y: auto; touch-action: pan-y; overscroll-behavior: contain;
+}
+.lesson:has(.lesson-fork) + .live .msg {
+  background: var(--bgc-bg); color: var(--bgc-ink); border-color: var(--bgc-accent);
 }
 .live .msg-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .live .msg-dismiss { flex: none; padding: 0 var(--bgc-space-3); font-size: var(--bgc-text-sm); color: inherit; border-color: currentColor; }
@@ -1302,7 +1316,7 @@ html.immersive .side .invite .url, html.immersive .side .invite .invite-status {
   white-space: nowrap; color: var(--bgc-ink);
 }
 .replay-options { flex: 0 1 auto; min-width: 0; font-size: var(--bgc-text-sm); color: var(--bgc-ink-soft); }
-.replay-right { display: inline-flex; align-items: center; gap: var(--bgc-space-2); flex: none; }
+.replay-right { display: inline-flex; flex-wrap: wrap; max-width: 100%; align-items: center; gap: var(--bgc-space-2); flex: none; }
 .replay-speeds {
   display: inline-flex; align-items: center; gap: 2px; padding: 2px;
   border: 1px solid var(--bgc-line); border-radius: var(--bgc-btn-radius); background: var(--bgc-bg);

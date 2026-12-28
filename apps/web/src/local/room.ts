@@ -3,15 +3,16 @@
 //
 // The player's own browser holds the whole state, other hands included. That is fine for one person playing alone, and it
 // is why such a table takes no other player, has no link, and can never move to a host.
-import { TUTORIAL_FILE, act, changedOptions, frameFor, lessonOver, logFor, playInLesson, readOn, resolveOptions, startLesson, startMatch, stateHash, tutorialProblem } from '@boardgamecommons/core';
+import { TUTORIAL_FILE, act, changedOptions, checkTutorial, frameFor, lessonOver, logFor, playInLesson, readOn, resolveOptions, startLesson, startMatch, stateHash, tutorialProblem } from '@boardgamecommons/core';
 import type { BotDifficulty, ClientMessage, FigureId, GameEvent, Json, LessonResult, MatchRecord, OptionValues, SeatId, ServerMessage, Status, Tutorial, TutorialStep } from '@boardgamecommons/core';
 import { countGame, createRoomReplay, moveFigures, moveSession, passedFrame, playBotsInSteps, rematchSeats, type RoomReplay, type Session } from '@boardgamecommons/core/room';
 import { api, markStorageFailed, myFigure, removeSeat, saveSeat, seats as savedSeats, type ApiError } from '../store.ts';
 import type { TableInfo } from '../table.tsx';
-import { mustRead, readAll, remove, write } from './db.ts';
+import { mustRead, putStored, readAll, remove, write } from './db.ts';
 import { dropOldGames, gameFile, gameFor, gameOf, keepFiles, type LocalGame } from './games.ts';
 import { gamePage, serveFiles } from './page.ts';
 import { rulesHost } from './rules.ts';
+import { recordLesson } from './record-lesson.ts';
 
 export const LOCAL = 'local-';
 export const isLocal = (tableId: string) => tableId.startsWith(LOCAL);
@@ -39,7 +40,8 @@ type LocalTable = {
   /** Why the version was withdrawn, once the host has said so. */
   withdrawn?: string;
   /** On a lesson's table: what is being taught, and how far it has got. Other tables have none. */
-  lesson?: { tutorial: Tutorial; step: number };
+  lesson?: { tutorial: Tutorial; step: number; kind?: 'turn' | 'studio' };
+  practiceOf?: { tableId: string; started: number };
 };
 
 const GONE = 'This table is not on this device.';
@@ -162,7 +164,14 @@ async function handle(tableId: string, msg: ClientMessage): Promise<ServerMessag
     }
     if (t.lesson) {
       if (msg.t === 'undo') return { t: 'error', error: 'A lesson only goes forwards.' };
-      return await teach(t, playInLesson(rulesHost(game), { ...t.lesson, rec: t.rec }, msg.move as Json, clientMoveId), clientMoveId);
+      const host = rulesHost(game);
+      const move = msg.move as Json;
+      const answer = await teach(t, playInLesson(host, { ...t.lesson, rec: t.rec }, move, clientMoveId), clientMoveId);
+      if (answer && t.lesson.tutorial.steps[t.lesson.step].moves) {
+        const tried = await act(host, t.rec, you(t.rec), { kind: 'move', move });
+        for (const heard of lessonWatchers.get(tableId) ?? []) heard(tried.ok ? () => practise(t, tried.rec) : undefined);
+      }
+      return answer;
     }
     const res = await act(rulesHost(game), t.rec, you(t.rec), msg.t === 'undo' ? { kind: 'undo' } : { kind: 'move', move: msg.move as Json, clientMoveId });
     if (!res.ok) return { t: 'error', error: res.error, clientMoveId };
@@ -195,24 +204,25 @@ async function teach(t: LocalTable, played: Promise<LessonResult>, clientMoveId?
   return null;
 }
 
-const lessonWatchers = new Map<string, Set<() => void>>();
+type Heard = (practice?: () => Promise<string>) => void;
+const lessonWatchers = new Map<string, Set<Heard>>();
 
 /** Calls `heard` whenever a lesson's table may have changed. Returns the way to stop. */
-export function watchLesson(tableId: string, heard: () => void): () => void {
+export function watchLesson(tableId: string, heard: Heard): () => void {
   const set = lessonWatchers.get(tableId) ?? new Set();
   lessonWatchers.set(tableId, set.add(heard));
   return () => void set.delete(heard);
 }
 
 /** `started` tells one go at the lesson from the next. */
-export type LessonNow = { step: TutorialStep; index: number; steps: number; over: boolean; started: number };
+export type LessonNow = { step: TutorialStep; index: number; steps: number; over: boolean; started: number; kind?: 'turn' | 'studio' };
 
 /** The step a lesson is on, or null when it is not on this device. */
 export async function lessonNow(tableId: string): Promise<LessonNow | null> {
   const t = await mustRead<LocalTable>('tables', tableId);
   if (!t?.lesson) return null;
   const { tutorial, step } = t.lesson;
-  return { step: tutorial.steps[step], index: step, steps: tutorial.steps.length, over: lessonOver(t.lesson), started: t.created };
+  return { step: tutorial.steps[step], index: step, steps: tutorial.steps.length, over: lessonOver(t.lesson), started: t.created, kind: t.lesson.kind };
 }
 
 /** Goes on from a step that is only read. False when the lesson stays where it was. */
@@ -385,7 +395,7 @@ export async function hasLesson(linkToken: string): Promise<boolean> {
 
 /** Opens a game's lesson: the one this device is part way through, or a new one. `again` starts it over. */
 export async function openLesson({ linkToken, nickname, again = false }: { linkToken: string; nickname?: string; again?: boolean }): Promise<{ tableId: string } | ApiError> {
-  const going = (await readAll<LocalTable>('tables')).find((t) => t.lesson && t.linkToken === linkToken && !t.withdrawn && !lessonOver(t.lesson));
+  const going = (await readAll<LocalTable>('tables')).find((t) => t.lesson && !t.lesson.kind && t.linkToken === linkToken && !t.withdrawn && !lessonOver(t.lesson));
   if (going && !again && (await gameOf(going.rec.version))) return { tableId: going.tableId };
   const game = await gameFor(linkToken);
   if ('error' in game) return game;
@@ -395,19 +405,112 @@ export async function openLesson({ linkToken, nickname, again = false }: { linkT
     const tutorial = JSON.parse(String(await gameFile(game, TUTORIAL_FILE))) as Tutorial;
     const problem = tutorialProblem(tutorial);
     if (problem) throw new Error(problem);
-    const { rec, step } = await startLesson(rulesHost(game), tutorial, game.versionId);
-    const now = Date.now();
-    await job(tableId, async () => {
-      await save({ tableId, linkToken, gameName: game.name, nickname: nickname?.trim().slice(0, 40) || 'Guest', rec, created: now, saved: now, lesson: { tutorial, step } });
-      await tell(tableId);
-    });
-    channel?.postMessage(tableId);
+    await installLesson(game, linkToken, tableId, tutorial, nickname);
   } catch (e) {
     console.error(`the lesson could not start: ${(e as Error).message}`);
     return { error: 'Could not open this lesson. Check your connection and try again.', status: 0 };
   }
   void keepFiles(game);
   return { tableId };
+}
+
+async function installLesson(game: LocalGame, linkToken: string, tableId: string, tutorial: Tutorial, nickname?: string, kind?: 'turn' | 'studio') {
+  const host = rulesHost(game);
+  if (kind === 'turn') {
+    const first = tutorial.steps.findIndex(s => s.moves);
+    if (first < 0) throw new Error('This lesson has no playable turn.');
+    tutorial = { ...tutorial, steps: [...tutorial.steps.slice(0, first + 1), { text: 'You’ve played your first turn.' }] };
+  }
+  let lesson = await startLesson(host, tutorial, game.versionId);
+  if (kind === 'turn') {
+    while (!lessonOver(lesson) && !tutorial.steps[lesson.step].moves) {
+      const next = await readOn(host, lesson);
+      if (!next.ok) throw new Error(next.error);
+      lesson = next.lesson;
+    }
+  }
+  const { rec, step } = lesson;
+  await job(tableId, async () => {
+    const now = Date.now();
+    const table = { tableId, linkToken, gameName: game.name, nickname: nickname?.trim().slice(0, 40) || 'Guest', rec, created: now, saved: now, lesson: { tutorial, step, kind } };
+    if (!kind) await save(table);
+    else if (!(await putStored('tables', tableId, table))) throw new Error('This browser has no room to save the exercise.');
+    await tell(tableId);
+  });
+  channel?.postMessage(tableId);
+  return tableId;
+}
+
+async function sourceTable(tableId: string) {
+  if (!isLocal(tableId)) throw new Error(GONE);
+  const t = await mustRead<LocalTable>('tables', tableId);
+  const game = t && await gameOf(t.rec.version);
+  if (!t || !game) throw new Error(GONE);
+  if (t.withdrawn || game.closed) throw new Error('This game version was withdrawn.');
+  return { t, game };
+}
+
+async function practise(from: LocalTable, rec: MatchRecord) {
+  return job(from.tableId, async () => {
+    const { t } = await sourceTable(from.tableId);
+    if (!t.lesson || t.created !== from.created || t.lesson.step !== from.lesson?.step || t.rec.seq !== from.rec.seq)
+      throw new Error('The lesson has moved on. Choose a move again.');
+    const tableId = newId();
+    const now = Date.now();
+    const { linkToken, nickname, gameName } = t;
+    const practiceOf = { tableId: t.tableId, started: t.created };
+    if (!(await putStored('tables', tableId, { tableId, linkToken, gameName, nickname, rec, created: now, saved: now, practiceOf }))) {
+      throw new Error('This browser has no room to keep a practice game.');
+    }
+    saveSeat(tableId, TOKEN, nickname, gameName, { remember: false });
+    return tableId;
+  });
+}
+
+export async function practiceOrigin(tableId: string) {
+  const source = (await mustRead<LocalTable>('tables', tableId))?.practiceOf;
+  if (!source) return null;
+  const t = await mustRead<LocalTable>('tables', source.tableId);
+  return t?.lesson && !t.withdrawn && t.created === source.started ? t.tableId : null;
+}
+
+export async function replayLesson(tableId: string, position: number) {
+  const { t, game } = await sourceTable(tableId);
+  if (t.lesson || !t.ended) throw new Error('Choose a completed practice game.');
+  const tutorial = await recordLesson(rulesHost(game), t.rec, position);
+  return { tutorial, linkToken: t.linkToken, version: game.versionId };
+}
+
+export async function tryTurn(linkToken: string) {
+  const game = await gameFor(linkToken);
+  if ('error' in game) throw new Error(game.error);
+  if (!game.files.includes(TUTORIAL_FILE)) throw new Error('This game has no lesson yet.');
+  const tutorial = JSON.parse(String(await gameFile(game, TUTORIAL_FILE))) as Tutorial;
+  const problem = tutorialProblem(tutorial);
+  if (problem) throw new Error(problem);
+  void keepFiles(game);
+  return installLesson(game, linkToken, LESSON + 'turn:' + game.gameId, tutorial, undefined, 'turn');
+}
+
+export async function previewLesson(linkToken: string, raw: unknown, version?: string) {
+  const game = await gameFor(linkToken);
+  if ('error' in game) throw new Error(game.error);
+  if (version && version !== game.versionId) throw new Error('This exercise needs a different game version.');
+  const problem = tutorialProblem(raw);
+  if (problem) throw new Error(problem);
+  const tutorial = raw as Tutorial;
+  if (tutorial.seats < game.minSeats || tutorial.seats > game.maxSeats) throw new Error('Check the player count for this game.');
+  if (!tutorial.steps.some(s => s.moves)) throw new Error('Choose a lesson with a playable move.');
+  const result = await checkTutorial(rulesHost(game), tutorial);
+  if (!result.ok) throw new Error(result.problems[0]);
+  void keepFiles(game);
+  return installLesson(game, linkToken, LESSON + 'studio:' + game.gameId, tutorial, undefined, 'studio');
+}
+
+export async function replayExercise(tableId: string) {
+  const { t, game } = await sourceTable(tableId);
+  if (!t.lesson?.kind) throw new Error('This exercise is unavailable.');
+  return installLesson(game, t.linkToken, tableId, t.lesson.tutorial, t.nickname, t.lesson.kind);
 }
 
 export async function deleteLocalTable(tableId: string): Promise<void> {

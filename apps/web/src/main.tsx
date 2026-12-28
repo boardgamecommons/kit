@@ -5,7 +5,8 @@ import * as react from 'react';
 import { createRoot } from 'react-dom/client';
 import * as jsx from 'react/jsx-runtime';
 import type { ShellAccount } from './account.tsx';
-import { OwnPage, Shell } from './shell.tsx';
+import { OwnPage } from './own-page.ts';
+import { Shell } from './shell.tsx';
 
 // For voice-kit.js, which build.ts makes a file of its own: two copies of React on one page don't work.
 Object.assign(globalThis, { bgcPage: { react, 'react/jsx-runtime': jsx } });
