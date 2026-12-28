@@ -8,10 +8,13 @@ export const deck = {
   create: (ids: readonly string[]): Deck => ({ cards: [...ids] }),
   shuffle: (d: Deck, rng: Rng): Deck => ({ cards: rng.shuffle(d.cards) }),
   /** Takes up to `n` cards from the top; fewer when the deck runs short. */
-  draw: (d: Deck, n: number): { deck: Deck; drawn: string[] } => ({
-    deck: { cards: d.cards.slice(n) },
-    drawn: d.cards.slice(0, n),
-  }),
+  draw: (d: Deck, n: number): { deck: Deck; drawn: string[] } => {
+    const count = n > 0 ? n : 0;
+    return {
+      deck: { cards: d.cards.slice(count) },
+      drawn: d.cards.slice(0, count),
+    };
+  },
   size: (d: Deck): number => d.cards.length,
   /** Puts cards on the bottom, for a discard pile that is reshuffled in later. */
   add: (d: Deck, ids: readonly string[]): Deck => ({ cards: [...d.cards, ...ids] }),
@@ -47,8 +50,8 @@ export const zones = {
   /** Moves `id` from whichever zone holds it to the end of `to`. Throws on an unknown zone or an id in no zone. In a pack with two of a card, say
    * which zone it comes `from`: one copy moves. */
   move: (z: Zones, id: string, to: string, from: string | undefined = zones.where(z, id)): Zones => {
-    if (!(to in z)) throw new Error(`unknown zone ${to}`);
-    if (from === undefined || !z[from]?.includes(id)) throw new Error(`${id} is in no zone`);
+    if (!Object.hasOwn(z, to)) throw new Error(`unknown zone ${to}`);
+    if (from === undefined || !Object.hasOwn(z, from) || !z[from].includes(id)) throw new Error(`${id} is in no zone`);
     const out: Zones = { ...z, [from]: hand.remove(z[from], id) };
     out[to] = [...out[to], id];
     return out;

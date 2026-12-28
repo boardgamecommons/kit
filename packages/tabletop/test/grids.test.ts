@@ -28,6 +28,23 @@ test('groups join equal orthogonal cells only, and skip empties', () => {
   assert.deepEqual(sizes, ['a1', 'a3', 'b1']); // (2,2) is not joined to (1,1) diagonally
 });
 
+test('groups compare object and array cells structurally, including custom skip values', () => {
+  let g = squareGrid.create(3, 2, { empty: true });
+  g = squareGrid.set(g, 0, 0, { owner: 's0', power: 2 });
+  g = squareGrid.set(g, 1, 0, { power: 2, owner: 's0' }); // different key insertion order
+  g = squareGrid.set(g, 2, 0, { owner: 's0', power: 2, toString: 'own' }); // own prototype-named key differs
+  g = squareGrid.set(g, 0, 1, ['wood', { tier: 1 }]);
+  g = squareGrid.set(g, 1, 1, ['wood', { tier: 1 }]);
+  g = squareGrid.set(g, 2, 1, { empty: true }); // distinct object equal to skip
+
+  const groups = squareGrid.groups(g, { empty: true });
+  assert.equal(groups.length, 3);
+  assert.deepEqual(
+    groups.map((grp) => sorted(grp.cells)).sort((a, b) => a[0].localeCompare(b[0])),
+    [['0,0', '1,0'], ['0,1', '1,1'], ['2,0']],
+  );
+});
+
 test('hex neighbours: six in the middle, fewer at corners', () => {
   const g = hexGrid.create(11);
   assert.equal(hexGrid.neighbours(g, 5, 5).length, 6);
@@ -86,6 +103,23 @@ test('hex connection handles 1x1, same-edge, empty, and winding paths', () => {
   assert.equal(hexGrid.connected(winding, 'x', 'left', 'right'), true);
   assert.equal(hexGrid.connected(hexGrid.set(winding, 2, 2, null), 'x', 'top', 'bottom'), false);
   assert.equal(hexGrid.connected(hexGrid.set(winding, 2, 2, 'o'), 'x', 'left', 'right'), false);
+});
+
+test('hex connection compares object and array owners structurally', () => {
+  let g = hexGrid.create(3);
+  g = hexGrid.set(g, 1, 0, { owner: 's0', rank: 1 });
+  g = hexGrid.set(g, 1, 1, { rank: 1, owner: 's0' });
+  g = hexGrid.set(g, 1, 2, { owner: 's0', rank: 1 });
+  assert.equal(hexGrid.connected(g, { owner: 's0', rank: 1 }, 'top', 'bottom'), true);
+  assert.equal(hexGrid.connected(g, { owner: 's0', rank: 2 }, 'top', 'bottom'), false);
+  assert.equal(hexGrid.connected(hexGrid.set(g, 1, 1, { owner: 's0', rank: 2 }), { owner: 's0', rank: 1 }, 'top', 'bottom'), false);
+
+  let arrGrid = hexGrid.create(3);
+  arrGrid = hexGrid.set(arrGrid, 0, 1, ['s1', { piece: 'stone' }]);
+  arrGrid = hexGrid.set(arrGrid, 1, 1, ['s1', { piece: 'stone' }]);
+  arrGrid = hexGrid.set(arrGrid, 2, 1, ['s1', { piece: 'stone' }]);
+  assert.equal(hexGrid.connected(arrGrid, ['s1', { piece: 'stone' }], 'left', 'right'), true);
+  assert.equal(hexGrid.connected(arrGrid, ['s1', { piece: 'wood' }], 'left', 'right'), false);
 });
 
 test('graph neighbours and shortest path', () => {

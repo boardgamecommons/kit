@@ -26,6 +26,16 @@ test('draw takes from the top, returns the rest, and stops at an empty deck', ()
   assert.deepEqual(deck.add(r.deck, ['x']).cards, ['c', 'x']);
 });
 
+test('draw clamps negative, zero, and NaN counts to zero without mutating', () => {
+  const d = deck.create(['a', 'b', 'c', 'd']);
+  for (const n of [-1, -5, 0, Number.NaN]) {
+    const r = deck.draw(d, n);
+    assert.deepEqual(r.drawn, []);
+    assert.deepEqual(r.deck.cards, ['a', 'b', 'c', 'd']);
+    assert.notEqual(r.deck.cards, d.cards);
+  }
+});
+
 test('state survives a JSON round trip', () => {
   const d = deck.shuffle(deck.create(ids), createRng('j'));
   assert.deepEqual(JSON.parse(JSON.stringify(d)), d);
@@ -48,6 +58,10 @@ test('zones move a card out of its old zone, and refuse bad moves', () => {
   assert.deepEqual(z.hand, ['QS', '2H']);
   assert.throws(() => zones.move(z, 'QS', 'nowhere'), /unknown zone/);
   assert.throws(() => zones.move(z, 'KD', 'trick'), /no zone/);
+  assert.throws(() => zones.move(z, 'QS', 'toString'), /unknown zone/);
+  assert.throws(() => zones.move(z, 'QS', 'constructor'), /unknown zone/);
+  assert.throws(() => zones.move(z, 'QS', 'trick', 'toString'), /no zone/);
+  assert.throws(() => zones.move(z, 'QS', 'trick', 'valueOf'), /no zone/);
 });
 
 test('counters default to zero and add without mutating', () => {
