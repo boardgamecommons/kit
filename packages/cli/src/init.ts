@@ -39,6 +39,15 @@ npx bgc bots .               # many bot matches; deadlocks fail
 npx bgc push . --registry <url>
 \`\`\`
 
+To add a lesson, run \`npx bgc tutorial draft .\`. Edit \`tutorial.json\` to explain the opening move and what changes.
+Run \`npx bgc tutorial check .\` after each edit.
+
+To teach a turn you played, open the **Lesson Studio** address printed by \`npx bgc dev .\`.
+Finish a game against bots on your device. Select **Watch replay** and move to the position you want to teach.
+Choose **Make a lesson**. Edit the prompts and select **Play lesson** to try it, or **Save lesson file** to keep it.
+The file and any playable link contain the deal and moves through that position. Share them only with people who may see those moves.
+A local link works only while that host is running on your computer.
+
 ${cards ? 'The cards are in \`src/cards.ts\` (images in \`assets/\`); the' : 'The'} rules are \`src/index.ts\`. The table is \`ui/model.ts\` (what is where) and \`ui/art.ts\` (how it looks).
 Agent skills are in \`.agents/skills/\` (Claude Code reads the same folder as \`.claude/skills\`). Start with \`bgc-brief\`.
 `;
