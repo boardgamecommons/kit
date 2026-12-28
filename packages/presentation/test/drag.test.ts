@@ -439,7 +439,9 @@ const dominoes: Play = async (stack, page, f, small) => {
       if (await pass.count()) await pass.click().then(() => confirmMove(page));
       else {
         const box = (await draw.boundingBox())!;
-        await drag(page, f, { x: box.x + box.width / 2, y: box.y + box.height / 2 }, await stage(game, 0.5, 0.93));
+        // The drawn tile rides above a finger. Aim at the bottom of the last tile, even when eight fit in one short row.
+        const rack = await spot(game, '.mirror [data-tile] >> nth=-1', 0.5, 1);
+        await drag(page, f, { x: box.x + box.width / 2, y: box.y + box.height / 2 }, rack);
         made.add('draw');
       }
     } else {
