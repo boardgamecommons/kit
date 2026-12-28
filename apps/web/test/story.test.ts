@@ -148,7 +148,7 @@ async function playOut(stack: Stack, linkToken: string, seats: number, stay: num
   throw new Error(`table ${tableId} never ended`);
 }
 
-type Asked = { story: any; picture: number; sent: string[]; url: string | null; ms: number };
+type Asked = { story: any; picture: number; board: string | null; sent: string[]; url: string | null; ms: number };
 /** Asks for the story and the share image as the shell does. `sent` is every message the game's page was given. */
 async function told(page: Page, o: { frameUrl: string; tableId: string; moves: number; winners: string[]; gameName: string; replay: string; named?: Record<string, string> }): Promise<Asked> {
   return page.evaluate(async (o) => {
@@ -165,7 +165,8 @@ async function told(page: Page, o: { frameUrl: string; tableId: string; moves: n
     const ms = performance.now() - started;
     const image = t && (await lib.shareImage({ told: t, winners: o.winners, gameName: o.gameName }));
     const url = image && (await new Promise<string>((r) => { const f = new FileReader(); f.onload = () => r(String(f.result)); f.readAsDataURL(image); }));
-    return { story: t?.story ?? null, picture: t?.picture?.size ?? 0, sent, url, ms };
+    const board = t?.picture ? URL.createObjectURL(t.picture) : null;
+    return { story: t?.story ?? null, picture: t?.picture?.size ?? 0, board, sent, url, ms };
   }, o);
 }
 
@@ -176,6 +177,18 @@ const look = (page: Page, url: string, x: number, y: number) => page.evaluate(as
   g.drawImage(img, 0, 0);
   return { size: [img.width, img.height], at: [...g.getImageData(x, y, 1, 1).data].slice(0, 3) };
 }, [url, x, y] as const);
+
+// Compare the original boards. Different PNGs can be the same length, and the share image's footer can change on its own.
+const boardsDiffer = (page: Page, plain: string, named: string) => page.evaluate(async (urls) => {
+  const [a, b] = await Promise.all(urls.map(async (url) => {
+    const img = await createImageBitmap(await (await fetch(url)).blob());
+    const g = new OffscreenCanvas(img.width, img.height).getContext('2d')!;
+    g.drawImage(img, 0, 0);
+    img.close();
+    return g.getImageData(0, 0, g.canvas.width, g.canvas.height);
+  }));
+  return a.width === b.width && a.height === b.height && a.data.some((v, i) => v !== b.data[i]);
+}, [plain, named]);
 
 const bundled = build({
   stdin: { contents: "export { tellStory } from './story.ts'; export { openStoryFrame } from './story-frame.ts'; export { shareImage } from './share-image.ts';", resolveDir: join(root, 'apps/web/src'), loader: 'ts' },
@@ -301,7 +314,7 @@ test('Hearts, Hex and Terraces each tell a finished game from a real host, and p
         assert.ok(res.picture > 20_000, `${game}: the picture is ${res.picture} bytes`);
         assert.ok(res.url && named.url, `${game}: there is an image`);
         assert.deepEqual((await look(page, res.url, 0, 0)).size, [1200, 850]);
-        assert.notEqual(named.picture, res.picture, `${game}: the board shows who sat where`);
+        assert.ok(res.board && named.board && await boardsDiffer(page, res.board, named.board), `${game}: the board shows who sat where`);
 
         // The one message is all the game was told. Nothing in it is a name, or anything a spectator was not shown when it happened.
         assert.equal(res.sent.length, 1);
@@ -318,7 +331,7 @@ test('Hearts, Hex and Terraces each tell a finished game from a real host, and p
         if (out) {
           mkdirSync(out, { recursive: true });
           writeFileSync(join(out, `${game}.jpg`), Buffer.from(res.url.split(',')[1], 'base64'));
-          writeFileSync(join(out, `${game}.json`), JSON.stringify({ ...res, url: undefined, sent: undefined }, null, 2));
+          writeFileSync(join(out, `${game}.json`), JSON.stringify({ ...res, board: undefined, url: undefined, sent: undefined }, null, 2));
         }
       }));
     } finally {
