@@ -12,7 +12,6 @@ import { mustRead, putStored, readAll, remove, write } from './db.ts';
 import { dropOldGames, gameFile, gameFor, gameOf, keepFiles, type LocalGame } from './games.ts';
 import { gamePage, serveFiles } from './page.ts';
 import { rulesHost } from './rules.ts';
-import { recordLesson } from './record-lesson.ts';
 
 export const LOCAL = 'local-';
 export const isLocal = (tableId: string) => tableId.startsWith(LOCAL);
@@ -477,6 +476,7 @@ export async function practiceOrigin(tableId: string) {
 export async function replayLesson(tableId: string, position: number) {
   const { t, game } = await sourceTable(tableId);
   if (t.lesson || !t.ended) throw new Error('Choose a completed practice game.');
+  const { recordLesson } = await import('./record-lesson.ts');
   const tutorial = await recordLesson(rulesHost(game), t.rec, position);
   return { tutorial, linkToken: t.linkToken, version: game.versionId };
 }

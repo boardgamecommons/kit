@@ -1,15 +1,14 @@
 // A seated table: one WebSocket per seat, the game frame in a sandboxed iframe, and the platform's
 // TurnPhaseBanner, seats, ActionBar (confirm, UndoConfirmGuard, rematch), ActionLog and invite (PRD §9).
 // The table fills the viewport and never scrolls (ADR 0005 (b)5); seats, moves and invite live in a drawer.
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode, type SyntheticEvent } from 'react';
+import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { withNames, CHAT_HISTORY_LIMIT, CHAT_MAX_LENGTH, HOST_PROTOCOL_VERSIONS, INIT, SEAT_SHAPES, agreeProtocol, figureOf, legalIndex, type ChangedOption, type ChatMessage, type ChatSettings, type FigureId, type ClientMessage, type Frame, type GameEvent, type HandShown, type HudInfo, type HudTool, type Init, type Json, type LobbyState, type Platform, type ReactionEvent, type ReactionId, type ServerMessage, type ToFrame, type ToGame, type ToHands, type ToShell } from '@boardgamecommons/core';
 import { readHand, type Session } from '@boardgamecommons/core/room';
-import { isLesson, isLocal, serveGame, shortId, type TableSocket } from './local/room.ts';
+import { isLesson, isLocal, practiceOrigin, serveGame, shortId, type TableSocket } from './local/room.ts';
 import { SEAT_LOST, api, apiUrl, asTester, hangUp, isStorageFailed, joinTable, moveHotSeats, myFigure, openSocket, rememberFigure, removeSeat, saveSettings, seatLost, settings, updateSeatMeta, type ApiError } from './store.ts';
 import { ABSENCE_WORDS, useAbsence, type Absent } from './absence.ts';
 import { arrivalTitle } from './arrival.tsx';
-import { BackToLesson, LessonPanel } from './lesson.tsx';
 import { isCapError, RecoveryPanel } from './recovery.tsx';
 import { computeSkewMs, formatCountdown, formatTurnDuration, isLowTime, notifyTurn, playTurnChime, remainingTurnMs } from './turn-clock.ts';
 import { inviteAvailability, type TableSeatInfo } from './seats.ts';
@@ -36,8 +35,21 @@ import { ChangedOptions, optionsText } from './options.tsx';
 import { useVoiceKit } from './use-voice.ts';
 import { loadNote, noteIn, offersVoice, sendNote } from './voice/wire.ts';
 import { ChatSwitches, PersonActions, PersonName, ReportButton, usePeople } from './people.tsx';
-import { ReplayBar, type ReplaySpeed } from './replay-bar.tsx';
+import type { ReplaySpeed } from './replay-bar.tsx';
 import { MOVE_LOG_PAGE_SIZE, queryMoveLog, type LogSortOrder, type PublicLogEntry } from './move-log.ts';
+
+const LessonPanel = lazy(() => import('./lesson.tsx').then(m => ({ default: m.LessonPanel })));
+const ReplayBar = lazy(() => import('./replay-bar.tsx').then(m => ({ default: m.ReplayBar })));
+
+function BackToLesson({ tableId }: { tableId: string }) {
+  const [source, setSource] = useState<string | null>(null);
+  useEffect(() => {
+    let active = true;
+    void practiceOrigin(tableId).then(id => { if (active) setSource(id); }, () => {});
+    return () => { active = false; };
+  }, [tableId]);
+  return source ? <a className="btn secondary lesson-return" href={`/t/${source}`} data-testid="lesson-return">Back to the lesson</a> : null;
+}
 
 /** A table takes five changes of figure in ten seconds, so a player trying them all sends only the latest, this far apart. */
 const FIGURE_GAP_MS = 2200;
@@ -2913,8 +2925,8 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
           </div>
         )}
         {(info || !loadError) && arrival?.(info)}
-        {lesson && !revokedReason && <LessonPanel tableId={tableId} linkToken={info?.linkToken} gameTitle={gameTitle} onPoint={pointAt}
-          legal={frame?.legalMoves ?? []} clearMessage={() => setMessage('')} suggest={frame ? move => setPicked({ seq: frame.seq, move, lapsed: false }) : undefined} inert={overlayDrawer} />}
+        {lesson && !revokedReason && <Suspense><LessonPanel tableId={tableId} linkToken={info?.linkToken} gameTitle={gameTitle} onPoint={pointAt}
+          legal={frame?.legalMoves ?? []} clearMessage={() => setMessage('')} suggest={frame ? move => setPicked({ seq: frame.seq, move, lapsed: false }) : undefined} inert={overlayDrawer} /></Suspense>}
         <div className="live" aria-live="assertive" inert={overlayDrawer}>
           {rematchError ? (
             <RecoveryPanel error={rematchError} linkToken={info?.linkToken} audience="player" onDismiss={() => setRematchError(null)} />
@@ -2965,7 +2977,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
       {local && !lesson && !revokedReason && !replayMode && !summaryOpen && !overlayDrawer && <BackToLesson tableId={tableId} />}
       {showBottomBar && (
         replayMode ? (
-          <ReplayBar
+          <Suspense><ReplayBar
             practiceTable={local && !shared && !revokedReason ? tableId : undefined}
             onPause={() => setReplayPlaying(false)}
             moveIndex={replayIndex}
@@ -2983,7 +2995,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
             onSeek={(idx) => { setReplayPlaying(false); void seekReplay(idx); }}
             onSpeedChange={setReplaySpeed}
             onExit={exitReplay}
-          />
+          /></Suspense>
         ) : (
           <div className="actionbar" role="toolbar" aria-label={canTalk ? 'Table actions' : 'Turn actions'} inert={overlayDrawer || summaryOpen}>
             {sharedBar}

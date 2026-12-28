@@ -4,7 +4,7 @@ import { useLessonHome } from './own-page.ts';
 import { canonicalJson, type Json } from '@boardgamecommons/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { goToTable } from './local/games.ts';
-import { lessonNext, lessonNow, openLesson, practiceOrigin, replayExercise, tryTurn, watchLesson, type LessonNow } from './local/room.ts';
+import { lessonNext, lessonNow, openLesson, replayExercise, tryTurn, watchLesson, type LessonNow } from './local/room.ts';
 
 function hint(patterns: Json[], legal: Json[]): Json {
   const fields = (v: Json): v is Record<string, Json> => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -146,14 +146,4 @@ export function LearnPage({ linkToken }: { linkToken: string }) {
       )}
     </section>
   );
-}
-
-export function BackToLesson({ tableId }: { tableId: string }) {
-  const [source, setSource] = useState<string | null>(null);
-  useEffect(() => {
-    let active = true;
-    void practiceOrigin(tableId).then(id => { if (active) setSource(id); }, () => {});
-    return () => { active = false; };
-  }, [tableId]);
-  return source ? <a className="btn secondary lesson-return" href={`/t/${source}`} data-testid="lesson-return">Back to the lesson</a> : null;
 }
