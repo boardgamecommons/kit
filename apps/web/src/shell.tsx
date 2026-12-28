@@ -1,7 +1,7 @@
 // The Board Game Commons platform shell (PRD §9): join, game landing, Your-turn queue, settings. Pages are full loads;
 // the only client state worth keeping across them is the seat tokens in store.ts. Published as
 // @boardgamecommons/shell (ticket 62): a host mounts <Shell />; the Reference host's own page is main.tsx.
-import { Suspense, createContext, lazy, useCallback, useContext, useEffect, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import { Suspense, createContext, lazy, useCallback, useContext, useEffect, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react';
 import { useBackCloses } from './back.ts';
 import { BOT_DIFFICULTIES, SEAT_SHAPES, applySettings, type BotDifficulty, type Frame, type GameOption, type OptionValues, type Platform, type ServerMessage, type Settings } from '@boardgamecommons/core';
 import { SEAT_LOST, api, asTester, clearHotSeats, lastNickname, lastSeatToken, loadHotSeats, openSocket, playsLocally, pushWarnLowTime, removeSeat, request, saveHotSeats, saveSeat, saveSettings, seats, setApiBase, setLocalPlay, setPushWarnLowTime, settings, startTable, testerId, updateSeatMeta, type ApiError, type LocalSeat, type OpenTableListing, type SeatEntry, type TableVisibility } from './store.ts';
@@ -546,13 +546,6 @@ function Landing({ linkToken }: { linkToken: string }) {
   const [visibility, setVisibility] = useState<TableVisibility>('private');
   const [error, setError] = useState<ApiError | null>(null);
   const [busy, setBusy] = useState(false);
-  const friendsBtnRef = useRef<HTMLButtonElement>(null);
-  const botsBtnRef = useRef<HTMLButtonElement>(null);
-  const difficultyBtnRefs = useRef<Record<BotDifficulty, HTMLButtonElement | null>>({
-    easy: null,
-    normal: null,
-    hard: null,
-  });
 
   useDocumentTitle(formatShellTitle(game ? `Start a Table of ${game.name}` : 'Start a Table'));
   useEffect(() => {
@@ -599,43 +592,6 @@ function Landing({ linkToken }: { linkToken: string }) {
 
   const setSeatRole = (seatIndex: number, isBot: boolean) => {
     setBotSeats((prev) => toggleBotSeat(players, prev, seatIndex, isBot));
-  };
-
-  const onModeKeyDown = (e: ReactKeyboardEvent<HTMLButtonElement>) => {
-    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
-      e.preventDefault();
-      if (mode === 'friends') {
-        chooseBots();
-        botsBtnRef.current?.focus();
-      } else {
-        chooseFriends();
-        friendsBtnRef.current?.focus();
-      }
-    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
-      e.preventDefault();
-      if (mode === 'bots') {
-        chooseFriends();
-        friendsBtnRef.current?.focus();
-      } else {
-        chooseBots();
-        botsBtnRef.current?.focus();
-      }
-    }
-  };
-
-  const onDifficultyKeyDown = (e: ReactKeyboardEvent<HTMLButtonElement>) => {
-    const idx = BOT_DIFFICULTIES.indexOf(botDifficulty);
-    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
-      e.preventDefault();
-      const next = BOT_DIFFICULTIES[(idx + 1) % BOT_DIFFICULTIES.length];
-      setBotDifficulty(next);
-      difficultyBtnRefs.current[next]?.focus();
-    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
-      e.preventDefault();
-      const prev = BOT_DIFFICULTIES[(idx - 1 + BOT_DIFFICULTIES.length) % BOT_DIFFICULTIES.length];
-      setBotDifficulty(prev);
-      difficultyBtnRefs.current[prev]?.focus();
-    }
   };
 
   const submit = async (e: FormEvent) => {
@@ -694,57 +650,63 @@ function Landing({ linkToken }: { linkToken: string }) {
           </select>
           {game?.options && <OptionsFold options={game.options} values={options} seats={players} onChange={(id, value) => setOptions((prev) => ({ ...prev, [id]: value }))} />}
           {game?.publicListed && (
-            <div className="seat-setup" data-testid="visibility-toggle">
-              <span className="field-label" id="visibility-label">Table visibility</span>
-              <div className="seat-mode" role="radiogroup" aria-labelledby="visibility-label">
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={visibility === 'private'}
-                  data-testid="visibility-private"
-                  onClick={() => setVisibility('private')}
-                >
-                  Invite only
-                </button>
-                <button
-                  type="button"
-                  role="radio"
-                  aria-checked={visibility === 'public'}
-                  data-testid="visibility-public"
-                  onClick={() => setVisibility('public')}
-                >
-                  Public
-                </button>
+            <fieldset className="radio-fieldset" data-testid="visibility-toggle">
+              <legend className="field-label">Table visibility</legend>
+              <div className="seat-mode">
+                <label>
+                  <input
+                    type="radio"
+                    name="table-visibility"
+                    value="private"
+                    checked={visibility === 'private'}
+                    data-testid="visibility-private"
+                    onChange={() => setVisibility('private')}
+                  />
+                  <span>Invite only</span>
+                </label>
+                <label>
+                  <input
+                    type="radio"
+                    name="table-visibility"
+                    value="public"
+                    checked={visibility === 'public'}
+                    data-testid="visibility-public"
+                    onChange={() => setVisibility('public')}
+                  />
+                  <span>Public</span>
+                </label>
               </div>
-            </div>
+            </fieldset>
           )}
           {showSeatSetup && (
             <div className="seat-setup">
-              <span className="field-label" id="seat-mode-label">Who are you playing with?</span>
-              <div className="seat-mode" role="radiogroup" aria-labelledby="seat-mode-label">
-                <button
-                  ref={friendsBtnRef}
-                  type="button"
-                  role="radio"
-                  aria-checked={mode === 'friends'}
-                  data-testid="mode-friends"
-                  onClick={chooseFriends}
-                  onKeyDown={onModeKeyDown}
-                >
-                  Play with friends
-                </button>
-                <button
-                  ref={botsBtnRef}
-                  type="button"
-                  role="radio"
-                  aria-checked={mode === 'bots'}
-                  data-testid="mode-bots"
-                  onClick={chooseBots}
-                  onKeyDown={onModeKeyDown}
-                >
-                  Play with bots
-                </button>
-              </div>
+              <fieldset className="radio-fieldset">
+                <legend className="field-label">Who are you playing with?</legend>
+                <div className="seat-mode">
+                  <label>
+                    <input
+                      type="radio"
+                      name="seat-mode"
+                      value="friends"
+                      checked={mode === 'friends'}
+                      data-testid="mode-friends"
+                      onChange={chooseFriends}
+                    />
+                    <span>Play with friends</span>
+                  </label>
+                  <label>
+                    <input
+                      type="radio"
+                      name="seat-mode"
+                      value="bots"
+                      checked={mode === 'bots'}
+                      data-testid="mode-bots"
+                      onChange={chooseBots}
+                    />
+                    <span>Play with bots</span>
+                  </label>
+                </div>
+              </fieldset>
               {mode === 'bots' && maxBots > 1 && (
                 <div className="bot-count-field">
                   <label htmlFor="bots">Bots</label>
@@ -763,26 +725,24 @@ function Landing({ linkToken }: { linkToken: string }) {
                 </div>
               )}
               {activeDifficulty && (
-                <div className="bot-difficulty-field">
-                  <span className="field-label" id="bot-difficulty-label">Bot difficulty</span>
-                  <div className="bot-difficulty" role="radiogroup" aria-labelledby="bot-difficulty-label">
+                <fieldset className="bot-difficulty-field radio-fieldset">
+                  <legend className="field-label">Bot difficulty</legend>
+                  <div className="bot-difficulty">
                     {BOT_DIFFICULTIES.map((tier) => (
-                      <button
-                        key={tier}
-                        ref={(el) => { difficultyBtnRefs.current[tier] = el; }}
-                        type="button"
-                        role="radio"
-                        aria-checked={botDifficulty === tier}
-                        tabIndex={botDifficulty === tier ? 0 : -1}
-                        data-testid={`difficulty-${tier}`}
-                        onClick={() => setBotDifficulty(tier)}
-                        onKeyDown={onDifficultyKeyDown}
-                      >
-                        {formatBotDifficulty(tier)}
-                      </button>
+                      <label key={tier}>
+                        <input
+                          type="radio"
+                          name="bot-difficulty"
+                          value={tier}
+                          checked={botDifficulty === tier}
+                          data-testid={`difficulty-${tier}`}
+                          onChange={() => setBotDifficulty(tier)}
+                        />
+                        <span>{formatBotDifficulty(tier)}</span>
+                      </label>
                     ))}
                   </div>
-                </div>
+                </fieldset>
               )}
             </div>
           )}
