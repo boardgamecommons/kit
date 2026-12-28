@@ -151,13 +151,44 @@ if (part('progress')) test('a lesson keeps its place, refuses other moves with a
       // The link opens it where it was, with the host gone.
       await waitKept(page);
       await ctx.route((url) => url.origin === new URL(stack.sandboxUrl).origin || url.pathname.startsWith('/api/'), (route) => route.abort('internetdisconnected'));
-      await page.goto(`${stack.shellUrl}/g/${linkToken}/learn`);
-      await onStep(page, 3);
-      // `Show me` counts even when it is pressed before the board is there to take the keyboard.
-      await page.waitForFunction(() => document.activeElement?.getAttribute('data-testid') === 'lesson-show');
-      await page.keyboard.press('Enter');
-      await page.locator('[data-testid=game-holder]:not([data-loading])').waitFor();
-      for (let k = 0; (await held(page)) === null; k++) await (assert.ok(k < 100, 'the keyboard never reached the board'), page.waitForTimeout(50));
+      const resume = async () => {
+        await page.goto(`${stack.shellUrl}/g/${linkToken}/learn`);
+        await onStep(page, 3);
+        await page.waitForFunction(() => document.activeElement?.getAttribute('data-testid') === 'lesson-show');
+        await page.keyboard.press('Enter');
+        await page.locator('[data-testid=game-holder]:not([data-loading])').waitFor();
+        await page.frameLocator('iframe[data-testid=game-frame]').locator('[data-item="cell:5,2"]:focus').waitFor({ timeout: 5000 });
+        assert.equal(await held(page), 'cell:5,2');
+      };
+      await resume();
+
+      // The player can press Enter before the first board. In another renderer, the board can receive focus later still.
+      await page.addInitScript(() => {
+        if (window !== top) return;
+        const order: string[] = [];
+        Object.assign(window, { order });
+        const focus = HTMLIFrameElement.prototype.focus;
+        HTMLIFrameElement.prototype.focus = function () {
+          if (this.dataset.testid !== 'game-frame') return focus.call(this);
+          requestAnimationFrame(() => {
+            order.push('board');
+            focus.call(this);
+          });
+        };
+        const post = MessagePort.prototype.postMessage;
+        const released = new Promise<void>((done) => addEventListener('keyup', () => done(), { once: true }));
+        MessagePort.prototype.postMessage = function (this: MessagePort, m: { t?: string; focus?: boolean }, ...rest: never[]) {
+          if (m?.t === 'frame') {
+            order.push('frame');
+            void released.then(() => post.call(this, m, ...rest));
+          } else {
+            if (m?.t === 'point' && m.focus) order.push('item');
+            post.call(this, m, ...rest);
+          }
+        } as typeof post;
+      });
+      await resume();
+      assert.deepEqual(await page.evaluate(() => (window as any).order), ['frame', 'board', 'item']);
     } finally {
       await b.close();
     }

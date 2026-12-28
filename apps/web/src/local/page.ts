@@ -18,6 +18,7 @@ const inScript = (value: unknown) => JSON.stringify(value).replaceAll('<', '\\u0
 // Runs in the game's page. It asks the shell for files as the game wants them, and puts them where the game's own
 // relative addresses point: scripts and their imports, stylesheets, pictures and sounds. The shell's first message waits until the
 // game's scripts have run, as it does when the page comes from a host.
+// On the private file port a string asks for a file. Null tells the shell that the sandbox has received keyboard focus.
 const LOADER = String.raw`((game) => {
   const known = new Set(game.files);
   const TYPES = { js: 'text/javascript', css: 'text/css', svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', webp: 'image/webp', gif: 'image/gif', mp3: 'audio/mpeg', ogg: 'audio/ogg', wav: 'audio/wav' };
@@ -31,6 +32,7 @@ const LOADER = String.raw`((game) => {
     if (e.data?.t === '${FILES}' && !port) {
       e.stopImmediatePropagation();
       port = e.ports[0];
+      addEventListener('focus', () => port.postMessage(null));
       port.onmessage = ({ data: { path, data } }) => waiting.get(path)?.(data);
       connect();
     } else if (e.data?.t === '${INIT}' && !entered) {
@@ -189,9 +191,10 @@ export function gamePage(game: LocalGame): string {
 }
 
 /** Answers the page's requests for files. Call it when the iframe has loaded, before the shell's own first message. */
-export function serveFiles(frame: Window, opening: Promise<LocalGame | undefined>, onError: (e: Error) => void): void {
+export function serveFiles(frame: Window, opening: Promise<LocalGame | undefined>, onError: (e: Error) => void, onFocus?: () => void): void {
   const { port1, port2 } = new MessageChannel();
-  port1.onmessage = async ({ data: path }: MessageEvent<string>) => {
+  port1.onmessage = async ({ data: path }: MessageEvent<string | null>) => {
+    if (path === null) return onFocus?.();
     try {
       const game = await opening;
       if (game?.files.includes(path)) port1.postMessage({ path, data: await gameFile(game, path) });

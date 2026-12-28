@@ -18,13 +18,15 @@ import { clampBotCount, formatBotDifficulty, landingSeatSummary, normalizeBotSea
 import { computeMatchResult, formatCompletionDate, outcomeLabel, type MatchOutcomeResult } from './match-summary.ts';
 import { ModalShell } from './modal-shell.tsx';
 import { WaitingElsewhere } from './waiting.tsx';
-import { SharedBallot } from './shared-ballot.tsx';
 import { AccountContext, useSeating, type ShellAccount } from './account.tsx';
 import { Arrival } from './arrival.tsx';
-import { ImportLesson, SharedLesson } from './lesson-studio.tsx';
-import { LearnPage } from './lesson.tsx';
 import { OptionsFold, optionsText, optionsToSend } from './options.tsx';
 import { GameArt, KnownTable, MoreGamesLink, Table, type MoreGames, type TableInfo } from './table.tsx';
+
+const SharedBallot = lazy(() => import('./shared-ballot.tsx').then(m => ({ default: m.SharedBallot })));
+const ImportLesson = lazy(() => import('./lesson-studio.tsx').then(m => ({ default: m.ImportLesson })));
+const SharedLesson = lazy(() => import('./lesson-studio.tsx').then(m => ({ default: m.SharedLesson })));
+const LearnPage = lazy(() => import('./lesson.tsx').then(m => ({ default: m.LearnPage })));
 
 /** Detect host OS family once for HUD chrome material tokens (ADR 0007). Never branch game layouts on this. */
 function detectPlatform(): Platform {
@@ -63,7 +65,7 @@ function App() {
   let m: RegExpMatchArray | null;
   const page = (m = path.match(/^\/t\/([^/]+)/)) ? (new URLSearchParams(location.search).has('shared') ? <SharedTablePage tableId={m[1]} /> : <TablePage tableId={m[1]} />)
     : (m = path.match(/^\/g\/([^/]+)\/dashboard/)) ? <DashboardPage linkToken={m[1]} />
-    : (m = path.match(/^\/g\/([^/]+)\/learn/)) ? (location.hash.startsWith('#exercise=') ? <SharedLesson linkToken={m[1]} /> : <LearnPage linkToken={m[1]} />)
+    : (m = path.match(/^\/g\/([^/]+)\/learn/)) ? <Suspense>{location.hash.startsWith('#exercise=') ? <SharedLesson linkToken={m[1]} /> : <LearnPage linkToken={m[1]} />}</Suspense>
     : (m = path.match(/^\/g\/([^/]+)/)) ? <Landing linkToken={m[1]} />
     : path === '/queue' ? <Queue />
     : <Home />;
@@ -524,7 +526,7 @@ function SharedTablePage({ tableId }: { tableId: string }) {
     ) : (
       <>
         <button type="button" className="secondary" onClick={() => setMode({ kind: 'choose' })}>Choose private seat</button>
-        {frame?.tableBallot && <SharedBallot key={frame.tableBallot.key} tableId={tableId} frame={frame} seats={localSeats} />}
+        {frame?.tableBallot && <Suspense><SharedBallot key={frame.tableBallot.key} tableId={tableId} frame={frame} seats={localSeats} /></Suspense>}
       </>
     )}
   />;
@@ -850,7 +852,7 @@ function Landing({ linkToken }: { linkToken: string }) {
           <a className="btn secondary" data-testid="try-link" href={`/g/${linkToken}/learn?turn=1`}>Try a turn</a>
           <a className="btn quiet" data-testid="learn-link" href={`/g/${linkToken}/learn`}>Learn {game?.name}</a>
         </div>}
-        {game && playsLocally() && <ImportLesson linkToken={linkToken} />}
+        {game && playsLocally() && <Suspense><ImportLesson linkToken={linkToken} /></Suspense>}
         {error && <RecoveryPanel error={error} linkToken={linkToken} audience="host" />}
       </section>
     </div>
