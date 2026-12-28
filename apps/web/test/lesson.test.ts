@@ -84,7 +84,7 @@ if (part('keyboard')) for (const name of Object.keys(PRESSES))
           const point = lessonOf(name).steps[n - 1].point ?? [];
           if (point.length) await page.frameLocator('iframe[data-testid=game-frame]').locator('[data-point]').first().waitFor({ state: 'attached' });
         });
-        assert.equal(await page.getByTestId('lesson-play').getAttribute('href'), `/g/${linkToken}`, 'it ends by offering a real game');
+        assert.equal(await page.getByTestId('lesson-play').getAttribute('href'), `/g/${linkToken}?local`, 'it ends by offering a real game');
         assert.equal(await page.getByTestId('post-game-summary').count(), 0);
         await page.goto(`${stack.shellUrl}/queue`);
         await page.getByRole('heading').first().waitFor();
@@ -105,9 +105,24 @@ if (part('progress')) test('a lesson keeps its place, refuses other moves with a
       const page = await ctx.newPage();
       await page.goto(`${stack.shellUrl}/g/${linkToken}/learn`);
       await onStep(page, 1);
-      assert.equal(await page.getByTestId('lesson-skip').getAttribute('href'), `/g/${linkToken}`);
+      assert.equal(await page.getByTestId('lesson-skip').getAttribute('href'), `/g/${linkToken}?local`);
       await page.getByTestId('lesson-next').click();
       await onStep(page, 2);
+
+      const course = page.url();
+      await page.goto(`${stack.shellUrl}/g/${linkToken}?local`);
+      await page.getByTestId('try-link').click();
+      await onStep(page, 2);
+      assert.notEqual(page.url(), course);
+      await page.getByRole('progressbar', { name: 'Step 1 of 2' }).waitFor();
+      const centre = page.frameLocator('iframe[data-testid=game-frame]').locator('[data-item="cell:3,3"]');
+      await centre.press('Enter');
+      await centre.press('Enter');
+      await page.getByTestId('lesson-play').waitFor();
+      await page.getByRole('progressbar', { name: 'Step 2 of 2' }).waitFor();
+      await page.getByRole('link', { name: 'Full lesson' }).click();
+      await onStep(page, 2);
+      assert.equal(page.url(), course);
 
       // Legal, but not what is being taught; then not legal at all.
       const cell = (at: string) => page.frameLocator('iframe[data-testid=game-frame]').locator(`[data-item="cell:${at}"]`);
@@ -172,6 +187,7 @@ if (part('progress')) test("a game's page offers its lesson, and a game without 
       assert.equal(await page.getByTestId('learn-link').count(), 0);
       answer();
       assert.equal(await page.getByTestId('learn-link').getAttribute('href'), `/g/${linkToken}/learn`);
+      assert.equal(await page.getByTestId('try-link').getAttribute('href'), `/g/${linkToken}/learn?turn=1`);
       assert.deepEqual(await bots.boundingBox(), before);
       await page.goto(`${stack.shellUrl}/g/${bare.linkToken}/learn`);
       await page.getByTestId('learn').getByText('has no lesson yet').waitFor();

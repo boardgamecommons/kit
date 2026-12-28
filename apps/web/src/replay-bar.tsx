@@ -1,9 +1,13 @@
 // Compact bottom ReplayBar for visual post-match replay scrubbing and playback.
 // Follows DESIGN.md tokens (--bgc-*) with 44px touch targets and WCAG AA contrast.
+import { LessonStudio } from './lesson-studio.tsx';
+
 export const REPLAY_SPEEDS = [0.5, 1, 2] as const;
 export type ReplaySpeed = (typeof REPLAY_SPEEDS)[number];
 
 export interface ReplayBarProps {
+  practiceTable?: string;
+  onPause: () => void;
   moveIndex: number;
   totalMoves: number;
   /** What the table changed from the game's defaults, in words. */
@@ -23,6 +27,8 @@ export interface ReplayBarProps {
 }
 
 export function ReplayBar({
+  practiceTable,
+  onPause,
   moveIndex,
   totalMoves,
   options,
@@ -157,6 +163,7 @@ export function ReplayBar({
         {options && <span className="replay-options" data-testid="table-options">{options}</span>}
       </div>
 
+      {practiceTable && <LessonStudio tableId={practiceTable} position={moveIndex} seeking={seeking} pause={onPause} />}
       <div className="replay-right">
         <div className="replay-speeds" role="group" aria-label="Playback speed">
           {REPLAY_SPEEDS.map((s) => (

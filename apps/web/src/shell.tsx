@@ -1,7 +1,8 @@
 // The Board Game Commons platform shell (PRD §9): join, game landing, Your-turn queue, settings. Pages are full loads;
 // the only client state worth keeping across them is the seat tokens in store.ts. Published as
 // @boardgamecommons/shell (ticket 62): a host mounts <Shell />; the Reference host's own page is main.tsx.
-import { Suspense, createContext, lazy, useCallback, useContext, useEffect, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import { OwnPage } from './own-page.ts';
+import { Suspense, lazy, useCallback, useContext, useEffect, useRef, useState, type CSSProperties, type FormEvent, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { useBackCloses } from './back.ts';
 import { BOT_DIFFICULTIES, SEAT_SHAPES, applySettings, type BotDifficulty, type Frame, type GameOption, type OptionValues, type Platform, type ServerMessage, type Settings } from '@boardgamecommons/core';
 import { SEAT_LOST, api, asTester, clearHotSeats, lastNickname, lastSeatToken, loadHotSeats, openSocket, playsLocally, pushWarnLowTime, removeSeat, request, saveHotSeats, saveSeat, saveSettings, seats, setApiBase, setLocalPlay, setPushWarnLowTime, settings, startTable, testerId, updateSeatMeta, type ApiError, type LocalSeat, type OpenTableListing, type SeatEntry, type TableVisibility } from './store.ts';
@@ -20,6 +21,7 @@ import { WaitingElsewhere } from './waiting.tsx';
 import { SharedBallot } from './shared-ballot.tsx';
 import { AccountContext, useSeating, type ShellAccount } from './account.tsx';
 import { Arrival } from './arrival.tsx';
+import { ImportLesson, SharedLesson } from './lesson-studio.tsx';
 import { LearnPage } from './lesson.tsx';
 import { OptionsFold, optionsText, optionsToSend } from './options.tsx';
 import { GameArt, KnownTable, MoreGamesLink, Table, type MoreGames, type TableInfo } from './table.tsx';
@@ -53,9 +55,6 @@ export function useDocumentTitle(title: string | null) {
   }, [title]);
 }
 
-/** The shell is the whole page, so its header is the page's own. A site around it has one already, except at a table. */
-export const OwnPage = createContext(false);
-
 function App() {
   const path = location.pathname;
   const ownPage = useContext(OwnPage);
@@ -64,7 +63,7 @@ function App() {
   let m: RegExpMatchArray | null;
   const page = (m = path.match(/^\/t\/([^/]+)/)) ? (new URLSearchParams(location.search).has('shared') ? <SharedTablePage tableId={m[1]} /> : <TablePage tableId={m[1]} />)
     : (m = path.match(/^\/g\/([^/]+)\/dashboard/)) ? <DashboardPage linkToken={m[1]} />
-    : (m = path.match(/^\/g\/([^/]+)\/learn/)) ? <LearnPage linkToken={m[1]} />
+    : (m = path.match(/^\/g\/([^/]+)\/learn/)) ? (location.hash.startsWith('#exercise=') ? <SharedLesson linkToken={m[1]} /> : <LearnPage linkToken={m[1]} />)
     : (m = path.match(/^\/g\/([^/]+)/)) ? <Landing linkToken={m[1]} />
     : path === '/queue' ? <Queue />
     : <Home />;
@@ -847,7 +846,11 @@ function Landing({ linkToken }: { linkToken: string }) {
           </button>
         </form>
         {/* Below the form: it is known after the rest, and nothing may move under a finger. */}
-        {learnable && <p className="landing-learn"><a className="btn secondary" data-testid="learn-link" href={`/g/${linkToken}/learn`}>Learn {game?.name}</a></p>}
+        {learnable && <div className="landing-learn lesson-actions">
+          <a className="btn secondary" data-testid="try-link" href={`/g/${linkToken}/learn?turn=1`}>Try a turn</a>
+          <a className="btn quiet" data-testid="learn-link" href={`/g/${linkToken}/learn`}>Learn {game?.name}</a>
+        </div>}
+        {game && playsLocally() && <ImportLesson linkToken={linkToken} />}
         {error && <RecoveryPanel error={error} linkToken={linkToken} audience="host" />}
       </section>
     </div>

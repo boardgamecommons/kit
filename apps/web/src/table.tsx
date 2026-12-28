@@ -9,7 +9,7 @@ import { isLesson, isLocal, serveGame, shortId, type TableSocket } from './local
 import { SEAT_LOST, api, apiUrl, asTester, hangUp, isStorageFailed, joinTable, moveHotSeats, myFigure, openSocket, rememberFigure, removeSeat, saveSettings, seatLost, settings, updateSeatMeta, type ApiError } from './store.ts';
 import { ABSENCE_WORDS, useAbsence, type Absent } from './absence.ts';
 import { arrivalTitle } from './arrival.tsx';
-import { LessonPanel } from './lesson.tsx';
+import { BackToLesson, LessonPanel } from './lesson.tsx';
 import { isCapError, RecoveryPanel } from './recovery.tsx';
 import { computeSkewMs, formatCountdown, formatTurnDuration, isLowTime, notifyTurn, playTurnChime, remainingTurnMs } from './turn-clock.ts';
 import { inviteAvailability, type TableSeatInfo } from './seats.ts';
@@ -2913,7 +2913,8 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
           </div>
         )}
         {(info || !loadError) && arrival?.(info)}
-        {lesson && !revokedReason && <LessonPanel tableId={tableId} linkToken={info?.linkToken} gameTitle={gameTitle} onPoint={pointAt} inert={overlayDrawer} />}
+        {lesson && !revokedReason && <LessonPanel tableId={tableId} linkToken={info?.linkToken} gameTitle={gameTitle} onPoint={pointAt}
+          legal={frame?.legalMoves ?? []} clearMessage={() => setMessage('')} suggest={frame ? move => setPicked({ seq: frame.seq, move, lapsed: false }) : undefined} inert={overlayDrawer} />}
         <div className="live" aria-live="assertive" inert={overlayDrawer}>
           {rematchError ? (
             <RecoveryPanel error={rematchError} linkToken={info?.linkToken} audience="player" onDismiss={() => setRematchError(null)} />
@@ -2961,9 +2962,12 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
           </div>
         )}
       </div>
+      {local && !lesson && !revokedReason && !replayMode && !summaryOpen && !overlayDrawer && <BackToLesson tableId={tableId} />}
       {showBottomBar && (
         replayMode ? (
           <ReplayBar
+            practiceTable={local && !shared && !revokedReason ? tableId : undefined}
+            onPause={() => setReplayPlaying(false)}
             moveIndex={replayIndex}
             totalMoves={replayTotal}
             options={optionsText(info?.changedOptions)}

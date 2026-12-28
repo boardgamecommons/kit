@@ -76,7 +76,7 @@ test('dev starts a host, pushes the game, seats bots at every seat but one and p
     symlinkSync(join(root, 'node_modules'), join(cwd, 'demo/node_modules'), 'junction');
     child = spawn(process.execPath, [join(root, 'packages/cli/src/main.ts'), 'dev', 'demo', '--json'], { cwd });
     const closed = new Promise<number | null>((done) => child!.on('close', done));
-    const { tableUrl } = await new Promise<{ tableUrl: string }>((done, fail) => {
+    const { tableUrl, studioUrl } = await new Promise<{ tableUrl: string; studioUrl: string }>((done, fail) => {
       let stdout = '';
       let stderr = '';
       child!.stderr!.on('data', (d) => (stderr += d));
@@ -84,6 +84,8 @@ test('dev starts a host, pushes the game, seats bots at every seat but one and p
       closed.then((code) => fail(new Error(`bgc dev exited early (${code}): ${stderr}`)));
     });
     assert.equal((await fetch(tableUrl)).status, 200);
+    assert.match(studioUrl, /\/g\/[^/?]+\?local$/);
+    assert.equal((await fetch(studioUrl)).status, 200);
     const table = await (await fetch(tableUrl.replace('/t/', '/api/v1/tables/'))).json();
     assert.deepEqual(table.seats.map((s: { bot: boolean }) => s.bot), table.seats.map((_: unknown, i: number) => i > 0));
     child.kill('SIGINT');
@@ -127,6 +129,7 @@ test('init links .claude/skills to .agents/skills and writes a README naming the
     assert.ok(readdirSync(join(cwd, 'demo/.claude/skills')).includes('bgc-brief'));
     const readme = readFileSync(join(cwd, 'demo/README.md'), 'utf8');
     for (const c of ['npm install', 'npx bgc rules check .', 'npx bgc sim .', 'npx bgc fuzz .', 'npx bgc bots .', 'npx bgc push .', 'npx bgc dev .', '.agents/skills', 'src/cards.ts', 'assets/']) assert.ok(readme.includes(c), c);
+    for (const c of ['npx bgc tutorial draft .', 'npx bgc tutorial check .', 'Lesson Studio', 'Make a lesson']) assert.ok(readme.includes(c), c);
     assert.ok(!readme.includes('cards.csv') && !readme.includes('images/'), 'generated README points at src/cards.ts and assets/');
     assert.ok(readme.trim().split('\n').length <= 20);
   } finally {
