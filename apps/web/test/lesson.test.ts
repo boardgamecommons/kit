@@ -162,20 +162,33 @@ if (part('progress')) test('a lesson keeps its place, refuses other moves with a
       };
       await resume();
 
-      // Hold the first board until Enter is released. A fast machine must also exercise Show me before the board is ready.
+      // The player can press Enter before the first board. In another renderer, the board can receive focus later still.
       await page.addInitScript(() => {
         if (window !== top) return;
+        const order: string[] = [];
+        Object.assign(window, { order });
+        const focus = HTMLIFrameElement.prototype.focus;
+        HTMLIFrameElement.prototype.focus = function () {
+          if (this.dataset.testid !== 'game-frame') return focus.call(this);
+          requestAnimationFrame(() => {
+            order.push('board');
+            focus.call(this);
+          });
+        };
         const post = MessagePort.prototype.postMessage;
-        const released = new Promise<void>((done) => addEventListener('keyup', () => {
-          MessagePort.prototype.postMessage = post;
-          done();
-        }, { once: true }));
-        MessagePort.prototype.postMessage = function (this: MessagePort, m: { t?: string }, ...rest: never[]) {
-          if (m?.t === 'frame') void released.then(() => post.call(this, m, ...rest));
-          else post.call(this, m, ...rest);
+        const released = new Promise<void>((done) => addEventListener('keyup', () => done(), { once: true }));
+        MessagePort.prototype.postMessage = function (this: MessagePort, m: { t?: string; focus?: boolean }, ...rest: never[]) {
+          if (m?.t === 'frame') {
+            order.push('frame');
+            void released.then(() => post.call(this, m, ...rest));
+          } else {
+            if (m?.t === 'point' && m.focus) order.push('item');
+            post.call(this, m, ...rest);
+          }
         } as typeof post;
       });
       await resume();
+      assert.deepEqual(await page.evaluate(() => (window as any).order), ['frame', 'board', 'item']);
     } finally {
       await b.close();
     }

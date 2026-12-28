@@ -529,8 +529,8 @@ function pageOf(game: LocalGame): string {
 }
 
 /** Gives a game's page, which has just loaded, the files it asks for. */
-export function serveGame(frame: Window, versionId: string, onError: (e: Error) => void): void {
-  serveFiles(frame, gameOf(versionId), onError);
+export function serveGame(frame: Window, versionId: string, onError: (e: Error) => void, onFocus?: () => void): void {
+  serveFiles(frame, gameOf(versionId), onError, onFocus);
 }
 
 function describe(t: LocalTable, game: LocalGame): TableInfo & { seat: string } {

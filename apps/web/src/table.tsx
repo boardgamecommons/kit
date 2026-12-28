@@ -927,8 +927,11 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
   const now = { frame: activeFrame, pending: activePending, lapsed: activeLapsed, busy, shellPanelOpen, replayMode, waiting, token, send, tell, hiddenSeats, touchShared, showsGestures };
   const latest = useRef(now);
   latest.current = now;
-  const post = () => latest.current.frame && port.current?.postMessage({ t: 'frame', frame: latest.current.frame, pending: latest.current.pending, lapsed: latest.current.lapsed } satisfies ToGame);
-  useEffect(() => void post(), [activeFrame, activePending, activeLapsed]);
+  // Send the first board once, whichever comes last: a frame to draw or a game ready to draw it.
+  const [readyPort, setReadyPort] = useState<MessagePort | null>(null);
+  useEffect(() => {
+    if (activeFrame) readyPort?.postMessage({ t: 'frame', frame: activeFrame, pending: activePending, lapsed: activeLapsed } satisfies ToGame);
+  }, [readyPort, activeFrame, activePending, activeLapsed]);
   // The frame applies the player's settings and platform tokens itself (sdk.ts connectToShell); changes reach an open table live.
   const postSettings = () => {
     const s = settings();
@@ -966,15 +969,25 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
     addEventListener('storage', elsewhere);
     return () => removeEventListener('storage', elsewhere);
   }, []);
-  const askedEarly = useRef(false); // `Show me`, pressed before the board could take the keyboard
+  const wantsFocus = useRef(false);
+  const boardFocused = () => {
+    if (!wantsFocus.current) return;
+    wantsFocus.current = false;
+    postPoint(true);
+  };
+  const focusBoard = () => {
+    const board = frameEl.current;
+    if (board?.matches(':focus')) boardFocused();
+    else board?.focus();
+  };
   const pointAt = (ids: string[], focus = false) => {
     pointed.current = ids;
-    askedEarly.current = focus && !ready;
-    if (focus) frameEl.current?.focus(); // the board's own focus shows only once its frame has the keyboard
-    postPoint(focus && ready);
+    wantsFocus.current = focus;
+    if (!focus) postPoint();
+    else if (ready) focusBoard();
   };
   useEffect(() => {
-    if (ready && askedEarly.current) pointAt(pointed.current, true);
+    if (ready && wantsFocus.current) focusBoard();
   }, [ready]);
   useEffect(() => {
     addEventListener('bgc:settings', postSettings);
@@ -986,6 +999,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
 
   const onFrameLoad = (e: SyntheticEvent<HTMLIFrameElement>) => {
     port.current?.close();
+    setReadyPort(null);
     setShownSeq(null);
     setHudInfo(null);
     setShowsGestures(false);
@@ -1006,9 +1020,10 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
       if (msg?.t === 'ready') {
         // A ready with no v is a v1 game (Harbour Watch on 0.1.0). With no version in common the banner asks for an update.
         const speaks = agreeProtocol(HOST_PROTOCOL_VERSIONS, [msg.v ?? 1]) !== null;
+        setReadyPort(speaks ? ch.port1 : null);
         setOutdated(!speaks);
         setCanCatchUp(msg.catchUp === true);
-        return speaks && (postPlatform(), postSettings(), postPanelOpen(latest.current.shellPanelOpen), post(), postPoint(), postHands());
+        return speaks && (postPlatform(), postSettings(), postPanelOpen(latest.current.shellPanelOpen), postPoint(), postHands());
       }
       if (msg?.t === 'shown') return setShownSeq(msg.seq);
       if (msg?.t === 'catch-up') return void catchUp();
@@ -1072,7 +1087,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
         send({ t: 'move', move: msg.move, clientMoveId: id });
       }
     };
-    if (local && e.currentTarget.contentWindow) serveGame(e.currentTarget.contentWindow, info!.versionId, (err) => setMessage(err.message));
+    if (local && e.currentTarget.contentWindow) serveGame(e.currentTarget.contentWindow, info!.versionId, (err) => setMessage(err.message), boardFocused);
     // The sandboxed frame's origin is opaque, so '*' is the only target that reaches it; the port is private.
     e.currentTarget.contentWindow?.postMessage({ t: INIT, versions: [...HOST_PROTOCOL_VERSIONS] } satisfies Init, '*', [ch.port2]);
   };
