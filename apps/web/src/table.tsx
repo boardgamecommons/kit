@@ -28,6 +28,7 @@ import type { RuleSectionId } from './rules.ts';
 import { liveTurnPhaseBadge } from './turn-phase.ts';
 import { useRules } from './use-rules.tsx';
 import { useModalIsolation } from './modal-shell.tsx';
+import { isSpaceKey, shouldIgnoreGlobalShortcut } from './keyboard-scope.ts';
 import { Tablist, TabPanel, type TabItem } from './tablist.tsx';
 import { WaitingActions, stopWaiting, useWaitingHere } from './waiting.tsx';
 import { inlineToolAriaLabel } from './tool-label.ts';
@@ -1355,18 +1356,18 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
   useEffect(() => {
     if (!replayMode) return;
     const onKey = (e: KeyboardEvent) => {
-      if (document.querySelector('details.settings[open], dialog[open]')) return;
-      const target = e.target as HTMLElement | null;
-      if (target && target.matches('input:not([type="range"]), textarea, select, [contenteditable=""], [contenteditable="true"]')) return;
-      if (e.metaKey || e.ctrlKey || e.altKey) return;
-      const isRange = Boolean(target?.matches('input[type="range"]'));
-      if (e.key === ' ' || e.code === 'Space') {
-        if (target && target.closest('button, a, summary')) return;
+      if (
+        shouldIgnoreGlobalShortcut(e, {
+          modalOpen: overlayDrawer || summaryOpen || toolsOpen || settingsOpen,
+        })
+      ) {
+        return;
+      }
+      if (isSpaceKey(e)) {
         e.preventDefault();
         toggleReplayPlay();
         return;
       }
-      if (isRange) return;
       if (e.key === 'ArrowLeft') {
         e.preventDefault();
         setReplayPlaying(false);
@@ -1383,14 +1384,14 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
         e.preventDefault();
         setReplayPlaying(false);
         void seekReplay(replayTotal);
-      } else if (e.key === 'Escape' && !overlayDrawer && !toolsOpen && !settingsOpen) {
+      } else if (e.key === 'Escape') {
         e.preventDefault();
         exitReplay();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [replayMode, replayTotal, overlayDrawer, toolsOpen, settingsOpen, toggleReplayPlay, seekReplay, exitReplay]);
+  }, [replayMode, replayTotal, overlayDrawer, summaryOpen, toolsOpen, settingsOpen, toggleReplayPlay, seekReplay, exitReplay]);
 
   const activeReplaySeq = replayMode && replayIndex > 0 && frame ? (frame.log[replayIndex - 1]?.seq ?? null) : null;
 

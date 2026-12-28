@@ -45,15 +45,19 @@ export function Tablist<T extends string = string>({
     if (e.altKey || e.ctrlKey || e.metaKey || items.length === 0) return;
     if (e.key === 'ArrowRight') {
       e.preventDefault();
+      e.stopPropagation();
       focusTab((index + 1) % items.length);
     } else if (e.key === 'ArrowLeft') {
       e.preventDefault();
+      e.stopPropagation();
       focusTab((index - 1 + items.length) % items.length);
     } else if (e.key === 'Home') {
       e.preventDefault();
+      e.stopPropagation();
       focusTab(0);
     } else if (e.key === 'End') {
       e.preventDefault();
+      e.stopPropagation();
       focusTab(items.length - 1);
     }
   };
