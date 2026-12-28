@@ -151,13 +151,31 @@ if (part('progress')) test('a lesson keeps its place, refuses other moves with a
       // The link opens it where it was, with the host gone.
       await waitKept(page);
       await ctx.route((url) => url.origin === new URL(stack.sandboxUrl).origin || url.pathname.startsWith('/api/'), (route) => route.abort('internetdisconnected'));
-      await page.goto(`${stack.shellUrl}/g/${linkToken}/learn`);
-      await onStep(page, 3);
-      // `Show me` counts even when it is pressed before the board is there to take the keyboard.
-      await page.waitForFunction(() => document.activeElement?.getAttribute('data-testid') === 'lesson-show');
-      await page.keyboard.press('Enter');
-      await page.locator('[data-testid=game-holder]:not([data-loading])').waitFor();
-      for (let k = 0; (await held(page)) === null; k++) await (assert.ok(k < 100, 'the keyboard never reached the board'), page.waitForTimeout(50));
+      const resume = async () => {
+        await page.goto(`${stack.shellUrl}/g/${linkToken}/learn`);
+        await onStep(page, 3);
+        await page.waitForFunction(() => document.activeElement?.getAttribute('data-testid') === 'lesson-show');
+        await page.keyboard.press('Enter');
+        await page.locator('[data-testid=game-holder]:not([data-loading])').waitFor();
+        await page.frameLocator('iframe[data-testid=game-frame]').locator('[data-item="cell:5,2"]:focus').waitFor({ timeout: 5000 });
+        assert.equal(await held(page), 'cell:5,2');
+      };
+      await resume();
+
+      // Hold the first board until Enter is released. A fast machine must also exercise Show me before the board is ready.
+      await page.addInitScript(() => {
+        if (window !== top) return;
+        const post = MessagePort.prototype.postMessage;
+        const released = new Promise<void>((done) => addEventListener('keyup', () => {
+          MessagePort.prototype.postMessage = post;
+          done();
+        }, { once: true }));
+        MessagePort.prototype.postMessage = function (this: MessagePort, m: { t?: string }, ...rest: never[]) {
+          if (m?.t === 'frame') void released.then(() => post.call(this, m, ...rest));
+          else post.call(this, m, ...rest);
+        } as typeof post;
+      });
+      await resume();
     } finally {
       await b.close();
     }

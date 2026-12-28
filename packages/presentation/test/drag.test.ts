@@ -377,7 +377,6 @@ const cribbage: Play = async (stack, page, f, small) => {
 const ginRummy: Play = async (stack, page, f, small) => {
   const game = await table(stack, page, 'gin-rummy', 2);
   const cards = () => game.locator('.mirror [data-card]').evaluateAll((els) => els.map((e) => (e as HTMLElement).dataset.card!));
-  const cloth = await stage(game, 0.5, 0.4);
   const names = await cards();
   await page.waitForTimeout(500);
   await drag(page, f, await spot(game, `[data-card="${names[0]}"]`, 0.2, 0.2), await spot(game, `[data-card="${names[4]}"]`, 0.4, small ? 0.75 : 0.5));
@@ -388,9 +387,10 @@ const ginRummy: Play = async (stack, page, f, small) => {
     await game.locator('.mirror [data-legal=true]').first().waitFor();
     await page.waitForTimeout(500);
     const at = await seq(page);
-    if (await game.getByRole('button', { name: /^Deal/ }).count()) return;
-    if (await game.getByRole('button', { name: /^Pass$/ }).count()) {
-      await game.getByRole('button', { name: /^Pass$/ }).click();
+    // A bot can knock before the third discard. Any legal cards then go on melds, so count and deal another hand.
+    const action = game.getByRole('button', { name: /^(Pass$|Count,|Deal the next hand$)/ });
+    if (await action.count()) {
+      await action.click();
       await confirmMove(page);
       await waitSeq(page, at + 1, at + 9);
       continue;
@@ -405,7 +405,7 @@ const ginRummy: Play = async (stack, page, f, small) => {
       continue;
     }
     await f.down(await spot(game, '[data-card][data-legal=true]', 0.2, 0.2));
-    await f.to(cloth);
+    await f.to(await stage(game, 0.5, 0.4));
     await game.locator('.landing [data-over]').waitFor();
     await f.up();
     await waitSeq(page, at + 1, at + 9);
