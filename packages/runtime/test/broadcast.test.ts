@@ -27,6 +27,7 @@ interface SandboxControl {
   maxInFlight: number;
   viewCalls: { seat: string | null; seq: number }[];
   failViewForSeat: string | null;
+  crashView?: (seat: string | null) => void;
   failSetup: boolean;
   failTelemetry: boolean;
   endAfterMoves: number;
@@ -101,6 +102,11 @@ async function startRoomHarness() {
           try {
             if (control.viewDelayMs > 0) {
               await new Promise((r) => setTimeout(r, control.viewDelayMs));
+            }
+            try {
+              control.crashView?.(args.seat);
+            } catch (error) {
+              return new MfResponse(JSON.stringify({ error: (error as Error).message, code: 'THREW' }), { status: 422 });
             }
             if (control.failViewForSeat !== null && args.seat === control.failViewForSeat) {
               return new MfResponse(JSON.stringify({ error: `view failed for ${args.seat}` }), { status: 422 });
@@ -275,7 +281,8 @@ test('broadcast propagates RulesError without stalling this.chain', async () => 
     assert.equal(s0Frame.frame.seq, 1);
     assert.ok(s0Error, 'sender should receive the propagated RulesError');
     assert.equal(s0Error.clientMoveId, 'm-err');
-    assert.match(s0Error.error, /view failed for s1/);
+    assert.equal(s0Error.error, 'The game’s rules failed. Try again.');
+    assert.doesNotMatch(JSON.stringify(s0Messages), /view failed for s1/);
 
     assert.equal(s2Msg.t, 'frame');
     assert.equal(s2Msg.frame.seq, 1);
@@ -484,6 +491,34 @@ test('a lobby outlives a start that fails, refuses a seat a bot took, and passes
       await room(table, 'revoke', { reason: 'Broken rules' });
       assert.equal((await room(table, 'seatname', { seat: 's1', nickname: 'Di' })).status, 410);
     }
+  } finally {
+    await mf.dispose();
+  }
+});
+
+test('a throwing view cannot disclose another hand to a player, spectator or public frame', async () => {
+  const { mf, control, initTable, connectSeat } = await startRoomHarness();
+  try {
+    await initTable('private', ['s0', 's1']);
+    const secret = 's0-hand-ace-of-spades';
+    control.crashView = () => { throw new Error(secret); };
+    const expected = 'The game’s rules failed. Try again.';
+    for (const seat of ['s1', '']) {
+      const client = await connectSeat('private', seat);
+      try {
+        for (const action of ['connect', 'sync']) {
+          if (action === 'sync') client.ws.send(JSON.stringify({ t: 'sync' }));
+          const raw = await client.nextRaw();
+          assert.ok(!raw.includes(secret));
+          assert.deepEqual(JSON.parse(raw), { t: 'error', error: expected });
+        }
+      } finally {
+        client.ws.close();
+      }
+    }
+    const response = await mf.dispatchFetch('http://room/room/private/spectate', { headers: { 'x-bgc-key': KEY } });
+    assert.equal(response.status, 422);
+    assert.deepEqual(await response.json(), { error: expected });
   } finally {
     await mf.dispose();
   }

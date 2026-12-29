@@ -1,4 +1,5 @@
 // sim, bots and fuzz: headless matches through the same kernel the rooms run.
+import { checkSerialisation, invariants } from './invariants.ts';
 import { act, admit, botMove, createRng, describeOptions, describeProblem, hostOf, mcts, optionChoices, optionRuns, replay, resolveOptions, seatsDue, sha256Hex, startMatch, stateHash } from '@boardgamecommons/core';
 import type { Game, GameHost, Json, MatchRecord, OptionRun, OptionValue, OptionValues, Outcome, SeatId } from '@boardgamecommons/core';
 
@@ -96,7 +97,8 @@ export async function bots(game: Game, wanted: number, bot: 'random' | 'mcts' | 
 export async function fuzz(game: Game, seeds: number, seatCount?: number, only?: number, options?: OptionValues) {
   const runs = setupsFor(game, seatCount, options);
   const matches = only !== undefined ? 1 : game.options?.length ? Math.max(seeds, runs.length) : seeds;
-  const { problems } = await admit(hostOf(game), seatsFor(game, seatCount), { matches, moves: MOVE_CAP, first: only ?? 0, runs });
+  const host = hostOf(checkSerialisation(game));
+  const { problems } = await admit(host, seatsFor(game, seatCount), { inspect: invariants(host, game.fairBot), matches, moves: MOVE_CAP, first: only ?? 0, runs });
   const stuck = problems.find((p) => p.kind === 'stuck');
   if (stuck) throw new Error(`The game is stuck at ${describeProblem(stuck)}.`);
   const leaks = problems.filter((p) => p.kind === 'leak').length;

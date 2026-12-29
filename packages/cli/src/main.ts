@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { bundleGame } from './bundle.ts';
+import { bundleGame, checkRulesRandomness } from './bundle.ts';
 import { init } from './init.ts';
 import { gameDir, loadGame } from './load.ts';
 import { bots, fuzz, parseOptions, replayTable, seatsFor, sim } from './play.ts';
@@ -129,6 +129,7 @@ async function fuzzCommand() {
   if (values.seed !== undefined && !/^\d+$/.test(values.seed)) fail(`--seed must be a problem's seed number, such as 3, not "${values.seed}".`);
   const game = await loadGame(positionals[0]);
   const options = parseOptions(game, values.option, seatsFor(game, count('seats')).length);
+  await checkRulesRandomness(gameDir(positionals[0]));
   const { result, matches, notes } = await fuzz(game, count('seeds', 20)!, count('seats'), values.seed === undefined ? undefined : Number(values.seed), options);
   for (const n of notes) console.error(n);
   out(result, `${result.leaks} leaks, ${result.nondeterministic} nondeterministic runs in ${matches} ${matches === 1 ? 'match' : 'matches'}`);

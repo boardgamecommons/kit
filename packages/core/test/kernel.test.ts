@@ -426,3 +426,62 @@ test('botDifficulty defaults to normal, forwards through botMove/playBots/Frame,
   const adm = await admit(legacyHost, ['s0', 's1'], { matches: 2, moves: 10 });
   assert.deepEqual(adm.problems, []);
 });
+
+import { defer, logSlice, playerInput, reseed, rngStreams, scenario } from '../src/index.ts';
+
+test('purpose streams advance independently and planner reseeding does not advance live dice', () => {
+  const a = rngStreams('root'), b = rngStreams('root');
+  a.rngFor('deck').shuffle([1, 2, 3]);
+  reseed(a.rngFor('planner')).rngFor('dice').next();
+  for (const key of ['dice', 'events', 'dice']) assert.equal(a.rngFor(key).next(), b.rngFor(key).next());
+  assert.notEqual(a.rngFor('deck').next(), b.rngFor('deck').next());
+});
+
+test('a scenario can branch, with private intents, reveal and named draw barriers', async () => {
+  const rules: typeof race = { ...race, applyMove(s, seat, move, rng) {
+    const drawn = move.kind === 'draw';
+    if (drawn) rng.rngFor!('dice').next();
+    return { ok: true, state: { ...s, turn: s.turn + 1 }, revealsHiddenInfo: !drawn,
+      events: [{ type: 'deal', visibleTo: [seat], intents: [{ kind: 'DealCard', to: seat, card: 'ace' }] }] };
+  } };
+  const h = hostOf(rules as unknown as Game);
+  const start = await scenario(h, init, []);
+  for (const kind of ['draw', 'step']) {
+    const branch = await scenario(h, start, [['s0', { kind }]]);
+    assert.equal(start.seq, 0);
+    assert.equal(branch.log[0].drew ?? false, kind === 'draw');
+    assert.equal(branch.log[0].revealsHiddenInfo ?? false, kind === 'step');
+    assert.equal((await act(h, branch, 's0', { kind: 'undo' })).ok, false);
+    assert.deepEqual(logSlice(branch, 'spectator-redacted')[0].events, []);
+    assert.deepEqual(logSlice(branch, 1)[0].events, []);
+    assert.deepEqual(logSlice(branch, 0), logSlice(branch, 'replay-postgame'));
+    assert.equal(logSlice(branch, { seat: 's0' })[0].events[0].intents?.[0].kind, 'DealCard');
+    assert.throws(() => logSlice(branch, -1));
+  }
+});
+
+test('replay checks every, last or no trusted actions in one pass, and live undo skips replay', async () => {
+  const rec = await scenario(host, init, [['s0', { kind: 'step' }], ['s1', { kind: 'step' }]]);
+  let checks = 0;
+  const tracked = { ...host, apply: (...args: Parameters<GameHost['apply']>) => { checks++; return host.apply(...args); } };
+  for (const mode of ['strict', 'new-action', 'fast'] as const) {
+    checks = 0;
+    const steps: number[] = [];
+    const result = await replay(tracked, init, rec.log, { mode, onStep: ({ seq }) => steps.push(seq) });
+    assert.deepEqual(result.state, rec.state);
+    assert.deepEqual(steps, [1, 2]);
+    assert.equal(checks, { strict: 2, 'new-action': 1, fast: 0 }[mode]);
+  }
+  assert.equal((await act({ ...host, setup: async () => assert.fail() }, rec, 's1', { kind: 'undo' })).ok, true);
+  assert.deepEqual(logSlice(rec, 0, 1, 1).map(e => e.seq), [2]);
+});
+
+test('an interrupt retains the source snapshot after removal and serialisation', () => {
+  const item = { points: 3 };
+  const queue = defer([], { sourceId: 'removed', action: item, input: playerInput('s0', 'Pay?', true, false) });
+  item.points = 0;
+  const saved = JSON.parse(JSON.stringify(defer(queue, { sourceId: 'first', action: item }, true)));
+  assert.deepEqual(saved.map((x: { sourceId: string }) => x.sourceId), ['first', 'removed']);
+  assert.equal(saved[1].action.points, 3);
+  assert.deepEqual(saved[1].input.choices, [true, false]);
+});

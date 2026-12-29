@@ -54,6 +54,7 @@ const installed = (dep: string) => json(join(root, 'node_modules', dep, 'package
 const pinDeps = (deps?: Record<string, string>) =>
   deps && Object.fromEntries(Object.entries(deps).map(([d, r]) => [d, d.startsWith('@boardgamecommons/') ? version : r === '*' ? `^${installed(d)}` : r]));
 const extraMeta = (p: Record<string, any>) => ({
+  license: 'Apache-2.0',
   ...(p.sideEffects !== undefined ? { sideEffects: p.sideEffects } : {}),
   ...(p.optionalDependencies ? { optionalDependencies: pinDeps(p.optionalDependencies) } : {}),
   ...(p.peerDependencies ? { peerDependencies: pinDeps(p.peerDependencies) } : {}),
@@ -95,6 +96,8 @@ for (const k of KIT) {
   await build({
     entryPoints: ENTRIES[k].map((e) => join(src, 'src', e)),
     outdir: join(stage, 'dist'),
+    // The kernel and room entry points share one copy of the rules and undo cache.
+    splitting: k === 'core',
     bundle: true, minify: true, packages: 'external', platform: 'node', format: 'esm', target: 'node26', logLevel: 'warning',
   });
   for (const f of walk(join(dts, 'packages', k, 'src'))) {

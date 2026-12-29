@@ -1,4 +1,5 @@
 // A small generic UCT Monte Carlo tree search over any Game. Pure and deterministic for a given Rng.
+import { reseed } from './rng.ts';
 import type { BotDifficulty, Game, Json, Rng, SeatId } from './types.ts';
 
 export interface MctsOptions<S extends Json> {
@@ -78,6 +79,7 @@ export function mcts<S extends Json, M extends Json>(game: Game<S, M, any>, stat
   if (opts.randomMoveChance && opts.randomMoveChance > 0 && rng.next() < opts.randomMoveChance) {
     return rootMoves[rng.int(rootMoves.length)];
   }
+  const chance = reseed(rng.rngFor?.('mcts') ?? rng);
   const c = opts.exploration ?? Math.SQRT2;
 
   const nextTurn = (s: S): { seat: SeatId; moves: M[] } | undefined => {
@@ -96,7 +98,7 @@ export function mcts<S extends Json, M extends Json>(game: Game<S, M, any>, stat
         if (out) return out.winners;
         const turn = nextTurn(s);
         if (!turn) return [];
-        const res = game.applyMove(s, turn.seat, turn.moves[rng.int(turn.moves.length)], rng);
+        const res = game.applyMove(s, turn.seat, turn.moves[rng.int(turn.moves.length)], chance);
         if (!res.ok) return [];
         s = res.state;
       }
@@ -132,7 +134,7 @@ export function mcts<S extends Json, M extends Json>(game: Game<S, M, any>, stat
     const untried = open(node);
     if (untried.length) {
       const move = untried.pop()!;
-      const res = game.applyMove(node.state, node.toMove!, move, rng);
+      const res = game.applyMove(node.state, node.toMove!, move, chance);
       if (res.ok) {
         const child = make(res.state, node.toMove!, move, node);
         node.children.push(child);

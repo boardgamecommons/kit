@@ -1,7 +1,7 @@
 // The control plane's HTTP API (docs/mvp-interfaces.md, "HTTP API"). Rooms are reached through `room()`,
 // bundle bytes through `bucket`; everything else is the catalog. The handlers take a fetch `Request` and return a
 // `Response`, so the Reference host (Node) and the hosted host (Workers) share them (ticket 58).
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHmac, createHash, randomBytes, timingSafeEqual } from 'node:crypto';
 import { BOT_DIFFICULTIES, HOST_PROTOCOL_VERSIONS, changedOptions, describeProblem, knownOptions, licenceProblem, manifestProblem, optionRuns, optionsProblem, resolveOptions, type BotDifficulty, type ChatMessage, type GameOption, type OptionRun, type OptionValues, type Pace } from '@boardgamecommons/core';
 import QRCode from 'qrcode';
 import { gameAnalytics } from './analytics.ts';
@@ -559,7 +559,7 @@ async function answer(req: Request, ctx: ApiCtx, request: string, seen: Seen): P
         const seatIds = Array.from({ length: seats }, (_, i) => `s${i}`);
         const quick = visibility === 'public' && seats - bots.length >= 2 ? quickMatch(paceOf(turnSeconds)) : undefined;
         catalog.addTable({ table_id: tableId, version_id: v.version_id, link_token: linkToken, seats, bots: JSON.stringify(bots), bot_difficulty: difficulty ?? null, options: options ? JSON.stringify(options) : null, turn_seconds: turnSeconds ?? null, visibility, ...(quick ? { pace: quick.pace } : {}) });
-        const r = await roomOrUndo(tableId, 'init', { version: v.version_id, seats: seatIds, bots: bots.map((b: number) => seatIds[b]), ...(difficulty ? { botDifficulty: difficulty } : {}), ...(options ? { options } : {}), seed: randomBytes(32).toString('hex'), turnSeconds, ...(quick ? { quick } : {}), chat: { strangers: visibility !== 'private', filter: true, reactionsOnly: false } }, () => catalog.dropTable(tableId));
+        const r = await roomOrUndo(tableId, 'init', { version: v.version_id, seats: seatIds, bots: bots.map((b: number) => seatIds[b]), ...(difficulty ? { botDifficulty: difficulty } : {}), ...(options ? { options } : {}), seed: hashSeed(v.version_id), turnSeconds, ...(quick ? { quick } : {}), chat: { strangers: visibility !== 'private', filter: true, reactionsOnly: false } }, () => catalog.dropTable(tableId));
         if (r.status !== 200) {
           catalog.dropTable(tableId);
           throw new HttpError(r.status === 409 || r.status === 503 ? r.status : 422, r.body?.error ?? 'The table could not start.');
@@ -638,7 +638,7 @@ async function answer(req: Request, ctx: ApiCtx, request: string, seen: Seen): P
             catalog.addTable({ table_id: tableId, version_id: v.version_id, link_token: linkToken, seats, bots: '[]', options: options ? JSON.stringify(options) : null, turn_seconds: turnSeconds, visibility: 'public', pace });
             t = table(tableId);
             const undo = () => catalog.dropTable(tableId);
-            const made = roomOrUndo(tableId, 'init', { version: v.version_id, seats: Array.from({ length: seats }, (_, i) => `s${i}`), bots: [], ...(options ? { options } : {}), seed: randomBytes(32).toString('hex'), turnSeconds, quick: quickMatch(pace), chat: { strangers: true, filter: true, reactionsOnly: false } }, undo)
+            const made = roomOrUndo(tableId, 'init', { version: v.version_id, seats: Array.from({ length: seats }, (_, i) => `s${i}`), bots: [], ...(options ? { options } : {}), seed: hashSeed(v.version_id), turnSeconds, quick: quickMatch(pace), chat: { strangers: true, filter: true, reactionsOnly: false } }, undo)
               .then((r) => {
                 if (r.status === 200) return;
                 undo();
@@ -720,7 +720,7 @@ async function answer(req: Request, ctx: ApiCtx, request: string, seen: Seen): P
               bots: bots.map((b) => seatIds[b]),
               ...(t.bot_difficulty ? { botDifficulty: t.bot_difficulty as BotDifficulty } : {}),
               ...(t.options ? { options: JSON.parse(t.options) as OptionValues } : {}),
-              seed: randomBytes(32).toString('hex'),
+              seed: hashSeed(v.version_id),
               turnSeconds: t.turn_seconds ?? undefined,
               chat: { strangers: t.visibility !== 'private', filter: chat?.filter ?? true, reactionsOnly: chat?.reactionsOnly ?? false },
             }, undo);
@@ -1286,4 +1286,11 @@ async function answer(req: Request, ctx: ApiCtx, request: string, seen: Seen): P
     log('internal-error', { request, route: seen.route, table: seen.table, ...fault(e) });
     return send(500, { error: 'The runtime hit an internal error.' });
   }
+}
+
+/** Protect all tables, including games whose views only start redacting later.
+ * A fresh server-only key per table means even identical public inputs are unlinkable.
+ * Persist only the derived seed for the authorised replay. */
+export function hashSeed(input: string, key: Uint8Array = randomBytes(32)): string {
+  return createHmac('sha256', key).update(input).digest('hex');
 }
