@@ -7,7 +7,7 @@
 .aim-surface { pointer-events: auto; touch-action: none; cursor: crosshair; }
 .aim-slider::-webkit-slider-thumb { appearance: none; }
 .aim-slider::-moz-range-thumb { background: transparent; border: 0; }
-.aim-slider { appearance: none; margin: 0; border: 0; padding: 0; background: transparent; position: absolute; border-radius: 12px; pointer-events: none; }
+.aim-slider { appearance: none; margin: 0; border: 0; padding: 0; background: transparent; position: absolute; translate: -50% -50%; min-width: var(--bgc-target, 44px); min-height: var(--bgc-target, 44px); border-radius: 12px; pointer-events: none; }
 .aim-slider:focus-visible { outline: 3px solid var(--bgc-focus-ring, #ffd400); outline-offset: 2px; box-shadow: 0 0 0 2px var(--bgc-focus-halo, #000), 0 0 0 7px var(--bgc-focus-halo, #000); }
 @media (forced-colors: active) { .aim-slider:focus-visible { outline-color: Highlight; } }
 .skip-replay {

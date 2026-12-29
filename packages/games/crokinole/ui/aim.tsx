@@ -218,7 +218,7 @@ export function Over({ scene, msg, propose, choose, contrast }: { scene: Crokino
   const whose = (d: Disc) => (d.side === now.side ? 'your own' : `a ${sideName(v, d.side).toLowerCase()}`);
   const words = guide ? aheadInWords(guide, whose) : '';
   const [pw, ph] = [(n: number) => `${(n / width) * 100}%`, (n: number) => `${(n / height) * 100}%`];
-  const lie = (x: number, y: number, w: number, h: number): CSSProperties => ({ left: pw(x), top: ph(y), width: pw(w), height: ph(h) });
+  const lie = (x: number, y: number, w: number, h: number): CSSProperties => ({ left: pw(x + w / 2), top: ph(y + h / 2), width: pw(w), height: ph(h) });
   const r = DISC * board.k;
   const [left, right] = [-REACH, REACH].map((from) => placeOf(board, startSpot(from, face)));
   const bottom = board.y + RING.five * board.k;
