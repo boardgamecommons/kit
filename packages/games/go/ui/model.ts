@@ -125,6 +125,7 @@ export function model({ frame: f, pending }: ToGame, narrow = false, local: stri
       stones.push({
         id: `stone:${x},${y}`,
         kind: 'stone',
+        stuff: 'stone',
         from: last || !at ? `seat:${shown - 1}` : undefined,
         x: cx - size / 2,
         y: cy - size / 2,

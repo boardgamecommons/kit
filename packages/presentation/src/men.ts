@@ -135,7 +135,13 @@ export function squareMark(g: G, w: number, h: number, mark: SquareMark, p: Pain
     if (p.contrast) line(5, HC_MARK.legal);
     g.fillStyle = p.contrast ? HC_MARK.legal : 'rgba(255, 246, 214, 0.92)';
     g.fill();
-    if (!p.contrast) line(2.5, 'rgba(48, 28, 10, 0.75)');
+    if (!p.contrast) {
+      line(3, '#163b2c');
+      g.beginPath();
+      g.arc(w / 2, h / 2, 21 * u, 0, Math.PI * 2);
+      line(7, '#163b2c');
+      line(3.5, '#74edb7');
+    }
   } else if (mark === 'take') {
     if (!p.contrast) corners(7, 22), line(12, 'rgba(48, 28, 10, 0.75)');
     corners(7, 22);

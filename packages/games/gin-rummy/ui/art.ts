@@ -1,6 +1,6 @@
 // Gin rummy's look: the Kit's ivory cards with their burgundy backs on deep teal baize, brass plates to knock on, and a band of gold or teal along each meld in
 // your hand.
-import { cardArt, cardBack, outline, tile, type TableArt } from '@boardgamecommons/presentation';
+import { cardArt, cardFeel, cardBack, outline, tile, type TableArt } from '@boardgamecommons/presentation';
 import type { GinScene, Thing } from './model.ts';
 
 type Lying = Exclude<Thing, { kind: 'stock' | 'plate' | 'meld' }>;
@@ -9,6 +9,7 @@ const isCard = (t: Thing): t is Lying => !['stock', 'plate', 'meld'].includes(t.
 const BANDS = ['#d9a83f', '#2f8f8a'];
 
 export const art: TableArt<GinScene> = {
+  ...cardFeel,
   surface: { material: 'felt', tint: '#123f47' },
   board: cardArt.board,
   boardKey: (s) => `${s.card.w}:${s.places.map((at) => at.x).join()}`,

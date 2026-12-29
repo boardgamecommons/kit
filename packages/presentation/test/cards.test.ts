@@ -196,3 +196,21 @@ test('a piece that is not a card has none of this', () => {
   const p = pose(m, 'stone');
   assert.deepEqual([p.x, p.scale, p.lean, p.sheen], [50, 1, undefined, undefined]);
 });
+
+test('revealing dummy can move a dropped card to a new trick layout without a second slap', () => {
+  for (const move of [true, false]) {
+    const m = new Motion();
+    const a = fan(1);
+    const b = scene(item('trick:s0', 460, 280, { piece: 'card:0' }));
+    m.sync(a, null, opts({ move }));
+    m.sync(a, a, opts({ move, drag: { id: 'hand:0', dx: 160, dy: -300, down: { x: 510, y: 310 } } }));
+    rest(m);
+    assert.equal(m.landings.length, 1);
+    m.sync(b, a, opts({ move }));
+    m.tick(80);
+    assert.equal(pose(m, 'card:0').up, 0);
+    rest(m);
+    assert.equal(pose(m, 'card:0').y, 350);
+    assert.equal(m.landings.length, 1);
+  }
+});

@@ -46,8 +46,9 @@ export interface Pose {
   sheen?: { x: number; y: number; a: number };
 }
 
-/** A card has just come down on the table. */
+/** A piece has just come down on the table. */
 export interface Landing {
+  stuff?: Item['stuff'];
   id: string;
   x: number;
   /** 0 laid down, 1 thrown hard. */
@@ -56,7 +57,11 @@ export interface Landing {
   mine: boolean;
 }
 
-interface Journey { x: number; y: number; tilt: number; scale: number; alpha: number; age: number; wait: number; ms: number; arc: number }
+/** Pieces with physical positions. A tracked shot has its own trajectory and impact cues. */
+export const solid = (i: Item): boolean => !!i.stuff && !i.track &&
+  (i.kind === 'man' || i.kind === 'stone' || (i.kind === 'disc' && i.side !== undefined) || i.kind === 'domino');
+
+interface Journey { contact?: Landing; x: number; y: number; tilt: number; scale: number; alpha: number; age: number; wait: number; ms: number; arc: number }
 /** What a card has beside other pieces. Each spring goes towards the number beside it. */
 interface Card {
   fan: string;
@@ -85,6 +90,7 @@ interface Actor extends Pose {
   liftSpeed: number;
   liftTo: number;
   card: Card | null;
+  impact?: number;
   held: boolean;
   down: boolean;
   /** How long ago it was refused, while its head still shakes. */
@@ -105,6 +111,7 @@ interface Actor extends Pose {
 export interface SyncOptions {
   /** False under reduced motion and Instant: pieces are simply where they belong. */
   move: boolean;
+  muted?: boolean;
   drag: Drag;
   hover: string | null;
   /** 0 for something printed on the table, which appears in place and is never set down. */
@@ -121,6 +128,7 @@ const DEAL_GAP = 38;
 
 /** Stiffness of each spring, in radians a second. */
 const GLIDE = 20;
+const SNAP = 32;
 const RAISE = 25;
 const EASE = 22;
 /** 0.96 of the way in 120 ms. */
@@ -156,7 +164,10 @@ const card = (fan: string, x: number, y: number): Card => ({
 function posed(a: Actor): Pose {
   const c = a.card;
   const head = a.refused === null ? 0 : Math.sin((a.refused / REFUSE_MS) * Math.PI * 4) * (1 - a.refused / REFUSE_MS) * Math.min(9, a.item.w * 0.08);
-  if (!c) return head ? { ...a, x: a.x + head } : a;
+  if (!c) {
+    const press = a.impact === undefined ? 0 : 0.035 * Math.sin(Math.PI * a.impact / BUMP_MS);
+    return head || press ? { ...a, x: a.x + head, scale: a.scale * (1 - press) } : a;
+  }
   const p = c.landed === null ? 1 : c.landed / BUMP_MS;
   const bump = p < 1 ? Math.sin(Math.PI * p) : 0;
   const t = a.turning === null ? 0 : smooth(clamp(a.turning / LAND_MS));
@@ -196,8 +207,9 @@ export class Motion {
   private finger: Finger | null = null;
   private hover: string | null = null;
   private move = true;
+  private muted = false;
   private width = 0;
-  /** The cards that have come down since somebody last took them from here. */
+  /** The pieces that have come down since somebody last took them from here. */
   readonly landings: Landing[] = [];
   /** True while something is still moving. */
   busy = false;
@@ -243,6 +255,7 @@ export class Motion {
       if (a.leaving) this.actors.delete(id);
       if (a.held) continue;
       if (a.journey || a.sliding) this.settle(a);
+      a.impact = undefined;
       [a.item, a.turning, a.turn, a.rolling, a.refused] = [a.next, null, 1, null, null];
     }
     this.tick(0);
@@ -309,7 +322,10 @@ export class Motion {
     const first = this.actors.size === 0;
     this.size = size;
     [this.move, this.hover, this.width] = [o.move, o.hover, scene.width];
+    this.muted = !!o.muted;
     const away: Actor[] = [];
+    const strikes: Journey[] = [];
+    let gathering = 0;
     const heard = this.landings.length;
     // Motion turned off part way: everything is where it was going.
     if (!o.move) this.quake = null;
@@ -339,6 +355,12 @@ export class Motion {
         [x, y, tilt] = [mine.down.x, mine.down.y, mine.tilt ?? 0];
         [this.put, this.laid] = [{ id, kind: item.kind, x, y }, mine];
       }
+      const fresh = !a || a.leaving;
+      const previous = a?.journey;
+      const dropping = !!mine?.down;
+      const released = dropping || (!mine && (!a?.held || item.selected));
+      const strike = solid(item) && released && !first && !a?.down;
+      const distance = strike && a ? Math.hypot(x - a.x, y - a.y) : 0;
       if (!a || a.leaving) {
         a = { id, item, next: item, x, y, toX: x, toY: y, tilt, toTilt: tilt, scale: 1, turn: 1, up: 0, lift: 0, liftSpeed: 0, liftTo: 0, card: null, held: false, down: false, refused: null, alpha: 1, z: order, pointed: false, journey: null, turning: null, rolling: null, sliding: null, tracked: '', leaving: false, top: 0, printed: false };
         this.actors.set(id, a);
@@ -380,13 +402,37 @@ export class Motion {
             const far = Math.hypot(x - a.x, y - a.y);
             a.journey = { x: a.x, y: a.y, tilt: a.tilt, scale: a.scale * grew, alpha: a.alpha, age: 0, wait: 0, ms: Math.min(520, TRAVEL * (0.55 + far / 700)), arc: Math.min(34, far / 9) };
             // Let go by hand, it keeps the speed the hand had. The rules answering finds it at rest, so it lands once.
-            if (a.card) this.launch(a, Boolean(mine?.down)), away.push(a);
+            if (a.card) {
+              const acknowledged = a.down && !mine && !a.card.fan;
+              const pending = a.card.hard;
+              this.launch(a, dropping || (acknowledged && a.card.mine));
+              // A revealed hand can shift the trick. Slide to the new layout without a second slap.
+              if (acknowledged) {
+                a.journey.arc = 0;
+                a.card.hard = pending;
+              }
+              away.push(a);
+            }
           } else {
             if (a.card) a.card.mine = Boolean(mine?.down);
-            if (a.card && (a.card.mine || (!a.card.fan && !mine))) this.land(a, 0.3);
+            if (a.card && !a.down && (a.card.mine || (!a.card.fan && !mine))) this.land(a, 0.3);
             [a.x, a.y, a.tilt, a.scale, a.alpha] = [x, y, tilt, 1, 1];
             a.journey = null;
           }
+        }
+      }
+      // A preview and its acknowledgement share a destination. Only a new trip can strike the board.
+      if (strike) {
+        const trip = a.journey;
+        const placed = dropping || (fresh ? !!item.from && !item.draggable : distance > item.w * 0.2 && !item.id.startsWith('hand:'));
+        if (placed && (o.move ? trip && trip !== previous : fresh || distance > 0)) {
+          const speed = Math.hypot(mine?.vx ?? 0, mine?.vy ?? 0);
+          const travel = trip ? Math.hypot(x - trip.x, y - trip.y) : distance;
+          const contact = { id: item.id, stuff: item.stuff, x, mine: dropping, hard: Math.min(1, Math.max(speed / 1600, travel / 650, 0.25)) };
+          if (trip) {
+            trip.contact = contact;
+            strikes.push(trip);
+          } else this.landings.push(contact);
         }
       }
       if (item.track?.key !== a.sliding?.track.key) a.sliding = null;
@@ -413,6 +459,7 @@ export class Motion {
       // The hand has already eased it up.
       if (held?.up !== undefined || !o.move) [a.lift, a.liftSpeed] = [a.liftTo, 0];
       if (!o.move) {
+        a.impact = undefined;
         a.turning = a.rolling = a.sliding = a.refused = null;
         if (a.card) a.card = card(a.card.fan, a.x, a.y);
         a.turn = 1;
@@ -433,8 +480,10 @@ export class Motion {
       a.leaving = true;
       a.liftTo = 0;
       [a.toX, a.toY] = to ? [to.x, to.y] : [a.x, a.y];
-      a.journey = { x: a.x, y: a.y, tilt: a.tilt, scale: a.scale, alpha: a.alpha, age: 0, wait: 0, ms: to ? 460 : 170, arc: to ? 22 : 0 };
+      a.journey = { x: a.x, y: a.y, tilt: a.tilt, scale: a.scale, alpha: a.alpha, age: 0, wait: to && a.card ? Math.min(4, gathering++) * 26 : 0, ms: to ? 380 : 170, arc: to ? 22 : 0 };
     }
+    // A layout change or a whole rack re-spacing is quiet.
+    if (strikes.length > VOLLEY) for (const j of strikes) if (!j.contact?.mine) j.contact = undefined;
     if (away.length > VOLLEY) for (const a of away) if (!a.card!.mine) a.card!.hard = null;
     if (this.landings.length - heard > VOLLEY) this.landings.push(...this.landings.splice(heard).filter((l) => l.mine));
     this.aim();
@@ -468,6 +517,10 @@ export class Motion {
     if (this.quake && (this.quake.age += ms) >= QUAKE_MS) this.quake = null;
     if (this.quake) this.busy = true;
     for (const [id, a] of this.actors) {
+      if (a.impact !== undefined) {
+        if ((a.impact += ms) >= BUMP_MS || this.muted) a.impact = undefined;
+        else this.busy = true;
+      }
       let arc = 0;
       const j = a.journey;
       if (j) {
@@ -475,7 +528,8 @@ export class Motion {
         const c = a.leaving ? null : a.card;
         // Where time alone says a glide has got to: a card thrown hard is ahead of it.
         const p = c ? come(GLIDE, j.age - j.wait) : clamp((j.age - j.wait) / j.ms);
-        const e = a.leaving ? smooth(p) : out(p);
+        const snap = !a.leaving && solid(a.next);
+        const e = a.leaving ? smooth(p) : snap ? come(SNAP, j.age - j.wait) : out(p);
         let gliding = false;
         if (c) {
           const dt = Math.min(ms, Math.max(0, j.age - j.wait));
@@ -487,19 +541,28 @@ export class Motion {
           a.y = j.y + (a.toY - j.y) * e;
         }
         a.tilt = j.tilt + (a.toTilt - j.tilt) * (c ? p : e);
-        a.scale = c ? j.scale + (1 - j.scale) * p : a.leaving ? j.scale + (0.45 - j.scale) * e : j.scale + (1 - j.scale) * settle(p);
+        a.scale = c ? j.scale + (1 - j.scale) * p : a.leaving ? j.scale + (0.45 - j.scale) * e : j.scale + (1 - j.scale) * (snap ? e : settle(p));
         a.alpha = a.leaving ? j.alpha * (1 - clamp(p * 3 - 2)) : j.alpha + (1 - j.alpha) * clamp(p * 3);
         // A card hangs, then comes down flat: highest two thirds of the way, and on the felt before it has stopped sliding.
         arc = c && p < TOUCH ? Math.sin(Math.PI * (p / TOUCH) ** 2) * j.arc : !c && p < 1 ? Math.sin(Math.PI * p) * j.arc : 0;
+        if (snap) {
+          arc = e < TOUCH ? Math.sin(Math.PI * e / TOUCH) * j.arc : 0;
+          if (e >= TOUCH && j.contact) {
+            this.landings.push(j.contact);
+            j.contact = undefined;
+            if (!this.muted && e < 0.999) a.impact = 0;
+          }
+        }
         if (c && p >= TOUCH && c.hard !== null) {
           this.land(a, c.hard);
-          [c.hard, c.landed] = [null, 0];
+          [c.hard, c.landed] = [null, this.muted ? null : 0];
         }
-        if (c ? !gliding : p >= 1) {
+        if (c ? !gliding : snap ? e >= 0.999 : p >= 1) {
           if (a.leaving) {
             this.actors.delete(id);
             continue;
           }
+          [a.x, a.y] = [a.toX, a.toY];
           a.journey = null;
           if (a.z >= 1e4 && a.z < 1e6) a.z += a.top - 1e4;
           [a.scale, a.alpha, a.tilt] = [1, 1, a.toTilt];
@@ -537,6 +600,7 @@ export class Motion {
       }
       const c = a.card;
       if (!c) continue;
+      if (this.muted) c.landed = null;
       if (c.landed !== null) {
         if ((c.landed += ms) >= BUMP_MS) c.landed = null;
         else this.busy = true;

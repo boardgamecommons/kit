@@ -76,7 +76,8 @@ function shader(material: Material): (x: number, y: number) => number {
     case 'stone':
       return (x, y) => 1 + (n(x, y, 4, 7) - 0.5) * 0.05 + (n(x, y, 20, 34) - 0.5) * 0.05 + (n(x, y, 150, 150) - 0.5) * 0.09 + fine(x, y) * 0.07 - Math.max(0, grain(x, y, 110, 110) - 0.9) * 0.9;
     case 'paper':
-      return (x, y) => 1 + (n(x, y, 5, 5) - 0.5) * 0.05 + (n(x, y, 90, 40) - 0.5) * 0.04 + fine(x, y) * 0.035;
+      return (x, y) => 1 + (n(x, y, 5, 5) - 0.5) * 0.05 + (n(x, y, 90, 40) - 0.5) * 0.04 + fine(x, y) * 0.035
+        + (Math.sin(x * Math.PI / 2) + Math.sin(y * Math.PI / 2)) * 0.009;
   }
 }
 

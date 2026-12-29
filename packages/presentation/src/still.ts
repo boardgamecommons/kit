@@ -17,9 +17,13 @@ export function fall(p: Pose, height: number): [number, number] {
 
 const cos = (deg: number) => Math.cos((deg * Math.PI) / 180);
 
-/** A card this close to the felt has a second, tight shadow where it touches, darker the closer it is. */
-export const NEAR = 12;
-export const touching = (up: number): number => 0.5 * Math.max(0, 1 - up / NEAR);
+/** Under a lifted card the contact shadow softens into a wider pool of shade. */
+export function contact(w: number, h: number, turn: number, up: number) {
+  const rise = Math.max(0, up);
+  const pad = 3.5 + rise * 0.36;
+  const wide = w * Math.max(0.1, turn) + 2 * pad;
+  return { x: 0.5 - wide / 2, y: 1.5 - h / 2 - pad, w: wide, h: h + 2 * pad, scale: 0.14 + rise * 0.009, alpha: 0.5 / (1 + rise / 7) };
+}
 
 /** Draws one piece and its shadow, and returns the look it used. */
 export function drawPiece<S extends Scene>(g: CanvasRenderingContext2D, art: TableArt<S>, paintings: Paintings<S>, p: Pose, contrast: boolean): string {
@@ -43,9 +47,10 @@ export function drawPiece<S extends Scene>(g: CanvasRenderingContext2D, art: Tab
     const [x, y] = [fx - w / 2, fy - h / 2];
     if (cut) g.drawImage(paintings.cast(item, look, p.pointed), x, y, w, h);
     else nine(g, softShadow(), x, y, w, h, Math.max(0.22, Math.min(0.6, Math.min(item.w, item.h) / 130)));
-    if (p.lean && p.up < NEAR) {
-      g.globalAlpha = p.alpha * touching(p.up);
-      nine(g, softShadow(), -(item.w * turn) / 2 - 3, -item.h / 2 - 2, item.w * turn + 7, item.h + 7, 0.14);
+    if (p.lean) {
+      const c = contact(item.w, item.h, turn, p.up);
+      g.globalAlpha = p.alpha * c.alpha;
+      nine(g, softShadow(), c.x, c.y, c.w, c.h, c.scale);
     }
     g.globalAlpha = p.alpha;
   }

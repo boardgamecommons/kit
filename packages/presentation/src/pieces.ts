@@ -232,7 +232,11 @@ export function cardStock(g: G, w: number, h: number, o: { radius?: number; colo
   g.save();
   if (!p.contrast) {
     box(g, 0, 1.6, w, h, r);
-    g.fillStyle = '#b7ab93';
+    const edge = g.createLinearGradient(0, h, w, h);
+    edge.addColorStop(0, '#a18a69');
+    edge.addColorStop(0.4, '#deceb1');
+    edge.addColorStop(1, '#917956');
+    g.fillStyle = edge;
     g.fill();
   }
   box(g, 0, 0, w, h, r);
@@ -538,7 +542,7 @@ export function cardBack(g: G, w: number, h: number, o: { colour?: string; line?
 export function cardFan(g: G, w: number, h: number, n: number, p: Paint, back: (g: G, w: number, h: number, p: Paint) => void = (g, w, h, p) => cardBack(g, w, h, {}, p)): void {
   const ch = h * 0.8;
   const cw = ch * 0.7;
-  const spread = Math.min(50, n * 5.4);
+  const spread = Math.min(50, n * 5.4, 19 * w / h);
   // A narrow box closes the fan up rather than letting it spill.
   const slide = Math.min(w * 0.24, Math.max(0, w - cw * 1.7) * 0.42);
   for (let i = 0; i < n; i++) {

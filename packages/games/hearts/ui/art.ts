@@ -1,9 +1,10 @@
 // Hearts' look: ivory cards on bottle-green baize, gold thread sewn into the cloth, burgundy engraved backs. Painted once here; the Kit draws it
 // on the GPU stage and on Compatibility, moves the cards and casts their shadows.
-import { cardArt, type TableArt } from '@boardgamecommons/presentation';
+import { cardArt, cardFeel, type TableArt } from '@boardgamecommons/presentation';
 import type { HeartsScene } from './model.ts';
 
 export const art: TableArt<HeartsScene> = {
+  ...cardFeel,
   surface: { material: 'felt', tint: '#14503f' },
 
   board: cardArt.board,

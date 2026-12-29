@@ -48,7 +48,7 @@ export type Recorded = Partial<Record<Moment, readonly string[]>>;
 const recordings = new Map<Stuff | 'dice', Recorded>();
 const turns = new Map<string, number>();
 
-/** Gives a kind of piece, or the dice, recorded sounds in place of the built-in ones. They are fetched once the table is up, and until then,
+/** Gives a kind of piece, or the dice, recorded sounds in place of the built-in ones. Card samples load on first input and the others on page load. Until then,
  * or if they never come, the built-in ones play: `recorded('wood', () => import('@boardgamecommons/presentation/recorded/wood'))`. */
 export function recorded(of: Stuff | 'dice', load: () => Promise<{ default: Recorded }>): void {
   const fetch = () =>
@@ -60,7 +60,16 @@ export function recorded(of: Stuff | 'dice', load: () => Promise<{ default: Reco
       },
       () => {},
     );
-  if (document.readyState === 'complete') void fetch();
+  // Keep samples out of the initial table download. The synthesised first touch unlocks audio.
+  if (of === 'card') {
+    const first = () => {
+      removeEventListener('pointerdown', first);
+      removeEventListener('keydown', first);
+      void fetch();
+    };
+    addEventListener('pointerdown', first);
+    addEventListener('keydown', first);
+  } else if (document.readyState === 'complete') void fetch();
   else addEventListener('load', () => void fetch(), { once: true });
 }
 
@@ -79,7 +88,7 @@ function replay(m: Moment, of: Stuff, hard: number): boolean {
   if (h.state() !== 'loaded') return false;
   const id = h.play();
   h.volume(Math.min(1, (LOUD[m] ?? 0.7) * hard), id);
-  h.rate(0.96 + Math.random() * 0.08, id);
+  h.rate(0.96 + Math.random() * 0.08 + (hard - 1) * 0.12, id);
   return true;
 }
 
@@ -109,7 +118,7 @@ function hear(m: Moment, of: Stuff, hard: number): void {
   if (m === 'nudge') return knock(a, t, 120, 330, 0.14), knock(a, t + 0.16, 160, 415, 0.14);
   if (m === 'their-wave') return brush(a, t, 150, 1300, 0.7, 0.07), brush(a, t + 0.2, 150, 1700, 0.7, 0.07);
   // Bone on wood: quick taps that slow down as the dice do.
-  if (m === 'roll') return [0, 0.07, 0.16, 0.3, 0.45, 0.56].forEach((d, i) => (knock(a, t + d, 30, 1500 - (i % 3) * 230, 0.12 - i * 0.012), knock(a, t + d, 50, 210, 0.16 - i * 0.018)));
+  if (m === 'roll') return [0, 0.07, 0.16, 0.3, 0.45, 0.56].forEach((d, i) => (knock(a, t + d, 30, 1500 - (i % 3) * 230, (0.12 - i * 0.012) * hard), knock(a, t + d, 50, 210, (0.16 - i * 0.018) * hard)));
   // Turned hardwood: a dry, bright click, sharper the harder two discs meet. A peg has rubber on it, and a hole gives back a hollow note.
   if (m === 'clack') return knock(a, t, 42, 2050 + 500 * hard, 0.16 * hard), knock(a, t, 24, 3300, 0.09 * hard), brush(a, t, 14, 3000, 0.9, 0.16 * hard);
   if (m === 'post') return knock(a, t, 70, 620, 0.2 * hard), brush(a, t, 20, 1500, 0.8, 0.12 * hard);
@@ -127,17 +136,19 @@ function hear(m: Moment, of: Stuff, hard: number): void {
   else knock(a, t, 60, high, 0.13 * hard), knock(a, t, 34, higher, 0.07 * hard), knock(a, t, 80, 170, 0.3 * hard);
 }
 
-/** Cards have come down on a table `width` units wide: each is heard on the side where it lies, and louder the harder it was thrown. Only this
+/** Pieces have come down on a table `width` units wide: each card is heard on the side where it lies, and louder the harder it was thrown. Only this
  * player's own is felt. */
 export function touchdown(landings: Landing[], width: number): void {
   for (const l of landings.splice(0)) {
-    if (!isMuted()) {
+    if (l.stuff) {
+      hear('land', l.stuff, 0.6 + 0.8 * l.hard);
+    } else if (!isMuted()) {
       const takes = recordings.get('card')?.land ?? [];
       const n = turns.get('card:land') ?? 0;
       turns.set('card:land', n + 1);
       impact(l.hard, l.x / width, takes[n % takes.length]);
     }
-    if (l.mine) buzz('land');
+    if (l.mine && !isMuted()) buzz('land');
   }
 }
 

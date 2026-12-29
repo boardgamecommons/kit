@@ -1,5 +1,5 @@
 // Dominoes' game frame: ADR 0005's stack, with one model (model.ts) and one painting (art.ts) for both renderers.
-import { mount, painted, play, recorded } from '@boardgamecommons/presentation';
+import { mount, painted, recorded } from '@boardgamecommons/presentation';
 import type { View } from '../src/index.ts';
 import { art } from './art.ts';
 import { describeEvent, sayEvent } from './events.ts';
@@ -19,7 +19,4 @@ mount({
   describeEvent,
   sayEvent,
   story: async (frame) => (await import('./story.ts')).story(frame),
-  onFrame(next, prev) {
-    if (prev && viewOf(next.frame).line.tiles.length > viewOf(prev.frame).line.tiles.length) play(1 + (viewOf(next.frame).line.tiles.length % 5));
-  },
 });

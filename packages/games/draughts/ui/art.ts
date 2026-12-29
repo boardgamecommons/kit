@@ -48,9 +48,10 @@ export const art: TableArt<DraughtsScene> = {
   },
   height: (i) => (i.kind === 'man' ? (i.crowned ? 3 : 2) : 0),
   cut: (i) => i.kind === 'man',
-  look: (i) => (i.kind === 'man' ? `man:${i.shade}:${i.crowned}:${i.w}` : i.kind === 'mark' ? `${i.mark}:${i.w}` : i.kind === 'seat' ? `seat:${i.w}:${i.owner}:${i.active}` : 'square'),
+  look: (i) => (i.kind === 'man' ? `man:${i.dim}:${i.shade}:${i.crowned}:${i.w}` : i.kind === 'mark' ? `${i.mark}:${i.w}` : i.kind === 'seat' ? `seat:${i.w}:${i.owner}:${i.active}` : 'square'),
   piece(g, i, p) {
     if (i.kind === 'mark') return i.mark === 'must' ? must(g, i.w, p) : squareMark(g, i.w, i.h, i.mark as Exclude<Mark, 'must'>, p);
+    if (i.kind === 'man' && i.dim && !p.contrast) g.globalAlpha = 0.78;
     if (i.kind === 'man') return draughtsman(g, i.w, i.h, { shade: i.shade, crowned: i.crowned, pictures: draughtsmen }, p);
     if (i.kind !== 'seat') return;
     g.beginPath();

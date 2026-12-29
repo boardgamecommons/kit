@@ -15,7 +15,7 @@ import { Hand, onlyAims, refusedNow, type Drag } from './hand.ts';
 import { Labels } from './labels.tsx';
 import { isDarkSurface, paintSurface, surfaceColour, type Surface } from './materials.ts';
 import { Mirror, place, type Aim } from './mirror.tsx';
-import { TRAVEL } from './motion.ts';
+import { solid, TRAVEL } from './motion.ts';
 import { motionOff, motionSpeed, refuse, skipMotion } from './motion-setting.ts';
 import type { Draw, StageProps } from './pixi-stage.tsx';
 import { pointFocus, type Point } from './point.ts';
@@ -369,10 +369,14 @@ function Table<S extends Scene>({
     }
   };
   const before = useRef<S>(undefined);
+  const throwStrength = useRef(1);
   useEffect(() => {
-    if (before.current && anyRolled(before.current, scene)) feel('roll');
+    if (before.current && anyRolled(before.current, scene)) {
+      feel('roll', 'tile', throwStrength.current);
+      throwStrength.current = 1;
+    } else if (!lying) throwStrength.current = 1;
     before.current = scene;
-  }, [scene]);
+  }, [scene, lying]);
   const landed = useRef<ReturnType<typeof setTimeout>>(undefined);
   const dropOn = (item: Item, target: Item, brought?: Item) => {
     // A piece that is a choice was chosen when the drag began, so the place it lands on holds the move.
@@ -381,10 +385,14 @@ function Table<S extends Scene>({
     let far = 0;
     if (moving.move !== undefined && moving.moveIndex !== undefined && moving.select === undefined && !onlyAims(item, brought)) {
       far = hand.lay(item, target);
+      if (item.kind === 'die') {
+        const release = hand.now();
+        throwStrength.current = 0.7 + Math.min(0.65, Math.hypot(release?.vx ?? 0, release?.vy ?? 0) / 1800);
+      }
       setDrop({ move: moving.move, seq: msg.frame.seq, sent: false });
     }
     clearTimeout(landed.current);
-    if (ui.cards && item.swing) return;
+    if ((ui.cards && item.swing) || solid(item) || item.kind === 'die') return;
     // The sound comes as it touches down, not as it is let go.
     landed.current = setTimeout(() => feel('land', stuffOf(item)), motionOff() ? 0 : (Math.min(520, TRAVEL * (0.55 + far / 700)) * 0.6) / motionSpeed());
   };

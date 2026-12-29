@@ -4,13 +4,6 @@ import type { BridgeScene } from './model.ts';
 
 const back = (g: G, w: number, h: number, p: Paint) => cardBack(g, w, h, { colour: '#6b2737' }, p);
 
-function rim(g: G, w: number, h: number, colour: string, wide: number): void {
-  g.beginPath();
-  g.roundRect(wide / 2, wide / 2, w - wide, h - wide, w * 0.085);
-  [g.lineWidth, g.strokeStyle] = [wide, colour];
-  g.stroke();
-}
-
 /** Under a pile of tricks: a wide soft shadow and a tight dark one, so that it stands on the cloth. */
 function grounded(g: G, w: number, h: number, high: number, p: Paint): void {
   g.save();
@@ -32,12 +25,7 @@ export const art: TableArt<BridgeScene> = {
 
   piece(g, t, p) {
     if (t.kind === 'taken' && t.tricks && !p.contrast) grounded(g, t.w, t.h, Math.min(2, t.tricks * 0.3), p);
-    if (t.kind !== 'dealer') {
-      cardArt.piece(g, t, p, back);
-      // A thin gold rim on every card you may play now, which the shaded ones beside it have not.
-      if (t.kind === 'card' && t.moveIndex !== undefined && !t.selected && !p.contrast && t.side !== 'back') rim(g, t.w, t.h, 'rgba(232, 184, 84, 0.85)', 1.5);
-      return;
-    }
+    if (t.kind !== 'dealer') return cardArt.piece(g, t, p, back);
     tile(g, t.w, t.h, { colour: p.contrast ? '#ffffff' : '#d9b56a', radius: t.w / 2, side: 3 }, p);
     if (!p.contrast) return;
     g.beginPath();
