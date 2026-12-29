@@ -72,7 +72,9 @@ export function slideOf(v: State): Slide | null {
       way.push([ms(Math.min((n + 1) * FRAME, film.ticks)), x, y]);
     }
   });
-  const slide = { film, result, after: tidy(before, result, face), ways, ms: ms(film.ticks) };
+  // Leave the last impact one frame to sound before the slide timers are cleared.
+  const duration = Math.max(ms(film.ticks), ms((film.sounds.at(-1)?.tick ?? 0) + FRAME));
+  const slide = { film, result, after: tidy(before, result, face), ways, ms: duration };
   slides.set(v.last, slide);
   return slide;
 }

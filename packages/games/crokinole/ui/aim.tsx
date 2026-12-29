@@ -2,6 +2,7 @@
 // the longer the pull. A tap aims at the place it touches, moves the disc along its line or sets the strength, and a tap on the disc flicks it.
 // The keyboard has the same three things to set, each a slider that lies where it acts. Whatever the hand, the guide shows the same truth: where
 // the disc goes until it touches something, and how far a finger's wobble may throw it off.
+import { Howler } from 'howler';
 import { useRender } from '@base-ui/react/use-render';
 import { ahead, aheadInWords } from './guide.ts';
 import type { Json, ToGame } from '@boardgamecommons/core';
@@ -95,8 +96,13 @@ export function Over({ scene, msg, propose, choose, contrast }: { scene: Crokino
   const { board, width, height, rail } = scene;
   const set = (to: Partial<Aim>) => choose(JSON.stringify({ ...aim, ...to }));
   const strong = aim.power || 40;
+  // A sandboxed frame may only resume Web Audio inside a user gesture.
+  const wake = () => {
+    if (Howler.ctx?.state === 'suspended') void Howler.ctx.resume().catch(() => {});
+  };
   const flick = (a: Aim) => {
     if (a.power < 1 || sent.current === a.seq) return;
+    wake();
     sent.current = a.seq;
     // The room may refuse, or never hear it: then the player may flick again.
     setTimeout(() => (sent.current = -1), 1500);
@@ -138,6 +144,7 @@ export function Over({ scene, msg, propose, choose, contrast }: { scene: Crokino
 
   const down = (e: PointerEvent<HTMLDivElement>) => {
     if (!e.isPrimary || e.button > 0 || grip.current) return;
+    wake();
     const p = at(e);
     const near = (q: Spot, px: number) => Math.hypot(p.x - q.x, p.y - q.y) < px * p.px;
     // At least 44 px high, however small the table is drawn.
