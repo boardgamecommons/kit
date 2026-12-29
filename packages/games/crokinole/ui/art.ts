@@ -1,6 +1,6 @@
-// Crokinole's look: a cherry board let into a walnut table, with ink lines, rubber-shod pegs round the middle ring and a dished hole, and
+// Crokinole's look: a maple board let into a walnut table, with ink lines, rubber-shod pegs round the middle ring and a dished hole, and
 // turned discs in ebony, maple and stained blue. Painted once here; the Kit draws it on both renderers and casts the shadows.
-import { darker, HC_MARK, lighter, outline, type G, type Paint, type TableArt } from '@boardgamecommons/presentation';
+import { veneer, darker, HC_MARK, lighter, outline, type G, type Paint, type TableArt } from '@boardgamecommons/presentation';
 import { HOLE, PEG, PEGS, RING } from '../src/physics.ts';
 import { placeOf, RIM, type CrokinoleScene, type Thing } from './model.ts';
 
@@ -29,6 +29,7 @@ export function crokinoleDisc(g: G, x: number, y: number, r: number, owner: numb
     [g.lineWidth, g.strokeStyle] = [Math.max(1.4, r * 0.14), c.edge[owner]];
     g.stroke();
   } else {
+    contact(g, x, y, r, p);
     // The side of the disc, then its top a little nearer the lamp.
     circle(g, x, y + r * 0.09, r);
     g.fillStyle = darker(face, 0.45);
@@ -58,6 +59,17 @@ export function crokinoleDisc(g: G, x: number, y: number, r: number, owner: numb
   g.restore();
 }
 
+function contact(g: G, x: number, y: number, r: number, p: Paint) {
+  g.save();
+  circle(g, x, y + r * 0.09, r * 0.98);
+  g.shadowColor = 'rgba(22, 10, 3, 0.72)';
+  g.shadowBlur = r * 0.21 * p.scale;
+  g.shadowOffsetY = r * 0.14 * p.scale;
+  g.fillStyle = '#24140b';
+  g.fill();
+  g.restore();
+}
+
 function peg(g: G, x: number, y: number, r: number, p: Paint): void {
   const c = palette(p);
   if (p.contrast) {
@@ -72,6 +84,7 @@ function peg(g: G, x: number, y: number, r: number, p: Paint): void {
   g.fillStyle = '#20242a';
   g.fill();
   g.restore();
+  contact(g, x, y, r, p);
   const top = g.createRadialGradient(x - r * 0.35, y - r * 0.4, 0, x, y, r);
   top.addColorStop(0, '#f3dca2');
   top.addColorStop(0.55, '#b98a3c');
@@ -81,7 +94,7 @@ function peg(g: G, x: number, y: number, r: number, p: Paint): void {
   g.fill();
 }
 
-export const art: TableArt<CrokinoleScene> = {
+export const art = (maple: string): TableArt<CrokinoleScene> => ({
   surface: { material: 'felt', tint: '#12382b' },
 
   board(g, s, p) {
@@ -128,13 +141,22 @@ export const art: TableArt<CrokinoleScene> = {
     g.fill();
     g.restore();
     at(RING.edge);
-    g.fillStyle = p.material('oak', c.board);
+    g.fillStyle = veneer(g, p, maple, { material: 'oak', tint: c.board, size: 2 * RING.edge * k });
     g.fill();
     if (!p.contrast) {
       const wax = g.createRadialGradient(x - 5000 * k, y - 6000 * k, 0, x, y, RING.edge * k);
       wax.addColorStop(0, 'rgba(255, 236, 200, 0.2)');
       wax.addColorStop(0.6, 'rgba(255, 236, 200, 0)');
       wax.addColorStop(1, 'rgba(30, 12, 2, 0.28)');
+      // A narrow reflection across the grain, within the broad pool of lamplight.
+      const sheen = g.createLinearGradient(x - 9700 * k, y - 6900 * k, x + 8000 * k, y + 8400 * k);
+      sheen.addColorStop(0, 'rgba(255,244,207,0)');
+      sheen.addColorStop(0.31, 'rgba(255,244,207,0.15)');
+      sheen.addColorStop(0.46, 'rgba(255,244,207,0.03)');
+      sheen.addColorStop(0.53, 'rgba(255,244,207,0.07)');
+      sheen.addColorStop(0.72, 'rgba(255,244,207,0)');
+      g.fillStyle = sheen;
+      g.fill();
       g.fillStyle = wax;
       g.fill();
     }
@@ -238,4 +260,4 @@ export const art: TableArt<CrokinoleScene> = {
     fx.ring('hole', { colour: '#ffe2a0', radius: 3000 * next.board.k });
     fx.rise('hole', '20', { size: next.narrow ? 24 : 34 });
   },
-};
+});

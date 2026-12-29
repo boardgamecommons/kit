@@ -3,6 +3,7 @@
 import { SEAT_SHAPES, type Frame, type Json, type ToGame } from '@boardgamecommons/core';
 import { formatSeat, type FigureSpot, type Item, type Label, type Scene, type Shown, type ShownStep, type Track } from '@boardgamecommons/presentation';
 import { facing, freeNear, pointsOf, REACH, resolve, SHOTS, sideOf, startSpot, tidy, TEAMS, turnOf, WIDEST, worth, type Disc, type Flick, type Result, type State, type Table } from '../src/index.ts';
+import { FRAME, recorder, type Film } from '#physics';
 import { DISC, rotate, TICKS, type Hit, type Spot } from '../src/physics.ts';
 
 /** How the disc about to go is aimed. `power` is 0 until the player has aimed at all. */
@@ -21,7 +22,9 @@ export type CrokinoleScene = Scene<Thing> & {
   /** The player may flick now: what the flicking layer needs. */
   aiming: { aim: Aim; discs: Disc[]; face: number; side: number } | null;
   /** The last flick is on its way: what it hits, and when. */
-  sliding: { key: number; hits: Hit[] } | null;
+  launch?: (track: Track) => void;
+  skip?: () => void;
+  sliding: { key: number; hits: Hit[]; offset?: number } | null;
   /** Where the strength rail lies. */
   rail: { x: number; y: number; w: number; h: number };
 };
@@ -40,7 +43,7 @@ export const placeOf = (b: Board, p: Spot): Spot => {
 export const spotAt = (b: Board, p: Spot): Spot => rotate({ x: Math.round((p.x - b.x) / b.k), y: Math.round((p.y - b.y) / b.k) }, b.face);
 
 /** A flick as everyone sees it: its result, and the way each disc went, on the board. */
-interface Slide { result: Result; after: Table; ways: Map<string, [ms: number, x: number, y: number][]>; ms: number }
+interface Slide { film: Film; result: Result; after: Table; ways: Map<string, [ms: number, x: number, y: number][]>; ms: number }
 const slides = new WeakMap<object, Slide>();
 /** Works out the last flick again from the table it was played on. The rules put every disc in the same place here as on the host. */
 export function slideOf(v: State): Slide | null {
@@ -53,13 +56,23 @@ export function slideOf(v: State): Slide | null {
   const start = startSpot(shot.from, face);
   const ways: Slide['ways'] = new Map([[shot.id, [[0, start.x, start.y]]]]);
   const ms = (tick: number) => (tick / TICKS) * 1000;
-  const result = resolve(before.discs, shot, face, (tick, i, x, y) => {
-    let way = ways.get(ids[i]);
-    // Asleep until something hit it.
-    if (!way) ways.set(ids[i], (way = [[0, before.discs[i].x, before.discs[i].y], [ms(tick) - 4, before.discs[i].x, before.discs[i].y]]));
-    way.push([ms(tick), x, y]);
+  const { frames, watch } = recorder();
+  const result = resolve(before.discs, shot, face, watch);
+  const film: Film = {
+    frames, ticks: result.slid.ticks,
+    sounds: result.slid.hits.map(h => ({
+      tick: h.at, kind: h.kind === 'ditch' ? 'rail' : h.kind === 'hole' ? 'hole20' : h.kind,
+      impulse: h.hard, x: h.x, y: h.y,
+    })),
+  };
+  frames.forEach((row, n) => {
+    for (const { id: i, x, y } of row) {
+      let way = ways.get(ids[i]);
+      if (!way) ways.set(ids[i], (way = [[ms(n * FRAME), before.discs[i].x, before.discs[i].y]]));
+      way.push([ms(Math.min((n + 1) * FRAME, film.ticks)), x, y]);
+    }
   });
-  const slide = { result, after: tidy(before, result, face), ways, ms: ms(result.slid.ticks) };
+  const slide = { film, result, after: tidy(before, result, face), ways, ms: ms(film.ticks) };
   slides.set(v.last, slide);
   return slide;
 }
