@@ -4,6 +4,7 @@ import { canonicalJson, SEAT_SHAPES, type Frame, type Json, type SeatId, type To
 import { useEffect, useState } from 'react';
 import { sceneTouch, type TouchTable } from './hands/touch.ts';
 import { handLayout, type Place } from './layout.ts';
+import { instant, motionSpeed, onSkip } from './motion-setting.ts';
 import type { G, Paint, TableArt } from './paint.ts';
 import { cardBack, cardFan, outline, playingCard, SUIT_INK, tile, type Suit } from './pieces.ts';
 import { HC_MARK, indexOf, type FigureSpot, type Item, type Label, type Scene } from './scene.ts';
@@ -447,6 +448,7 @@ export const cardArt = {
     if (t.kind === 'zone') return;
     if (t.kind === 'pair') return paintPlate(g, t, p);
     if (t.kind === 'card') {
+      if (t.side === 'back') return back(g, t.w, t.h, p);
       playingCard(g, t.w, t.h, { rank: cardRank(t.card), suit: cardSuit(t.card) }, p);
       const radius = t.w * 0.09;
       if (t.shade) {
@@ -526,7 +528,7 @@ export const cardArt = {
   },
 
   look(t: CardThing): string {
-    if (t.kind === 'card') return `card:${t.card}:${t.w}:${t.shade}:${Boolean(t.selected || t.won)}:${t.moveIndex !== undefined}`;
+    if (t.kind === 'card') return t.side === 'back' ? `back:${t.w}` : `card:${t.card}:${t.w}:${t.shade}:${Boolean(t.selected || t.won)}:${t.moveIndex !== undefined}`;
     if (t.kind === 'zone') return 'zone';
     if (t.kind === 'pair') return `pair:${t.ink}:${t.w}:${t.lit}:${t.of}`;
     if (t.kind === 'call') return `call:${t.w}:${t.h}:${t.state}:${Boolean(t.selected)}:${t.moveIndex !== undefined}`;
@@ -538,6 +540,13 @@ export const cardArt = {
   height: (t: CardThing): number => (t.kind === 'card' ? 1 : t.kind === 'sheet' || (t.kind === 'call' && t.move !== undefined) ? 2 : 0),
 } satisfies Pick<TableArt<CardScene>, 'board' | 'look' | 'height'> & { piece: unknown };
 
+/** Spread into a game's art beside `cardArt`, this makes its cards handle like cards: see `TableArt.card`. Those in your hand and in one laid open are
+ * two fans, and a card somebody plays comes face down from their hand and turns over in the air. */
+export const cardFeel = {
+  card: (t: Item): string | null => (t.kind !== 'card' ? null : (/^(hand|open):/.exec(t.id)?.[1] ?? '')),
+  reverse: <T extends Item>(t: T): T => ({ ...t, side: 'back' }),
+};
+
 /** For `useExtra`: true for a moment after a trick is finished, so that everyone sees it before it is gathered in. The view must say `handNo`,
  * `phase` ('play' while tricks are played), `tricksDone` and `lastTrick`. */
 export function useTrickHold(msg: ToGame): boolean {
@@ -545,13 +554,14 @@ export function useTrickHold(msg: ToGame): boolean {
   const count = v.handNo * 100 + v.tricksDone;
   /** The tricks that need no showing any more. */
   const [shown, setShown] = useState(count);
-  const { motion } = document.documentElement.dataset;
   // Worked out while drawing, so the table never flashes past the trick first.
-  const holding = count > shown && v.phase === 'play' && Boolean(v.lastTrick) && msg.pending === null && motion !== 'off';
+  const holding = count > shown && v.phase === 'play' && Boolean(v.lastTrick) && msg.pending === null && !instant();
   useEffect(() => {
     if (!holding) return setShown(count);
-    const timer = setTimeout(() => setShown(count), motion === '2x' ? 600 : 1200);
-    return () => clearTimeout(timer);
+    const done = () => setShown(count);
+    const timer = setTimeout(done, 1200 / motionSpeed());
+    const off = onSkip(done);
+    return () => (clearTimeout(timer), off());
   }, [holding, count]);
   return holding;
 }

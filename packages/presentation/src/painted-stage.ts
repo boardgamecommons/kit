@@ -1,15 +1,20 @@
 // The GPU renderer for painted games: each look becomes one texture, each piece a sprite and a shadow, and motion.ts says
 // where they are. Loaded on demand by painted(), so PixiJS stays out of the first download.
-import { Container, Graphics, NineSliceSprite, Sprite, Text, Texture } from 'pixi.js';
-import { settle, Motion } from './motion.ts';
+import { Container, Graphics, NineSliceSprite, Sprite, Text, Texture, type Mesh, type MeshGeometry, type PerspectiveMesh } from 'pixi.js';
+import { cardMesh, glow, lay, leaning, sheenMesh, shine } from './card-mesh.ts';
+import { touchdown } from './feel.ts';
+import { settle, Motion, type Pose, type SyncOptions } from './motion.ts';
+import { onRefused, onSkip } from './motion-setting.ts';
 import { explained, HAZE, litKey, makePaint, Paintings, SHADOW, softShadow, SPILL, spotIn, type Fx, type TableArt } from './paint.ts';
 import type { Draw, DrawContext } from './pixi-stage.tsx';
 import type { Item, Scene } from './scene.ts';
 import { QUAKE, type Quake } from './shake.ts';
-import { fall } from './still.ts';
+import { fall, NEAR, touching } from './still.ts';
 import { scaleFontSize } from './text-scale.ts';
 
-interface Node { root: Container; shadow: NineSliceSprite | Sprite | null; art: Sprite; look: string; w: number; h: number; cast: 'none' | 'box' | 'cut' }
+interface Node { root: Container; shadow: NineSliceSprite | Sprite | null; art: Sprite; look: string; w: number; h: number; cast: 'none' | 'box' | 'cut';
+  /** A card's: the shadow where it touches the felt, and what it is drawn with while it leans or catches the light. */
+  contact: NineSliceSprite | null; mesh: PerspectiveMesh | null; sheen: Mesh<MeshGeometry> | null }
 type Effect = (ms: number) => boolean;
 
 const out = (t: number) => 1 - (1 - t) ** 3;
@@ -45,6 +50,7 @@ class Table<S extends Scene> {
   private mark = new Container();
   private shadow = Texture.from(softShadow(), true);
   private spark = Texture.from(dot(), true);
+  private light: Texture | null = null;
   private effects = new Set<Effect>();
   private paintings: Paintings<S> | null = null;
   private boardKey = '';
@@ -56,17 +62,32 @@ class Table<S extends Scene> {
   constructor(layer: Container, art: TableArt<S>, ctx: DrawContext) {
     this.art = art;
     layer.addChild(this.board, this.low, this.pieces, this.lit, this.line, this.top);
-    const beat = (t: { deltaMS: number }) => this.tick(Math.min(t.deltaMS, 50));
+    const beat = (t: { deltaMS: number }) => this.tick(t.deltaMS);
     ctx.ticker.add(beat);
-    const shake = (e: Event) => this.motion.shake((e as CustomEvent<Quake>).detail);
+    const { wake } = ctx;
+    const shake = (e: Event) => (this.motion.shake((e as CustomEvent<Quake>).detail), wake());
     window.addEventListener(QUAKE, shake);
+    const offs = art.card
+      ? [
+          ctx.pointer.follow((finger) => (this.motion.reach(finger), wake())),
+          onRefused((id) => (this.motion.refuse(id), wake())),
+          onSkip(() => (this.motion.finish(), this.scene && this.pose(), wake())),
+        ]
+      : [];
     layer.once('destroyed', () => {
       ctx.ticker.remove(beat);
       window.removeEventListener(QUAKE, shake);
+      for (const off of offs) off();
       this.drop();
       this.shadow.destroy(true);
       this.spark.destroy(true);
+      this.light?.destroy(true);
     });
+  }
+
+  /** True once nothing is moving, so there is nothing to draw until something changes. */
+  get resting(): boolean {
+    return !this.motion.busy && !this.effects.size;
   }
 
   private drop(): void {
@@ -115,7 +136,7 @@ class Table<S extends Scene> {
       this.effects.clear();
       for (const c of this.top.removeChildren()) if (c !== this.mark) c.destroy({ children: true });
     }
-    this.motion.sync(scene, prev, { move: ctx.motion, drag: ctx.drag, hover: ctx.hover, height: (i) => this.art.height?.(i as S['items'][number]) ?? 1 });
+    this.motion.sync(scene, prev, { move: ctx.motion, drag: ctx.drag, hover: ctx.hover, height: (i) => this.art.height?.(i as S['items'][number]) ?? 1, card: this.art.card, reverse: this.art.reverse } as SyncOptions);
     this.pose();
     const looks = new Set([...this.nodes.values()].map((n) => n.look));
     this.paintings!.keep(looks, (l) => {
@@ -188,7 +209,7 @@ class Table<S extends Scene> {
     const art = new Sprite({ anchor: 0.5 });
     root.addChild(art);
     this.pieces.addChild(root);
-    return { root, shadow: null, art, look: '', w: 0, h: 0, cast: 'none' };
+    return { root, shadow: null, art, look: '', w: 0, h: 0, cast: 'none', contact: null, mesh: null, sheen: null };
   }
 
   /** The shadow a piece's look calls for: a marker that becomes a stone gains one. */
@@ -202,6 +223,31 @@ class Table<S extends Scene> {
     n.shadow = cast === 'none' ? null : cast === 'cut' ? new Sprite() : new NineSliceSprite({ texture: this.shadow, leftWidth: s, rightWidth: s, topHeight: s, bottomHeight: s });
     if (n.shadow) n.root.addChildAt(n.shadow, 0);
     return true;
+  }
+
+  /** What only a card has: it is drawn in perspective while it leans, with the light on it, and has a tight shadow where it touches. */
+  private card(n: Node, p: Pose, near: number): void {
+    const tilted = leaning(p);
+    if (tilted) {
+      if (!n.mesh) n.root.addChildAt((n.mesh = cardMesh(n.art.texture)), n.root.getChildIndex(n.art));
+      n.mesh.texture = n.art.texture;
+      n.mesh.position.y = -p.up;
+      lay(n.mesh, p, (n.w + SPILL * 2) * p.scale * near, (n.h + SPILL * 2) * p.scale * near);
+    } else if (n.mesh) n.mesh = (n.mesh.destroy(), null);
+    n.art.visible = !tilted;
+    if (p.sheen && !this.ctx.contrast) {
+      if (!n.sheen) n.root.addChild((n.sheen = sheenMesh((this.light ??= glow()))));
+      n.sheen.position.y = -p.up;
+      shine(n.sheen, p, n.w * p.scale * near, n.h * p.scale * near);
+    } else if (n.sheen) n.sheen = (n.sheen.destroy(), null);
+    const touches = p.lean !== undefined && n.shadow !== null && p.up < NEAR;
+    if (touches) {
+      const s = SHADOW.slice;
+      if (!n.contact) n.root.addChildAt((n.contact = new NineSliceSprite({ texture: this.shadow, leftWidth: s, rightWidth: s, topHeight: s, bottomHeight: s, scale: 0.14 })), n.shadow!.parent === n.root ? 1 : 0);
+      const wide = n.w * Math.max(0.1, p.turn);
+      n.contact.position.set(-wide / 2 - 3, -n.h / 2 - 2);
+      [n.contact.width, n.contact.height, n.contact.alpha] = [(wide + 7) / 0.14, (n.h + 7) / 0.14, touching(p.up)];
+    } else if (n.contact) n.contact = (n.contact.destroy(), null);
   }
 
   private pose(): void {
@@ -228,6 +274,7 @@ class Table<S extends Scene> {
       if (n.root.zIndex !== p.z) n.root.zIndex = p.z;
       n.art.position.y = -p.up;
       n.art.setSize((n.w + SPILL * 2) * p.scale * near * Math.max(0.02, p.turn), (n.h + SPILL * 2) * p.scale * near);
+      if (p.lean || n.mesh) this.card(n, p, near);
       if (n.shadow) n.shadow.visible = p.edge?.shadow !== null;
       n.art.tint = p.edge && !this.ctx.contrast ? Math.round(255 * (1 - p.edge.shade)) * 0x010101 : 0xffffff;
       if (n.shadow) {
@@ -268,6 +315,7 @@ class Table<S extends Scene> {
       this.motion.tick(dt);
       this.pose();
     }
+    if (this.scene) touchdown(this.motion.landings, this.scene.width);
     for (const e of this.effects) if (e(dt)) this.effects.delete(e);
   }
 
@@ -340,6 +388,6 @@ export function paintedDraw<S extends Scene>(art: TableArt<S>): Draw<S> {
       if (!t) tables.set(layer, (t = new Table(layer, art, ctx)));
       t.show(scene, ctx);
     },
-    { keepsPieces: true as const },
+    { keepsPieces: true as const, resting: (layer: Container) => tables.get(layer)?.resting ?? true },
   );
 }
