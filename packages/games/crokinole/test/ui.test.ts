@@ -11,7 +11,7 @@ import game, { facing, headingOf, resolve, speedOf, type Disc, type State } from
 import { slide } from '../src/physics.ts';
 
 const ui = (f: string) => loadUi(join(import.meta.dirname, `../ui/${f}`));
-const [{ model, steps, slideOf, aimOf, angleTo }, { touch }, { story }, { COLOURS }, { ahead, aheadInWords }] = await Promise.all(['model.ts', 'touch.ts', 'story.ts', 'art.ts', 'aim.tsx'].map(ui));
+const [{ model, steps, slideOf, aimOf, angleTo }, { touch }, { story }, { COLOURS }, { ahead, aheadInWords }] = await Promise.all(['model.ts', 'touch.ts', 'story.ts', 'art.ts', 'guide.ts'].map(ui));
 
 const flick = (from: number, angle: number, power: number) => ({ kind: 'flick', from, angle, power });
 /** The table as `me` sees it after these moves. */
@@ -93,7 +93,7 @@ test('the guide tells the truth: with no wobble the disc meets first what it say
     const { slid } = resolve(discs, { seat: 's0', side: 0, id: 'me', from: aim.from, angle: aim.angle, speed: speedOf(aim.power) }, face);
     const first = slid.hits[0];
     const did = first ? (first.kind === 'ditch' ? 'edge' : first.kind) : 'stops';
-    // The rules look every half an inch, so a disc may slip past another it would only have brushed.
+    // The fixed-point solver and floating-point guide can disagree at a tangent.
     if (did === 'hole') {
       if (said.meets) grazed += said.hole ? 0 : 1;
       else assert.ok(said.hole, `flick ${k} fell in a hole nobody was told of`);
@@ -185,4 +185,24 @@ test('the move log is in plain words', () => {
   assert.equal(say({ type: 'passed' }), 'had no room to flick');
   assert.equal(say({ type: 'round', round: 2, points: [35, 20] }), 'round 2 ended 35 to 20');
   assert.equal(say({ type: 'turn-timeout' }), null);
+});
+
+test('the preview joins once at its current position, sharing the remaining clock with struck discs', async () => {
+  const { resume } = await ui('playback.ts');
+  const track = { key: 'authoritative', at: [[0, 0, 0], [32, 32, 64], [64, 60, 90]] };
+  const join = { elapsed: 20, x: 19, y: 39 };
+  assert.deepEqual(resume(track, join, true).at, [[0, 19, 39], [12, 32, 64], [44, 60, 90]]);
+  assert.deepEqual(resume(track, join, false).at, [[0, 20, 40], [12, 32, 64], [44, 60, 90]]);
+});
+
+test('a host shot produces a compact film without adding keyframes to state', async () => {
+  const { encode, decode } = await import('#physics');
+  const state = view(table(2, [flick(0, 20, 12), flick(0, -20, 45)]));
+  const before = JSON.stringify(state);
+  const { film } = slideOf(state);
+  const bytes = encode(film);
+  assert.ok(bytes.length < 6000 && film.sounds.some((h: { kind: string }) => h.kind === 'disc'));
+  assert.deepEqual(decode(bytes).frames, film.frames);
+  assert.equal(JSON.stringify(state), before);
+  console.log('Two-disc replay', bytes.length, 'bytes');
 });

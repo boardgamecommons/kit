@@ -16,8 +16,8 @@ test('10,000 flicks end in the same places in Node, in the sandbox and in Chromi
   const node = parts.map((p) => places(p.from, p.to));
   assert.ok(node.reduce((n, p) => n + p.hits, 0) > FLICKS, 'the boards are busy enough to mean something');
 
-  const pool = createSandboxPool({ size: 2 });
   const b = await browser();
+  const pool = createSandboxPool({ size: 2 });
   try {
     const [sandbox, page] = [Promise.all(parts.map(async (p) => JSON.parse(await pool.run(code, 'places', JSON.stringify(p), { cpuMs: 10_000 })))), await b.newPage()];
     await page.addScriptTag({ content: code });
