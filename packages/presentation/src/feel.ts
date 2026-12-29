@@ -2,6 +2,8 @@
 // every game answers a finger the same way. Many players never feel the vibration: Firefox on Android and every iPhone browser have none.
 // A moment therefore always has a sound and a movement too, and never tells a player anything by vibration alone.
 import { Howler } from 'howler';
+import { impact } from './impact.ts';
+import type { Landing } from './motion.ts';
 import { RAP_MS, pulses, type Moment, type Stuff } from './pulses.ts';
 import { isMuted, sound } from './sound.ts';
 
@@ -125,6 +127,20 @@ function hear(m: Moment, of: Stuff, hard: number): void {
   else knock(a, t, 60, high, 0.13 * hard), knock(a, t, 34, higher, 0.07 * hard), knock(a, t, 80, 170, 0.3 * hard);
 }
 
+/** Cards have come down on a table `width` units wide: each is heard on the side where it lies, and louder the harder it was thrown. Only this
+ * player's own is felt. */
+export function touchdown(landings: Landing[], width: number): void {
+  for (const l of landings.splice(0)) {
+    if (!isMuted()) {
+      const takes = recordings.get('card')?.land ?? [];
+      const n = turns.get('card:land') ?? 0;
+      turns.set('card:land', n + 1);
+      impact(l.hard, l.x / width, takes[n % takes.length]);
+    }
+    if (l.mine) buzz('land');
+  }
+}
+
 /** A finger crossing a row of places ticks no faster than this. */
 const TICK_GAP = 70;
 let ticked = -Infinity;
@@ -139,6 +155,10 @@ export function feel(m: Moment, of: Stuff = 'card', hard = 1): void {
   }
   hear(m, of, hard);
   if (hard < 0.3) return;
+  buzz(m);
+}
+
+function buzz(m: Moment): void {
   const p = pulses(m, document.documentElement.dataset.vibration);
   // The browser ignores this until the player has finished one touch inside the frame, and some never vibrate at all.
   if (p) navigator.vibrate?.(p);

@@ -22,3 +22,12 @@ export function pulses(m: Moment, setting: string | undefined): number[] | null 
   const k = setting === 'strong' ? 1.8 : 1;
   return PULSES[m].map((ms, i) => (i % 2 ? ms : Math.round(ms * k)));
 }
+
+const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
+
+/** How a landing sounds. `hard` is 0 for a card laid down and 1 for one thrown, `at` where it lies, 0 the left edge and 1 the right, and `chance`
+ * 0 to 1, so that no two land alike. */
+export function voicing(hard: number, at: number, chance: number): { gain: number; rate: number; pan: number } {
+  const h = clamp(hard, 0, 1);
+  return { gain: 0.28 + 0.62 * h, rate: clamp(0.95 + 0.08 * h + (chance - 0.5) * 0.05, 0.92, 1.08), pan: clamp((at - 0.5) * 1.4, -0.7, 0.7) };
+}

@@ -31,6 +31,12 @@ function Target({ scene, item, onPick, onConfirm, pointer }: { scene: Scene; ite
   // Something to pick up that is no choice by itself, such as your heap of stones. Its places have the buttons, so screen readers skip it.
   if (!pressable(item)) return <div ref={drag.setNodeRef} className={held ? 'mirror-handle' : 'mirror-zone'} style={place(scene, item)} aria-hidden="true" data-drag={held || undefined} {...data} {...(held ? drag.listeners : {})} />;
   const name = targetAriaLabel(item.label, item.tag);
+  const touch = (e: PointerEvent<HTMLElement>, down: boolean) =>
+    pointer?.touch(() => {
+      const box = e.currentTarget.closest('.mirror')!.getBoundingClientRect();
+      return { id: item.id, x: ((e.clientX - box.left) / box.width) * scene.width, y: ((e.clientY - box.top) / box.height) * scene.height, down };
+    });
+  const away = () => pointer?.touch(() => null);
   return (
     <button
       ref={drag.setNodeRef}
@@ -54,8 +60,16 @@ function Target({ scene, item, onPick, onConfirm, pointer }: { scene: Scene; ite
         e.preventDefault();
         onConfirm();
       }}
+      // On the way down, so the drag library still hears it.
+      onPointerDownCapture={(e) => touch(e, true)}
+      onPointerMove={(e) => (e.pointerType === 'mouse' || e.buttons > 0) && touch(e, e.buttons > 0)}
+      onPointerUp={(e) => (e.pointerType === 'mouse' ? touch(e, false) : away())}
+      onPointerCancel={away}
       onPointerEnter={(e) => e.pointerType === 'mouse' && pointer?.set(item.id)}
-      onPointerLeave={() => pointer?.id === item.id && pointer.set(null)}
+      onPointerLeave={() => {
+        away();
+        if (pointer?.id === item.id) pointer.set(null);
+      }}
       onFocus={(e) => e.currentTarget.matches(':focus-visible') && pointer?.set(item.id)}
       onBlur={() => pointer?.id === item.id && pointer.set(null)}
     >

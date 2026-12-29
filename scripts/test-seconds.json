@@ -211,6 +211,7 @@
   },
   "packages/presentation/test/men.test.ts": 51,
   "packages/presentation/test/pulses.test.ts": 17,
+  "packages/presentation/test/tactile.test.ts": 75,
   "packages/presentation/test/text-scale.test.ts": 30,
   "packages/presentation/test/tiles.test.ts": 16,
   "packages/runtime/test/abandon.test.ts": 23,

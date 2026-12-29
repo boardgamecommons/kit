@@ -3,10 +3,11 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import type { Drag } from './hand.ts';
 import type { Aim } from './mirror.tsx';
+import { touchdown } from './feel.ts';
 import { surfaceColour } from './materials.ts';
-import { Motion, type Pose } from './motion.ts';
+import { Motion, type Pose, type SyncOptions } from './motion.ts';
 import { explained, litKey, makePaint, Paintings, SPILL, type Lit, type TableArt } from './paint.ts';
-import { motionOff, motionSpeed } from './motion-setting.ts';
+import { motionOff, motionSpeed, onRefused, onSkip } from './motion-setting.ts';
 import type { Pointer } from './pointer.ts';
 import type { Scene } from './scene.ts';
 import { QUAKE, type Quake } from './shake.ts';
@@ -34,6 +35,7 @@ function PaintedCompat<S extends Scene>({ art, scene, drag, contrast, pointer, t
 
     const height = (i: Scene['items'][number]) => art.height?.(i as S['items'][number]) ?? 1;
     const frame = () => {
+      if (now) touchdown(motion.landings, now.scene.width);
       if (!now || !paintings || !board) return;
       const { scene, contrast } = now;
       g.setTransform(paintings.pixels, 0, 0, paintings.pixels, 0, 0);
@@ -51,7 +53,7 @@ function PaintedCompat<S extends Scene>({ art, scene, drag, contrast, pointer, t
     };
     const beat = (t: number) => {
       timer = 0;
-      motion.tick(Math.max(0, Math.min(50, t - last)) * motionSpeed());
+      motion.tick(Math.max(0, Math.min(100, t - last)) * motionSpeed());
       last = t;
       frame();
       // From one frame to the next, so the time painting takes counts too. Otherwise a slow device would play everything in slow motion.
@@ -81,7 +83,7 @@ function PaintedCompat<S extends Scene>({ art, scene, drag, contrast, pointer, t
       if (board?.key !== key) board = { key, canvas: paintings!.board(scene) };
       const before = prev;
       prev = scene;
-      motion.sync(scene, before, { move: !motionOff(), drag, hover: pointer?.id ?? null, height });
+      motion.sync(scene, before, { move: !motionOff(), drag, hover: pointer?.id ?? null, height, card: art.card, reverse: art.reverse } as SyncOptions);
       frame();
       wake();
     };
@@ -109,7 +111,16 @@ function PaintedCompat<S extends Scene>({ art, scene, drag, contrast, pointer, t
       wake();
     };
     window.addEventListener(QUAKE, shake);
+    const stir = (f: () => void) => () => {
+      f();
+      frame();
+      wake();
+    };
+    const offs = art.card
+      ? [pointer?.follow((finger) => stir(() => motion.reach(finger))()), onRefused((id) => stir(() => motion.refuse(id))()), onSkip(stir(() => motion.finish()))]
+      : [];
     return () => {
+      for (const f of offs) f?.();
       size.disconnect();
       off?.();
       scheme.removeEventListener('change', update);
@@ -174,9 +185,10 @@ function Lens<S extends Scene>({ art, scene, aim, contrast, textScale = readText
 }
 
 /** Both renderers and the table's surface, from one painting. */
-export function painted<S extends Scene>(art: TableArt<S>): Pick<GameUi<S>, 'stage' | 'Compat' | 'Lens' | 'surface' | 'picture'> {
+export function painted<S extends Scene>(art: TableArt<S>): Pick<GameUi<S>, 'stage' | 'Compat' | 'Lens' | 'surface' | 'cards' | 'picture'> {
   return {
     surface: art.surface,
+    cards: art.card !== undefined,
     stage: async () => ({ draw: (await import('./painted-stage.ts')).paintedDraw(art) }),
     Compat: (props) => <PaintedCompat art={art} {...props} />,
     Lens: (props) => <Lens art={art} {...props} />,

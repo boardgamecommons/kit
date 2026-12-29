@@ -15,6 +15,12 @@ export function fall(p: Pose, height: number): [number, number] {
   return [x * c + y * s + p.edge.shadow.off, y * c - x * s];
 }
 
+const cos = (deg: number) => Math.cos((deg * Math.PI) / 180);
+
+/** A card this close to the felt has a second, tight shadow where it touches, darker the closer it is. */
+export const NEAR = 12;
+export const touching = (up: number): number => 0.5 * Math.max(0, 1 - up / NEAR);
+
 /** Draws one piece and its shadow, and returns the look it used. */
 export function drawPiece<S extends Scene>(g: CanvasRenderingContext2D, art: TableArt<S>, paintings: Paintings<S>, p: Pose, contrast: boolean): string {
   const item = p.item as S['items'][number];
@@ -24,7 +30,9 @@ export function drawPiece<S extends Scene>(g: CanvasRenderingContext2D, art: Tab
   g.translate(p.x, p.y);
   g.rotate((p.tilt * Math.PI) / 180);
   const near = p.scale * (1 + p.up / 420);
-  const turn = Math.max(0.02, p.turn);
+  // Flat canvas has no perspective, so a leaning card is only narrower and shorter.
+  const turn = Math.max(0.02, p.turn * cos(p.lean?.y ?? 0));
+  const tall = cos(p.lean?.x ?? 0);
   g.globalAlpha = p.alpha;
   if (thick > 0 && !contrast && p.edge?.shadow !== null) {
     const cut = art.cut?.(item);
@@ -35,9 +43,13 @@ export function drawPiece<S extends Scene>(g: CanvasRenderingContext2D, art: Tab
     const [x, y] = [fx - w / 2, fy - h / 2];
     if (cut) g.drawImage(paintings.cast(item, look, p.pointed), x, y, w, h);
     else nine(g, softShadow(), x, y, w, h, Math.max(0.22, Math.min(0.6, Math.min(item.w, item.h) / 130)));
+    if (p.lean && p.up < NEAR) {
+      g.globalAlpha = p.alpha * touching(p.up);
+      nine(g, softShadow(), -(item.w * turn) / 2 - 3, -item.h / 2 - 2, item.w * turn + 7, item.h + 7, 0.14);
+    }
     g.globalAlpha = p.alpha;
   }
-  const [w, h] = [(item.w + SPILL * 2) * near * turn, (item.h + SPILL * 2) * near];
+  const [w, h] = [(item.w + SPILL * 2) * near * turn, (item.h + SPILL * 2) * near * tall];
   g.drawImage(paintings.piece(item, look, p.pointed), -w / 2, -p.up - h / 2, w, h);
   if (p.edge && !contrast) {
     const [sw, sh] = [item.w * near * turn, item.h * near];
