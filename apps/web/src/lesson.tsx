@@ -4,7 +4,7 @@ import { useLessonHome } from './own-page.ts';
 import { canonicalJson, type Json } from '@boardgamecommons/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { goToTable } from './local/games.ts';
-import { lessonNext, lessonNow, openLesson, replayExercise, tryTurn, watchLesson, type LessonNow } from './local/room.ts';
+import { lessonNext, lessonNow, openLesson, replayExercise, tryLesson, tryTurn, watchLesson, type LessonNow } from './local/room.ts';
 
 function hint(patterns: Json[], legal: Json[]): Json {
   const fields = (v: Json): v is Record<string, Json> => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -101,6 +101,8 @@ export function LessonPanel({ tableId, linkToken, gameTitle, onPoint, legal, sug
       <p id="lesson-text" className="lesson-text" data-testid="lesson-text">{now.step.text}</p>
       {error && <p role="alert">{error}</p>}
       <div className="lesson-actions">
+        {!offer && !now.over && now.step.moves && <button type="button" className="secondary" data-testid="lesson-try" disabled={busy}
+          onClick={() => { setBusy(true); void tryLesson(tableId, now).then(id => goToTable(id), failed); }}>Try from here</button>}
         {offer && <button type="button" className="secondary lesson-fork" data-testid="lesson-fork" disabled={busy}
           onClick={() => { setBusy(true); void offer().then(id => goToTable(id), failed); }}>Play it anyway</button>}
         {now.over ? (

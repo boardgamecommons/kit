@@ -1,3 +1,4 @@
+import { displaySettings, motionOf, motionToken, preferences, speeds } from './preferences.ts';
 // The Board Game Commons platform shell (PRD §9): join, game landing, Your-turn queue, settings. Pages are full loads;
 // the only client state worth keeping across them is the seat tokens in store.ts. Published as
 // @boardgamecommons/shell (ticket 62): a host mounts <Shell />; the Reference host's own page is main.tsx.
@@ -1391,6 +1392,20 @@ const SAMPLE_MS = { off: 0, light: 20, strong: 36 };
 // AccessibilitySettingsHub, minimal (PRD §9, T-8): text size, animation speed, contrast and turn alerts, kept per device.
 function Settings() {
   const [s, setS] = useState(settings);
+  const prefs = preferences(s);
+  useEffect(() => {
+    const media = matchMedia('(prefers-reduced-motion: reduce)');
+    const changed = () => dispatchEvent(new Event('bgc:settings'));
+    const stored = (event: StorageEvent) => {
+      if (event.key === 'bgc:settings') changed();
+    };
+    media.addEventListener('change', changed);
+    window.addEventListener('storage', stored);
+    return () => {
+      media.removeEventListener('change', changed);
+      window.removeEventListener('storage', stored);
+    };
+  }, []);
   const [warnLowTime, setWarnLowTime] = useState(pushWarnLowTime);
   const [notifHint, setNotifHint] = useState('');
   const [pushBusy, setPushBusy] = useState(false);
@@ -1457,34 +1472,12 @@ function Settings() {
   }, [notificationsOn, pushSupport, warnLowTime]);
 
   useEffect(() => {
-    applySettings(s);
+    const display = displaySettings(s, matchMedia('(prefers-reduced-motion: reduce)').matches);
+    applySettings(display);
+    document.documentElement.dataset.motion = display.reducedMotion ? 'off' : motionToken(display.animationSpeed);
+    document.documentElement.dataset.colorBlind = prefs.colorBlind;
     const cur = settings();
-    if (
-      cur.text !== s.text ||
-      cur.motion !== s.motion ||
-      cur.contrast !== s.contrast ||
-      Boolean(cur.muted) !== Boolean(s.muted) ||
-      cur.turnSound !== s.turnSound ||
-      cur.shareTouch !== s.shareTouch ||
-      cur.shakes !== s.shakes ||
-      cur.notifications !== s.notifications ||
-      cur.graphics !== s.graphics ||
-      cur.vibration !== s.vibration
-    ) {
-      saveSettings({
-        ...cur,
-        text: s.text,
-        motion: s.motion,
-        contrast: s.contrast,
-        muted: Boolean(s.muted),
-        turnSound: s.turnSound,
-        shareTouch: s.shareTouch,
-        shakes: s.shakes,
-        notifications: s.notifications,
-        graphics: s.graphics,
-        vibration: s.vibration,
-      });
-    }
+    if (JSON.stringify(cur) !== JSON.stringify(s)) saveSettings({ ...cur, ...s });
   }, [s]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -1578,9 +1571,33 @@ function Settings() {
             <option value="100">100%</option><option value="150">150%</option><option value="200">200%</option>
           </select>
         </label>
-        <label>Animation
-          <select value={s.motion} onChange={(e) => setS({ ...s, motion: e.target.value as Settings['motion'] })}>
-            <option value="1x">Normal</option><option value="2x">Fast</option><option value="off">Instant</option>
+        <label>Viewer
+          <select value={prefs.viewerMode} onChange={(e) => {
+            const viewerMode = e.target.value as typeof prefs.viewerMode;
+            setS({ ...s, viewerMode, graphics: viewerMode === 'compat' ? 'compatibility' : s.graphics === 'compatibility' ? 'auto' : s.graphics });
+          }}>
+            <option value="tactile">Tactile</option><option value="minimal">Minimal</option><option value="compat">Compatibility</option>
+          </select>
+        </label>
+        <label>Animation speed
+          <select value={motionToken(prefs.animationSpeed)} onChange={(e) => {
+            const animationSpeed = speeds[e.target.selectedIndex];
+            setS({ ...s, animationSpeed, motion: prefs.reducedMotion ? 'off' : motionOf(animationSpeed) });
+          }}>
+            {speeds.map(rate => <option key={rate} value={motionToken(rate)}>{rate === 'instant' ? 'Instant' : `${rate}×`}</option>)}
+          </select>
+        </label>
+        <label className="settings-checkbox">
+          <input type="checkbox" checked={prefs.skipOpponentReplays} onChange={e => setS({ ...s, skipOpponentReplays: e.target.checked })} />
+          Skip opponent replays
+        </label>
+        <label className="settings-checkbox">
+          <input type="checkbox" checked={prefs.reducedMotion} onChange={e => setS({ ...s, reducedMotion: e.target.checked, animationSpeed: prefs.animationSpeed, motion: e.target.checked ? 'off' : motionOf(prefs.animationSpeed) })} />
+          Reduce motion
+        </label>
+        <label>Colour vision
+          <select value={prefs.colorBlind} onChange={e => setS({ ...s, colorBlind: e.target.value as typeof prefs.colorBlind })}>
+            <option value="off">Standard</option><option value="deutan">Deutan</option><option value="tritan">Tritan</option>
           </select>
         </label>
         <label>Contrast
