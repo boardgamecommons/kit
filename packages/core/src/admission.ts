@@ -118,7 +118,7 @@ async function leaksAfterMove(host: GameHost, rec: MatchRecord, alt: GameEvent[]
 const BOT_EVERY = 8;
 
 /** Plays one seeded match of random legal moves, up to `moves` long. With `check`, also searches it for leaks. */
-async function play(host: GameHost, seats: SeatId[], options: OptionRun['options'], i: number, moves: number, check: boolean, inspect?: InspectStep) {
+async function play(host: GameHost, seats: SeatId[], options: OptionRun['options'], i: number, moves: number, check: boolean, wholeGame: boolean, inspect?: InspectStep) {
   const seed = sha256Hex(`admission:${i}`);
   const pick = createRng(`admission-picks:${i}`);
   const problems: Problem[] = [];
@@ -156,7 +156,11 @@ async function play(host: GameHost, seats: SeatId[], options: OptionRun['options
     }
     const { seat, legal } = ready[pick.int(ready.length)];
     let move = legal[pick.int(legal.length)];
-    if (status.unlisted) {
+    // Random discards can void hand after hand. Keep the random prefix, then ask
+    // the game's seeded players to pursue a win under the same remaining budget.
+    if (wholeGame && n >= 1024) {
+      move = await host.bot(rec.state, seat, `${seed}:bot:${rec.seq + 1}`);
+    } else if (status.unlisted) {
       // The moves players will really make are not on the list, so some are the bots' own.
       if (n % BOT_EVERY === 0) move = await host.bot(rec.state, seat, `${seed}:bot:${rec.seq + 1}`);
       if (check && n === 0 && typeof legal[0] === 'object' && legal[0] !== null && !Array.isArray(legal[0]) && (await host.apply(rec.state, seat, { ...legal[0], unknown: 'field' }, `${seed}:extra`)).ok)
@@ -195,9 +199,9 @@ export async function admit(host: GameHost, seats: SeatId[], { matches = 2, move
 }
 
 async function checkMatch(host: GameHost, seats: SeatId[], options: OptionRun['options'], i: number, moves: number, inspect?: InspectStep): Promise<{ found: Problem[]; moves: number }> {
-  const first = await play(host, seats, options, i, moves, true, inspect);
+  const first = await play(host, seats, options, i, moves, true, !!inspect, inspect);
   const found = [...first.problems];
-  const second = await play(host, seats, options, i, moves, false);
+  const second = await play(host, seats, options, i, moves, false, !!inspect);
   const at = first.hashes.findIndex((h, k) => second.hashes[k] !== h);
   if (at >= 0 || second.hashes.length !== first.hashes.length) {
     const seq = at >= 0 ? at : Math.min(first.hashes.length, second.hashes.length);

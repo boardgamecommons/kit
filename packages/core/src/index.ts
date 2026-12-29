@@ -442,7 +442,7 @@ export function frameFromView(
     legalMoves: free ? v.legalMoves : [],
     // Allowlist the public fields, so nothing else a game puts on its ballot (moves, tallies) reaches the table.
     ...(v.tableBallot ? { tableBallot: {
-      key: sha256Hex(canonicalJson({ seq: rec.seq, view: v.view, ballot: v.tableBallot } as Json)),
+      key: sha256Hex(canonicalJson(['ballot', rec.seq, v.view, v.tableBallot, rec.seed] as Json)),
       title: v.tableBallot.title,
       choices: v.tableBallot.choices.map(({ label }) => ({ label })),
     } } : {}),

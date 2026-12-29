@@ -67,8 +67,9 @@ test('a public ballot shows only its title and labels, and is checked by admissi
   const game = { ...teamGame(), tableBallot: () => ballot };
   const host = hostOf(game);
   const state = await host.setup(seats, 'test');
-  const rec = { seq: 0, state, log: [] } as unknown as MatchRecord;
+  const rec = { seq: 0, state, log: [], seed: 'private-a' } as unknown as MatchRecord;
   const shown = (await frameFor(host, rec, null)).tableBallot!;
+  assert.notEqual((await frameFor(host, { ...rec, seed: 'private-b' }, null)).tableBallot!.key, shown.key);
   assert.deepEqual({ ...shown, key: '' }, { key: '', title: 'Vote', choices: [{ label: 'Yes' }] });
   assert.equal((await frameFor(host, rec, seats[0])).tableBallot, undefined);
 

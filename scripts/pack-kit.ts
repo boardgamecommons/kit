@@ -54,6 +54,7 @@ const installed = (dep: string) => json(join(root, 'node_modules', dep, 'package
 const pinDeps = (deps?: Record<string, string>) =>
   deps && Object.fromEntries(Object.entries(deps).map(([d, r]) => [d, d.startsWith('@boardgamecommons/') ? version : r === '*' ? `^${installed(d)}` : r]));
 const extraMeta = (p: Record<string, any>) => ({
+  license: 'Apache-2.0',
   ...(p.sideEffects !== undefined ? { sideEffects: p.sideEffects } : {}),
   ...(p.optionalDependencies ? { optionalDependencies: pinDeps(p.optionalDependencies) } : {}),
   ...(p.peerDependencies ? { peerDependencies: pinDeps(p.peerDependencies) } : {}),
