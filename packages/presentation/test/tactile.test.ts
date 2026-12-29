@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { Frame } from 'playwright-core';
-import { browser, confirmMove, createTable, push, root, waitYourTurn, withStack } from '../../../checks/lib.ts';
+import { browser, confirmMove, createTable, push, root, waitSeq, waitYourTurn, withStack } from '../../../checks/lib.ts';
 
 const asleep = (frame: Frame) => frame.locator('.stage-canvas[data-asleep]').waitFor({ state: 'attached', timeout: 60_000 });
 /** A loop that never ends always has its next frame asked for, however slow the machine. Says if the game ever had none, and how often WebGL drew.
@@ -61,13 +61,21 @@ test('the stage sleeps while nothing moves, wakes for a finger, and a dropped ca
       await shot('bids');
       assert.deepEqual(await idle(frame), { rested: true, drawn: 0 }, 'an idle table asks for no frames and draws none');
 
-      while (!(await frame.locator('[data-item^="hand:"][data-legal=true], [data-item^="open:"][data-legal=true]').count())) {
-        await waitYourTurn(page);
-        const pass = frame.locator('[data-item="call:pass"][data-legal=true]');
-        if (await pass.count()) await pass.click(), await confirmMove(page);
-        await page.waitForTimeout(300);
-      }
+      // A bid of seven, in a suit their partner hasn't named, leaves this player to play the hand. A dummy would only look on.
+      let bid = '7-C';
+      for (const strain of ['D', 'H', 'S', 'N']) if (!(await frame.locator(`[data-call$="-${strain}"][aria-label*="bid by Bot 2"]`).count())) bid = `7-${strain}`;
       const cards = frame.locator('[data-item^="hand:"][data-legal=true], [data-item^="open:"][data-legal=true]');
+      const pass = frame.locator('[data-call=pass][data-legal=true]');
+      const seqNow = async () => Number(await page.locator('[data-testid=seat-view]').getAttribute('data-seq'));
+      for (let call = frame.locator(`[data-call="${bid}"]`); !(await cards.count()); call = pass) {
+        const at = await seqNow();
+        await call.click();
+        await confirmMove(page);
+        // The bots may have made theirs too by now.
+        await waitSeq(page, at + 1, 9999);
+        await waitYourTurn(page);
+        await cards.or(pass).first().waitFor();
+      }
       await asleep(frame);
       await shot('hand');
       const box = (await cards.first().boundingBox())!;
@@ -80,14 +88,14 @@ test('the stage sleeps while nothing moves, wakes for a finger, and a dropped ca
       await page.waitForTimeout(50);
       await asleep(frame);
 
-      const seq = Number(await page.locator('[data-testid=seat-view]').getAttribute('data-seq'));
+      const seq = await seqNow();
       await page.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
       await page.mouse.down();
       const stage = (await frame.locator('.stage').boundingBox())!;
       await page.mouse.move(stage.x + stage.width * 0.45, stage.y + stage.height * 0.6, { steps: 12 });
       await shot('held');
       await page.mouse.up();
-      await page.waitForFunction((was) => Number(document.querySelector('[data-testid=seat-view]')?.getAttribute('data-seq')) > was, seq);
+      await waitSeq(page, seq + 1, 9999);
       await shot('played');
       await frame.locator(`[data-item="${name}"]`).waitFor({ state: 'detached' });
       await waitYourTurn(page);
