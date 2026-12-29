@@ -126,3 +126,16 @@ globalThis.__bgc = (op, a) => JSON.stringify(callGame(game, op, JSON.parse(a)));
   if (existsSync(tutorial)) files[TUTORIAL_FILE] = readFileSync(tutorial);
   return { manifest, files };
 }
+
+/** Resolve the rules import graph only. esbuild rewrites global references, ignoring comments and shadowed names. */
+export async function checkRulesRandomness(dir: string) {
+  const result = await build({
+    entryPoints: [resolve(dir, readManifest(dir).rules)],
+    bundle: true, write: false, format: 'esm', platform: 'neutral', external: ['node:*'], alias,
+    define: { 'Math.random': '__bgcForbiddenRandom', 'Date.now': '__bgcForbiddenClock' },
+  });
+  const code = result.outputFiles[0].text;
+  for (const [marker, api] of [['__bgcForbiddenRandom', 'Math.random'], ['__bgcForbiddenClock', 'Date.now']]) {
+    if (code.includes(marker)) throw new Error(`Rules use ${api}. Use the seeded rng or a turn counter.`);
+  }
+}

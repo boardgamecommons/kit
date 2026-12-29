@@ -155,3 +155,28 @@ export function createRng(seed: string): Rng {
     },
   };
 }
+
+/** One advancing generator per purpose. Keep this object outside serialised game state. */
+export interface RngStreams extends Rng {
+  rngFor(purpose: string): Rng;
+}
+
+export function rngStreams(root: string): RngStreams {
+  const streams = new Map<string, Rng>();
+  return {
+    ...createRng(root),
+    rngFor(purpose) {
+      let rng = streams.get(purpose);
+      if (!rng) {
+        rng = createRng(JSON.stringify(['stream', root, purpose]));
+        streams.set(purpose, rng);
+      }
+      return rng;
+    },
+  };
+}
+
+/** Give a search clone fresh chance streams derived solely from its planner. */
+export function reseed(planner: Rng): RngStreams {
+  return rngStreams(JSON.stringify(['search', planner.int(2 ** 32), planner.int(2 ** 32)]));
+}
