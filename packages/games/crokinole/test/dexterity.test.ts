@@ -64,3 +64,13 @@ test('a paced crossing falls, a fast one clears the same opening', () => {
   assert.equal(shoot(34000).fate[0], 'board');
   assert.ok(shoot(34000).spots[0].y < -10000);
 });
+
+test('an earlier carom moves a target out of a later shot within the same frame', () => {
+  const { impacts } = simulate({ ...field, pegs: [] }, [
+    body(-1200, 40000), body(0, 0),
+    { ...body(0, 0), y: -400, vy: 40000 }, { ...body(0, 0), y: 600 },
+  ]);
+  // Disc 0 was headed for 1. Disc 2 pushes 1 into 3 and takes its place.
+  assert.deepEqual(impacts.filter(h => h.kind === 'disc').map(h => [h.a, h.b]), [[2, 1], [1, 3], [0, 2]]);
+  assert.equal(impacts[0].tick, impacts[2].tick);
+});

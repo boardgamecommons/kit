@@ -1,7 +1,9 @@
+import { FRAME } from './codec.ts';
 // Fixed-point positions and velocities. Each board unit holds 2048 subunits.
 // Time is in 1/960 s ticks. Crokinole uses thousandths of an inch.
 export const TICKS = 960;
-const STEP = 8; // 120 Hz, with 256 contact times per tick
+const STEP = FRAME; // 30 Hz, with 256 contact times per tick
+const CUP_STEP = 8; // 120 Hz
 const FINE = 2048;
 const { abs, floor, max, min, round, sqrt } = Math;
 /** The whole part of a square root, exactly, for whole numbers up to 2^53. */
@@ -56,6 +58,7 @@ export function simulate(board: Board, bodies: readonly Body[], watch?: Watch) {
   const spin = bodies.map(d => round(d.spin * 256));
   const angle = bodies.map(() => 0);
   const over = bodies.map(() => 0);
+  const freeTime = bodies.map(() => 0);
   const outside = bodies.map((_, i) => x[i] ** 2 + y[i] ** 2 >= (gutter * FINE) ** 2);
   const active = bodies.map(d => d.active);
   const impacts: Impact[] = [];
@@ -65,25 +68,13 @@ export function simulate(board: Board, bodies: readonly Body[], watch?: Watch) {
   // Sliding friction rises as the last film of wax gives way, and at high speed.
   const resistance = (speed: number) => wax + (speed < 6000 ? round((6000 - speed) * wax / 18000)
     : min(wax, max(0, floor((speed - 74000) / 5000))));
+  // Store contact times relative to the end of this step, so they survive other impacts.
+  const next = bodies.map(() => 0);
+  const target = bodies.map(() => -1);
+  const type = bodies.map((): Impact['kind'] => 'rail');
   const bounced = bodies.map(() => false);
   const wide = 2 * radius, post = radius + pegRadius;
-  // Reuse a conservative neighbourhood until two centres could have closed the margin.
-  const margin = 3200 * FINE;
-  const nearby: number[][] = bodies.map(() => []);
-  const posts: number[][] = bodies.map(() => []);
-  const until = bodies.map(() => 0);
   const pegX = pegs.map(p => p.x * FINE), pegY = pegs.map(p => p.y * FINE);
-  let travel = 0;
-  function refresh(i: number, reach: number) {
-    const gap = max(margin, 2 * reach);
-    const discs = nearby[i], pins = posts[i];
-    discs.length = pins.length = 0;
-    for (let j = 0; j < bodies.length; j++)
-      if (i !== j && abs(x[i] - x[j]) <= wide * FINE + gap && abs(y[i] - y[j]) <= wide * FINE + gap) discs.push(j);
-    for (let j = 0; j < pegs.length; j++)
-      if (abs(x[i] - pegX[j]) <= post * FINE + gap && abs(y[i] - pegY[j]) <= post * FINE + gap) pins.push(j);
-    until[i] = travel + gap;
-  }
   let tick = 0;
   function hit(i: number, j: number, kind: Impact['kind'], speed: number) {
     impacts.push({ tick, kind, a: i, b: j, impulse: round(speed * TICKS / FINE), x: round(x[i] / FINE), y: round(y[i] / FINE) });
@@ -95,6 +86,7 @@ export function simulate(board: Board, bodies: readonly Body[], watch?: Watch) {
     for (let m = 0; m < moving.length; m++) {
       const i = moving[m];
       const speed = isqrt(vx[i] ** 2 + vy[i] ** 2);
+      freeTime[i] = STEP * 256;
       const drag = outside[i] ? matte : resistance(speed);
       const mid = speed <= drag * STEP ? round(speed * speed / (2 * drag * STEP)) : speed - drag * STEP / 2;
       vx[i] = round(vx[i] * mid / speed);
@@ -102,6 +94,7 @@ export function simulate(board: Board, bodies: readonly Body[], watch?: Watch) {
       top = max(top, mid);
     }
     let left = STEP * 256;
+    let changed = -1, other = -1;
     for (let contacts = 0; left && contacts < 64; contacts++) {
       let time = left + 1, a = -1, b = -1;
       let kind: Impact['kind'] = 'rail';
@@ -109,29 +102,46 @@ export function simulate(board: Board, bodies: readonly Body[], watch?: Watch) {
       for (let m = 0; m < moving.length; m++) {
         const i = moving[m];
         if (!active[i] || !(vx[i] || vy[i])) continue;
+        // Only the struck bodies change course. Either one will check all its
+        // new neighbours. Other paths remain valid unless their target changed.
+        if (contacts && i !== changed && i !== other &&
+            (target[i] < 0 || type[i] !== 'disc' || (target[i] !== changed && target[i] !== other))) {
+          const t = next[i] + left;
+          if (t < time) { time = t; a = i; b = target[i]; kind = type[i]; }
+          continue;
+        }
+        let best = left + 1;
+        target[i] = -1;
         const far = x[i] ** 2 + y[i] ** 2;
         if (far >= max(0, rail * FINE - reach) ** 2) {
           const t = contact(x[i], y[i], vx[i], vy[i], rail, true);
-          if (t < time) { time = t; a = i; b = -1; kind = 'rail'; }
+          if (t < best) { best = t; type[i] = 'rail'; }
         }
-        if (outside[i]) continue;
-        if (until[i] < travel + 2 * reach) refresh(i, reach);
-        const discs = nearby[i], pins = posts[i];
-        for (let q = 0; q < discs.length; q++) {
-          const j = discs[q];
-          if (!active[j] || outside[j]) continue;
-          const dx = x[i] - x[j], dy = y[i] - y[j];
-          if (abs(dx) > wide * FINE + 2 * reach || abs(dy) > wide * FINE + 2 * reach) continue;
-          const t = contact(dx, dy, vx[i] - vx[j], vy[i] - vy[j], wide);
-          if (t < time) { time = t; a = i; b = j; kind = 'disc'; }
+        if (!outside[i]) {
+          const ix = x[i], iy = y[i], ux = vx[i], uy = vy[i];
+          const range = wide * FINE + 2 * reach;
+          for (let j = 0; j < bodies.length; j++) {
+            const dx = ix - x[j];
+            if (dx > range || dx < -range || i === j) continue;
+            const dy = iy - y[j];
+            if (dy > range || dy < -range || !active[j] || outside[j]) continue;
+            const u = ux - vx[j], v = uy - vy[j];
+            if (dx * u + dy * v >= 0) continue;
+            const t = contact(dx, dy, u, v, wide);
+            if (t < best) { best = t; target[i] = j; type[i] = 'disc'; }
+          }
+          const near = post * FINE + reach;
+          for (let j = 0; j < pegs.length; j++) {
+            const dx = ix - pegX[j];
+            if (dx > near || dx < -near) continue;
+            const dy = iy - pegY[j];
+            if (dy > near || dy < -near || dx * ux + dy * uy >= 0) continue;
+            const t = contact(dx, dy, ux, uy, post);
+            if (t < best) { best = t; target[i] = j; type[i] = 'peg'; }
+          }
         }
-        for (let q = 0; q < pins.length; q++) {
-          const j = pins[q];
-          const dx = x[i] - pegX[j], dy = y[i] - pegY[j];
-          if (abs(dx) > post * FINE + reach || abs(dy) > post * FINE + reach) continue;
-          const t = contact(dx, dy, vx[i], vy[i], post);
-          if (t < time) { time = t; a = i; b = j; kind = 'peg'; }
-        }
+        next[i] = best - left;
+        if (best < time) { time = best; a = i; b = target[i]; kind = type[i]; }
       }
       time = min(time, left);
       for (let m = 0; m < moving.length; m++) {
@@ -139,9 +149,10 @@ export function simulate(board: Board, bodies: readonly Body[], watch?: Watch) {
         x[i] += round(vx[i] * time / 256);
         y[i] += round(vy[i] * time / 256);
       }
-      travel += 2 * Math.ceil(top * time / 256) + 4;
       left -= time;
       if (a < 0) break;
+      changed = a;
+      other = kind === 'disc' ? b : -1;
       if (kind === 'rail') {
         // The rail absorbs most of the blow. Limit recoil to the width of the trough.
         const len = isqrt(x[a] ** 2 + y[a] ** 2) || 1;
@@ -154,6 +165,10 @@ export function simulate(board: Board, bodies: readonly Body[], watch?: Watch) {
         vy[a] = round((-recoil * y[a] + tangent * x[a]) / len);
         continue;
       }
+      // A new impulse interrupts the tip. Never project a post-impact
+      // velocity backwards through a collision when measuring cup dwell.
+      freeTime[a] = left;
+      over[a] = 0;
       const pair = kind === 'disc';
       const dx = (pair ? x[b] : pegs[b].x * FINE) - x[a];
       const dy = (pair ? y[b] : pegs[b].y * FINE) - y[a];
@@ -172,6 +187,8 @@ export function simulate(board: Board, bodies: readonly Body[], watch?: Watch) {
       vy[a] -= py;
       spin[a] -= twist;
       if (pair) {
+        freeTime[b] = left;
+        over[b] = 0;
         vx[b] += px;
         vy[b] += py;
         spin[b] -= twist;
@@ -187,7 +204,19 @@ export function simulate(board: Board, bodies: readonly Body[], watch?: Watch) {
       const speed = isqrt(vx[i] ** 2 + vy[i] ** 2);
       const slow = max(0, speed - (outside[i] ? matte : resistance(speed)) * STEP / 2);
       if (hole && !outside[i]) {
-        over[i] = far < (hole.mouth * FINE) ** 2 ? over[i] + STEP : 0;
+        // Sample the mouth at 120 Hz inside the swept step. A disc can cross
+        // the lip between film frames, even if neither endpoint is in the cup.
+        if (far < (hole.mouth * FINE + STEP * speed) ** 2) {
+          for (let back = floor((freeTime[i] - 1) / (CUP_STEP * 256)) * CUP_STEP; back >= 0; back -= CUP_STEP) {
+            const dx = x[i] - back * vx[i], dy = y[i] - back * vy[i];
+            over[i] = dx * dx + dy * dy < (hole.mouth * FINE) ** 2 ? over[i] + CUP_STEP : 0;
+            if (over[i] >= hole.dwell) {
+              x[i] = dx;
+              y[i] = dy;
+              break;
+            }
+          }
+        } else over[i] = 0;
         // A slow disc loses support at the lip. Faster shots need time over the mouth.
         if (over[i] >= hole.dwell || (slow < 1500 && far < (hole.lip * FINE) ** 2)) {
           hit(i, -1, 'hole20', speed);
@@ -195,7 +224,7 @@ export function simulate(board: Board, bodies: readonly Body[], watch?: Watch) {
         }
       }
       angle[i] += spin[i] * STEP;
-      spin[i] = round(spin[i] * 63 / 64);
+      spin[i] = round(spin[i] * 240 / 256);
       watch?.(tick, i, x[i] / FINE, y[i] / FINE, round(angle[i] / TICKS) & 255);
       if (!slow || !active[i]) {
         vx[i] = vy[i] = spin[i] = 0;
