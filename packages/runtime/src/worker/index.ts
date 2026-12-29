@@ -169,8 +169,14 @@ const noteRefused = (error: string, status = 400): NoteAnswer => ({ status, body
 /** A rules call that gave no answer: 422 if the rules are at fault, 503 if the host is. */
 class RulesError extends Error {
   status: number;
-  constructor(status: number, detail?: string) {
-    super(status === 503 ? 'The host could not run this game’s rules. Try again.' : 'The game’s rules failed. Try again.', { cause: detail });
+  constructor(status: number, detail?: string, code?: string) {
+    // Sandbox limits are fixed categories. Never interpolate the game's error text.
+    const message = status === 503 ? 'The host could not run this game’s rules. Try again.'
+      : code === 'cpu' ? 'The game’s rules exceeded the time limit.'
+      : code === 'memory' ? 'The game’s rules exceeded the memory limit.'
+      : code === 'stack' ? 'The game’s rules exceeded the stack limit.'
+      : 'The game’s rules failed. Try again.';
+    super(message, { cause: detail });
     this.name = 'RulesError';
     this.status = status;
   }
@@ -675,7 +681,7 @@ export class MatchRoom extends DurableObject<Env> {
         throw new RulesError(503);
       }
       if (!res.ok) this.log('rules-failed', { version, op, status: res.status, reason: body.code });
-      if (!res.ok) throw new RulesError(res.status, body.error);
+      if (!res.ok) throw new RulesError(res.status, body.error, body.code);
       return JSON.parse(body.value!);
     };
     return {
