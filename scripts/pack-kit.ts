@@ -96,6 +96,8 @@ for (const k of KIT) {
   await build({
     entryPoints: ENTRIES[k].map((e) => join(src, 'src', e)),
     outdir: join(stage, 'dist'),
+    // The kernel and room entry points share one copy of the rules and undo cache.
+    splitting: k === 'core',
     bundle: true, minify: true, packages: 'external', platform: 'node', format: 'esm', target: 'node26', logLevel: 'warning',
   });
   for (const f of walk(join(dts, 'packages', k, 'src'))) {

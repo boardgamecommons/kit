@@ -171,7 +171,8 @@ class RulesError extends Error {
   status: number;
   constructor(status: number, detail?: string, code?: string) {
     // Sandbox limits are fixed categories. Never interpolate the game's error text.
-    const message = status === 503 ? 'The host could not run this game’s rules. Try again.'
+    const message = status === 503 && code === 'host' ? 'The host could not load this game. Try again.'
+      : status === 503 ? 'The host could not run this game’s rules. Try again.'
       : code === 'cpu' ? 'The game’s rules exceeded the time limit.'
       : code === 'memory' ? 'The game’s rules exceeded the memory limit.'
       : code === 'stack' ? 'The game’s rules exceeded the stack limit.'
