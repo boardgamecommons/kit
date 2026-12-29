@@ -206,3 +206,11 @@ test('a host shot produces a compact film without adding keyframes to state', as
   assert.equal(JSON.stringify(state), before);
   console.log('Two-disc replay', bytes.length, 'bytes');
 });
+
+test('the guide stops at a captured twenty and follows a faster shot across the cup', () => {
+  const straight = (power: number) => ahead({ from: 0, angle: 0, power }, [], 0);
+  assert.deepEqual(straight(18).end, { x: 0, y: 0 });
+  assert.equal(aheadInWords(straight(18), () => ''), 'stops at the hole');
+  assert.ok(straight(24).end.y < -10000);
+  assert.equal(straight(24).meets, null);
+});

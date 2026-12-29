@@ -62,6 +62,10 @@ export function simulate(board: Board, bodies: readonly Body[], watch?: Watch) {
   const moving = bodies.map((_, i) => i).filter(i => active[i] && (vx[i] || vy[i]));
   const wax = max(1, round(board.drag * FINE / TICKS ** 2));
   const matte = max(1, round(board.gutterDrag * FINE / TICKS ** 2));
+  // Sliding friction rises as the last film of wax gives way, and at high speed.
+  const resistance = (speed: number) => wax + (speed < 6000 ? round((6000 - speed) * wax / 18000)
+    : min(wax, max(0, floor((speed - 74000) / 5000))));
+  const bounced = bodies.map(() => false);
   const wide = 2 * radius, post = radius + pegRadius;
   // Reuse a conservative neighbourhood until two centres could have closed the margin.
   const margin = 3200 * FINE;
@@ -91,7 +95,7 @@ export function simulate(board: Board, bodies: readonly Body[], watch?: Watch) {
     for (let m = 0; m < moving.length; m++) {
       const i = moving[m];
       const speed = isqrt(vx[i] ** 2 + vy[i] ** 2);
-      const drag = outside[i] ? matte : wax;
+      const drag = outside[i] ? matte : resistance(speed);
       const mid = speed <= drag * STEP ? round(speed * speed / (2 * drag * STEP)) : speed - drag * STEP / 2;
       vx[i] = round(vx[i] * mid / speed);
       vy[i] = round(vy[i] * mid / speed);
@@ -139,9 +143,15 @@ export function simulate(board: Board, bodies: readonly Body[], watch?: Watch) {
       left -= time;
       if (a < 0) break;
       if (kind === 'rail') {
-        hit(a, b, kind, isqrt(vx[a] ** 2 + vy[a] ** 2));
-        active[a] = false;
-        vx[a] = vy[a] = 0;
+        // The rail absorbs most of the blow. Limit recoil to the width of the trough.
+        const len = isqrt(x[a] ** 2 + y[a] ** 2) || 1;
+        const normal = max(0, round((x[a] * vx[a] + y[a] * vy[a]) / len));
+        const recoil = min(round(normal / 5), isqrt(matte * (rail - gutter) * FINE));
+        hit(a, b, kind, normal + recoil);
+        bounced[a] = outside[a] = true;
+        const tangent = round((x[a] * vy[a] - y[a] * vx[a]) / (4 * len));
+        vx[a] = round((-recoil * x[a] - tangent * y[a]) / len);
+        vy[a] = round((-recoil * y[a] + tangent * x[a]) / len);
         continue;
       }
       const pair = kind === 'disc';
@@ -150,19 +160,24 @@ export function simulate(board: Board, bodies: readonly Body[], watch?: Watch) {
       const len = isqrt(dx * dx + dy * dy) || 1;
       const u = vx[a] - (pair ? vx[b] : 0), v = vy[a] - (pair ? vy[b] : 0);
       const meet = max(1, round((dx * u + dy * v) / len));
-      const push = round(meet * (pair ? 94 : 170) / 100);
-      const side = pair ? 0 : max(-floor(meet / 10), min(floor(meet / 10), round(spin[a] * radius / 512)));
+      const push = round(meet * (pair ? 95 : 172) / 100);
+      // Rim slip includes both spins. 2π * FINE / (256 * TICKS) ≈ 1/19.1.
+      // A solid cylinder's angular response is twice its linear change at the rim.
+      const slip = (dx * v - dy * u) / len + (spin[a] + (pair ? spin[b] : 0)) * radius / 19.1;
+      const limit = floor(meet / (pair ? 18 : 8));
+      const side = max(-limit, min(limit, round(slip / (pair ? 6 : 3))));
+      const twist = round(side * 38.2 / radius);
       const px = round((push * dx - side * dy) / len), py = round((push * dy + side * dx) / len);
       vx[a] -= px;
       vy[a] -= py;
-      spin[a] = round(spin[a] / 2 + (dx * v - dy * u) / (len * 128));
+      spin[a] -= twist;
       if (pair) {
         vx[b] += px;
         vy[b] += py;
-        spin[b] -= round(spin[a] / 2);
+        spin[b] -= twist;
         if (!moving.includes(b)) moving.push(b);
       }
-      hit(a, b, kind, meet);
+      hit(a, b, kind, push);
       top = max(top, abs(vx[a]) + abs(vy[a]), pair ? abs(vx[b]) + abs(vy[b]) : 0);
     }
     for (let m = moving.length - 1; m >= 0; m--) {
@@ -170,10 +185,11 @@ export function simulate(board: Board, bodies: readonly Body[], watch?: Watch) {
       const far = x[i] ** 2 + y[i] ** 2;
       if (far >= (gutter * FINE) ** 2) outside[i] = true;
       const speed = isqrt(vx[i] ** 2 + vy[i] ** 2);
-      const slow = max(0, speed - (outside[i] ? matte : wax) * STEP / 2);
+      const slow = max(0, speed - (outside[i] ? matte : resistance(speed)) * STEP / 2);
       if (hole && !outside[i]) {
         over[i] = far < (hole.mouth * FINE) ** 2 ? over[i] + STEP : 0;
-        if (over[i] >= hole.dwell || (!slow && far < (hole.lip * FINE) ** 2)) {
+        // A slow disc loses support at the lip. Faster shots need time over the mouth.
+        if (over[i] >= hole.dwell || (slow < 1500 && far < (hole.lip * FINE) ** 2)) {
           hit(i, -1, 'hole20', speed);
           active[i] = false;
         }
@@ -184,7 +200,7 @@ export function simulate(board: Board, bodies: readonly Body[], watch?: Watch) {
       if (!slow || !active[i]) {
         vx[i] = vy[i] = spin[i] = 0;
         if (outside[i] && active[i]) {
-          hit(i, -1, 'rail', speed);
+          if (!bounced[i]) hit(i, -1, 'rail', speed);
           active[i] = false;
         }
         moving.splice(m, 1);

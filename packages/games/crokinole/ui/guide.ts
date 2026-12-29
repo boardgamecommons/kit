@@ -1,5 +1,5 @@
-import { speedOf, startSpot, worth, type Disc } from '../src/index.ts';
-import { DISC, DRAG, HOLE, PEG, PEGS, RING, type Spot } from '../src/physics.ts';
+import { headingOf, speedOf, startSpot, worth, type Disc } from '../src/index.ts';
+import { DISC, DRAG, HOLE, PEG, PEGS, RING, slide, type Spot } from '../src/physics.ts';
 import type { Aim } from './model.ts';
 
 export interface Ahead {
@@ -12,7 +12,7 @@ export interface Ahead {
 /** What lies ahead of a flick with no wobble in it. */
 export function ahead(aim: Pick<Aim, 'from' | 'angle' | 'power'>, discs: readonly Disc[], face: number): Ahead {
   const at = startSpot(aim.from, face);
-  const heading = ((face - aim.from + 27000 + aim.angle) * Math.PI) / 18000;
+  const heading = (headingOf(aim.from, aim.angle, face) * Math.PI) / 18000;
   const [ux, uy] = [Math.cos(heading), Math.sin(heading)];
   let far = speedOf(aim.power) ** 2 / (2 * DRAG);
   let meets: Ahead['meets'] = null;
@@ -31,8 +31,14 @@ export function ahead(aim: Pick<Aim, 'from' | 'angle' | 'power'>, discs: readonl
   if (edge < far) [far, meets] = [edge, { kind: 'edge' }];
   const middle = -b;
   const end = { x: at.x + ux * far, y: at.y + uy * far };
-  // One that stops with its middle just short of the hole tips in as well.
-  return { end, meets, hole: middle > 0 && Math.abs(at.x * uy - at.y * ux) < HOLE && (middle <= far || Math.hypot(end.x, end.y) < HOLE) };
+  const hole = middle > 0 && Math.abs(at.x * uy - at.y * ux) < HOLE && (middle <= far || Math.hypot(end.x, end.y) < HOLE);
+  // Only a clear path to the cup needs a dwell check. Never predict a rebound.
+  if (hole && (!meets || middle < far)) {
+    const first = slide([at], 0, headingOf(aim.from, aim.angle, face), speedOf(aim.power)).hits[0];
+    if (first?.kind === 'hole' && Math.hypot(first.x - at.x, first.y - at.y) <= far)
+      return { end: { x: 0, y: 0 }, meets: null, hole: true };
+  }
+  return { end, meets, hole };
 }
 
 /** The guide in words. */

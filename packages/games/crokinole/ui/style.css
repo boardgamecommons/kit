@@ -11,7 +11,7 @@
 .aim-slider:focus-visible { outline: 3px solid var(--bgc-focus-ring, #ffd400); outline-offset: 2px; box-shadow: 0 0 0 2px var(--bgc-focus-halo, #000), 0 0 0 7px var(--bgc-focus-halo, #000); }
 @media (forced-colors: active) { .aim-slider:focus-visible { outline-color: Highlight; } }
 .skip-replay {
-  position: absolute; z-index: 1; right: 8px; bottom: 8px; min-height: 44px;
+  position: absolute; z-index: 1; translate: -50% -50%; white-space: nowrap; min-height: 44px;
   padding: 0 16px; border-radius: 24px; border: 1px solid #5edda3;
   background: #003823; color: #edfff5; font: inherit; cursor: pointer;
 }

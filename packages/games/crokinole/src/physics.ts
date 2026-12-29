@@ -67,9 +67,13 @@ export interface Slid {
  * and follows every disc until all lie still. */
 export function slide(discs: readonly Spot[], shot: number, heading: number, speed: number, watch?: Watch): Slid {
   const dir = turn(heading);
+  // Only an oblique release from the shooting line puts English on the disc.
+  const start = discs[shot];
+  const spin = abs(start.x ** 2 + start.y ** 2 - RING.five ** 2) < 30000
+    ? round((start.x * dir.sin - start.y * dir.cos) / ONE) * speed / (RING.five * 32000) : 0;
   const run = simulate(BOARD, discs.map((p, i) => ({
     x: p.x, y: p.y, vx: i === shot ? round(speed * dir.cos / ONE) : 0,
-    vy: i === shot ? round(speed * dir.sin / ONE) : 0, spin: i === shot ? speed / 32000 : 0, active: true,
+    vy: i === shot ? round(speed * dir.sin / ONE) : 0, spin: i === shot ? spin : 0, active: true,
   })), watch);
   const fate: Slid['fate'] = run.bodies.map(d => d.active ? 'board' : 'ditch');
   const hits = run.impacts.map(({ tick, kind, impulse, x, y, a, b }): Hit => {
@@ -82,5 +86,5 @@ export function slide(discs: readonly Spot[], shot: number, heading: number, spe
 export const DRAG = 27 * TICKS * TICKS / 1024;
 const BOARD = {
   radius: DISC, pegRadius: PEG, pegs: PEGS, gutter: RING.edge, rail: 13935,
-  drag: DRAG, gutterDrag: 160000, hole: { mouth: 400, dwell: 27, lip: 560 },
+  drag: DRAG, gutterDrag: 160000, hole: { mouth: 400, dwell: 34, lip: 560 },
 };

@@ -13,11 +13,11 @@ import { onLine, placeOf, sideName, spotAt, tenth, type Aim, type Board, type Cr
 
 /** A pull in CSS px: shorter than `least` flicks nothing, and `most` is full strength. The first part of it is the finest. */
 const PULL = { least: 16, most: 210, curve: 1.6 };
-const strengthOf = (px: number) => (px < PULL.least ? 0 : Math.max(1, Math.round(POWER * Math.min(1, (px - PULL.least) / (PULL.most - PULL.least)) ** PULL.curve)));
+const strengthOf = (px: number, most: number) => (px < PULL.least ? 0 : Math.max(1, Math.round(POWER * Math.min(1, (px - PULL.least) / (most - PULL.least)) ** PULL.curve)));
 const held = (n: number, low: number, high: number) => Math.min(high, Math.max(low, n));
 
 const side = (n: number, unit = '') => (n === 0 ? 'straight ahead' : `${Math.abs(n)}${unit} to the ${n > 0 ? 'right' : 'left'}`);
-type Grip = { id: number; x: number; y: number; moved: boolean; what: 'pull' | 'place' | 'aim' | 'strength'; tap: 'disc' | 'line' | 'board' | 'rail' | null; was: Aim };
+type Grip = { id: number; x: number; y: number; moved: boolean; what: 'pull' | 'place' | 'aim' | 'strength'; tap: 'disc' | 'line' | 'board' | 'rail' | null; was: Aim; room: number };
 
 const HIT = { disc: 'clack', peg: 'post', hole: 'sink', ditch: 'ditch' } as const;
 /** How hard two things met, for the ear and the finger. */
@@ -29,6 +29,14 @@ function useHits(scene: CrokinoleScene): void {
   useEffect(() => {
     if (!scene.sliding) return;
     if (scene.sliding.offset === undefined) feel('lift', 'stone');
+    let active = true;
+    let foley: typeof import('./foley.ts') | undefined;
+    let stop: (() => void) | undefined;
+    void import('./foley.ts').then(audio => {
+      if (!active) return;
+      foley = audio;
+      stop = audio.glide(scene);
+    });
     let last = -Infinity;
     const offset = scene.sliding.offset ?? 0;
     const timers = scene.sliding.hits.flatMap((h) => {
@@ -37,11 +45,11 @@ function useHits(scene: CrokinoleScene): void {
       if (h.kind === 'disc' && at - last < 24) return [];
       last = at;
       return [setTimeout(() => {
-        feel(HIT[h.kind], 'stone', loud(h));
-        if (h.kind === 'peg') feel('land', 'chip', loud(h) * 0.2);
+        feel(HIT[h.kind], 'stone', loud(h) * 0.8);
+        foley?.strike(h, scene, loud(h));
       }, Math.max(0, at - offset) / motionSpeed())];
     });
-    return () => timers.forEach(clearTimeout);
+    return () => { active = false; stop?.(); timers.forEach(clearTimeout); };
   }, [key]);
 }
 
@@ -139,32 +147,44 @@ export function Over({ scene, msg, propose, choose, contrast }: { scene: Crokino
     const line = Math.abs(far - RING.five) < 20 * p.px / board.k && Math.abs(fromAt(p)) <= REACH + 200;
     const what = inRail ? 'strength' : near(start, 24) ? 'pull' : line ? 'place' : end && !pull && near(end, 22) ? 'aim' : 'pull';
     const tap = inRail ? 'rail' : near(start, 24) ? 'disc' : line ? 'line' : far < 14_600 ? 'board' : null;
-    grip.current = { id: e.pointerId, x: p.x, y: p.y, moved: false, what, tap, was: aim };
+    grip.current = { id: e.pointerId, x: p.x, y: p.y, moved: false, what, tap, was: aim, room: held(window.innerHeight - e.clientY - 8, 72, PULL.most) };
     e.currentTarget.setPointerCapture(e.pointerId);
   };
   const pulled = (g: Grip, dx: number, dy: number, px: number) => {
     // A forward swipe from the disc works even with no space below the rim.
     const forward = g.tap === 'disc' && Math.abs(angleOf(dx, dy)) <= WIDEST;
     const angle = forward ? angleOf(dx, dy) : angleOf(-dx, -dy);
-    return { ...g.was, angle: tenth(held(angle, -WIDEST, WIDEST)), power: strengthOf(px) };
+    return { ...aim, angle: tenth(held(angle, -WIDEST, WIDEST)), power: strengthOf(px, !forward && g.tap === 'disc' ? g.room : PULL.most) };
   };
-  const move = (e: PointerEvent<HTMLDivElement>) => {
+  const move = (e: PointerEvent<HTMLDivElement>): void => {
     const g = grip.current;
     if (g?.id !== e.pointerId) return;
     const p = at(e);
     const [dx, dy] = [p.x - g.x, p.y - g.y];
     const px = Math.hypot(dx, dy) / p.px;
     if (!g.moved && px < 8) return;
-    if (!g.moved && g.what === 'pull') feel('lift', 'stone');
+    if (!g.moved && g.what === 'pull') {
+      feel('lift', 'stone');
+      // A tangential start slides along the line. Peel away to draw the sling.
+      if (g.tap === 'disc' && Math.abs(Math.abs(angleOf(dx, dy)) - 9000) < 1800) g.what = 'place';
+    }
     g.moved = true;
     if (g.what === 'strength') return set({ power: strengthAt(p.x) });
-    if (g.what === 'place') return place(fromAt(p));
+    if (g.what === 'place') {
+      const away = Math.hypot(p.x - board.x, p.y - board.y) - RING.five * board.k;
+      if (Math.abs(away) < 14 * p.px) return place(fromAt(p));
+      g.what = 'pull';
+      g.tap = 'disc';
+      g.x = start.x;
+      g.y = start.y;
+      g.room = held(window.innerHeight - e.clientY + (p.y - start.y) / p.px - 8, 72, PULL.most);
+      return move(e);
+    }
     if (g.what === 'aim') return set({ angle: toward(p) });
     const { angle, power } = pulled(g, dx, dy, px);
     setPull({ x: dx, y: dy });
     if (Math.floor(power / 5) !== Math.floor(aim.power / 5)) feel('tick', 'stone');
-    if (!power) return set({ power: 0 });
-    set({ angle, power });
+    set({ angle: power ? angle : g.was.angle, power, raised: !!power });
   };
   const up = (e: PointerEvent<HTMLDivElement>) => {
     const g = grip.current;
@@ -197,19 +217,33 @@ export function Over({ scene, msg, propose, choose, contrast }: { scene: Crokino
   const bottom = board.y + RING.five * board.k;
   const enter = () => flick(aim.power ? aim : { ...aim, power: strong });
   const ink = contrast ? HC_MARK.chosen : '#fff3cf';
+  const band = r * (1.55 + aim.power / 200);
+  const tether = (q: Spot) => {
+    const t = Math.min(1, r * 1.4 / Math.hypot(q.x - start.x, q.y - start.y));
+    return `M ${start.x + (q.x - start.x) * t} ${start.y + (q.y - start.y) * t} L ${q.x} ${q.y}`;
+  };
+  // Keep the handle above the strength rail even on a full thumb pull.
+  const reach = pull ? Math.min(1, 4.8 * r / Math.hypot(pull.x, pull.y)) : 0;
+  const handle = pull && { x: start.x + pull.x * reach, y: start.y + pull.y * reach };
+  const cord = handle && tether(handle);
   const spread = guide && fan(start, end!, wobble(aim.power).angle);
   return (
     <div ref={root} className="aim" data-testid="aim" onFocus={(e) => (was.current = (e.target as HTMLElement).dataset.slider ?? null)} onBlur={(e) => e.relatedTarget && (was.current = null)}>
       <svg viewBox={`0 0 ${width} ${height}`} aria-hidden="true">
-        <path className="aim-line" d={`M ${left.x} ${left.y} A ${RING.five * board.k} ${RING.five * board.k} 0 0 0 ${right.x} ${right.y}`} stroke={ink} strokeWidth={Math.max(2, 150 * board.k)} />
-        {pull && <path d={`M ${start.x} ${start.y} L ${start.x + pull.x} ${start.y + pull.y}`} stroke={contrast ? HC_MARK.halo : 'rgba(0,0,0,0.45)'} strokeWidth={5} strokeLinecap="round" />}
-        {pull && <path d={`M ${start.x} ${start.y} L ${start.x + pull.x} ${start.y + pull.y}`} stroke={contrast ? ink : '#5edda3'} strokeWidth={2 + aim.power / 40} strokeLinecap="round" />}
-        {pull && <circle cx={start.x + pull.x} cy={start.y + pull.y} r={r * 0.7} fill="none" stroke={ink} strokeWidth={2} />}
+        <defs><mask id="line-gap"><rect width={width} height={height} fill="white" /><circle cx={start.x} cy={start.y} r={r * 1.45} fill="black" /></mask></defs>
+        <path mask="url(#line-gap)" className="aim-line" d={`M ${left.x} ${left.y} A ${RING.five * board.k} ${RING.five * board.k} 0 0 0 ${right.x} ${right.y}`} stroke={ink} strokeWidth={Math.max(2, 150 * board.k)} />
+        {pull && <g transform={`translate(${start.x} ${start.y}) rotate(-90)`}>
+          <circle r={band} stroke={contrast ? HC_MARK.halo : '#183228'} strokeWidth={4} />
+          <circle r={band} pathLength={100} stroke={contrast ? ink : '#5edda3'} strokeWidth={3} strokeDasharray={`${aim.power} 100`} />
+        </g>}
+        {pull && <path d={cord!} stroke={contrast ? HC_MARK.halo : 'rgba(0,0,0,0.45)'} strokeWidth={5} strokeLinecap="round" />}
+        {pull && <path d={cord!} stroke={contrast ? ink : '#5edda3'} strokeWidth={2 + aim.power / 40} strokeLinecap="round" />}
+        {handle && <circle cx={handle.x} cy={handle.y} r={r * 0.7} fill="none" stroke={ink} strokeWidth={2} />}
         {guide && end && (
           <g data-testid="guide">
             <path d={spread!} fill={contrast ? 'none' : 'rgba(255, 243, 207, 0.2)'} stroke={contrast ? ink : 'none'} strokeWidth={1.5} />
-            <path d={`M ${start.x} ${start.y} L ${end.x} ${end.y}`} stroke={contrast ? HC_MARK.halo : 'rgba(0,0,0,0.5)'} strokeWidth={r * 0.34} />
-            <path d={`M ${start.x} ${start.y} L ${end.x} ${end.y}`} stroke={ink} strokeWidth={r * 0.17} strokeDasharray={`${r * 0.7} ${r * 0.5}`} />
+            <path d={tether(end)} stroke={contrast ? HC_MARK.halo : 'rgba(0,0,0,0.5)'} strokeWidth={r * 0.26} />
+            <path d={tether(end)} stroke={ink} strokeWidth={r * 0.17} strokeLinecap="round" strokeDasharray={`${r * 0.25} ${r * 0.72}`} />
             {guide.meets?.kind === 'disc' && <Knock from={guide.end} disc={guide.meets.disc} board={board} ink={ink} r={r} />}
             <circle cx={end.x} cy={end.y} r={r} fill="rgba(0,0,0,0.18)" stroke={contrast ? HC_MARK.halo : 'rgba(0,0,0,0.6)'} strokeWidth={r * 0.36} />
             <circle cx={end.x} cy={end.y} r={r} fill="none" stroke={ink} strokeWidth={r * 0.18} />
