@@ -61,7 +61,7 @@ const GAMES = [
   { game: 'dominoes', seats: 2, moves: 4, said: /Bot 1 (played the (double )?\d|drew a tile)/ },
   { game: 'cribbage', seats: 2, moves: 4, said: /Bot 1 played \w+ of (clubs|diamonds|spades|hearts)/ },
   { game: 'bridge', seats: 4, moves: 4, said: /Bot \d (passed|bid|doubled|played \w+ of)/ },
-  { game: 'gin-rummy', seats: 2, moves: 4, said: /Bot 1 (discarded|took) \w+ of (clubs|diamonds|spades|hearts)/ },
+  { game: 'gin-rummy', seats: 2, moves: 4, said: /Bot 1 (passed on the first card|drew from the stock|(discarded|took|laid off|knocked with \d+, discarding|went gin, discarding) \w+ of (clubs|diamonds|spades|hearts))/ },
   { game: 'oh-hell', seats: 7, moves: 4, said: /Bot \d played \w+ of (clubs|diamonds|spades|hearts)/ },
 ] as const;
 
@@ -90,7 +90,10 @@ for (const { game: name, seats, moves, said } of GAMES.filter(({ game }) => part
         const on = () => game.evaluate(() => (document.activeElement as HTMLElement).dataset.item);
         await game.locator('.mirror [data-move-index]').first().focus();
         const played = async () => (await api(stack, 'GET', `/api/v1/tables/${tableId}/log`)).body.log.filter((e: { seat: string }) => e.seat === 's0').length;
-        for (let n = 1; n <= moves; n++) {
+        const heard = (): Promise<string[]> => game.evaluate(() => (window as any).heard);
+        const rivals = async () => (await heard()).filter((h) => said.test(h)).length;
+        // The deal is random, and a Gin rummy hand can end before the rival has moved twice. Then play on into the next.
+        for (let n = 1; n <= moves || (n <= moves * 3 && (await rivals()) < 2); n++) {
           await waitYourTurn(page);
           // A trick just won stays on show for a moment, and no card can be played until it has gone.
           await game.locator('.mirror [data-move-index]').first().waitFor();
@@ -133,9 +136,9 @@ for (const { game: name, seats, moves, said } of GAMES.filter(({ game }) => part
         // As above: with a won trick on show there is nothing to press, and the keyboard comes back once there is.
         await game.locator('.mirror [data-move-index]').first().waitFor();
         assert.ok(await on(), `${name}: the keyboard is still on the board`);
-        const heard: string[] = await game.evaluate(() => (window as any).heard);
-        assert.ok(heard.filter((h) => said.test(h)).length >= 2, `${name} said: ${heard.join(' | ')}`);
-        assert.ok(heard.every((h) => !/You (placed|played|drew)/.test(h)), `${name} repeats your own move: ${heard.join(' | ')}`);
+        const all = await heard();
+        assert.ok(all.filter((h) => said.test(h)).length >= 2, `${name} said: ${all.join(' | ')}`);
+        assert.ok(all.every((h) => !/You (placed|played|drew)/.test(h)), `${name} repeats your own move: ${all.join(' | ')}`);
         await page.close();
       } finally {
         await b.close();

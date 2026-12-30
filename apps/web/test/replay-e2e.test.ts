@@ -367,27 +367,35 @@ test('replay keyboard shortcuts respect drawer Tablist containment, scrollable m
 
       // Focus .log-list and verify Space, End, and Home scroll the move log without altering replay state.
       const moveLog = page.locator('[data-testid=move-log-list]');
-      await moveLog.evaluate((el) => {
+      await moveLog.evaluate(async (el) => {
+        el.addEventListener('scrollend', () => ((window as any).logRestedAt = el.scrollTop));
         el.scrollTop = 0;
         (el as HTMLElement).focus();
+        // The scroll just set reports its own end in the next frame.
+        await new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done)));
       });
+      // Chromium drops a scroll key pressed in the last pixels of the scroll before it, so each key waits for the list to come to rest.
+      const scrollLog = async (key: string, to: 'below the top' | 'the end' | 'the top') => {
+        await page.evaluate(() => { (window as any).logRestedAt = null; });
+        await page.keyboard.press(key);
+        await page.waitForFunction((to) => {
+          const el = document.querySelector('[data-testid=move-log-list]')!;
+          const at: number | null = (window as any).logRestedAt;
+          if (at === null) return false;
+          return to === 'the top' ? at === 0 : to === 'the end' ? at + el.clientHeight >= el.scrollHeight - 4 : at > 0;
+        }, to);
+      };
       const canScroll = await moveLog.evaluate((el) => el.scrollHeight > el.clientHeight);
       assert.equal(canScroll, true, 'move-log-list should overflow and be scrollable');
 
-      await page.keyboard.press('Space');
-      await page.waitForFunction(() => (document.querySelector('[data-testid=move-log-list]')?.scrollTop ?? 0) > 0);
+      await scrollLog('Space', 'below the top');
       assert.equal(await page.locator('[data-testid=replay-counter]').textContent(), `Move 5 of ${log.length}`, 'Space on .log-list must not change replayIndex');
       assert.equal(await page.locator('[data-testid=replay-play]').getAttribute('aria-pressed'), 'false', 'Space on .log-list must not start playback');
 
-      await page.keyboard.press('End');
-      await page.waitForFunction(() => {
-        const el = document.querySelector('[data-testid=move-log-list]');
-        return Boolean(el && el.scrollTop + el.clientHeight >= el.scrollHeight - 4);
-      });
+      await scrollLog('End', 'the end');
       assert.equal(await page.locator('[data-testid=replay-counter]').textContent(), `Move 5 of ${log.length}`, 'End on .log-list must not jump replay');
 
-      await page.keyboard.press('Home');
-      await page.waitForFunction(() => (document.querySelector('[data-testid=move-log-list]')?.scrollTop ?? 1) === 0);
+      await scrollLog('Home', 'the top');
       assert.equal(await page.locator('[data-testid=replay-counter]').textContent(), `Move 5 of ${log.length}`, 'Home on .log-list must not jump replay');
 
       // Pressing Space on a move row button still activates that row to seek to that move.
