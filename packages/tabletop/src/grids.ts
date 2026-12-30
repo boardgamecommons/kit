@@ -5,6 +5,21 @@ export type Pos = [number, number];
 
 const key = (p: Pos) => `${p[0]},${p[1]}`;
 
+function jsonEqual(a: Json, b: Json): boolean {
+  if (a === b) return true;
+  if (a === null || b === null || typeof a !== 'object' || typeof b !== 'object') return false;
+  if (Array.isArray(a)) {
+    if (!Array.isArray(b) || a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (!jsonEqual(a[i], b[i])) return false;
+    return true;
+  }
+  if (Array.isArray(b)) return false;
+  const keys = Object.keys(a);
+  if (keys.length !== Object.keys(b).length) return false;
+  for (const k of keys) if (!Object.hasOwn(b, k) || !jsonEqual(a[k], b[k])) return false;
+  return true;
+}
+
 /** Flood fill over `next`, from every start; returns each connected set of cells that share a value. */
 function groupsOf(cells: Pos[], valueAt: (p: Pos) => Json, next: (p: Pos) => Pos[]): { value: Json; cells: Pos[] }[] {
   const seen = new Set<string>();
@@ -19,7 +34,7 @@ function groupsOf(cells: Pos[], valueAt: (p: Pos) => Json, next: (p: Pos) => Pos
       const p = stack.pop()!;
       group.push(p);
       for (const n of next(p)) {
-        if (seen.has(key(n)) || valueAt(n) !== value) continue;
+        if (seen.has(key(n)) || !jsonEqual(valueAt(n), value)) continue;
         seen.add(key(n));
         stack.push(n);
       }
@@ -54,7 +69,7 @@ export const squareGrid = {
   /** Connected orthogonal groups of equal cells. Cells equal to `skip` (empty by default) form no group. */
   groups: (g: SquareGrid, skip: Json = null): { value: Json; cells: Pos[] }[] => {
     const all: Pos[] = [];
-    for (let y = 0; y < g.h; y++) for (let x = 0; x < g.w; x++) if (squareGrid.get(g, x, y) !== skip) all.push([x, y]);
+    for (let y = 0; y < g.h; y++) for (let x = 0; x < g.w; x++) if (!jsonEqual(squareGrid.get(g, x, y), skip)) all.push([x, y]);
     return groupsOf(all, ([x, y]) => squareGrid.get(g, x, y), ([x, y]) => squareGrid.neighbours(g, x, y));
   },
 };
@@ -86,7 +101,7 @@ export const hexGrid = {
     let top = 0;
     const last = n - 1;
     const push = (idx: number) => {
-      if (!seen[idx] && cells[idx] === owner) {
+      if (!seen[idx] && jsonEqual(cells[idx], owner)) {
         seen[idx] = 1;
         stack[top++] = idx;
       }
