@@ -8,7 +8,7 @@ import { touched } from '../../../presentation/test/touched.ts';
 import { loadUi } from '../../hex/test/load-model.ts';
 import { describeEvent } from '../ui/events.ts';
 import game, { facing, headingOf, resolve, speedOf, type Disc, type State } from '../src/index.ts';
-import { slide } from '../src/physics.ts';
+import { slide, TICKS } from '../src/physics.ts';
 
 const ui = (f: string) => loadUi(join(import.meta.dirname, `../ui/${f}`));
 const [{ model, steps, slideOf, aimOf, angleTo }, { touch }, { story }, { COLOURS }, { ahead, aheadInWords }] = await Promise.all(['model.ts', 'touch.ts', 'story.ts', 'art.ts', 'guide.ts'].map(ui));
@@ -205,4 +205,21 @@ test('a host shot produces a compact film without adding keyframes to state', as
   assert.deepEqual(decode(bytes).frames, film.frames);
   assert.equal(JSON.stringify(state), before);
   console.log('Two-disc replay', bytes.length, 'bytes');
+});
+
+test('the guide stops at a captured twenty and follows a faster shot across the cup', () => {
+  const straight = (power: number) => ahead({ from: 0, angle: 0, power }, [], 0);
+  assert.deepEqual(straight(18).end, { x: 0, y: 0 });
+  assert.equal(aheadInWords(straight(18), () => ''), 'stops at the hole');
+  assert.ok(straight(24).end.y < -10000);
+  assert.equal(straight(24).meets, null);
+});
+
+test('a terminal cup impact sounds before playback clears the slide timers', () => {
+  const after = table(2, [flick(0, 0, 18)]);
+  const { film, ms } = slideOf(view(after));
+  const last = film.sounds.at(-1);
+  assert.equal(last.kind, 'hole20');
+  assert.equal(last.tick, film.ticks);
+  assert.ok(ms > last.tick * 1000 / TICKS);
 });

@@ -15,7 +15,8 @@ test('a swept hit between samples reflects off a thin peg, with opposite spin de
   assert.deepEqual(impacts.map(h => h.kind), ['peg', 'rail']);
   assert.ok(Math.abs(impacts[0].x + 101) < 2);
   assert.ok(bodies[0].x < 0 && bodies[0].y * run(-10).bodies[0].y < 0);
-  assert.ok(Math.abs(Math.hypot(bodies[0].x, bodies[0].y) - field.rail) < 2);
+  assert.ok(Math.hypot(bodies[0].x, bodies[0].y) < field.rail - 100);
+  assert.ok(Math.abs(Math.hypot(impacts[1].x, impacts[1].y) - field.rail) < 2);
 });
 
 test('swept disc contact, matte gutter drag and byte-identical replay', () => {
@@ -49,4 +50,27 @@ test('3.5 seconds of six moving discs at 30 Hz plus 12 impacts fits in 6 KB even
   assert.ok(Buffer.from(bytes).toString('base64').length < 6000);
   assert.deepEqual(decode(bytes), film);
   assert.throws(() => decode(bytes.subarray(0, -1)), RangeError);
+});
+
+test('English transfers to the struck disc and reverses with the release', () => {
+  const struck = (spin: number) => simulate({ ...field, pegs: [] }, [body(-1000, 18000, spin), body(0, 0)]).bodies[1];
+  assert.equal(struck(0).y, 0);
+  assert.ok(struck(4).y > 0 && struck(-4).y < 0);
+});
+
+test('a paced crossing falls, a fast one clears the same opening', () => {
+  const shoot = (speed: number) => slide([{ x: 0, y: 12000 }], 0, 27000, speed);
+  assert.equal(shoot(28000).hits[0].kind, 'hole');
+  assert.equal(shoot(34000).fate[0], 'board');
+  assert.ok(shoot(34000).spots[0].y < -10000);
+});
+
+test('an earlier carom moves a target out of a later shot within the same frame', () => {
+  const { impacts } = simulate({ ...field, pegs: [] }, [
+    body(-1200, 40000), body(0, 0),
+    { ...body(0, 0), y: -400, vy: 40000 }, { ...body(0, 0), y: 600 },
+  ]);
+  // Disc 0 was headed for 1. Disc 2 pushes 1 into 3 and takes its place.
+  assert.deepEqual(impacts.filter(h => h.kind === 'disc').map(h => [h.a, h.b]), [[2, 1], [1, 3], [0, 2]]);
+  assert.equal(impacts[0].tick, impacts[2].tick);
 });
