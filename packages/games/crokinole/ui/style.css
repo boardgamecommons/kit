@@ -10,9 +10,20 @@
 .aim-slider { appearance: none; margin: 0; border: 0; padding: 0; background: transparent; position: absolute; translate: -50% -50%; min-width: var(--bgc-target, 44px); min-height: var(--bgc-target, 44px); border-radius: 12px; pointer-events: none; }
 .aim-slider:focus-visible { outline: 3px solid var(--bgc-focus-ring, #ffd400); outline-offset: 2px; box-shadow: 0 0 0 2px var(--bgc-focus-halo, #000), 0 0 0 7px var(--bgc-focus-halo, #000); }
 @media (forced-colors: active) { .aim-slider:focus-visible { outline-color: Highlight; } }
-.skip-replay {
-  position: absolute; z-index: 1; translate: -50% -50%; white-space: nowrap; min-height: 44px;
+.skip-replay, .flick-mode {
+  white-space: nowrap; min-height: 44px;
   padding: 0 16px; border-radius: 24px; border: 1px solid #5edda3;
   background: #003823; color: #edfff5; font: inherit; cursor: pointer;
 }
-.skip-replay:focus-visible { outline: 3px solid #ffd400; outline-offset: 2px; }
+.skip-replay:focus-visible, .flick-mode:focus-visible { outline: 3px solid #ffd400; outline-offset: 2px; }
+.skip-replay, .flick-modes { position: absolute; z-index: 1; translate: -50% -50%; }
+.flick-modes { display: flex; gap: 6px; left: 50%; top: calc(100% + 28px); }
+.flick-modes[data-wide] { flex-direction: column; left: 80%; top: 53%; translate: 0 -50%; }
+.flick-mode { pointer-events: auto; padding: 0 9px; font-size: 0.8125rem; min-width: 44px; }
+.flick-mode[aria-pressed=true] { background: #f3dca2; color: #183228; }
+@media (orientation: portrait) {
+  .table .stage-area { padding-bottom: 60px; }
+}
+@container (width < 680px) {
+  .flick-modes[data-wide] { left: max(80%, min(101%, calc(50% + 50vw - 5rem - 36px))); top: 65%; }
+}

@@ -237,7 +237,7 @@ export function model({ frame: f }: ToGame, narrow = false, local: string | null
     );
   }
 
-  const rail = narrow ? { x: 128, y: 544, w: 164, h: 44 } : { x: 246, y: 632, w: 158, h: 52 };
+  const rail = narrow ? { x: 128, y: 544, w: 164, h: 44 } : { x: 24, y: 340, w: 214, h: 52 };
   const badge = v.rounds > 1 ? `Round ${Math.min(rounds + 1, v.rounds)} of ${v.rounds}` : undefined;
   return {
     width, height, board, narrow, badge,
