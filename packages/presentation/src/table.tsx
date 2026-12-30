@@ -11,12 +11,12 @@ import { LiveAnnouncerProvider, useLiveAnnouncer } from './live-announcer.ts';
 import { feel } from './feel.ts';
 import { anyRolled } from './roll.ts';
 import { perform, talk } from './figures/seats.ts';
-import { Hand, onlyAims, type Drag } from './hand.ts';
+import { Hand, onlyAims, refusedNow, type Drag } from './hand.ts';
 import { Labels } from './labels.tsx';
 import { isDarkSurface, paintSurface, surfaceColour, type Surface } from './materials.ts';
 import { Mirror, place, type Aim } from './mirror.tsx';
 import { TRAVEL } from './motion.ts';
-import { motionOff, motionSpeed } from './motion-setting.ts';
+import { motionOff, motionSpeed, refuse, skipMotion } from './motion-setting.ts';
 import type { Draw, StageProps } from './pixi-stage.tsx';
 import { pointFocus, type Point } from './point.ts';
 import { Pointed } from './pointed.tsx';
@@ -44,6 +44,9 @@ export interface GameUi<S extends Scene> {
   Compat(props: { scene: S; drag: Drag; contrast: boolean; pointer?: Pointer; textScale: number }): ReactNode;
   /** The enlarged view under a finger, for a Scene with `aim`. `painted(art)` gives one. */
   Lens?(props: { scene: S; aim: Aim; contrast: boolean; textScale?: number }): ReactNode;
+  /** The renderers handle its cards as cards (`TableArt.card`): they say when one lands, one the rules refuse shakes its head, and a press
+   * anywhere on the table finishes what the others are still playing. `painted(art)` says so. */
+  cards?: boolean;
   /** The table under the stage, edge to edge behind the HUD and the tray, on every renderer. */
   surface?: Surface;
   /** For games where players choose at the same time: what this player is being asked, such as the round. A move waiting for Confirm normally
@@ -356,6 +359,7 @@ function Table<S extends Scene>({
   const pick = (i: Item) => {
     // A drop the shell never took must not confirm a later tap on the same move.
     setDrop(null);
+    if (ui.cards && refusedNow(i)) refuse(i.id);
     if (i.select !== undefined) {
       setLocal(i.select);
       if (i.move !== undefined) propose(i.move, i.about);
@@ -380,6 +384,7 @@ function Table<S extends Scene>({
       setDrop({ move: moving.move, seq: msg.frame.seq, sent: false });
     }
     clearTimeout(landed.current);
+    if (ui.cards && item.swing) return;
     // The sound comes as it touches down, not as it is let go.
     landed.current = setTimeout(() => feel('land', stuffOf(item)), motionOff() ? 0 : (Math.min(520, TRAVEL * (0.55 + far / 700)) * 0.6) / motionSpeed());
   };
@@ -400,7 +405,7 @@ function Table<S extends Scene>({
             <ui.Hud scene={scene} msg={msg} />
           </div>
         )}
-        <div className="stage-area" ref={area} data-scroll-x>
+        <div className="stage-area" ref={area} data-scroll-x onPointerDownCapture={ui.cards ? skipMotion : undefined} onKeyDownCapture={ui.cards ? (e) => (e.key === 'Enter' || e.key === ' ') && !e.repeat && skipMotion() : undefined}>
           <div className="stage" data-renderer={tier === 'compatibility' ? 'compat' : 'pixi'} data-tier={tier} style={{ '--aspect': scene.width / scene.height, '--min-width': scene.minWidth ? `${scene.minWidth}px` : aimed, '--min-width-fine': fineMinWidth !== undefined ? `${fineMinWidth}px` : undefined } as CSSProperties}>
             {tier === 'compatibility' ? (
               <Holding hand={hand}>{(drag) => <ui.Compat scene={scene} drag={drag} contrast={contrast} pointer={pointer} textScale={textScale} />}</Holding>

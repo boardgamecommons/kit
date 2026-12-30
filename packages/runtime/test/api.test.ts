@@ -1515,3 +1515,11 @@ test('a room that cannot be reached leaves no half-made table, seat or rematch b
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test('a reusable seed is scoped to the server key and default deals are unique', async () => {
+  const { hashSeed } = await import('../src/api.ts');
+  const key = new Uint8Array(32).fill(1);
+  assert.equal(hashSeed('daily', key), hashSeed('daily', key.slice()));
+  assert.notEqual(hashSeed('daily', key), hashSeed('daily', new Uint8Array(32)));
+  assert.notEqual(hashSeed('daily'), hashSeed('daily'));
+});

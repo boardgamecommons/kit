@@ -93,3 +93,17 @@ bgc fuzz <game folder> --seeds 20 --json
 `fuzz` prints `{"leaks":0,"nondeterministic":0}`, `npm test` passes, and `sim` finishes with an outcome. Each fuzz problem
 names a seed and a move: `bgc fuzz <game folder> --seed <n>` plays that match again while you fix it. Add a test to
 `test/game.test.ts` for each rule you write. Next: `bgc-bots`.
+
+## Headless checks and branches
+
+- Use `rng.rngFor?.('deck') ?? rng` for shuffling, and separate names for dice and events.
+  Use `reseed(planner)` for a search clone. Sample unknown cards from the player's information
+  before search. A new generator cannot hide cards already stored in the state.
+- Set `fairBot: true` to make a changed bot choice under a hidden-token permutation fail fuzz.
+  The check uses the same seat, difficulty and planner seed for both positions.
+- Put `intents` on the event. A public `{ kind: 'DealCard', to: seat }` can have a matching
+  private event with `visibleTo: [seat]` and the card id. Mark the result `revealsHiddenInfo: true`
+  (equivalent to `reveal: true`) even when dealing from a pre-shuffled deck.
+- Use `const mid = await scenario(host, init, [['s0', opening]])` and
+  `await scenario(host, mid, [['s1', reply]])` for each branch. Replay defaults to strict.
+  Only use fast replay on trusted history. The new-action mode checks the last entry.

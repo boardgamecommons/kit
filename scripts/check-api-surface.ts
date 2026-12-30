@@ -115,6 +115,17 @@ try {
     snapshot[manifest.name] = entry;
   }
 
+  // Resolve through the published map from outside the package, as an installed game does.
+  const consumer = join(stage, 'consumer');
+  const scope = join(consumer, 'node_modules', '@boardgamecommons');
+  mkdirSync(scope, { recursive: true });
+  symlinkSync(join(stage, 'tabletop'), join(scope, 'tabletop'), 'junction');
+  execFileSync(process.execPath, ['--input-type=module', '-e', `
+    import { TICKS, simulate, encode, decode } from '@boardgamecommons/tabletop/physics';
+    if (!(TICKS > 0) || typeof simulate !== 'function' || decode(encode({ ticks: 0, frames: [], sounds: [] })).ticks !== 0)
+      throw new Error('Packed physics failed to load or round-trip a recording.');
+  `], { cwd: consumer });
+
   // Bundle the packed subpath as a browser consumer would, with React provided by the consumer.
   const announcer = await build({
     stdin: {

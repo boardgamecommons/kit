@@ -15,6 +15,24 @@ cd my-game && npm install
 npx bgc dev .
 ```
 
+## Teach a turn
+
+Run `npx bgc tutorial draft .` in a game without a lesson. The Kit tries the opening with a bot, checks the move
+and writes `tutorial.json`. Edit the prompts, then run `npx bgc tutorial check .` and restart `npx bgc dev .`.
+Open the **Lesson Studio** address. **Try a turn** jumps to the first choice. **Learn** keeps your place in the full
+lesson. If you play a different legal move, **Play it anyway** starts a separate game against bots.
+
+To teach a move from your own game, finish an on-device game against bots. Choose **Watch replay**, step to the
+position you want and choose **Make a lesson**. Edit each turn and the ending. **Play lesson** checks it on the
+board. **Save lesson file** exports a new `tutorial.json` you can open from Studio or add to your game.
+
+Anyone with the link or file can read the deal and the moves through the selected position. The link opens on the
+same host and checks the game version. A localhost link works only on your own computer while the host runs.
+For a longer lesson or another computer, use the file. The receiving game checks the moves before opening it.
+
+Studio accepts completed local games with a public replay and one human seat. Choose a position before any
+simultaneous choices, and include any forced replies. Hosted matches and private replays stay out of Studio.
+
 ## Start from the nearest game
 
 | `--template` | You get | It shows you |

@@ -123,6 +123,18 @@ export async function gameFor(linkToken: string): Promise<LocalGame | ApiError> 
   return isError(got) && usable ? usable : got;
 }
 
+/** A finished match stays on its own version even when its link now opens another one. */
+export async function replayGame(versionId: string, linkToken: string, seats: number) {
+  const kept = await gameOf(versionId);
+  if (kept && !kept.closed) return kept;
+  const v = await api('GET', `/versions/${encodeURIComponent(versionId)}`);
+  if (v.error || v.revoked || v.versionId !== versionId) throw new Error(v.error || 'This game version is unavailable.');
+  const base = new URL(`/bundle/${encodeURIComponent(versionId)}/`, v.frameUrl).href;
+  const game = await download({ versionId, gameId: v.gameId, name: v.name, linkToken, base, minSeats: seats, maxSeats: seats, botDifficulty: false });
+  if (isError(game)) throw new Error(game.error);
+  return game;
+}
+
 export const gameOf = (versionId: string) => read<LocalGame>('games', versionId);
 
 /** Keeps one file on disk. False when the browser refuses it, however well the copy in memory still serves. */

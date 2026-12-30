@@ -64,16 +64,21 @@ export async function readAll<T>(store: Store): Promise<T[]> {
 export const isStored = async (store: Store, key: string): Promise<boolean> =>
   !memory[store].has(key) && (await run(store, 'readonly', (s) => s.count(key)).catch(() => 0)) > 0;
 
-/** False when the value is only in memory. */
-export async function write(store: Store, key: string, value: unknown): Promise<boolean> {
+export async function putStored(store: Store, key: string, value: unknown): Promise<boolean> {
   try {
     await run(store, 'readwrite', (s) => s.put(value, key));
     memory[store].delete(key);
     return true;
   } catch {
-    memory[store].set(key, value);
     return false;
   }
+}
+
+/** False when the value is only in memory. */
+export async function write(store: Store, key: string, value: unknown): Promise<boolean> {
+  if (await putStored(store, key, value)) return true;
+  memory[store].set(key, value);
+  return false;
 }
 
 /** Deletes one key, or every key that starts with `key` when it ends in a line break (see `fileKey`). */

@@ -3,11 +3,14 @@
 // either in-process (hostOf) or the sandbox (the runtime), so both run the same kernel.
 import type { FigureId } from './figures.ts';
 import { resolveOptions } from './options.ts';
-import { canonicalJson, createRng, jsonEqual, sha256Hex, stateHash } from './rng.ts';
+import { canonicalJson, rngStreams, jsonEqual, sha256Hex, stateHash } from './rng.ts';
 import { outcomeProblem, teamsProblem, teamTalk, togetherHolds } from './teams.ts';
 import type { Action, BotDifficulty, Frame, Game, GameEvent, HeldAnswer, Json, LogEntry, MatchRecord, MoveResult, OptionValues, Outcome, Rng, SeatId, TableBallot } from './types.ts';
 
 export * from './types.ts';
+export * from './actions.ts';
+import type { ViewerPermission } from './actions.ts';
+export { rngStreams, reseed, type RngStreams } from './rng.ts';
 export { canonicalJson, createRng, sha256Hex, stateHash } from './rng.ts';
 export { mcts, mctsOptionsForDifficulty, type MctsDifficultyConfig, type MctsOptions } from './mcts.ts';
 export { changedOptions, describeOptions, knownOptions, optionAllowed, optionChoices, optionRuns, optionsProblem, resolveOptions, type OptionRun } from './options.ts';
@@ -45,6 +48,8 @@ export type HostView = Status & { view: Json; legalMoves: Json[]; tableBallot?: 
 export interface GameHost {
   setup(seats: SeatId[], rngSeed: string, options?: OptionValues): Promise<Json>;
   apply(state: Json, seat: SeatId, move: Json, rngSeed: string): Promise<MoveResult<Json> & { legal: boolean; /** the rules used the rng */ drew?: true; /** an unlisted move as the rules were given it, for the log */ move?: Json }>;
+  /** Only for previously validated, trusted log entries. */
+  applyTrusted?: GameHost['apply'];
   view(state: Json, seat: SeatId | null): Promise<HostView>;
   status(state: Json): Promise<Status>;
   bot(state: Json, seat: SeatId, rngSeed: string, difficulty?: BotDifficulty): Promise<Json>;
@@ -96,6 +101,7 @@ const NOT_LEGAL = 'That move is not one of your legal moves right now.';
 
 /** The same rng, telling `used` when it is asked for anything. */
 const watched = (rng: Rng, used: () => void): Rng => ({
+  ...(rng.rngFor ? { rngFor: (purpose: string) => watched(rng.rngFor!(purpose), used) } : {}),
   next: () => (used(), rng.next()),
   int: (n) => (used(), rng.int(n)),
   shuffle: (items) => (used(), rng.shuffle(items)),
@@ -139,7 +145,7 @@ export function callGame(game: Game, op: string, a: any): Json {
       // The version's own rules check its options, whatever the host did, and fill in what a table did not say.
       const options = game.options ? resolveOptions(game.options, a.options, a.seats.length) : null;
       if (options && !options.ok) throw new Error(options.error);
-      return game.setup({ seats: a.seats, rng: createRng(a.rngSeed), options: options ? options.values : a.options });
+      return game.setup({ seats: a.seats, rng: rngStreams(a.rngSeed), options: options ? options.values : a.options });
     }
     case 'apply': {
       const legalMoves = game.getLegalMoves(a.state, a.seat);
@@ -149,7 +155,7 @@ export function callGame(game: Game, op: string, a: any): Json {
       let res: MoveResult<Json>;
       let drew = false;
       try {
-        res = game.applyMove(a.state, a.seat, taken ? taken.move : a.move, watched(createRng(a.rngSeed), () => (drew = true)));
+        res = game.applyMove(a.state, a.seat, taken ? taken.move : a.move, watched(rngStreams(a.rngSeed), () => (drew = true)));
       } catch (e) {
         // A malformed move may trip the game's code; that is just an illegal move. A legal move that throws
         // is a game fault or a sandbox limit (stack, CPU, memory), which must reach the caller as such.
@@ -182,7 +188,7 @@ export function callGame(game: Game, op: string, a: any): Json {
     case 'status':
       return status(a.state) as unknown as Json;
     case 'bot':
-      return game.computeBotMove(a.state, a.seat, createRng(a.rngSeed), a.difficulty ?? 'normal');
+      return game.computeBotMove(JSON.parse(JSON.stringify(a.state)), a.seat, rngStreams(a.rngSeed), a.difficulty ?? 'normal');
     case 'abandon':
       return game.handleAbandon(a.state, a.seat);
     case 'secretAudiences':
@@ -198,6 +204,9 @@ export function hostOf(game: Game): GameHost {
   const call = async (op: string, args: object): Promise<any> => JSON.parse(JSON.stringify(callGame(game, op, args)));
   return {
     setup: (seats, rngSeed, options) => call('setup', { seats, rngSeed, options }),
+    applyTrusted: async (state, seat, move, rngSeed) => JSON.parse(JSON.stringify({
+      ...game.applyMove(state, seat, move, rngStreams(rngSeed)), legal: true,
+    })),
     apply: (state, seat, move, rngSeed) => call('apply', { state, seat, move, rngSeed }),
     view: (state, seat) => call('view', { state, seat }),
     status: (state) => call('status', { state }),
@@ -242,11 +251,13 @@ export type ActResult = { ok: true; rec: MatchRecord; duplicate?: boolean } | { 
 type Answered = { seat: SeatId; move: Json; clientMoveId?: string };
 
 /** What one entry of the log does to a match, played again. Several answers go in one after another, each with a seed of its own. */
-export async function applyEntry(host: GameHost, state: Json, seed: string, e: LogEntry): Promise<Json> {
+export async function applyEntry(host: GameHost, state: Json, seed: string, e: LogEntry, trusted = false): Promise<Json> {
   if (e.kind === 'abandon') return host.abandon(state, e.seat);
   const moves = e.kind === 'answers' ? (e.move as unknown as Answered[]).map((a) => ({ ...a, seed: `${moveSeed(seed, e.seq)}:${a.seat}` })) : [{ seat: e.seat, move: e.move, seed: moveSeed(seed, e.seq) }];
   for (const m of moves) {
-    const res = await host.apply(state, m.seat, m.move, m.seed);
+    const res = trusted && host.applyTrusted
+      ? await host.applyTrusted(state, m.seat, m.move, m.seed)
+      : await host.apply(state, m.seat, m.move, m.seed);
     if (!res.ok) throw Object.assign(new Error(`replay diverged at seq ${e.seq}: ${res.error}`), { seq: e.seq });
     state = res.state;
   }
@@ -332,13 +343,15 @@ export async function act(host: GameHost, rec: MatchRecord, seat: SeatId, action
     const next = { ...rec, held: { ...rec.held, [seat]: answer } };
     return { ok: true, rec: next.hold || seatsDue(next, current).length ? next : await closeQuestion(host, next, current) };
   }
-  const entry: LogEntry = { seq, seat, move: res.move ?? action.move, events: [...extraEvents, ...res.events], reveal: !!res.reveal, ...(res.drew ? { drew: true } : {}) };
+  const entry: LogEntry = { seq, seat, move: res.move ?? action.move, events: [...extraEvents, ...res.events], reveal: !!(res.reveal || res.revealsHiddenInfo), ...(res.revealsHiddenInfo ? { revealsHiddenInfo: true } : {}), ...(res.drew ? { drew: true } : {}) };
   if (action.clientMoveId) entry.clientMoveId = action.clientMoveId;
-  return {
-    ok: true,
-    rec: { ...rec, seq, state: res.state, log: [...rec.log, entry], revealBarrierSeq: entry.reveal || entry.drew ? seq : rec.revealBarrierSeq },
-  };
+  const next = { ...rec, seq, state: res.state, log: [...rec.log, entry], revealBarrierSeq: entry.reveal || entry.drew ? seq : rec.revealBarrierSeq };
+  if (next.revealBarrierSeq < seq) undoState.set(next, rec.state);
+  return { ok: true, rec: next };
 }
+
+// Retain one previous state while the live record exists. Never serialise the cache or chain records.
+const undoState = new WeakMap<MatchRecord, Json>();
 
 const ASKED = 'Wait until everyone has answered.';
 
@@ -349,7 +362,7 @@ function undoBlocker(rec: MatchRecord, seat: SeatId | null): string | null {
   if (last.kind === 'answers') return 'Answers cannot be undone.';
   if (last.seat !== seat) return 'Only the player who made the last move can undo it.';
   if (last.drew && !last.reveal) return 'That move was settled by chance, so it cannot be undone.';
-  if (last.seq <= rec.revealBarrierSeq) return 'That move revealed hidden information, so it cannot be undone.';
+  if (last.revealsHiddenInfo || last.reveal || last.seq <= rec.revealBarrierSeq) return 'That move revealed hidden information, so it cannot be undone.';
   return null;
 }
 
@@ -357,8 +370,8 @@ async function undo(host: GameHost, rec: MatchRecord, seat: SeatId): Promise<Act
   const blocker = undoBlocker(rec, seat);
   if (blocker) return { ok: false, error: blocker };
   const log = rec.log.slice(0, -1);
-  const { state } = await replay(host, rec, log);
-  const barrier = log.reduce((b, e) => (e.reveal || e.drew ? e.seq : b), 0);
+  const state = undoState.has(rec) ? undoState.get(rec)! : (await replay(host, rec, log, { mode: 'fast' })).state;
+  const barrier = log.reduce((b, e) => (e.reveal || e.revealsHiddenInfo || e.drew ? e.seq : b), 0);
   return { ok: true, rec: { ...rec, seq: log.length ? log.at(-1)!.seq : 0, state, log, revealBarrierSeq: barrier } };
 }
 
@@ -375,6 +388,32 @@ export const logFor = (entries: LogEntry[], seat: SeatId | null): Frame['log'] =
     return { seq: e.seq, seat: typeof named === 'string' ? named : '', events, ...(mine ? { mine: true as const } : {}) };
   });
 
+function after(log: LogEntry[], seq: number, limit = log.length) {
+  let low = 0, high = log.length;
+  while (low < high) {
+    const mid = Math.floor((low + high) / 2);
+    if (log[mid].seq <= seq) low = mid + 1;
+    else high = mid;
+  }
+  return log.slice(low, low + limit);
+}
+
+/** Trusted host API. Never accept a permission directly from a client. No raw moves or seeds. */
+export function logSlice(rec: MatchRecord, viewer: ViewerPermission, afterSeq = 0, limit = 100): Frame['log'] {
+  if (![afterSeq, limit].every((n) => Number.isSafeInteger(n) && n >= 0)) throw new RangeError('Invalid log range');
+  const entries = after(rec.log, afterSeq, limit);
+  if (viewer === 'spectator-omniscient' || viewer === 'replay-postgame') {
+    return entries.map(({ seq, seat, events }) => ({ seq, seat, events }));
+  }
+  if (viewer === 'spectator-redacted') return logFor(entries, null);
+  if (typeof viewer === 'object') {
+    if (!rec.seats.includes(viewer.seat)) throw new RangeError('Invalid seat');
+    return logFor(entries, viewer.seat);
+  }
+  if (!Number.isInteger(viewer) || viewer < 0 || viewer >= rec.seats.length) throw new RangeError('Invalid seat');
+  return logFor(entries, rec.seats[viewer]);
+}
+
 /** Builds a `Frame` from an already-fetched `host.view` result for `rec.state`. */
 export function frameFromView(
   rec: MatchRecord,
@@ -382,7 +421,7 @@ export function frameFromView(
   v: HostView,
   opts?: { logAfterSeq?: number; turnDeadlineMs?: number; serverNowMs?: number; timedOutSeats?: SeatId[]; seatNames?: Record<SeatId, string>; figures?: Record<SeatId, FigureId> },
 ): Frame {
-  const entries = opts?.logAfterSeq === undefined ? rec.log : rec.log.filter((e) => e.seq > opts.logAfterSeq!);
+  const entries = after(rec.log, opts?.logAfterSeq ?? 0);
   const answered = !!v.asking && seat !== null && !!rec.held?.[seat];
   const free = !v.asking || (seat !== null && !answered && v.choosing!.includes(seat));
   return {
@@ -403,7 +442,7 @@ export function frameFromView(
     legalMoves: free ? v.legalMoves : [],
     // Allowlist the public fields, so nothing else a game puts on its ballot (moves, tallies) reaches the table.
     ...(v.tableBallot ? { tableBallot: {
-      key: sha256Hex(canonicalJson({ seq: rec.seq, view: v.view, ballot: v.tableBallot } as Json)),
+      key: sha256Hex(canonicalJson(['ballot', rec.seq, v.view, v.tableBallot, rec.seed] as Json)),
       title: v.tableBallot.title,
       choices: v.tableBallot.choices.map(({ label }) => ({ label })),
     } } : {}),
@@ -469,8 +508,27 @@ export async function playBots(host: GameHost, rec: MatchRecord, maxMoves = 100_
 }
 
 /** Rebuilds the state from seed + version + log. Throws if any logged move no longer applies. */
-export async function replay(host: GameHost, init: MatchInit, log: LogEntry[]): Promise<{ state: Json; hash: string }> {
+export async function replay(host: GameHost, init: MatchInit, log: LogEntry[], options: {
+  /** Only skip validation for trusted history. new-action validates the last entry. */
+  mode?: 'strict' | 'new-action' | 'fast';
+  onStep?: (step: { index: number; seq: number; state: Json }) => void;
+} = {}): Promise<{ state: Json; hash: string }> {
   let state = await host.setup(init.seats, setupSeed(init.seed), init.options);
-  for (const e of log) state = await applyEntry(host, state, init.seed, e);
+  for (const [index, e] of log.entries()) {
+    const trusted = options.mode === 'fast' || (options.mode === 'new-action' && index < log.length - 1);
+    state = await applyEntry(host, state, init.seed, e, trusted);
+    options.onStep?.({ index, seq: e.seq, state });
+  }
   return { state, hash: stateHash(state) };
+}
+
+/** Play a compact prefix or fork an existing scenario without changing its record. */
+export async function scenario(host: GameHost, start: MatchInit | MatchRecord, prefix: readonly (readonly [SeatId, Json])[]): Promise<MatchRecord> {
+  let rec = 'log' in start ? start : await startMatch(host, start);
+  for (const [index, [seat, move]] of prefix.entries()) {
+    const result = await act(host, rec, seat, { kind: 'move', move });
+    if (!result.ok) throw new Error(`Scenario action ${index + 1} by ${seat}: ${result.error}`);
+    rec = result.rec;
+  }
+  return rec;
 }

@@ -9,5 +9,8 @@
   "dependencies": {
     "@boardgamecommons/core": "*",
     "@boardgamecommons/tabletop": "*"
+  },
+  "imports": {
+    "#physics": "@boardgamecommons/tabletop/physics"
   }
 }

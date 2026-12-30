@@ -118,7 +118,7 @@ async function leaksAfterMove(host: GameHost, rec: MatchRecord, alt: GameEvent[]
 const BOT_EVERY = 8;
 
 /** Plays one seeded match of random legal moves, up to `moves` long. With `check`, also searches it for leaks. */
-async function play(host: GameHost, seats: SeatId[], options: OptionRun['options'], i: number, moves: number, check: boolean) {
+async function play(host: GameHost, seats: SeatId[], options: OptionRun['options'], i: number, moves: number, check: boolean, wholeGame: boolean, inspect?: InspectStep) {
   const seed = sha256Hex(`admission:${i}`);
   const pick = createRng(`admission-picks:${i}`);
   const problems: Problem[] = [];
@@ -139,6 +139,11 @@ async function play(host: GameHost, seats: SeatId[], options: OptionRun['options
     logSeen = rec.log.length;
     const status = await host.status(rec.state);
     if (!togetherHolds(status.outcome, seats)) problems.push({ kind: 'stuck', message: 'together.won needs every seat in winners', seed: i, seq: rec.seq });
+    if (inspect) {
+      const leak = await inspect(rec, i, n);
+      if (leak) problems.push({ kind: 'leak', message: leak, seed: i, seq: rec.seq });
+      if (!status.outcome && n >= moves) problems.push({ kind: 'stuck', message: `still playing after ${moves} steps`, seed: i, seq: rec.seq });
+    }
     if (status.outcome || n >= moves) break;
     const ready: { seat: SeatId; legal: Json[] }[] = [];
     for (const seat of seatsDue(rec, status)) {
@@ -151,7 +156,11 @@ async function play(host: GameHost, seats: SeatId[], options: OptionRun['options
     }
     const { seat, legal } = ready[pick.int(ready.length)];
     let move = legal[pick.int(legal.length)];
-    if (status.unlisted) {
+    // Random discards can void hand after hand. Keep the random prefix, then ask
+    // the game's seeded players to pursue a win under the same remaining budget.
+    if (wholeGame && n >= 1024) {
+      move = await host.bot(rec.state, seat, `${seed}:bot:${rec.seq + 1}`);
+    } else if (status.unlisted) {
       // The moves players will really make are not on the list, so some are the bots' own.
       if (n % BOT_EVERY === 0) move = await host.bot(rec.state, seat, `${seed}:bot:${rec.seq + 1}`);
       if (check && n === 0 && typeof legal[0] === 'object' && legal[0] !== null && !Array.isArray(legal[0]) && (await host.apply(rec.state, seat, { ...legal[0], unknown: 'field' }, `${seed}:extra`)).ok)
@@ -169,16 +178,18 @@ async function play(host: GameHost, seats: SeatId[], options: OptionRun['options
   return { rec, hashes, problems };
 }
 
+type InspectStep = (rec: MatchRecord, seed: number, step: number) => Promise<string | void>;
+
 /** Runs `matches` seeded matches, numbered from `first`, of up to `moves` moves each, and returns every problem found.
  * With `runs` (options.ts `optionRuns`), match n is set up as the nth of them, starting over after the last, so a match
  * number always names the same setup. Without, every match is played by `seats`. */
-export async function admit(host: GameHost, seats: SeatId[], { matches = 2, moves = 100, first: from = 0, runs }: { matches?: number; moves?: number; first?: number; runs?: OptionRun[] } = {}) {
+export async function admit(host: GameHost, seats: SeatId[], { matches = 2, moves = 100, first: from = 0, runs, inspect }: { matches?: number; moves?: number; first?: number; runs?: OptionRun[]; inspect?: InspectStep } = {}) {
   const problems: Problem[] = [];
   let played = 0;
   for (let i = from; i < from + matches; i++) {
     const run = runs?.length ? runs[i % runs.length] : undefined;
     const at = run ? Array.from({ length: run.seats }, (_, n) => `s${n}`) : seats;
-    const { found, moves: n } = await checkMatch(host, at, run?.options, i, moves).catch((e: Error) => {
+    const { found, moves: n } = await checkMatch(host, at, run?.options, i, moves, inspect).catch((e: Error) => {
       throw run?.changes ? new Error(`With ${run.changes}: ${e.message}`, { cause: e }) : e;
     });
     problems.push(...found.map((p) => (run?.changes ? { ...p, setup: run.changes } : p)));
@@ -187,16 +198,19 @@ export async function admit(host: GameHost, seats: SeatId[], { matches = 2, move
   return { problems, moves: played, matches };
 }
 
-async function checkMatch(host: GameHost, seats: SeatId[], options: OptionRun['options'], i: number, moves: number): Promise<{ found: Problem[]; moves: number }> {
-  const first = await play(host, seats, options, i, moves, true);
+async function checkMatch(host: GameHost, seats: SeatId[], options: OptionRun['options'], i: number, moves: number, inspect?: InspectStep): Promise<{ found: Problem[]; moves: number }> {
+  const first = await play(host, seats, options, i, moves, true, !!inspect, inspect);
   const found = [...first.problems];
-  const second = await play(host, seats, options, i, moves, false);
+  const second = await play(host, seats, options, i, moves, false, !!inspect);
   const at = first.hashes.findIndex((h, k) => second.hashes[k] !== h);
   if (at >= 0 || second.hashes.length !== first.hashes.length) {
     const seq = at >= 0 ? at : Math.min(first.hashes.length, second.hashes.length);
     found.push({ kind: 'nondeterministic', message: `a second run of the same seed and moves reached a different state at move ${seq}`, seed: i, seq });
   }
   const again = await replay(host, { version: first.rec.version, seats, bots: [], seed: first.rec.seed, options }, first.rec.log).catch((e: Error) => ({ hash: `error: ${e.message}` }));
-  if (again.hash !== stateHash(first.rec.state)) found.push({ kind: 'nondeterministic', message: 'replaying the log did not reach the same final state', seed: i, seq: first.rec.seq });
+  if (again.hash !== stateHash(first.rec.state) || (inspect && (
+    JSON.stringify(first.rec) !== JSON.stringify(second.rec) ||
+    !('state' in again) || JSON.stringify(again.state) !== JSON.stringify(first.rec.state)
+  ))) found.push({ kind: 'nondeterministic', message: 'replaying the log did not reach the same final state', seed: i, seq: first.rec.seq });
   return { found, moves: first.rec.log.length };
 }

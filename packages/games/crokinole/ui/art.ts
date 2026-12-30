@@ -1,6 +1,6 @@
-// Crokinole's look: a cherry board let into a walnut table, with ink lines, rubber-shod pegs round the middle ring and a dished hole, and
+// Crokinole's look: a maple board let into a walnut rail, with ink lines, rubber-shod pegs round the middle ring and a dished hole, and
 // turned discs in ebony, maple and stained blue. Painted once here; the Kit draws it on both renderers and casts the shadows.
-import { darker, HC_MARK, lighter, outline, type G, type Paint, type TableArt } from '@boardgamecommons/presentation';
+import { veneer, darker, HC_MARK, lighter, outline, type G, type Paint, type TableArt } from '@boardgamecommons/presentation';
 import { HOLE, PEG, PEGS, RING } from '../src/physics.ts';
 import { placeOf, RIM, type CrokinoleScene, type Thing } from './model.ts';
 
@@ -17,8 +17,22 @@ const circle = (g: G, x: number, y: number, r: number) => {
   g.arc(x, y, r, 0, Math.PI * 2);
 };
 
+function finish(gradient: CanvasGradient, ...colours: string[]) {
+  colours.forEach((colour, i) => gradient.addColorStop(i / (colours.length - 1), colour));
+  return gradient;
+}
+
+function bevel(g: G, x: number, y: number, r: number, width: number, inset = false) {
+  const d = r * (inset ? -0.72 : 0.72);
+  circle(g, x, y, r);
+  g.strokeStyle = finish(g.createLinearGradient(x - d, y - d, x + d, y + d),
+    '#fff5d6', '#f4b96999', '#60351477', '#271106df');
+  g.lineWidth = width;
+  g.stroke();
+}
+
 /** A turned wooden disc. Dark has one ring, Light two and Blue a dot, so none is told by its colour alone. */
-export function crokinoleDisc(g: G, x: number, y: number, r: number, owner: number, p: Paint): void {
+export function crokinoleDisc(g: G, x: number, y: number, r: number, owner: number, p: Paint, raised = false): void {
   const c = palette(p);
   const face = c.disc[owner];
   g.save();
@@ -29,6 +43,7 @@ export function crokinoleDisc(g: G, x: number, y: number, r: number, owner: numb
     [g.lineWidth, g.strokeStyle] = [Math.max(1.4, r * 0.14), c.edge[owner]];
     g.stroke();
   } else {
+    contact(g, x, y, r, p, raised);
     // The side of the disc, then its top a little nearer the lamp.
     circle(g, x, y + r * 0.09, r);
     g.fillStyle = darker(face, 0.45);
@@ -40,6 +55,13 @@ export function crokinoleDisc(g: G, x: number, y: number, r: number, owner: numb
     lit.addColorStop(1, darker(face, owner === 1 ? 0.16 : 0.4));
     g.fillStyle = lit;
     g.fill();
+    bevel(g, x, y - r * 0.05, r * 0.91, r * 0.12);
+    for (const fraction of [0.35, 0.66, 0.72]) {
+      circle(g, x, y - r * 0.05, fraction * r);
+      g.lineWidth = r * 0.035;
+      g.strokeStyle = owner === 1 ? '#652e143d' : '#ffe6be35';
+      g.stroke();
+    }
     // A shallow dish in the top catches the light on its far side.
     circle(g, x, y - r * 0.05, r * 0.78);
     [g.lineWidth, g.strokeStyle] = [Math.max(0.6, r * 0.05), owner === 1 ? 'rgba(90, 60, 20, 0.35)' : 'rgba(255, 255, 255, 0.16)'];
@@ -58,6 +80,18 @@ export function crokinoleDisc(g: G, x: number, y: number, r: number, owner: numb
   g.restore();
 }
 
+function contact(g: G, x: number, y: number, r: number, p: Paint, raised = false) {
+  g.save();
+  circle(g, x, y + r * 0.09, r * 0.98);
+  g.shadowColor = 'rgba(22, 10, 3, 0.72)';
+  g.shadowBlur = r * (raised ? 0.43 : 0.21) * p.scale;
+  g.shadowOffsetX = r * (raised ? 0.18 : 0.07) * p.scale;
+  g.shadowOffsetY = r * (raised ? 0.32 : 0.14) * p.scale;
+  g.fillStyle = '#24140b';
+  g.fill();
+  g.restore();
+}
+
 function peg(g: G, x: number, y: number, r: number, p: Paint): void {
   const c = palette(p);
   if (p.contrast) {
@@ -72,16 +106,23 @@ function peg(g: G, x: number, y: number, r: number, p: Paint): void {
   g.fillStyle = '#20242a';
   g.fill();
   g.restore();
+  contact(g, x, y, r, p);
   const top = g.createRadialGradient(x - r * 0.35, y - r * 0.4, 0, x, y, r);
-  top.addColorStop(0, '#f3dca2');
+  top.addColorStop(0, '#fffef5');
+  top.addColorStop(0.25, '#ffe790');
   top.addColorStop(0.55, '#b98a3c');
-  top.addColorStop(1, '#6b4a1a');
-  circle(g, x, y - r * 0.12, r * 0.66);
+  top.addColorStop(0.8, '#643109');
+  top.addColorStop(1, '#ffcc70');
+  circle(g, x, y - r * 0.38, r * 0.88);
   g.fillStyle = top;
+  g.fill();
+  bevel(g, x, y - r * 0.38, r * 0.88, r * 0.19);
+  circle(g, x - r * 0.38, y - r * 0.69, r * 0.22);
+  g.fillStyle = '#fffce8';
   g.fill();
 }
 
-export const art: TableArt<CrokinoleScene> = {
+export const art = (maple: string): TableArt<CrokinoleScene> => ({
   surface: { material: 'felt', tint: '#12382b' },
 
   board(g, s, p) {
@@ -111,11 +152,14 @@ export const art: TableArt<CrokinoleScene> = {
     g.fill();
     if (!p.contrast) {
       const deep = g.createRadialGradient(x, y, RING.edge * k, x, y, 14_560 * k);
-      deep.addColorStop(0, 'rgba(0, 0, 0, 0.55)');
-      deep.addColorStop(0.45, 'rgba(94, 62, 38, 0.35)');
-      deep.addColorStop(1, 'rgba(0, 0, 0, 0.65)');
-      g.fillStyle = deep;
+      g.fillStyle = finish(deep, '#0e0704', '#351a10', '#663a20', '#522a16', '#1a0c06', '#351a0e', '#160905');
       g.fill();
+      bevel(g, x, y, 14590 * k, 185 * k, true);
+      bevel(g, x, y, 15150 * k, 185 * k);
+      at(14860);
+      g.strokeStyle = '#d59450';
+      g.lineWidth = 42 * k;
+      g.stroke();
     } else {
       [g.lineWidth, g.strokeStyle] = [1.5, c.line];
       g.stroke();
@@ -128,15 +172,36 @@ export const art: TableArt<CrokinoleScene> = {
     g.fill();
     g.restore();
     at(RING.edge);
-    g.fillStyle = p.material('oak', c.board);
+    g.fillStyle = veneer(g, p, maple, { material: 'oak', tint: c.board, size: 2 * RING.edge * k });
     g.fill();
     if (!p.contrast) {
       const wax = g.createRadialGradient(x - 5000 * k, y - 6000 * k, 0, x, y, RING.edge * k);
-      wax.addColorStop(0, 'rgba(255, 236, 200, 0.2)');
-      wax.addColorStop(0.6, 'rgba(255, 236, 200, 0)');
-      wax.addColorStop(1, 'rgba(30, 12, 2, 0.28)');
+      wax.addColorStop(0, '#fff6d569');
+      wax.addColorStop(0.6, '#ec9e421c');
+      wax.addColorStop(1, '#6d310d7a');
+      // A narrow reflection across the grain, within the broad pool of lamplight.
+      const sheen = g.createLinearGradient(x - 9700 * k, y - 6900 * k, x + 8000 * k, y + 8400 * k);
+      sheen.addColorStop(0, 'rgba(255,244,207,0)');
+      sheen.addColorStop(0.31, 'rgba(255,244,207,0.15)');
+      sheen.addColorStop(0.46, 'rgba(255,244,207,0.03)');
+      sheen.addColorStop(0.53, 'rgba(255,244,207,0.07)');
+      sheen.addColorStop(0.72, 'rgba(255,244,207,0)');
+      g.fillStyle = sheen;
+      g.fill();
       g.fillStyle = wax;
       g.fill();
+      // Fine circular tool marks catch the lamp across the maple grain.
+      for (let i = 1; i < 94; i++) {
+        at(137 * i);
+        g.strokeStyle = i % 3 ? '#fff5d310' : '#8d471208';
+        g.lineWidth = (24 + (i * 19) % 43) * k;
+        g.stroke();
+      }
+      bevel(g, x, y, 12905 * k, 180 * k);
+      at(12560);
+      g.strokeStyle = '#6a341a99';
+      g.lineWidth = 48 * k;
+      g.stroke();
     }
     // Your quarter of the outer line is where your discs start.
     g.strokeStyle = c.line;
@@ -166,12 +231,15 @@ export const art: TableArt<CrokinoleScene> = {
       g.fill();
     } else {
       const cup = g.createRadialGradient(x + 180 * k, y + 220 * k, 0, x, y, HOLE * k);
-      cup.addColorStop(0, '#6e4522');
-      cup.addColorStop(0.75, '#3a210f');
-      cup.addColorStop(1, '#160a04');
+      cup.addColorStop(0, '#26130c');
+      cup.addColorStop(0.7, '#090503');
+      cup.addColorStop(1, '#48220d');
       g.fillStyle = cup;
       g.fill();
-      [g.lineWidth, g.strokeStyle] = [Math.max(0.8, 60 * k), 'rgba(255, 226, 180, 0.4)'];
+      bevel(g, x, y, HOLE * k, 128 * k, true);
+      at(HOLE + 147);
+      g.lineWidth = 45 * k;
+      g.strokeStyle = '#4c220b';
       g.stroke();
     }
     for (const q of PEGS) {
@@ -188,15 +256,15 @@ export const art: TableArt<CrokinoleScene> = {
       const r = t.w / 2;
       if (t.lies === 'hole') {
         // Down in the cup, out of the lamp.
-        crokinoleDisc(g, r, r + r * 0.06, r * 0.93, t.owner, p);
+        crokinoleDisc(g, r, r + r * 0.12, r * 0.58, t.owner, p);
         if (!p.contrast) {
-          circle(g, r, r, r * 0.98);
+          circle(g, r, r, r * 0.76);
           g.fillStyle = 'rgba(10, 4, 0, 0.42)';
           g.fill();
         }
         return;
       }
-      crokinoleDisc(g, r, r, r, t.owner, p);
+      crokinoleDisc(g, r, r, r, t.owner, p, t.raised);
       if (t.lies === 'ditch' && !p.contrast) {
         circle(g, r, r, r);
         g.fillStyle = 'rgba(8, 4, 0, 0.38)';
@@ -227,7 +295,7 @@ export const art: TableArt<CrokinoleScene> = {
     crokinoleDisc(g, small ? 18 : t.h < 80 ? 25 : 32, small ? t.h * 0.72 : t.h / 2, small ? 8 : t.h < 80 ? 14 : 18, t.owner, p);
   },
 
-  look: (t: Thing) => (t.kind === 'disc' ? `disc:${t.w}:${t.owner}:${t.lies === 'hole' || t.lies === 'ditch' ? t.lies : ''}:${t.mark}` : t.kind === 'seat' ? `seat:${t.w}x${t.h}:${t.owner}:${t.active}` : 'hole'),
+  look: (t: Thing) => (t.kind === 'disc' ? `disc:${t.raised}:${t.w}:${t.owner}:${t.lies === 'hole' || t.lies === 'ditch' ? t.lies : ''}:${t.mark}` : t.kind === 'seat' ? `seat:${t.w}x${t.h}:${t.owner}:${t.active}` : 'hole'),
   height: (t) => (t.kind === 'disc' ? (t.lies === 'hole' ? 0 : 1.2) : 0),
   cut: (t) => t.kind === 'disc',
 
@@ -238,4 +306,4 @@ export const art: TableArt<CrokinoleScene> = {
     fx.ring('hole', { colour: '#ffe2a0', radius: 3000 * next.board.k });
     fx.rise('hole', '20', { size: next.narrow ? 24 : 34 });
   },
-};
+});

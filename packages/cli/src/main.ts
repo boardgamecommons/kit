@@ -4,12 +4,12 @@ import { existsSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { parseArgs } from 'node:util';
-import { bundleGame } from './bundle.ts';
+import { bundleGame, checkRulesRandomness } from './bundle.ts';
 import { init } from './init.ts';
 import { gameDir, loadGame } from './load.ts';
 import { bots, fuzz, parseOptions, replayTable, seatsFor, sim } from './play.ts';
 import { checkRules, lockRules } from './rules.ts';
-import { checkGameTutorial, readTutorial, showTutorial } from './tutorial.ts';
+import { checkGameTutorial, draftTutorial, readTutorial, showTutorial } from './tutorial.ts';
 
 const [command, ...rest] = process.argv.slice(2);
 const fail = (message: string): never => {
@@ -99,7 +99,8 @@ async function dev() {
     const table = await res.json();
     if (!res.ok) throw new Error(table.error ?? `The host answered ${res.status}.`);
     const learnUrl = readTutorial(dir) === null ? undefined : `${stack.shellUrl}/g/${linkToken}/learn`;
-    out({ tableUrl: table.joinUrl, ...(learnUrl ? { learnUrl } : {}) }, `Table ready, you take the first seat: ${table.joinUrl}\n${learnUrl ? `The lesson: ${learnUrl}\n` : ''}Press Ctrl-C to stop the host.`);
+    const studioUrl = `${stack.shellUrl}/g/${linkToken}?local`;
+    out({ tableUrl: table.joinUrl, studioUrl, ...(learnUrl ? { learnUrl } : {}) }, `Table ready, you take the first seat: ${table.joinUrl}\nLesson Studio: ${studioUrl}\n${learnUrl ? `The lesson: ${learnUrl}\n` : ''}Press Ctrl-C to stop the host.`);
   } catch (e) {
     await stack.stop();
     throw e;
@@ -128,6 +129,7 @@ async function fuzzCommand() {
   if (values.seed !== undefined && !/^\d+$/.test(values.seed)) fail(`--seed must be a problem's seed number, such as 3, not "${values.seed}".`);
   const game = await loadGame(positionals[0]);
   const options = parseOptions(game, values.option, seatsFor(game, count('seats')).length);
+  await checkRulesRandomness(gameDir(positionals[0]));
   const { result, matches, notes } = await fuzz(game, count('seeds', 20)!, count('seats'), values.seed === undefined ? undefined : Number(values.seed), options);
   for (const n of notes) console.error(n);
   out(result, `${result.leaks} leaks, ${result.nondeterministic} nondeterministic runs in ${matches} ${matches === 1 ? 'match' : 'matches'}`);
@@ -161,8 +163,12 @@ async function rulesCommand() {
 
 async function tutorialCommand() {
   const [sub, dir] = positionals;
-  if ((sub !== 'check' && sub !== 'show') || !dir) fail('Usage: bgc tutorial <check|show> <game folder> [--step n] [--json]');
+  if ((sub !== 'draft' && sub !== 'check' && sub !== 'show') || !dir) fail('Usage: bgc tutorial <draft|check|show> <game folder> [--step n] [--json]');
   const game = await loadGame(dir);
+  if (sub === 'draft') {
+    const result = await draftTutorial(game, gameDir(dir));
+    return out(result, 'Drafted and checked one opening move. Edit tutorial.json to explain what the move does and why it matters.');
+  }
   const tutorial = readTutorial(gameDir(dir)) ?? fail(`There is no tutorial.json in ${dir}.`);
   if (sub === 'show') {
     const end = await showTutorial(game, tutorial, count('step'));
@@ -191,6 +197,7 @@ const USAGE = `Usage: bgc <command> <game folder> [options]
 
   init <name> [--template cards|grid|bluff] [--csv <file>]   make a new game folder
   rules <lock|check> <folder> [--json]           lock or check rules.json
+  tutorial draft <folder> [--json]              create tutorial.json with one checked opening move
   tutorial <check|show> <folder> [--step n]      play tutorial.json through; show prints the table at a step
   sim <folder> [--seed s] [--seats n]            play one seeded match with bots
   bots <folder> [--matches n] [--bot random|mcts] [--seats n]

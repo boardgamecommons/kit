@@ -46,6 +46,8 @@ test('dice roll, are kept, roll again and cannot be unrolled', { timeout: 240_00
           await page.getByRole('button', { name: 'Display' }).click();
           await game.getByRole('radio', { name: 'Ultra' }).click();
           await game.locator('.stage[data-renderer=pixi] .stage-canvas canvas').waitFor();
+          // Compatibility stands in until PixiJS has drawn, and its canvas goes then: measured on its way out, it has no box.
+          await game.waitForFunction(() => document.querySelectorAll('.stage canvas').length === 1);
           await page.keyboard.press('Escape');
         }
         // The tray is the wood the game imported, and no other wood was fetched. High contrast has a flat colour and no picture.

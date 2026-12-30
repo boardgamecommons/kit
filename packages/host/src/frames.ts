@@ -41,7 +41,7 @@ export default {
   async fetch(req: Request, env: Env): Promise<Response> {
     const self = env.FRAMES_URL;
     const headers = {
-      'content-security-policy': `default-src 'none'; script-src ${self}; style-src ${self} 'unsafe-inline'; img-src ${self} data:; media-src ${self}; connect-src 'none'; frame-ancestors ${env.SHELL_URL}`,
+      'content-security-policy': `sandbox allow-scripts; default-src 'none'; script-src ${self}; style-src ${self} 'unsafe-inline'; img-src ${self} data:; media-src ${self}; connect-src 'none'; frame-ancestors ${env.SHELL_URL}`,
       'x-content-type-options': 'nosniff',
       'access-control-allow-origin': '*',
     };

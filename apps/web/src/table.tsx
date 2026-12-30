@@ -1,15 +1,16 @@
+import { displaySettings, motionToken } from './preferences.ts';
 // A seated table: one WebSocket per seat, the game frame in a sandboxed iframe, and the platform's
 // TurnPhaseBanner, seats, ActionBar (confirm, UndoConfirmGuard, rematch), ActionLog and invite (PRD §9).
 // The table fills the viewport and never scrolls (ADR 0005 (b)5); seats, moves and invite live in a drawer.
-import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode, type SyntheticEvent } from 'react';
+import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent, type ReactNode, type SyntheticEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { withNames, CHAT_HISTORY_LIMIT, CHAT_MAX_LENGTH, HOST_PROTOCOL_VERSIONS, INIT, SEAT_SHAPES, agreeProtocol, figureOf, legalIndex, type ChangedOption, type ChatMessage, type ChatSettings, type FigureId, type ClientMessage, type Frame, type GameEvent, type HandShown, type HudInfo, type HudTool, type Init, type Json, type LobbyState, type Platform, type ReactionEvent, type ReactionId, type ServerMessage, type ToFrame, type ToGame, type ToHands, type ToShell } from '@boardgamecommons/core';
 import { readHand, type Session } from '@boardgamecommons/core/room';
-import { isLesson, isLocal, serveGame, shortId, type TableSocket } from './local/room.ts';
+import { goToTable } from './local/games.ts';
+import { tryReplay, isLesson, isLocal, practiceOrigin, serveGame, shortId, type TableSocket } from './local/room.ts';
 import { SEAT_LOST, api, apiUrl, asTester, hangUp, isStorageFailed, joinTable, moveHotSeats, myFigure, openSocket, rememberFigure, removeSeat, saveSettings, seatLost, settings, updateSeatMeta, type ApiError } from './store.ts';
 import { ABSENCE_WORDS, useAbsence, type Absent } from './absence.ts';
 import { arrivalTitle } from './arrival.tsx';
-import { LessonPanel } from './lesson.tsx';
 import { isCapError, RecoveryPanel } from './recovery.tsx';
 import { computeSkewMs, formatCountdown, formatTurnDuration, isLowTime, notifyTurn, playTurnChime, remainingTurnMs } from './turn-clock.ts';
 import { inviteAvailability, type TableSeatInfo } from './seats.ts';
@@ -37,8 +38,23 @@ import { ChangedOptions, optionsText } from './options.tsx';
 import { useVoiceKit } from './use-voice.ts';
 import { loadNote, noteIn, offersVoice, sendNote } from './voice/wire.ts';
 import { ChatSwitches, PersonActions, PersonName, ReportButton, usePeople } from './people.tsx';
-import { ReplayBar, type ReplaySpeed } from './replay-bar.tsx';
+import type { ReplaySpeed } from './replay-bar.tsx';
 import { MOVE_LOG_PAGE_SIZE, queryMoveLog, type LogSortOrder, type PublicLogEntry } from './move-log.ts';
+
+const liveSettings = () => displaySettings(settings(), matchMedia('(prefers-reduced-motion: reduce)').matches);
+
+const LessonPanel = lazy(() => import('./lesson.tsx').then(m => ({ default: m.LessonPanel })));
+const ReplayBar = lazy(() => import('./replay-bar.tsx').then(m => ({ default: m.ReplayBar })));
+
+function BackToLesson({ tableId }: { tableId: string }) {
+  const [source, setSource] = useState<string | null>(null);
+  useEffect(() => {
+    let active = true;
+    void practiceOrigin(tableId).then(id => { if (active) setSource(id); }, () => {});
+    return () => { active = false; };
+  }, [tableId]);
+  return source ? <a className="btn secondary lesson-return" href={`/t/${source}`} data-testid="lesson-return">Back to the lesson</a> : null;
+}
 
 /** A table takes five changes of figure in ten seconds, so a player trying them all sends only the latest, this far apart. */
 const FIGURE_GAP_MS = 2200;
@@ -123,7 +139,10 @@ function useSeat(
       setMoreToCome(more);
     },
     watching: () => s.current.canCatchUp && !document.hidden,
-    speed: () => settings().motion,
+    speed: () => {
+      const s = liveSettings();
+      return s.skipOpponentReplays || s.motion === 'off' || s.animationSpeed === 'instant' ? 'off' : s.animationSpeed;
+    },
     skewMs: () => s.current.skewMs,
   });
   /** Shows the newest frame now, and returns it. */
@@ -535,7 +554,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
   });
   const away = useAbsence(absent);
   const known = useContext(KnownTable);
-  const [info, setInfo] = useState<TableInfo | null>(known?.tableId === tableId ? known : null);
+  const [info, setInfo] = useState<(TableInfo & { whatIf?: boolean }) | null>(known?.tableId === tableId ? known : null);
   const rawGame = (info?.versionId ?? frame?.version ?? lobby?.version)?.split('@')[0]?.trim();
   const gameTitle = info?.gameName?.trim() || (rawGame ? rawGame.split(/[-_]+/).filter(Boolean).map((p) => p[0].toUpperCase() + p.slice(1)).join(' ') : null);
   const people = usePeople(tableId, token, info?.blocked);
@@ -631,6 +650,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
   const activeMoveRowRef = useRef<HTMLButtonElement | null>(null);
 
   // Post-match visual replay state (sandboxed frames from GET /api/v1/tables/:id/replay/frame + ReplayBar).
+  const [branching, setBranching] = useState(false);
   const [replayMode, setReplayMode] = useState(false);
   const [replayLoading, setReplayLoading] = useState(false);
   const [replaySeeking, setReplaySeeking] = useState(false);
@@ -916,14 +936,30 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
   const now = { frame: activeFrame, pending: activePending, lapsed: activeLapsed, busy, shellPanelOpen, replayMode, waiting, token, send, tell, hiddenSeats, touchShared, showsGestures };
   const latest = useRef(now);
   latest.current = now;
-  const post = () => latest.current.frame && port.current?.postMessage({ t: 'frame', frame: latest.current.frame, pending: latest.current.pending, lapsed: latest.current.lapsed } satisfies ToGame);
-  useEffect(() => void post(), [activeFrame, activePending, activeLapsed]);
+  // Send the first board once, whichever comes last: a frame to draw or a game ready to draw it.
+  const [readyPort, setReadyPort] = useState<MessagePort | null>(null);
+  const skipping = useRef<number | null>(null);
+  useEffect(() => {
+    if (!readyPort || !activeFrame) return;
+    const mover = activeFrame.log.at(-1)?.seat;
+    if (!replayMode && activeFrame.seat && mover && mover !== activeFrame.seat && liveSettings().skipOpponentReplays) {
+      skipping.current = activeFrame.seq;
+      readyPort.postMessage({ t: 'settings', settings: { ...liveSettings(), motion: 'off' } } satisfies ToFrame);
+    } else if (skipping.current !== null) {
+      skipping.current = null;
+      postSettings();
+    }
+    readyPort.postMessage({ t: 'frame', frame: activeFrame, pending: activePending, lapsed: activeLapsed } satisfies ToGame);
+  }, [readyPort, activeFrame, activePending, activeLapsed, replayMode]);
   // The frame applies the player's settings and platform tokens itself (sdk.ts connectToShell); changes reach an open table live.
   const postSettings = () => {
-    const s = settings();
+    const s = liveSettings();
+    if (s.skipOpponentReplays || s.motion === 'off') catchUp();
     setTextPct(s.text);
     setShareTouch(s.shareTouch !== false);
-    port.current?.postMessage({ t: 'settings', settings: s } satisfies ToFrame);
+    // The SDK copies motion to data-motion. Keep the three legacy values in storage only.
+    const motion = s.reducedMotion ? 'off' : motionToken(s.animationSpeed);
+    port.current?.postMessage({ t: 'settings', settings: { ...s, motion } });
   };
   const postPlatform = () => port.current?.postMessage({ t: 'platform', platform: (document.documentElement.dataset.platform as Platform) ?? 'other' } satisfies ToFrame);
   const postPanelOpen = (open: boolean) => port.current?.postMessage({ t: 'panel-open', open } satisfies ToFrame);
@@ -950,20 +986,25 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
     }
     postHands();
   }, [hiddenSeats, touchShared]);
-  useEffect(() => {
-    const elsewhere = () => setShareTouch(settings().shareTouch !== false);
-    addEventListener('storage', elsewhere);
-    return () => removeEventListener('storage', elsewhere);
-  }, []);
-  const askedEarly = useRef(false); // `Show me`, pressed before the board could take the keyboard
+  const wantsFocus = useRef(false);
+  const boardFocused = () => {
+    if (!wantsFocus.current) return;
+    wantsFocus.current = false;
+    postPoint(true);
+  };
+  const focusBoard = () => {
+    const board = frameEl.current;
+    if (board?.matches(':focus')) boardFocused();
+    else board?.focus();
+  };
   const pointAt = (ids: string[], focus = false) => {
     pointed.current = ids;
-    askedEarly.current = focus && !ready;
-    if (focus) frameEl.current?.focus(); // the board's own focus shows only once its frame has the keyboard
-    postPoint(focus && ready);
+    wantsFocus.current = focus;
+    if (!focus) postPoint();
+    else if (ready) focusBoard();
   };
   useEffect(() => {
-    if (ready && askedEarly.current) pointAt(pointed.current, true);
+    if (ready && wantsFocus.current) focusBoard();
   }, [ready]);
   useEffect(() => {
     addEventListener('bgc:settings', postSettings);
@@ -975,6 +1016,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
 
   const onFrameLoad = (e: SyntheticEvent<HTMLIFrameElement>) => {
     port.current?.close();
+    setReadyPort(null);
     setShownSeq(null);
     setHudInfo(null);
     setShowsGestures(false);
@@ -995,11 +1037,18 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
       if (msg?.t === 'ready') {
         // A ready with no v is a v1 game (Harbour Watch on 0.1.0). With no version in common the banner asks for an update.
         const speaks = agreeProtocol(HOST_PROTOCOL_VERSIONS, [msg.v ?? 1]) !== null;
+        setReadyPort(speaks ? ch.port1 : null);
         setOutdated(!speaks);
         setCanCatchUp(msg.catchUp === true);
-        return speaks && (postPlatform(), postSettings(), postPanelOpen(latest.current.shellPanelOpen), post(), postPoint(), postHands());
+        return speaks && (postPlatform(), postSettings(), postPanelOpen(latest.current.shellPanelOpen), postPoint(), postHands());
       }
-      if (msg?.t === 'shown') return setShownSeq(msg.seq);
+      if (msg?.t === 'shown') {
+        if (skipping.current === msg.seq) {
+          skipping.current = null;
+          postSettings();
+        }
+        return setShownSeq(msg.seq);
+      }
       if (msg?.t === 'catch-up') return void catchUp();
       if (msg?.t === 'hand') return shareHand(msg.hand);
       if (msg?.t === 'gestures') return setShowsGestures(true);
@@ -1030,7 +1079,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
       if (msg?.t === 'graphics') {
         const g = msg.graphics;
         if (g === 'auto' || g === 'ultra' || g === 'standard' || g === 'low' || g === 'compatibility') {
-          saveSettings({ ...settings(), graphics: g });
+          saveSettings({ ...settings(), graphics: g, viewerMode: g === 'compatibility' ? 'compat' : 'tactile' });
         }
         return;
       }
@@ -1061,7 +1110,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
         send({ t: 'move', move: msg.move, clientMoveId: id });
       }
     };
-    if (local && e.currentTarget.contentWindow) serveGame(e.currentTarget.contentWindow, info!.versionId, (err) => setMessage(err.message));
+    if (local && e.currentTarget.contentWindow) serveGame(e.currentTarget.contentWindow, info!.versionId, (err) => setMessage(err.message), boardFocused);
     // The sandboxed frame's origin is opaque, so '*' is the only target that reaches it; the port is private.
     e.currentTarget.contentWindow?.postMessage({ t: INIT, versions: [...HOST_PROTOCOL_VERSIONS] } satisfies Init, '*', [ch.port2]);
   };
@@ -1253,6 +1302,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
   const seekReplay = useCallback(async (targetIndex: number) => {
     const clamped = Math.max(0, Math.min(replayTotal, Math.floor(targetIndex)));
     setReplayIndex(clamped);
+    setReplayStatus('');
     const cached = replayFrameCacheRef.current.get(clamped);
     if (cached) {
       replaySeekReqRef.current++;
@@ -1263,6 +1313,9 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
     setReplaySeeking(true);
     const reqId = ++replaySeekReqRef.current;
     try {
+      // A drag can cross dozens of positions in one paint. Only ask for the last one.
+      await new Promise(requestAnimationFrame);
+      if (reqId !== replaySeekReqRef.current || !replayModeRef.current) return;
       const res = await api('GET', replayFramePath(clamped, frame?.seat ?? null));
       if (reqId !== replaySeekReqRef.current || !replayModeRef.current) return;
       if (res.error) {
@@ -1273,7 +1326,9 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
       }
       const nextFrame = res.frame as Frame;
       const nextIndex = typeof res.moveIndex === 'number' ? res.moveIndex : clamped;
-      replayFrameCacheRef.current.set(nextIndex, nextFrame);
+      const cache = replayFrameCacheRef.current;
+      if (cache.size >= 64) cache.delete(cache.keys().next().value!);
+      cache.set(nextIndex, nextFrame);
       setReplayIndex(nextIndex);
       setReplayFrame(nextFrame);
       setReplaySeeking(false);
@@ -1354,7 +1409,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
 
   // Keyboard shortcuts for ReplayBar (Space, Left/Right arrows, Home/End, Escape).
   useEffect(() => {
-    if (!replayMode) return;
+    if (!replayMode || branching) return;
     const onKey = (e: KeyboardEvent) => {
       if (
         shouldIgnoreGlobalShortcut(e, {
@@ -1391,7 +1446,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [replayMode, replayTotal, overlayDrawer, summaryOpen, toolsOpen, settingsOpen, toggleReplayPlay, seekReplay, exitReplay]);
+  }, [replayMode, branching, replayTotal, overlayDrawer, summaryOpen, toolsOpen, settingsOpen, toggleReplayPlay, seekReplay, exitReplay]);
 
   const activeReplaySeq = replayMode && replayIndex > 0 && frame ? (frame.log[replayIndex - 1]?.seq ?? null) : null;
 
@@ -2914,7 +2969,8 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
           </div>
         )}
         {(info || !loadError) && arrival?.(info)}
-        {lesson && !revokedReason && <LessonPanel tableId={tableId} linkToken={info?.linkToken} gameTitle={gameTitle} onPoint={pointAt} inert={overlayDrawer} />}
+        {lesson && !revokedReason && <Suspense><LessonPanel tableId={tableId} linkToken={info?.linkToken} gameTitle={gameTitle} onPoint={pointAt}
+          legal={frame?.legalMoves ?? []} clearMessage={() => setMessage('')} suggest={frame ? move => setPicked({ seq: frame.seq, move, lapsed: false }) : undefined} inert={overlayDrawer} /></Suspense>}
         <div className="live" aria-live="assertive" inert={overlayDrawer}>
           {rematchError ? (
             <RecoveryPanel error={rematchError} linkToken={info?.linkToken} audience="player" onDismiss={() => setRematchError(null)} />
@@ -2962,16 +3018,28 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
           </div>
         )}
       </div>
+      {local && !lesson && !revokedReason && !replayMode && !summaryOpen && !overlayDrawer && <BackToLesson tableId={tableId} />}
       {showBottomBar && (
         replayMode ? (
-          <ReplayBar
+          <Suspense><ReplayBar
+            onBranch={info && !shared && !revokedReason ? () => {
+              setReplayPlaying(false);
+              setBranching(true);
+              setReplayStatus('');
+              void tryReplay(info, replayIndex, nickname, frame?.seat ?? null).then(id => goToTable(id), error => {
+                setReplayStatus(error.message);
+                setBranching(false);
+              });
+            } : undefined}
+            practiceTable={local && !info?.whatIf && !shared && !revokedReason ? tableId : undefined}
+            onPause={() => setReplayPlaying(false)}
             moveIndex={replayIndex}
             totalMoves={replayTotal}
             options={optionsText(info?.changedOptions)}
             playing={replayPlaying}
-            seeking={replaySeeking}
+            seeking={replaySeeking || !!replayStatus}
             speed={replaySpeed}
-            inert={overlayDrawer || summaryOpen}
+            inert={branching || overlayDrawer || summaryOpen}
             onFirst={() => { setReplayPlaying(false); void seekReplay(0); }}
             onPrev={() => { setReplayPlaying(false); void seekReplay(replayIndex - 1); }}
             onTogglePlay={toggleReplayPlay}
@@ -2980,7 +3048,7 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
             onSeek={(idx) => { setReplayPlaying(false); void seekReplay(idx); }}
             onSpeedChange={setReplaySpeed}
             onExit={exitReplay}
-          />
+          /></Suspense>
         ) : (
           <div className="actionbar" role="toolbar" aria-label={canTalk ? 'Table actions' : 'Turn actions'} inert={overlayDrawer || summaryOpen}>
             {sharedBar}

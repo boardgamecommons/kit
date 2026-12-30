@@ -169,8 +169,15 @@ const noteRefused = (error: string, status = 400): NoteAnswer => ({ status, body
 /** A rules call that gave no answer: 422 if the rules are at fault, 503 if the host is. */
 class RulesError extends Error {
   status: number;
-  constructor(message: string, status: number) {
-    super(message);
+  constructor(status: number, detail?: string, code?: string) {
+    // Sandbox limits are fixed categories. Never interpolate the game's error text.
+    const message = status === 503 && code === 'host' ? 'The host could not load this game. Try again.'
+      : status === 503 ? 'The host could not run this game’s rules. Try again.'
+      : code === 'cpu' ? 'The game’s rules exceeded the time limit.'
+      : code === 'memory' ? 'The game’s rules exceeded the memory limit.'
+      : code === 'stack' ? 'The game’s rules exceeded the stack limit.'
+      : 'The game’s rules failed. Try again.';
+    super(message, { cause: detail });
     this.name = 'RulesError';
     this.status = status;
   }
@@ -672,10 +679,10 @@ export class MatchRoom extends DurableObject<Env> {
         body = await res.json();
       } catch (e) {
         this.log('rules-failed', { version, op, ...fault(e), reason: 'host' });
-        throw new RulesError('The host could not run this game’s rules. Try again.', 503);
+        throw new RulesError(503);
       }
       if (!res.ok) this.log('rules-failed', { version, op, status: res.status, reason: body.code });
-      if (!res.ok) throw new RulesError(body.error ?? `The rules sandbox answered ${res.status}.`, res.status);
+      if (!res.ok) throw new RulesError(res.status, body.error, body.code);
       return JSON.parse(body.value!);
     };
     return {
@@ -1639,7 +1646,11 @@ export class MatchRoom extends DurableObject<Env> {
               this.tellWaiting('started', waiting);
               return Response.json({ ok: true, started: true, seq: started.rec.seq });
             }
-            this.meta = before; // the seat stays open, for this player or another to try again
+            // Preserve changes to other seats made while the rules were starting.
+            const { [seat]: _name, ...seatNames } = this.meta!.seatNames!;
+            const { [seat]: _arrival, ...came } = this.meta!.came!;
+            this.meta = { ...this.meta, seatNames, came, figures: this.figuresWith(seat, before?.figures?.[seat]) };
+            this.put('meta', this.meta);
             return started.refusal;
           }
           const news = this.notYetTold(waiting);
@@ -2268,7 +2279,7 @@ export class MatchRoom extends DurableObject<Env> {
       const now = this.load()!;
       if (now.bots.includes(seat)) continue;
       const res = await this.abandonSeat(host, now, seat, [{ type: 'seat-left', seat, summary: 'did not arrive (bot took over)' }], 'You did not arrive in time, so a bot has your seat.');
-      if (!res.ok) throw new RulesError(res.error, res.status);
+      if (!res.ok) throw new RulesError(res.status, res.error);
     }
     if (absent.length) return; // each of those set the clock again
     this.meta = { ...this.meta, firstMoves: { ...this.meta!.firstMoves!, running: false } };

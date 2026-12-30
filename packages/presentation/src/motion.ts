@@ -3,10 +3,15 @@
 // that left goes to Item.to, or is lifted away; one whose Item.side changed turns over; a die whose Item.rolled changed tumbles; one with
 // an Item.track follows it. Pure logic with no drawing, so the
 // PixiJS stage and the Compatibility renderer show the same motion and node can test it.
+// A game may say that some of its pieces handle like cards (SyncOptions.card). Those glide on springs, lean under a finger, make room for each other
+// in a fan and turn over in the air.
 import type { Drag } from './hand.ts';
+import { beside, capped } from './lean.ts';
+import type { Finger } from './pointer.ts';
 import { hop, rollOf, SPIN, tumbling, type Roll } from './roll.ts';
 import { along, LIFT, type Item, type Scene, type Track } from './scene.ts';
 import { QUAKE_MS, jolt, type Quake } from './shake.ts';
+import { carried, come, spring, type Spring } from './spring.ts';
 
 /** What a renderer draws for one piece, now. Positions are piece centres, in scene units. */
 export interface Pose {
@@ -33,16 +38,57 @@ export interface Pose {
     /** The shadow of the whole die, thrown by one of its sides: how wide it is beside the piece, and how far its middle is from this side's. */
     shadow: { wide: number; off: number } | null;
   };
+  /** On a card: how far it leans, in degrees about its width and its upright. Never more than LEAN. */
+  lean?: { x: number; y: number };
+  /** On a card turning over: degrees about its upright, up to 90 either way. `turn` says the same as a width. */
+  flip?: number;
+  /** On a card: where the light catches it, from -1 to 1 across and down its face, and how strongly. Under a finger it never lags. */
+  sheen?: { x: number; y: number; a: number };
+}
+
+/** A card has just come down on the table. */
+export interface Landing {
+  id: string;
+  x: number;
+  /** 0 laid down, 1 thrown hard. */
+  hard: number;
+  /** This player let go of it there. */
+  mine: boolean;
 }
 
 interface Journey { x: number; y: number; tilt: number; scale: number; alpha: number; age: number; wait: number; ms: number; arc: number }
+/** What a card has beside other pieces. Each spring goes towards the number beside it. */
+interface Card {
+  fan: string;
+  x: Spring;
+  y: Spring;
+  leanX: Spring;
+  leanY: Spring;
+  part: Spring;
+  press: Spring;
+  light: Spring;
+  to: { x: number; y: number; part: number; press: number; light: number };
+  /** The light's place on the card, at once and never by a spring. */
+  at: { x: number; y: number };
+  /** How long ago it came down, while that still shows. */
+  landed: number | null;
+  /** How hard its landing will be, or null for one nobody hears. */
+  hard: number | null;
+  mine: boolean;
+}
 interface Actor extends Pose {
   next: Item;
   toX: number;
   toY: number;
   toTilt: number;
   lift: number;
+  liftSpeed: number;
   liftTo: number;
+  card: Card | null;
+  held: boolean;
+  down: boolean;
+  /** How long ago it was refused, while its head still shakes. */
+  refused: number | null;
   journey: Journey | null;
   turning: number | null;
   rolling: Roll | null;
@@ -63,11 +109,34 @@ export interface SyncOptions {
   hover: string | null;
   /** 0 for something printed on the table, which appears in place and is never set down. */
   height(item: Item): number;
+  /** For a piece that handles like a card: the fan it is held in, or '' when it lies by itself. Null for any other piece. */
+  card?(item: Item): string | null;
+  /** The same card with its back up. One that comes from another piece, such as a seat, then turns over on the way. */
+  reverse?(item: Item): Item;
 }
 
 export const TRAVEL = 380;
 export const TURN = 320;
 const DEAL_GAP = 38;
+
+/** Stiffness of each spring, in radians a second. */
+const GLIDE = 20;
+const RAISE = 25;
+const EASE = 22;
+/** 0.96 of the way in 120 ms. */
+const PRESS = 42;
+/** A card touches the table this far along its glide, and is then only sliding to a stop. */
+const TOUCH = 0.96;
+/** How long a glide takes to touch down, in ms. */
+export const LAND_MS = 250;
+const PRESSED = 0.96;
+const BUMP_MS = 120;
+const REFUSE_MS = 280;
+/** Degrees a card leans under a finger at its very edge, and for each unit a second it is carried. */
+const UNDER = 12;
+const DRAG = 0.011;
+/** More cards than this setting off at once are a deal, and a deal is not a volley of slaps. */
+const VOLLEY = 4;
 
 const out = (t: number) => 1 - (1 - t) ** 3;
 const smooth = (t: number) => t * t * (3 - 2 * t);
@@ -77,6 +146,27 @@ const clamp = (t: number) => Math.max(0, Math.min(1, t));
 
 export const pieceId = (i: Item): string => i.piece ?? i.id;
 const centre = (i: Item) => ({ x: i.x + i.w / 2, y: i.y + i.h / 2 });
+
+const card = (fan: string, x: number, y: number): Card => ({
+  fan, x: { x, v: 0 }, y: { x: y, v: 0 }, leanX: { x: 0, v: 0 }, leanY: { x: 0, v: 0 }, part: { x: 0, v: 0 }, press: { x: 1, v: 0 }, light: { x: 0, v: 0 },
+  to: { x: 0, y: 0, part: 0, press: 1, light: 0 }, at: { x: 0, y: 0 }, landed: null, hard: null, mine: false,
+});
+
+/** How a card is drawn: leaning, pushed aside by its neighbour, pressed, and giving a little as it lands. */
+function posed(a: Actor): Pose {
+  const c = a.card;
+  const head = a.refused === null ? 0 : Math.sin((a.refused / REFUSE_MS) * Math.PI * 4) * (1 - a.refused / REFUSE_MS) * Math.min(9, a.item.w * 0.08);
+  if (!c) return head ? { ...a, x: a.x + head } : a;
+  const p = c.landed === null ? 1 : c.landed / BUMP_MS;
+  const bump = p < 1 ? Math.sin(Math.PI * p) : 0;
+  const t = a.turning === null ? 0 : smooth(clamp(a.turning / LAND_MS));
+  const glint = Math.max(c.light.x, bump * 0.7);
+  return {
+    ...a, x: a.x + c.part.x + head, scale: a.scale * c.press.x * (1 - 0.035 * bump),
+    lean: { x: capped(c.leanX.x), y: capped(c.leanY.x) }, flip: t < 0.5 ? t * 180 : t * 180 - 180,
+    sheen: glint > 0.004 ? { ...(c.light.x > bump * 0.7 ? c.at : { x: 0, y: 0 }), a: glint } : undefined,
+  };
+}
 
 /** A tumbling die shows two sides at once: the one going under and the one coming up, each as wide as it looks from above. */
 function rolled(a: Actor, r: Roll): Pose[] {
@@ -103,6 +193,12 @@ export class Motion {
   /** The piece whose place was left by the one put down: the next stone of a heap is simply there. */
   private next = '';
   private quake: (Quake & { age: number }) | null = null;
+  private finger: Finger | null = null;
+  private hover: string | null = null;
+  private move = true;
+  private width = 0;
+  /** The cards that have come down since somebody last took them from here. */
+  readonly landings: Landing[] = [];
   /** True while something is still moving. */
   busy = false;
 
@@ -116,7 +212,7 @@ export class Motion {
       const size = Math.min(a.item.w, a.item.h, 90);
       return { ...a, x: a.x + j.x * size, y: a.y + j.y * size, up: a.up + j.up * size, tilt: a.tilt + j.tilt };
     };
-    return all.map(jolted).flatMap((a) => (a.rolling ? rolled(a, a.rolling) : [a]));
+    return all.map(jolted).flatMap((a) => (a.rolling ? rolled(a, a.rolling) : [posed(a)]));
   }
 
   /** Rattles every loose piece but one in the hand. Where a piece belongs never changes, so each ends where it was. */
@@ -125,18 +221,102 @@ export class Motion {
     this.busy = true;
   }
 
+  /** A finger or a mouse is here now, or has gone. Only cards feel it. */
+  reach(finger: Finger | null): void {
+    this.finger = finger;
+    this.aim();
+    this.tick(0);
+    // The light on a card moves with the finger even when every spring is at rest.
+    this.busy = true;
+  }
+
+  /** Shakes a piece's head: the rules will not have it. */
+  refuse(itemId: string): void {
+    if (!this.move) return;
+    for (const a of this.actors.values()) if (a.next.id === itemId && !a.leaving) [a.refused, this.busy] = [0, true];
+  }
+
+  /** Everything still on its way is there, for a player who has seen enough. Nothing in the hand changes. */
+  finish(): void {
+    this.quake = null;
+    for (const [id, a] of this.actors) {
+      if (a.leaving) this.actors.delete(id);
+      if (a.held) continue;
+      if (a.journey || a.sliding) this.settle(a);
+      [a.item, a.turning, a.turn, a.rolling, a.refused] = [a.next, null, 1, null, null];
+    }
+    this.tick(0);
+  }
+
+  private settle(a: Actor): void {
+    [a.x, a.y, a.tilt, a.scale, a.alpha, a.journey, a.sliding] = [a.toX, a.toY, a.toTilt, 1, 1, null, null];
+    if (a.card) a.card = card(a.card.fan, a.x, a.y);
+    if (a.z >= 1e4 && a.z < 1e6) a.z += a.top - 1e4;
+  }
+
+  /** Works out what the finger, or failing that the pointer or the keyboard, does to every card: the one under it lifts and leans away, and those
+   * beside it in the same fan make room, each less than the one before. */
+  private aim(): void {
+    const cards = [...this.actors.values()].filter((a) => a.card && !a.leaving);
+    if (!cards.length) return;
+    const free = this.move && !cards.some((a) => a.held);
+    const finger = free ? this.finger : null;
+    const on = free ? cards.find((a) => a.next.id === (finger?.id ?? this.hover)) : undefined;
+    const row = on?.card!.fan ? cards.filter((a) => a.card!.fan === on.card!.fan && Math.abs(a.toY - on.toY) < on.next.h * 0.4).sort((a, b) => a.toX - b.toX) : on ? [on] : [];
+    for (const a of cards) {
+      const c = a.card!;
+      const i = on ? row.indexOf(a) - row.indexOf(on) : 0;
+      const near = on && row.includes(a) ? beside(i) : 0;
+      a.pointed = a === on && a.next.moveIndex !== undefined;
+      if (!a.held) a.liftTo = this.raised(a);
+      const half = a.next.w / 2;
+      // Never pushed off the table.
+      const aside = i && near ? (Math.sign(i) * half * 0.32) / Math.abs(i) : 0;
+      c.to.part = Math.max(Math.min(0, half - a.toX), Math.min(Math.max(0, this.width - half - a.toX), aside));
+      if (!Number.isFinite(c.to.part)) c.to.part = 0;
+      c.to.press = finger?.down && a === on ? PRESSED : 1;
+      c.to.light = finger ? near : 0;
+      [c.to.x, c.to.y] = [0, 0];
+      if (!finger || !on || !near) continue;
+      const [u, v] = [(finger.x - on.x) / (on.next.w / 2), (finger.y - on.y + on.up) / (on.next.h / 2)].map((n) => Math.max(-1, Math.min(1, n)));
+      [c.to.x, c.to.y] = [-v * UNDER * near, u * UNDER * near];
+      c.at = { x: Math.max(-1.6, Math.min(1.6, (finger.x - a.x) / half)), y: v };
+    }
+  }
+
+  private raised(a: Actor): number {
+    const raise = a.next.raise ?? LIFT;
+    return a.next.selected && !a.down ? raise : a.pointed ? raise / 2 : 0;
+  }
+
+  /** Sends a card on its way, with the speed the hand gave it or the speed it already has. */
+  private launch(a: Actor, mine = false): void {
+    const c = a.card!;
+    const [dx, dy] = [a.toX - a.x, a.toY - a.y];
+    const speed = Math.hypot(c.x.v, c.y.v);
+    c.x = { x: a.x, v: carried(c.x.v, dx, GLIDE) };
+    c.y = { x: a.y, v: carried(c.y.v, dy, GLIDE) };
+    // Back among the cards in a hand, it makes no sound.
+    c.hard = c.fan && !mine ? null : Math.min(1, Math.max(speed / 1800, Math.hypot(dx, dy) / 1100));
+    c.mine = mine;
+    c.landed = null;
+  }
+
   sync(scene: Scene, prev: Scene | null, o: SyncOptions): void {
     // A phone turned round is a new layout, not a play: nothing travels.
     const size = `${scene.width}x${scene.height}`;
     if (this.size !== size) this.actors.clear();
     const first = this.actors.size === 0;
     this.size = size;
+    [this.move, this.hover, this.width] = [o.move, o.hover, scene.width];
+    const away: Actor[] = [];
+    const heard = this.landings.length;
     // Motion turned off part way: everything is where it was going.
     if (!o.move) this.quake = null;
     if (!o.move)
       for (const [id, a] of this.actors) {
         if (a.leaving) this.actors.delete(id);
-        else if (a.journey) [a.x, a.y, a.tilt, a.scale, a.alpha, a.journey] = [a.toX, a.toY, a.toTilt, 1, 1, null];
+        else if (a.journey) this.settle(a);
       }
     const at = (id: string | undefined) => {
       if (id === undefined) return null;
@@ -160,24 +340,35 @@ export class Motion {
         [this.put, this.laid] = [{ id, kind: item.kind, x, y }, mine];
       }
       if (!a || a.leaving) {
-        a = { id, item, next: item, x, y, toX: x, toY: y, tilt, toTilt: tilt, scale: 1, turn: 1, up: 0, lift: 0, liftTo: 0, alpha: 1, z: order, pointed: false, journey: null, turning: null, rolling: null, sliding: null, tracked: '', leaving: false, top: 0, printed: false };
+        a = { id, item, next: item, x, y, toX: x, toY: y, tilt, toTilt: tilt, scale: 1, turn: 1, up: 0, lift: 0, liftSpeed: 0, liftTo: 0, card: null, held: false, down: false, refused: null, alpha: 1, z: order, pointed: false, journey: null, turning: null, rolling: null, sliding: null, tracked: '', leaving: false, top: 0, printed: false };
         this.actors.set(id, a);
+        const fan = o.card?.(item) ?? null;
+        if (fan !== null) a.card = card(fan, x, y);
         const from = at(item.from);
         if (id === this.next) this.next = '';
         else if (o.move && from) {
           [a.x, a.y] = [from.x, from.y];
           a.journey = { ...from, tilt: 0, scale: 0.7, alpha: 0, age: 0, wait: dealt++ * DEAL_GAP, ms: TRAVEL, arc: 26 };
           a.alpha = 0;
+          if (a.card) {
+            this.launch(a);
+            away.push(a);
+            if (o.reverse) [a.item, a.turning] = [o.reverse(item), -a.journey.wait];
+          }
         } else if (o.move && !first && o.height(item) > 0) {
           a.journey = { x, y, tilt, scale: 1.3, alpha: 0, age: 0, wait: 0, ms: 280, arc: 16 };
           a.alpha = 0;
-        }
+          if (a.card) this.launch(a), away.push(a);
+        } else if (!o.move && !first && a.card && !a.card.fan) this.land(a, 0.3);
         if (o.move && !first && item.rolled) a.rolling = rollOf(item, 0);
       } else {
         const turned = o.move && item.side !== undefined && a.next.side !== undefined && item.side !== a.next.side;
         const grew = a.next.w / item.w;
         if (o.move && item.rolled && item.rolled !== a.next.rolled) a.rolling = rollOf(item, a.next.face ?? 0);
         a.next = item;
+        const fan = o.card?.(item) ?? null;
+        if (fan === null) a.card = null;
+        else (a.card ??= card(fan, a.x, a.y)).fan = fan;
         if (turned) a.turning = 0;
         else if (a.turning === null) a.item = item;
         const resting = Math.abs(a.toX - x) < 0.5 && Math.abs(a.toY - y) < 0.5 && Math.abs(grew - 1) < 0.01 && a.toTilt === tilt;
@@ -188,7 +379,11 @@ export class Motion {
           if (o.move) {
             const far = Math.hypot(x - a.x, y - a.y);
             a.journey = { x: a.x, y: a.y, tilt: a.tilt, scale: a.scale * grew, alpha: a.alpha, age: 0, wait: 0, ms: Math.min(520, TRAVEL * (0.55 + far / 700)), arc: Math.min(34, far / 9) };
+            // Let go by hand, it keeps the speed the hand had. The rules answering finds it at rest, so it lands once.
+            if (a.card) this.launch(a, Boolean(mine?.down)), away.push(a);
           } else {
+            if (a.card) a.card.mine = Boolean(mine?.down);
+            if (a.card && (a.card.mine || (!a.card.fan && !mine))) this.land(a, 0.3);
             [a.x, a.y, a.tilt, a.scale, a.alpha] = [x, y, tilt, 1, 1];
             a.journey = null;
           }
@@ -209,16 +404,17 @@ export class Motion {
         a.journey = null;
         // Not at rest, so letting go starts a journey home or on to the new place.
         a.toX = Number.POSITIVE_INFINITY;
+        if (a.card) [a.card.x, a.card.y] = [{ x: a.x, v: held.vx ?? 0 }, { x: a.y, v: held.vy ?? 0 }];
       }
+      [a.held, a.down] = [held !== null, Boolean(mine?.down)];
       a.printed = o.height(item) === 0;
       a.pointed = o.hover === item.id && item.moveIndex !== undefined;
-      const raise = item.raise ?? LIFT;
-      a.liftTo = held ? (held.up ?? 30) : item.selected && !mine?.down ? raise : a.pointed ? raise / 2 : 0;
+      a.liftTo = held ? (held.up ?? 30) : this.raised(a);
       // The hand has already eased it up.
-      if (held?.up !== undefined) a.lift = a.liftTo;
+      if (held?.up !== undefined || !o.move) [a.lift, a.liftSpeed] = [a.liftTo, 0];
       if (!o.move) {
-        a.lift = a.liftTo;
-        a.turning = a.rolling = a.sliding = null;
+        a.turning = a.rolling = a.sliding = a.refused = null;
+        if (a.card) a.card = card(a.card.fan, a.x, a.y);
         a.turn = 1;
         a.item = item;
       }
@@ -239,7 +435,14 @@ export class Motion {
       [a.toX, a.toY] = to ? [to.x, to.y] : [a.x, a.y];
       a.journey = { x: a.x, y: a.y, tilt: a.tilt, scale: a.scale, alpha: a.alpha, age: 0, wait: 0, ms: to ? 460 : 170, arc: to ? 22 : 0 };
     }
+    if (away.length > VOLLEY) for (const a of away) if (!a.card!.mine) a.card!.hard = null;
+    if (this.landings.length - heard > VOLLEY) this.landings.push(...this.landings.splice(heard).filter((l) => l.mine));
+    this.aim();
     this.tick(0);
+  }
+
+  private land(a: Actor, hard: number): void {
+    this.landings.push({ id: a.next.id, x: a.toX, hard, mine: a.card!.mine });
   }
 
   /** A stone from your heap is a stone on the board once it lies there: the same piece, so it is not dealt in again. */
@@ -269,22 +472,37 @@ export class Motion {
       const j = a.journey;
       if (j) {
         j.age += ms;
-        const p = clamp((j.age - j.wait) / j.ms);
+        const c = a.leaving ? null : a.card;
+        // Where time alone says a glide has got to: a card thrown hard is ahead of it.
+        const p = c ? come(GLIDE, j.age - j.wait) : clamp((j.age - j.wait) / j.ms);
         const e = a.leaving ? smooth(p) : out(p);
-        a.x = j.x + (a.toX - j.x) * e;
-        a.y = j.y + (a.toY - j.y) * e;
-        a.tilt = j.tilt + (a.toTilt - j.tilt) * e;
-        a.scale = a.leaving ? j.scale + (0.45 - j.scale) * e : j.scale + (1 - j.scale) * settle(p);
+        let gliding = false;
+        if (c) {
+          const dt = Math.min(ms, Math.max(0, j.age - j.wait));
+          const [x, y] = [spring(c.x, a.toX, GLIDE, dt, 0.3), spring(c.y, a.toY, GLIDE, dt, 0.3)];
+          gliding = x || y || p < 0.995;
+          [a.x, a.y] = [c.x.x, c.y.x];
+        } else {
+          a.x = j.x + (a.toX - j.x) * e;
+          a.y = j.y + (a.toY - j.y) * e;
+        }
+        a.tilt = j.tilt + (a.toTilt - j.tilt) * (c ? p : e);
+        a.scale = c ? j.scale + (1 - j.scale) * p : a.leaving ? j.scale + (0.45 - j.scale) * e : j.scale + (1 - j.scale) * settle(p);
         a.alpha = a.leaving ? j.alpha * (1 - clamp(p * 3 - 2)) : j.alpha + (1 - j.alpha) * clamp(p * 3);
-        arc = p < 1 ? Math.sin(Math.PI * p) * j.arc : 0;
-        if (p >= 1) {
+        // A card hangs, then comes down flat: highest two thirds of the way, and on the felt before it has stopped sliding.
+        arc = c && p < TOUCH ? Math.sin(Math.PI * (p / TOUCH) ** 2) * j.arc : !c && p < 1 ? Math.sin(Math.PI * p) * j.arc : 0;
+        if (c && p >= TOUCH && c.hard !== null) {
+          this.land(a, c.hard);
+          [c.hard, c.landed] = [null, 0];
+        }
+        if (c ? !gliding : p >= 1) {
           if (a.leaving) {
             this.actors.delete(id);
             continue;
           }
           a.journey = null;
           if (a.z >= 1e4 && a.z < 1e6) a.z += a.top - 1e4;
-          [a.scale, a.alpha] = [1, 1];
+          [a.scale, a.alpha, a.tilt] = [1, 1, a.toTilt];
         } else this.busy = true;
       }
       if (a.sliding) {
@@ -298,7 +516,7 @@ export class Motion {
       }
       if (a.turning !== null) {
         a.turning += ms;
-        const p = clamp(a.turning / TURN);
+        const p = a.card ? smooth(clamp(a.turning / LAND_MS)) : clamp(a.turning / TURN);
         a.turn = Math.abs(Math.cos(p * Math.PI));
         if (p >= 0.5) a.item = a.next;
         if (p >= 1) [a.turning, a.turn] = [null, 1];
@@ -309,10 +527,25 @@ export class Motion {
         if (a.rolling.age >= a.rolling.ms) a.rolling = null;
         else this.busy = true;
       }
-      a.lift += (a.liftTo - a.lift) * Math.min(1, ms / 70);
-      if (Math.abs(a.liftTo - a.lift) < 0.2) a.lift = a.liftTo;
-      else this.busy = true;
+      const lift = { x: a.lift, v: a.liftSpeed };
+      if (spring(lift, a.liftTo, RAISE, ms, 0.2)) this.busy = true;
+      [a.lift, a.liftSpeed] = [lift.x, lift.v];
       a.up = a.lift + arc;
+      if (a.refused !== null) {
+        if ((a.refused += ms) >= REFUSE_MS) a.refused = null;
+        else this.busy = true;
+      }
+      const c = a.card;
+      if (!c) continue;
+      if (c.landed !== null) {
+        if ((c.landed += ms) >= BUMP_MS) c.landed = null;
+        else this.busy = true;
+      }
+      // Carried or flying, it leans the way it goes, as if the air held it back.
+      const gone = a.held || (a.journey && !a.leaving);
+      const [leanX, leanY] = gone && this.move ? [capped(-c.y.v * DRAG), capped(c.x.v * DRAG)] : [c.to.x, c.to.y];
+      const moving = [spring(c.leanX, leanX, EASE, ms), spring(c.leanY, leanY, EASE, ms), spring(c.part, c.to.part, EASE, ms), spring(c.press, c.to.press, PRESS, ms, 0.0005), spring(c.light, c.to.light, EASE, ms, 0.004)];
+      if (moving.includes(true)) this.busy = true;
     }
   }
 }

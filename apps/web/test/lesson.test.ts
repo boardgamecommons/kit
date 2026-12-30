@@ -84,7 +84,7 @@ if (part('keyboard')) for (const name of Object.keys(PRESSES))
           const point = lessonOf(name).steps[n - 1].point ?? [];
           if (point.length) await page.frameLocator('iframe[data-testid=game-frame]').locator('[data-point]').first().waitFor({ state: 'attached' });
         });
-        assert.equal(await page.getByTestId('lesson-play').getAttribute('href'), `/g/${linkToken}`, 'it ends by offering a real game');
+        assert.equal(await page.getByTestId('lesson-play').getAttribute('href'), `/g/${linkToken}?local`, 'it ends by offering a real game');
         assert.equal(await page.getByTestId('post-game-summary').count(), 0);
         await page.goto(`${stack.shellUrl}/queue`);
         await page.getByRole('heading').first().waitFor();
@@ -105,18 +105,39 @@ if (part('progress')) test('a lesson keeps its place, refuses other moves with a
       const page = await ctx.newPage();
       await page.goto(`${stack.shellUrl}/g/${linkToken}/learn`);
       await onStep(page, 1);
-      assert.equal(await page.getByTestId('lesson-skip').getAttribute('href'), `/g/${linkToken}`);
+      assert.equal(await page.getByTestId('lesson-skip').getAttribute('href'), `/g/${linkToken}?local`);
       await page.getByTestId('lesson-next').click();
       await onStep(page, 2);
 
+      const course = page.url();
+      await page.goto(`${stack.shellUrl}/g/${linkToken}?local`);
+      await page.getByTestId('try-link').click();
+      await onStep(page, 2);
+      assert.notEqual(page.url(), course);
+      await page.getByRole('progressbar', { name: 'Step 1 of 2' }).waitFor();
+      const board = page.frameLocator('iframe[data-testid=game-frame]');
+      const cell = (at: string) => board.locator(`[data-item="cell:${at}"]`);
+      const selectCell = async (at: string) => {
+        await cell(at).press('Enter');
+        // Enter confirms only after the board has received the selection back from the shell.
+        await board.locator(`[data-item="cell:${at}"][aria-pressed=true]`).waitFor();
+        await page.locator('[data-testid=confirm-move]:enabled').waitFor();
+      };
+      await selectCell('3,3');
+      await cell('3,3').press('Enter');
+      await page.getByTestId('lesson-play').waitFor();
+      await page.getByRole('progressbar', { name: 'Step 2 of 2' }).waitFor();
+      await page.getByRole('link', { name: 'Full lesson' }).click();
+      await onStep(page, 2);
+      assert.equal(page.url(), course);
+
       // Legal, but not what is being taught; then not legal at all.
-      const cell = (at: string) => page.frameLocator('iframe[data-testid=game-frame]').locator(`[data-item="cell:${at}"]`);
-      await cell('0,0').press('Enter');
+      await selectCell('0,0');
       await cell('0,0').press('Enter');
       await page.getByTestId('message').waitFor();
       assert.equal(await panel(page).getAttribute('data-step'), '2');
       await page.getByTestId('lesson-show').click();
-      await cell('3,3').press('Enter');
+      await selectCell('3,3');
       // The answer to a move comes with it: a lesson has no pause before the other player's move, as a table with bots has.
       await page.evaluate(() => {
         const view = document.querySelector('[data-testid=seat-view]')!;
@@ -136,13 +157,44 @@ if (part('progress')) test('a lesson keeps its place, refuses other moves with a
       // The link opens it where it was, with the host gone.
       await waitKept(page);
       await ctx.route((url) => url.origin === new URL(stack.sandboxUrl).origin || url.pathname.startsWith('/api/'), (route) => route.abort('internetdisconnected'));
-      await page.goto(`${stack.shellUrl}/g/${linkToken}/learn`);
-      await onStep(page, 3);
-      // `Show me` counts even when it is pressed before the board is there to take the keyboard.
-      await page.waitForFunction(() => document.activeElement?.getAttribute('data-testid') === 'lesson-show');
-      await page.keyboard.press('Enter');
-      await page.locator('[data-testid=game-holder]:not([data-loading])').waitFor();
-      for (let k = 0; (await held(page)) === null; k++) await (assert.ok(k < 100, 'the keyboard never reached the board'), page.waitForTimeout(50));
+      const resume = async () => {
+        await page.goto(`${stack.shellUrl}/g/${linkToken}/learn`);
+        await onStep(page, 3);
+        await page.waitForFunction(() => document.activeElement?.getAttribute('data-testid') === 'lesson-show');
+        await page.keyboard.press('Enter');
+        await page.locator('[data-testid=game-holder]:not([data-loading])').waitFor();
+        await page.frameLocator('iframe[data-testid=game-frame]').locator('[data-item="cell:5,2"]:focus').waitFor({ timeout: 5000 });
+        assert.equal(await held(page), 'cell:5,2');
+      };
+      await resume();
+
+      // The player can press Enter before the first board. In another renderer, the board can receive focus later still.
+      await page.addInitScript(() => {
+        if (window !== top) return;
+        const order: string[] = [];
+        Object.assign(window, { order });
+        const focus = HTMLIFrameElement.prototype.focus;
+        HTMLIFrameElement.prototype.focus = function () {
+          if (this.dataset.testid !== 'game-frame') return focus.call(this);
+          requestAnimationFrame(() => {
+            order.push('board');
+            focus.call(this);
+          });
+        };
+        const post = MessagePort.prototype.postMessage;
+        const released = new Promise<void>((done) => addEventListener('keyup', () => done(), { once: true }));
+        MessagePort.prototype.postMessage = function (this: MessagePort, m: { t?: string; focus?: boolean }, ...rest: never[]) {
+          if (m?.t === 'frame') {
+            order.push('frame');
+            void released.then(() => post.call(this, m, ...rest));
+          } else {
+            if (m?.t === 'point' && m.focus) order.push('item');
+            post.call(this, m, ...rest);
+          }
+        } as typeof post;
+      });
+      await resume();
+      assert.deepEqual(await page.evaluate(() => (window as any).order), ['frame', 'board', 'item']);
     } finally {
       await b.close();
     }
@@ -172,6 +224,7 @@ if (part('progress')) test("a game's page offers its lesson, and a game without 
       assert.equal(await page.getByTestId('learn-link').count(), 0);
       answer();
       assert.equal(await page.getByTestId('learn-link').getAttribute('href'), `/g/${linkToken}/learn`);
+      assert.equal(await page.getByTestId('try-link').getAttribute('href'), `/g/${linkToken}/learn?turn=1`);
       assert.deepEqual(await bots.boundingBox(), before);
       await page.goto(`${stack.shellUrl}/g/${bare.linkToken}/learn`);
       await page.getByTestId('learn').getByText('has no lesson yet').waitFor();

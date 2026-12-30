@@ -1,6 +1,7 @@
 // The Board Game Commons rules contract (PRD C-1) and the wire protocol between client and room.
 // Game code is pure: no I/O, no clocks, no Math.random. The kernel owns seats, seeds and views.
 
+import type { PhysicalIntent } from './actions.ts';
 import type { FigureId } from './figures.ts';
 
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
@@ -14,12 +15,15 @@ export interface GameEvent {
   type: string;
   /** Optional plain-text log entry, following the mover's name. */
   summary?: string;
+  /** Inherits this event’s visibility. */
+  intents?: PhysicalIntent[];
   /** Seats allowed to see this event. Omitted means everyone, spectators and replays included. */
   visibleTo?: SeatId[];
   [key: string]: Json | undefined;
 }
 
 export interface Rng {
+  rngFor?(purpose: string): Rng;
   /** Uniform in [0, 1). */
   next(): number;
   /** Uniform integer in [0, n). */
@@ -56,7 +60,7 @@ export interface SetupCtx {
 }
 
 export type MoveResult<S> =
-  | { ok: true; state: S; events: GameEvent[]; /** true when the move revealed hidden information */ reveal?: boolean }
+  | { ok: true; state: S; events: GameEvent[]; /** true when the move revealed hidden information */ reveal?: boolean; revealsHiddenInfo?: boolean }
   | { ok: false; /** plain-text reason a player can read (T-4) */ error: string };
 
 export interface Outcome {
@@ -110,6 +114,8 @@ export interface Game<S extends Json = Json, M extends Json = Json, V extends Js
   applyMove(state: S, seat: SeatId, move: M, rng: Rng): MoveResult<S>;
   /** What `seat` may see; `null` is a spectator. Called on every outbound payload. */
   projectView(state: S, seat: SeatId | null): V;
+  /** Assert in fuzz that unseen changes cannot influence this bot. */
+  fairBot?: boolean;
   computeBotMove(state: S, seat: SeatId, rng: Rng, difficulty?: BotDifficulty): M;
   /** The state after `seat` leaves for good (a bot takes over or the seat is skipped). */
   handleAbandon(state: S, seat: SeatId): S;
@@ -136,6 +142,7 @@ export interface LogEntry {
   move: Json;
   events: GameEvent[];
   reveal: boolean;
+  revealsHiddenInfo?: boolean;
   /** The rules used the kernel's `rng` for this move, so undo can't cross it. Absent on a move that didn't, and on one from an older Kit. */
   drew?: true;
   /** Client-chosen id, so a resent move after a reconnect is applied once (T-5). */

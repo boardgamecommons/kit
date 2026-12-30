@@ -20,11 +20,12 @@ const KIT = ['core', 'tabletop', 'sandbox', 'runtime', 'cli', 'presentation', 's
 const dirOf = (k: (typeof KIT)[number]) => join(root, k === 'shell' ? 'apps/web' : `packages/${k}`);
 // Entry points per package (src-relative); each becomes dist/<name>.js. An empty list ships src/ as it is.
 const ENTRIES: Record<(typeof KIT)[number], string[]> = {
-  core: ['index.ts', 'room.ts'], tabletop: ['index.ts'], sandbox: ['index.ts', 'worker.ts'], runtime: ['stack.ts'], cli: ['main.ts'], presentation: [], shell: [], host: [],
+  core: ['index.ts', 'room.ts'], tabletop: ['index.ts', 'physics/index.ts'], sandbox: ['index.ts', 'worker.ts'], runtime: ['stack.ts'], cli: ['main.ts'], presentation: [], shell: [], host: [],
 };
 // Folders copied as-is beside dist/: what the code reads by path at run time.
 // Subpaths served from the shipped src/ for a Worker bundler (host imports these; Node can't run them as TS).
 const SOURCE_EXPORTS: Partial<Record<(typeof KIT)[number], Record<string, string | { types: string; default: string }>>> = {
+  tabletop: { './physics': { types: './dist/physics/index.d.ts', default: './dist/physics/index.js' } },
   core: { './room': { types: './dist/room.d.ts', default: './dist/room.js' } }, // compiled: the sandbox imports it in Node too
   sandbox: { './realm': './src/realm.ts' },
   runtime: { './api': './src/api.ts', './catalog': './src/catalog.ts', './health': './src/health.ts', './limits': './src/limits.ts', './local': './src/local.ts', './log': './src/log.ts', './players': './src/players.ts', './push': './src/push.ts', './quick-match': './src/quick-match.ts', './retention': './src/retention.ts', './room': './src/worker/index.ts', './security': './src/security.ts' },
@@ -54,6 +55,7 @@ const installed = (dep: string) => json(join(root, 'node_modules', dep, 'package
 const pinDeps = (deps?: Record<string, string>) =>
   deps && Object.fromEntries(Object.entries(deps).map(([d, r]) => [d, d.startsWith('@boardgamecommons/') ? version : r === '*' ? `^${installed(d)}` : r]));
 const extraMeta = (p: Record<string, any>) => ({
+  license: 'Apache-2.0',
   ...(p.sideEffects !== undefined ? { sideEffects: p.sideEffects } : {}),
   ...(p.optionalDependencies ? { optionalDependencies: pinDeps(p.optionalDependencies) } : {}),
   ...(p.peerDependencies ? { peerDependencies: pinDeps(p.peerDependencies) } : {}),
@@ -95,10 +97,13 @@ for (const k of KIT) {
   await build({
     entryPoints: ENTRIES[k].map((e) => join(src, 'src', e)),
     outdir: join(stage, 'dist'),
+    // The kernel and room entry points share one copy of the rules and undo cache.
+    splitting: k === 'core',
     bundle: true, minify: true, packages: 'external', platform: 'node', format: 'esm', target: 'node26', logLevel: 'warning',
   });
-  for (const f of walk(join(dts, 'packages', k, 'src'))) {
-    const to = join(stage, 'dist', f.slice(join(dts, 'packages', k, 'src').length));
+  const declarations = join(dts, 'packages', k, 'src');
+  for (const f of walk(declarations)) {
+    const to = join(stage, 'dist', f.slice(declarations.length));
     mkdirSync(resolve(to, '..'), { recursive: true });
     writeFileSync(to, readFileSync(f, 'utf8').replace(/(from\s+['"]\.{1,2}\/[^'"]+)\.ts(['"])/g, '$1.js$2'));
   }

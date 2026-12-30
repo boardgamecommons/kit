@@ -12,8 +12,9 @@ const inKit = existsSync(join(repo, 'packages/games'));
 const sdk: Record<string, string> = {
   '@boardgamecommons/core': import.meta.resolve('@boardgamecommons/core'),
   '@boardgamecommons/tabletop': import.meta.resolve('@boardgamecommons/tabletop'),
+  '@boardgamecommons/tabletop/physics': import.meta.resolve('@boardgamecommons/tabletop/physics'),
 };
-// The two Kit imports resolve to the copies this CLI uses (the workspace, or its npm install), as `push` does.
+// The Kit imports resolve to the copies this CLI uses (the workspace, or its npm install), as `push` does.
 registerHooks({ resolve: (specifier, context, next) => (sdk[specifier] ? { url: sdk[specifier], shortCircuit: true } : next(specifier, context)) });
 
 /** The folder a game argument names. */

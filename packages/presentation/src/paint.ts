@@ -55,6 +55,11 @@ export interface TableArt<S extends Scene> {
   cut?(item: S['items'][number]): boolean;
   /** Traces an item's outline from (0, 0), for lighting it up in a preview. Default: its box, so neighbours on a grid join without a seam. */
   edge?(g: G, item: S['items'][number]): void;
+  /** For a piece that handles like a card: the name of the fan it is held in, or '' when it lies by itself, and null for any other piece. A card
+   * leans under a finger, catches the light, makes room in its fan, keeps the speed it is thrown with and lands with a slap. */
+  card?(item: S['items'][number]): string | null;
+  /** The same card with its back up, for one that turns over on its way from another piece, such as a seat. */
+  reverse?(item: S['items'][number]): S['items'][number];
   /** Celebrate what changed between two frames. */
   moments?(next: S, prev: S, fx: Fx): void;
 }

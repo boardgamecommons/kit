@@ -158,9 +158,12 @@ for (const [kind, start] of Object.entries(HOSTS)) {
         player.say({ t: 'move', move: { kind: 'ok' } });
         assert.equal((await player.next('frame')).frame.seq, i);
       }
+      const safe = 'The game’s rules failed. Try again.';
       for (const move of ['refuse', 'throw']) {
         player.say({ t: 'move', move: { kind: move } });
-        assert.match((await player.next('error')).error, /lantern-\d+-moth/, `the player is told of the ${move}`);
+        const error = (await player.next('error')).error;
+        if (move === 'refuse') assert.match(error, /lantern-\d+-moth/, 'the mover gets the returned refusal');
+        else assert.equal(error, safe, 'a thrown exception stays private');
       }
       player.say({ t: 'move', move: { kind: keep('a-made-up-move', 'a move') } });
       await player.next('error');
@@ -194,12 +197,13 @@ for (const [kind, start] of Object.entries(HOSTS)) {
 
       // The rules now fail at everything that shows the table, after the move is saved: at the socket, and at each call.
       back.say({ t: 'move', move: { kind: 'blind' } });
-      assert.match((await back.next('error')).error, /lantern-\d+-moth/);
+      assert.equal((await back.next('error')).error, safe);
       back.say({ t: 'sync' });
-      await back.next('error');
+      assert.equal((await back.next('error')).error, safe);
       const blind = await open(peregrine.body.token);
-      await blind.next('error');
-      assert.equal((await call('GET', `tables/${tableId}/public-frame`)).status, 422);
+      assert.equal((await blind.next('error')).error, safe);
+      const frame = await call('GET', `tables/${tableId}/public-frame`);
+      assert.deepEqual([frame.status, frame.body.error], [422, safe]);
       const vote = await call('POST', `tables/${tableId}/ballot`, { key: 'k', votes: [{ token: ondine.body.token, choice: 0 }] });
       assert.ok(vote.status >= 400 && vote.status < 500, String(vote.status));
       const left = await call('POST', `tables/${tableId}/leave`, { token: peregrine.body.token });

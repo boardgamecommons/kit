@@ -13,6 +13,9 @@ export interface Held {
   /** Its size against the item's own. */
   scale?: number;
   up?: number;
+  /** How fast it is carried, in scene units a second. Let go, a card keeps it. */
+  vx?: number;
+  vy?: number;
   /** It has been put down here, by its middle, and waits for the rules' answer. */
   down?: { x: number; y: number };
 }
@@ -119,7 +122,7 @@ export class Hand {
     const g = this.grasp;
     if (g) {
       const at = middle(g.item);
-      this.shown = { id: g.item.id, dx: g.px - at.x, dy: g.py - at.y, tilt: g.tilt, scale: g.scale, up: g.up };
+      this.shown = { id: g.item.id, dx: g.px - at.x, dy: g.py - at.y, tilt: g.tilt, scale: g.scale, up: g.up, vx: g.vx, vy: g.vy };
     } else this.shown = this.put;
     for (const f of this.heard) f();
   }

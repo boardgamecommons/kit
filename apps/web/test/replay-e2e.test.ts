@@ -197,6 +197,19 @@ test('finished Hearts match supports sandboxed visual replay, ReplayBar keyboard
       assert.equal(sameIframe, true, 'exiting replay must preserve the existing game iframe without reloading');
       assert.deepEqual(workerRequests, [], `browser must not request replay-worker or rules.js: ${workerRequests.join(', ')}`);
       assert.deepEqual(pageErrors, [], `unexpected page errors: ${pageErrors.join('; ')}`);
+      await page.unroute('**/replay/frame?*');
+      const original = await (await fetch(`${stack.apiUrl}/api/v1/tables/${tableId}/replay`)).text();
+      await page.getByTestId('watch-replay').click();
+      await page.getByTestId('replay-scrubber').fill('7');
+      await page.locator('[data-testid=replay-counter]:not([data-seeking])').waitFor();
+      await page.locator('button.drawer-toggle').click();
+      await page.setViewportSize({ width: 390, height: 844 });
+      const bar = page.getByTestId('replay-bar');
+      assert.ok(await bar.evaluate(el => el.scrollWidth <= el.clientWidth + 1));
+      await page.getByTestId('replay-branch').click();
+      await page.waitForURL(/\/t\/local-[a-f0-9]+$/);
+      await page.locator('[data-testid=seat-view][data-seq="0"]').waitFor();
+      assert.equal(await (await fetch(`${stack.apiUrl}/api/v1/tables/${tableId}/replay`)).text(), original);
       await ctx.close();
     } finally {
       await b.close();

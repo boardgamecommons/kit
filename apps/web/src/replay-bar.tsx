@@ -1,9 +1,14 @@
 // Compact bottom ReplayBar for visual post-match replay scrubbing and playback.
 // Follows DESIGN.md tokens (--bgc-*) with 44px touch targets and WCAG AA contrast.
+import { LessonStudio } from './lesson-studio.tsx';
+
 export const REPLAY_SPEEDS = [0.5, 1, 2] as const;
 export type ReplaySpeed = (typeof REPLAY_SPEEDS)[number];
 
 export interface ReplayBarProps {
+  onBranch?: () => void;
+  practiceTable?: string;
+  onPause: () => void;
   moveIndex: number;
   totalMoves: number;
   /** What the table changed from the game's defaults, in words. */
@@ -23,6 +28,9 @@ export interface ReplayBarProps {
 }
 
 export function ReplayBar({
+  onBranch,
+  practiceTable,
+  onPause,
   moveIndex,
   totalMoves,
   options,
@@ -43,6 +51,17 @@ export function ReplayBar({
   const atEnd = moveIndex >= totalMoves;
   const noMoves = totalMoves <= 0;
 
+  function step(id: string, label: string, key: string, onClick: () => void, disabled: boolean, path: string) {
+    return (
+      <button type="button" className="secondary replay-icon-btn" data-testid={`replay-${id}`}
+        aria-label={label} title={`${label} (${key})`} disabled={disabled || noMoves} onClick={onClick}>
+        <svg className="btn-icon" viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d={path} />
+        </svg>
+      </button>
+    );
+  }
+
   return (
     <div
       className="replay-bar"
@@ -52,33 +71,8 @@ export function ReplayBar({
       inert={inert}
     >
       <div className="replay-transport" role="group" aria-label="Playback transport">
-        <button
-          type="button"
-          className="secondary replay-icon-btn"
-          data-testid="replay-first"
-          aria-label="First move"
-          title="First move (Home)"
-          disabled={atStart || noMoves}
-          onClick={onFirst}
-        >
-          <svg className="btn-icon" viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M5 5v10" />
-            <path d="M14.5 5.5L9.5 10l5 4.5" />
-          </svg>
-        </button>
-        <button
-          type="button"
-          className="secondary replay-icon-btn"
-          data-testid="replay-prev"
-          aria-label="Step back"
-          title="Step back (Left arrow)"
-          disabled={atStart || noMoves}
-          onClick={onPrev}
-        >
-          <svg className="btn-icon" viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M12.5 5.5L7.5 10l5 4.5" />
-          </svg>
-        </button>
+        {step('first', 'First move', 'Home', onFirst, atStart, 'M5 5v10 M14.5 5.5L9.5 10l5 4.5')}
+        {step('prev', 'Step back', 'Left arrow', onPrev, atStart, 'M12.5 5.5L7.5 10l5 4.5')}
         <button
           type="button"
           className="primary replay-icon-btn replay-play-btn"
@@ -100,33 +94,8 @@ export function ReplayBar({
             </svg>
           )}
         </button>
-        <button
-          type="button"
-          className="secondary replay-icon-btn"
-          data-testid="replay-next"
-          aria-label="Step forward"
-          title="Step forward (Right arrow)"
-          disabled={atEnd || noMoves}
-          onClick={onNext}
-        >
-          <svg className="btn-icon" viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M7.5 5.5l5 4.5-5 4.5" />
-          </svg>
-        </button>
-        <button
-          type="button"
-          className="secondary replay-icon-btn"
-          data-testid="replay-last"
-          aria-label="Last move"
-          title="Last move (End)"
-          disabled={atEnd || noMoves}
-          onClick={onLast}
-        >
-          <svg className="btn-icon" viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M5.5 5.5l5 4.5-5 4.5" />
-            <path d="M15 5v10" />
-          </svg>
-        </button>
+        {step('next', 'Step forward', 'Right arrow', onNext, atEnd, 'M7.5 5.5l5 4.5-5 4.5')}
+        {step('last', 'Last move', 'End', onLast, atEnd, 'M5.5 5.5l5 4.5-5 4.5 M15 5v10')}
       </div>
 
       <div className="replay-timeline">
@@ -157,6 +126,8 @@ export function ReplayBar({
         {options && <span className="replay-options" data-testid="table-options">{options}</span>}
       </div>
 
+      {onBranch && <button type="button" className="secondary" data-testid="replay-branch" disabled={atEnd || seeking} onClick={onBranch}>Try from here</button>}
+      {practiceTable && <LessonStudio tableId={practiceTable} position={moveIndex} seeking={seeking} pause={onPause} />}
       <div className="replay-right">
         <div className="replay-speeds" role="group" aria-label="Playback speed">
           {REPLAY_SPEEDS.map((s) => (

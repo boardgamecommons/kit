@@ -35,6 +35,10 @@ The last step has no `moves`: the lesson ends there, and the learner is offered 
 
 ## Write it
 
+If the game has no `tutorial.json`, run `bgc tutorial draft <game folder>`. It uses the fewest seats, the default options
+and a fixed seed. It checks one opening move from the game's bot before it writes the file. It never replaces an existing file.
+Edit the draft to name the pieces on the table and explain what the move changes. Choose a different move if it teaches the goal better.
+
 1. List what a new player must know to finish a first game, and leave out the rest. Aim for 10 to 20 steps, half of them moves.
 2. Start with the goal, then have the learner play something by the second or third step.
 3. Find a seed that deals what you need to teach. Try seeds in a loop with `startMatch` and stop at the first that fits.
