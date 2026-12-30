@@ -1,13 +1,13 @@
 // The layer over the stage that shows the other players' hands, and turns this player's finger on the bare table into a gesture.
 // It is a picture only: hands never cover a target, and a screen reader hears a knock or a wave once and nothing for pointing.
-import type { SeatId } from '@boardgamecommons/core';
+import { SEAT_SHAPES, type SeatId } from '@boardgamecommons/core';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { feel } from '../feel.ts';
 import { perform } from '../figures/seats.ts';
 import { LiveAnnouncer, createLiveAnnouncerController } from '../live-announcer.ts';
 import { motionOff } from '../motion-setting.ts';
 import { actsFor } from './acts.ts';
-import { glove, paintHand, paintRipple } from './draw.ts';
+import { handColour } from './colour.ts';
 import { Gesture, HOLD_MS, SLOP } from './gesture.ts';
 import { Hands, KEEP_MS } from './hands.ts';
 import { rattle } from '../shake.ts';
@@ -87,7 +87,11 @@ export function HandsLayer(props: HandsLayerProps) {
     const g = el.getContext('2d')!;
     let frame = 0;
     let clean = true;
-    const draw = () => {
+    type Art = typeof import('./draw.ts');
+    let art: Art | undefined;
+    let loading = false;
+    let disposed = false;
+    const draw = ({ glove, paintHand, paintRipple }: Art) => {
       frame = 0;
       const { table, width, height, seats, contrast } = now.current;
       const box = el.getBoundingClientRect();
@@ -107,14 +111,29 @@ export function HandsLayer(props: HandsLayerProps) {
       el.dataset.hands = shown.map((s) => `${s.seat}:${s.pose}`).join(' ');
       if (hands.busy) wake.current();
     };
-    wake.current = () => void (frame ||= requestAnimationFrame(draw));
+    // Only tables showing a hand or ripple need the artwork. Input and announcements stay live.
+    wake.current = () => {
+      if (frame || loading || disposed) return;
+      const ready = art;
+      if (ready) {
+        frame = requestAnimationFrame(() => draw(ready));
+        return;
+      }
+      loading = true;
+      import('./draw.ts').then((module) => {
+        if (disposed) return;
+        art = module;
+        loading = false;
+        wake.current();
+      }, () => { loading = false; });
+    };
     const voice = createLiveAnnouncerController();
     voice.subscribe(setWords);
     const spoke = new Map<string, number>();
     const quake = (seat: SeatId, m: Extract<HandShown, { t: 'shake' }>) => {
-      const { seats, contrast, held } = now.current;
+      const { seats, held } = now.current;
       const [light, still, holding] = [rim.current!, motionOff(), held?.() ?? false];
-      const { main } = glove(seats.indexOf(seat), contrast);
+      const main = handColour(seats.indexOf(seat) % SEAT_SHAPES.length);
       light.style.boxShadow = `inset 0 0 0 4px ${main}, inset 0 0 36px ${main}`;
       light.animate({ opacity: still ? [1, 1] : [0, 1, 1, 0], offset: still ? [0, 1] : [0, 0.05, 0.5, 1] }, RIM_MS);
       el.dataset.shook = `${seat}:${still || holding ? 'still' : 'moved'}`;
@@ -170,6 +189,7 @@ export function HandsLayer(props: HandsLayerProps) {
       voice.announce(`${nameOf(seat)} ${said}`);
     });
     return () => {
+      disposed = true;
       quiet();
       voice.dispose();
       cancelAnimationFrame(frame);

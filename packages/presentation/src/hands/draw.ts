@@ -1,6 +1,6 @@
 // Paints another player's hand reaching in from their seat, in their seat's colour and with its shape on the cuff.
 import { SEAT_SHAPES } from '@boardgamecommons/core';
-import { token } from '../scene.ts';
+import { handColour } from './colour.ts';
 import type { HandPose, Ripple, ShownHand } from './hands.ts';
 import type { XY } from './touch.ts';
 
@@ -17,8 +17,7 @@ const light = (hex: string) => {
 /** A seat's glove. Its edge is always the far side of its colour, so it shows on a pale board and on a dark one. */
 export function glove(seatIndex: number, contrast: boolean): Glove {
   const i = seatIndex % SEAT_SHAPES.length;
-  const seat = token(`--bgc-seat-${i}`);
-  const main = /^#[0-9a-f]{6}$/i.test(seat) ? seat : '#7fb0ec';
+  const main = handColour(i);
   const pale = light(main) > 0.45;
   const edge = pale ? mix(main, '#000000', contrast ? 1 : 0.8) : mix(main, '#ffffff', contrast ? 1 : 0.85);
   return { main, light: contrast ? main : mix(main, '#ffffff', 0.45), deep: contrast ? main : mix(main, '#000000', 0.32), edge, ink: pale ? '#000000' : '#ffffff', shape: SEAT_SHAPES[i] };
