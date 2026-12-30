@@ -7,10 +7,10 @@ import { FRAME, recorder, type Film } from '#physics';
 import { DISC, rotate, TICKS, type Hit, type Spot } from '../src/physics.ts';
 
 /** How the disc about to go is aimed. `power` is 0 until the player has aimed at all. */
-export type Aim = Omit<Flick, 'kind'> & { seq: number };
+export type Aim = Omit<Flick, 'kind'> & { seq: number; raised?: boolean };
 
 export type Thing =
-  | (Item & { kind: 'disc'; owner: number; lies: 'pile' | 'line' | 'board' | 'hole' | 'aside' | 'ditch'; mark: 'ready' | 'last' | null })
+  | (Item & { kind: 'disc'; raised?: boolean; owner: number; lies: 'pile' | 'line' | 'board' | 'hole' | 'aside' | 'ditch'; mark: 'ready' | 'last' | null })
   | (Item & { kind: 'seat'; owner: number; active: boolean })
   | (Item & { kind: 'hole' });
 
@@ -72,7 +72,9 @@ export function slideOf(v: State): Slide | null {
       way.push([ms(Math.min((n + 1) * FRAME, film.ticks)), x, y]);
     }
   });
-  const slide = { film, result, after: tidy(before, result, face), ways, ms: ms(film.ticks) };
+  // Leave the last impact one frame to sound before the slide timers are cleared.
+  const duration = Math.max(ms(film.ticks), ms((film.sounds.at(-1)?.tick ?? 0) + FRAME));
+  const slide = { film, result, after: tidy(before, result, face), ways, ms: duration };
   slides.set(v.last, slide);
   return slide;
 }
@@ -161,7 +163,7 @@ export function model({ frame: f }: ToGame, narrow = false, local: string | null
   const cornerOf = (seat: string) => places[narrow ? order.indexOf(seat) : round(seat)];
 
   const things: Thing[] = [];
-  const disc = (id: string, owner: number, lies: (Thing & { kind: 'disc' })['lies'], at: Spot, more: Partial<Item> & { mark?: 'ready' | 'last' | null } = {}) =>
+  const disc = (id: string, owner: number, lies: (Thing & { kind: 'disc' })['lies'], at: Spot, more: Partial<Item> & { raised?: boolean; mark?: 'ready' | 'last' | null } = {}) =>
     things.push({ id, kind: 'disc' as const, x: at.x - size / 2, y: at.y - size / 2, w: size, h: size, label: '', stuff: 'stone', raise: 0, mark: null, owner, lies, ...more } as Thing);
 
   const hole = placeOf(board, { x: 0, y: 0 });
@@ -183,7 +185,7 @@ export function model({ frame: f }: ToGame, narrow = false, local: string | null
   for (const d of table.discs) {
     const to = moving ? rest.get(d.id)! : null;
     const target = room && d.side !== mine;
-    disc(d.id, d.side, sunk(d.id) ? 'hole' : 'board', placeOf(board, to ?? d), {
+    disc(d.id, d.side, sunk(d.id) ? 'hole' : 'board', sunk(d.id) ? hole : placeOf(board, to ?? d), {
       track: track(d.id),
       label: `${target ? 'Aim at ' : ''}${target ? 'the ' : ''}${whose(d)} disc ${RINGS[worth(d)]}`,
       ...(target ? { select: choose({ ...aim, angle: angleTo(aim.from, face, d), power: aim.power || STRONG }) } : {}),
@@ -194,12 +196,12 @@ export function model({ frame: f }: ToGame, narrow = false, local: string | null
   // The disc being flicked: on its line, or on its way.
   if (shot && !counting) {
     const to = rest.get(shot.id)!;
-    disc(shot.id, shot.side, sunk(shot.id) ? 'hole' : moving ? 'board' : 'line', placeOf(board, moving ? to : startSpot(shot.from, facing(v, shot.seat))), { track: track(shot.id) });
+    disc(shot.id, shot.side, sunk(shot.id) ? 'hole' : moving ? 'board' : 'line', sunk(shot.id) ? hole : placeOf(board, moving ? to : startSpot(shot.from, facing(v, shot.seat))), { track: track(shot.id) });
   } else if (room) {
     const move: Json = { kind: 'flick', from: aim.from, angle: aim.angle, power: aim.power };
     disc(`disc:${v.taken}`, mine, 'line', placeOf(board, startSpot(aim.from, face)), {
       label: aimed ? 'Flick your disc' : 'Take aim with your disc',
-      mark: 'ready',
+      mark: 'ready', raised: aim.raised,
       ...(aimed ? { move } : { select: choose({ ...aim, power: STRONG }) }),
     });
   }

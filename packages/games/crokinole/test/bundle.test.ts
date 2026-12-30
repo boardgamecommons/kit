@@ -17,5 +17,6 @@ test('Crokinole initial JS and CSS stay within the table budget with GPU effects
   }
   console.log('Crokinole initial JS + CSS gzip', bytes, 'bytes across', initial.size, 'files');
   const { a1 } = JSON.parse(readFileSync(new URL('../../../../scripts/size-perf.baseline.json', import.meta.url), 'utf8'));
+  assert.ok(bytes < 160_000, 'Keep Crokinole under 160 KB gzipped');
   assert.ok(bytes + a1.shellJsCssGzipBudgetBytes <= a1.tableJsCssGzipBudgetBytes);
 });

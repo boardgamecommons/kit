@@ -1,14 +1,14 @@
 {
   "id": "crokinole",
   "name": "Crokinole",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "rules": "src/index.ts",
   "ui": "ui/index.html",
   "ai": {
     "art": "none",
     "audio": "none",
     "text": "none",
-    "code": "none"
+    "code": "assisted"
   },
   "licence": "Apache-2.0",
   "assetLicences": [

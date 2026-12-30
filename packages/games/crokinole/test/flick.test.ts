@@ -25,6 +25,19 @@ test('a swipe from the disc plays once on Standard, Skip replay catches up and r
       const first = await seq();
       const disc = (await game.locator('[data-item="disc:0"]').boundingBox())!;
       const x = disc.x + disc.width / 2, y = disc.y + disc.height / 2;
+      // Slide along the arc, draw back, then return to the disc to cancel.
+      const place = game.getByRole('slider', { name: 'Place on your line' });
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x + 44, y - 4, { steps: 4 });
+      await game.locator('[data-slider="Place on your line"]:not([aria-valuenow="0"])').waitFor();
+      await page.mouse.move(x + 44, y + 42, { steps: 3 });
+      await game.locator('[data-testid=guide]').waitFor();
+      await page.mouse.move(x + 44, y - 4);
+      await page.mouse.up();
+      await game.locator('[data-slider="Place on your line"][aria-valuenow="0"]').waitFor();
+      assert.equal(await place.getAttribute('aria-valuenow'), '0');
+      assert.equal(await seq(), first);
       await page.mouse.move(x, y);
       await page.mouse.down();
       await page.mouse.move(x + 15, y - 120);
@@ -37,6 +50,7 @@ test('a swipe from the disc plays once on Standard, Skip replay catches up and r
       const strength = game.getByRole('slider', { name: 'Strength' });
       await strength.waitFor();
       assert.equal(await seq(), first + 2);
+      await game.locator('[data-asleep]').waitFor({ state: 'attached' });
       await page.emulateMedia({ reducedMotion: 'reduce' });
       await strength.press('Enter');
       await waitSeq(page, first + 4);
