@@ -311,3 +311,186 @@ test('log drawer immediately removes undone moves after an undo', async () => {
     }
   });
 });
+
+test('replay keyboard shortcuts respect drawer Tablist containment, scrollable move log, and mobile overlayDrawer modal isolation', async () => {
+  await withStack(async (stack) => {
+    const { linkToken } = await push(stack, `${root}/packages/games/hearts`);
+    const { tableId, joinUrl } = await createTable(stack, linkToken, 4, [0, 1, 2, 3]);
+    const logRes = await fetch(`${stack.apiUrl}/api/v1/tables/${tableId}/log`);
+    assert.equal(logRes.status, 200);
+    const { log } = (await logRes.json()) as { log: { seq: number; seat: string | null }[] };
+    assert.ok(log.length > 50, `expected >50 moves in Hearts match, got ${log.length}`);
+
+    const b = await browser();
+    try {
+      // 1. Desktop replay: drawer Tablist navigation and .log-list scrolling do not hijack replay state.
+      const desktopCtx = await b.newContext({ viewport: { width: 1280, height: 860 }, bypassCSP: true });
+      const page = await desktopCtx.newPage();
+      await page.goto(`${joinUrl}?watch=1`);
+      await page.locator('[data-testid=seat-view]').waitFor();
+      await page.locator('iframe[data-testid=game-frame]').waitFor();
+      await toMoves(page);
+      await page.locator('[data-testid=watch-replay]').click();
+      await page.locator('[data-testid=replay-bar]').waitFor({ state: 'visible', timeout: 15_000 });
+
+      // Seek to move 5 so any unintended step back/forward or Home/End jump is immediately observable.
+      await page.locator('[data-testid=move-row-5]').click();
+      await page.waitForFunction(
+        (expected) => document.querySelector('[data-testid=replay-counter]')?.textContent === expected,
+        `Move 5 of ${log.length}`,
+      );
+
+      // Focus #tab-table and switch tabs using ArrowRight, End, ArrowLeft, Home.
+      await page.locator('#tab-table').focus();
+      const expectTabAndReplayUnchanged = async (expectedTabId: string, label: string) => {
+        const state = await page.evaluate(() => ({
+          activeId: document.activeElement?.id ?? null,
+          counter: document.querySelector('[data-testid=replay-counter]')?.textContent ?? null,
+          playing: document.querySelector('[data-testid=replay-play]')?.getAttribute('aria-pressed') ?? null,
+        }));
+        assert.equal(state.activeId, expectedTabId, `${label}: active tab should be ${expectedTabId}`);
+        assert.equal(state.counter, `Move 5 of ${log.length}`, `${label}: replayIndex must remain unchanged`);
+        assert.equal(state.playing, 'false', `${label}: replayPlaying must remain false`);
+      };
+
+      await page.keyboard.press('ArrowRight');
+      await expectTabAndReplayUnchanged('tab-chat', 'ArrowRight from tab-table');
+      if (process.env.CAPTURE_REPLAY_SCREENSHOT) {
+        await page.screenshot({ path: '/tmp/replay-desktop-drawer-tabs.png', fullPage: false });
+      }
+      await page.keyboard.press('End');
+      await expectTabAndReplayUnchanged('tab-report', 'End on drawer tablist');
+      await page.keyboard.press('ArrowLeft');
+      await expectTabAndReplayUnchanged('tab-rules', 'ArrowLeft from tab-report');
+      await page.keyboard.press('Home');
+      await expectTabAndReplayUnchanged('tab-table', 'Home on drawer tablist');
+
+      // Focus .log-list and verify Space, End, and Home scroll the move log without altering replay state.
+      const moveLog = page.locator('[data-testid=move-log-list]');
+      await moveLog.evaluate((el) => {
+        el.scrollTop = 0;
+        (el as HTMLElement).focus();
+      });
+      const canScroll = await moveLog.evaluate((el) => el.scrollHeight > el.clientHeight);
+      assert.equal(canScroll, true, 'move-log-list should overflow and be scrollable');
+
+      await page.keyboard.press('Space');
+      await page.waitForFunction(() => (document.querySelector('[data-testid=move-log-list]')?.scrollTop ?? 0) > 0);
+      assert.equal(await page.locator('[data-testid=replay-counter]').textContent(), `Move 5 of ${log.length}`, 'Space on .log-list must not change replayIndex');
+      assert.equal(await page.locator('[data-testid=replay-play]').getAttribute('aria-pressed'), 'false', 'Space on .log-list must not start playback');
+
+      await page.keyboard.press('End');
+      await page.waitForFunction(() => {
+        const el = document.querySelector('[data-testid=move-log-list]');
+        return Boolean(el && el.scrollTop + el.clientHeight >= el.scrollHeight - 4);
+      });
+      assert.equal(await page.locator('[data-testid=replay-counter]').textContent(), `Move 5 of ${log.length}`, 'End on .log-list must not jump replay');
+
+      await page.keyboard.press('Home');
+      await page.waitForFunction(() => (document.querySelector('[data-testid=move-log-list]')?.scrollTop ?? 1) === 0);
+      assert.equal(await page.locator('[data-testid=replay-counter]').textContent(), `Move 5 of ${log.length}`, 'Home on .log-list must not jump replay');
+
+      // Pressing Space on a move row button still activates that row to seek to that move.
+      await page.locator('[data-testid=move-row-10]').focus();
+      await page.keyboard.press('Space');
+      await page.waitForFunction(
+        (expected) => document.querySelector('[data-testid=replay-counter]')?.textContent === expected,
+        `Move 10 of ${log.length}`,
+      );
+
+      // Focus outside the drawer (document.body) with no modal open: board-level replay shortcuts still work.
+      await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+      await page.keyboard.press('ArrowRight');
+      await page.waitForFunction(
+        (expected) => document.querySelector('[data-testid=replay-counter]')?.textContent === expected,
+        `Move 11 of ${log.length}`,
+      );
+      await page.keyboard.press('ArrowLeft');
+      await page.waitForFunction(
+        (expected) => document.querySelector('[data-testid=replay-counter]')?.textContent === expected,
+        `Move 10 of ${log.length}`,
+      );
+      await page.keyboard.press('End');
+      await page.waitForFunction(
+        (expected) => document.querySelector('[data-testid=replay-counter]')?.textContent === expected,
+        `Move ${log.length} of ${log.length}`,
+      );
+      await page.keyboard.press('Home');
+      await page.waitForFunction(
+        (expected) => document.querySelector('[data-testid=replay-counter]')?.textContent === expected,
+        `Move 0 of ${log.length}`,
+      );
+      await page.keyboard.press('Space');
+      await page.locator('[data-testid=replay-play][aria-pressed=true]').waitFor();
+      await page.keyboard.press('Space');
+      await page.locator('[data-testid=replay-play][aria-pressed=false]').waitFor();
+      // With the desktop drawer still open, Escape closes the drawer first (via defaultPrevented), then exits replay.
+      await page.keyboard.press('Escape');
+      await page.locator('#table-drawer[data-open="false"]').waitFor({ state: 'hidden' });
+      await page.locator('[data-testid=replay-bar]').waitFor({ state: 'visible' });
+      await page.keyboard.press('Escape');
+      await page.locator('[data-testid=replay-bar]').waitFor({ state: 'hidden' });
+      await desktopCtx.close();
+
+      // 2. Mobile replay: overlayDrawer marks ReplayBar inert and blocks all global replay shortcuts.
+      const mobileCtx = await b.newContext({ viewport: { width: 375, height: 812 }, isMobile: true, hasTouch: true, bypassCSP: true });
+      const mobilePage = await mobileCtx.newPage();
+      await mobilePage.goto(`${joinUrl}?watch=1`);
+      await mobilePage.locator('[data-testid=seat-view]').waitFor();
+      await mobilePage.locator('iframe[data-testid=game-frame]').waitFor();
+      await mobilePage.locator('[data-testid=summary-close]').click();
+      await mobilePage.locator('[data-testid=post-game-summary]').waitFor({ state: 'detached' });
+      await mobilePage.locator('[data-testid=watch-replay]').click();
+      await mobilePage.locator('[data-testid=replay-bar]').waitFor({ state: 'visible', timeout: 15_000 });
+
+      // Open overlayDrawer on mobile and seek to move 5 from the move log.
+      await openDrawer(mobilePage);
+      await mobilePage.locator('#table-drawer[data-overlay="true"][role="dialog"][aria-modal="true"]').waitFor();
+      await mobilePage.locator('[data-testid=move-row-5]').click();
+      await mobilePage.waitForFunction(
+        (expected) => document.querySelector('[data-testid=replay-counter]')?.textContent === expected,
+        `Move 5 of ${log.length}`,
+      );
+      const replayBarInert = await mobilePage.locator('[data-testid=replay-bar]').evaluate((el) => (el as HTMLElement).inert);
+      assert.equal(replayBarInert, true, 'ReplayBar must be inert while overlayDrawer is open');
+
+      if (process.env.CAPTURE_REPLAY_SCREENSHOT) {
+        await mobilePage.screenshot({ path: '/tmp/replay-mobile-overlay-drawer.png', fullPage: false });
+      }
+
+      // Focus the drawer container itself (not a button) so only modal isolation blocks Space/arrows/Home/End.
+      await mobilePage.locator('#table-drawer').focus();
+      for (const key of ['Space', 'ArrowLeft', 'ArrowRight', 'Home', 'End']) {
+        await mobilePage.keyboard.press(key);
+      }
+      await mobilePage.waitForTimeout(150);
+      assert.equal(
+        await mobilePage.locator('[data-testid=replay-counter]').textContent(),
+        `Move 5 of ${log.length}`,
+        'overlayDrawer must block all replay navigation keys',
+      );
+      assert.equal(
+        await mobilePage.locator('[data-testid=replay-play]').getAttribute('aria-pressed'),
+        'false',
+        'overlayDrawer must block Space replay playback toggle',
+      );
+
+      // Escape closes the overlayDrawer without exiting replay.
+      await mobilePage.keyboard.press('Escape');
+      await mobilePage.locator('#table-drawer[data-open="false"]').waitFor({ state: 'hidden' });
+      await mobilePage.locator('[data-testid=replay-bar]').waitFor({ state: 'visible' });
+      assert.equal(
+        await mobilePage.locator('[data-testid=replay-counter]').textContent(),
+        `Move 5 of ${log.length}`,
+        'closing overlayDrawer with Escape must keep replay open at the same move',
+      );
+
+      // With overlayDrawer closed, Escape now exits replay.
+      await mobilePage.keyboard.press('Escape');
+      await mobilePage.locator('[data-testid=replay-bar]').waitFor({ state: 'hidden' });
+      await mobileCtx.close();
+    } finally {
+      await b.close();
+    }
+  });
+});
