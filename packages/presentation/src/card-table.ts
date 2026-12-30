@@ -221,7 +221,7 @@ export function cardTable(narrow: boolean, { players = 4, auction = false, open 
       { x: centre.x, y: centre.y - reach.y, tilt: 3 },
       { x: centre.x + reach.x, y: centre.y, tilt: -6 },
     ].filter((_, k) => players === 4 || k !== 2).map((s) => ({ x: s.x - card.w / 2, y: s.y - card.h / 2, tilt: s.tilt })),
-    hand: (count) => handLayout(count, narrow ? { x: width / 2, bottom: height - 6, width: width - 6, card, perRow: 7, peek: 66, step: 56 } : { x: width / 2 + 74, bottom: height - 6, width: 900, card, step: 70, arc: 16, spread: 7 }),
+    hand: (count) => handLayout(count, narrow ? { x: width / 2, bottom: height - 6, width: width - 6, card, perRow: 7, peek: 66, step: 56 } : { x: width / 2 + 74, bottom: height - 6, width: 944, card, step: 74, arc: 18, spread: 6 }),
     // Anywhere above your hand counts as the table, so a card needs only a short pull.
     cloth: (hand, rest) => ({ x: 0, y: 0, w: width, h: Math.min(...hand.map((l) => l.y), height - card.h) - card.h * 0.1, rest: { ...rest, ...played } }),
   };
@@ -457,7 +457,15 @@ export const cardArt = {
         g.fillStyle = p.contrast ? 'rgba(128, 128, 128, 0.55)' : 'rgba(8, 40, 30, 0.42)';
         g.fill();
       } else if (t.selected || t.won) outline(g, t.w, t.h, { radius, state: 'chosen' }, p);
-      else if (t.moveIndex !== undefined && p.contrast) outline(g, t.w, t.h, { radius, state: 'legal' }, p);
+      else if (t.moveIndex !== undefined) {
+        if (p.contrast) outline(g, t.w, t.h, { radius, state: 'legal' }, p);
+        else {
+          g.beginPath();
+          g.roundRect(1, 1, t.w - 2, t.h - 2, Math.max(0, radius - 1));
+          [g.lineWidth, g.strokeStyle] = [1.7, '#daaa50'];
+          g.stroke();
+        }
+      }
     } else if (t.kind === 'call') {
       const radius = Math.min(10, t.h * 0.18);
       g.save();
@@ -465,6 +473,16 @@ export const cardArt = {
       g.translate(1.5, 1.5);
       const [w, h] = [t.w - 3, t.h - 6];
       tile(g, w, h, { colour: p.contrast ? (t.state === 'gone' ? '#b4b4b4' : '#ffffff') : t.state === 'stands' ? '#d9b56a' : t.state === 'gone' ? '#9a9c8b' : '#efe3c6', radius, side: 3 }, p);
+      if (!p.contrast && t.state !== 'gone' && Math.min(w, h) > 12) {
+        // The recessed line catches light along its lower lip.
+        for (const [offset, ink] of [[1, '#fff9de'], [0, '#98723e']] as const) {
+          g.beginPath();
+          g.roundRect(3, 2 + offset, w - 6, h - 6, radius * 0.7);
+          [g.lineWidth, g.strokeStyle, g.globalAlpha] = [1, ink, 0.6];
+          g.stroke();
+        }
+        g.globalAlpha = 1;
+      }
       if (p.contrast) {
         // Every tile has an edge, and the bid that stands among the others a second one inside it.
         [g.lineWidth, g.strokeStyle] = [2, '#000000'];

@@ -187,6 +187,7 @@ export function model({ frame: f, pending }: ToGame, narrow = false): HexScene {
         piece: owner === null ? id : pieceAt(q, r),
         from: `seat:${shown}`,
         kind: 'stone',
+        stuff: 'stone',
         x: cx - s / 2,
         y: cy - s / 2,
         w: s,

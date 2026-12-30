@@ -1,11 +1,12 @@
 // Spades' look: the Kit's ivory cards on midnight blue baize, with a brass or a steel plate for each pair and bone tiles to bid with.
-import { cardArt, cardBack, outline, tile, type G, type Paint, type TableArt } from '@boardgamecommons/presentation';
+import { cardArt, cardFeel, cardBack, outline, tile, type G, type Paint, type TableArt } from '@boardgamecommons/presentation';
 import { TEAMS } from '../src/score.ts';
 import { signed, type Pair, type SpadesScene } from './model.ts';
 
 const back = (g: G, w: number, h: number, p: Paint) => cardBack(g, w, h, { colour: '#23375f' }, p);
 
 export const art: TableArt<SpadesScene> = {
+  ...cardFeel,
   surface: { material: 'felt', tint: '#1d3154' },
   board: cardArt.board,
   boardKey: (s) => `${s.card.w}:${s.places.length}`,

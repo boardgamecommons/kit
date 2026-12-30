@@ -168,3 +168,53 @@ test('turning motion off part way stops a shake at once', () => {
   m.sync(s, s, opts({ move: false }));
   assert.deepEqual([pose(m, 'a').x, pose(m, 'a').up, m.busy], [5, 0, false]);
 });
+
+test('wood, stone and ceramic pieces settle once at any frame rate, without overshooting', () => {
+  for (const [kind, stuff] of [['man', 'wood'], ['stone', 'stone'], ['domino', 'tile']] as const) {
+    for (const ms of [1000 / 12, 1000 / 120]) {
+      const m = new Motion();
+      const a = scene(item('piece', 0, { kind, stuff }));
+      const b = scene(item('piece', 80, { kind, stuff }));
+      m.sync(a, null, opts());
+      m.sync(b, a, opts());
+      let x = 5;
+      for (let i = 0; i < 100 && m.busy; i++) {
+        m.tick(ms);
+        const p = pose(m, 'piece');
+        assert.ok(x <= p.x && p.x <= 85);
+        x = p.x;
+        if (m.landings.length) assert.equal(p.up, 0);
+      }
+      assert.deepEqual([x, m.busy, m.landings.map((l) => l.stuff)], [85, false, [stuff]]);
+    }
+  }
+});
+
+test('a dropped man keeps the force of release, with no second impact on acknowledgement', () => {
+  for (const muted of [false, true]) {
+    const m = new Motion();
+    const man = item('pawn', 0, { kind: 'man', stuff: 'wood' });
+    const a = scene(man);
+    const b = scene({ ...man, x: 80 });
+    m.sync(a, null, opts());
+    m.sync(a, a, opts({ drag: { id: man.id, dx: 75, dy: 0, up: 8 } }));
+    m.sync(a, a, opts({ muted, drag: { id: man.id, dx: 80, dy: 0, vx: 1600, down: { x: 85, y: 5 } } }));
+    m.tick(170);
+    m.sync(b, a, opts({ muted }));
+    m.tick(60);
+    assert.equal(pose(m, man.id).scale < 1, !muted);
+    rest(m);
+    assert.deepEqual(m.landings, [{ id: man.id, x: 85, mine: true, hard: 1, stuff: 'wood' }]);
+    assert.equal(pose(m, man.id).scale, 1);
+  }
+});
+
+test('instant placement plays the material cue once and leaves no moving piece', () => {
+  const m = new Motion();
+  const a = scene(item('seat', 0, { kind: 'seat' }));
+  const b = scene(...a.items, item('black', 80, { from: 'seat', kind: 'stone', stuff: 'stone' }));
+  m.sync(a, null, opts({ move: false }));
+  m.sync(b, a, opts({ move: false }));
+  m.sync(b, b, opts({ move: false }));
+  assert.deepEqual([pose(m, 'black').x, m.busy, m.landings.length], [85, false, 1]);
+});

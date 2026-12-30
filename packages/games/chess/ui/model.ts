@@ -9,7 +9,7 @@ import { endingWords } from './events.ts';
 export type Thing =
   | (Item & { kind: 'square' })
   | (Item & { kind: 'mark'; mark: SquareMark })
-  | (Item & { kind: 'man'; shade: Shade; as: Chessman })
+  | (Item & { kind: 'man'; dim?: boolean; shade: Shade; as: Chessman })
   /** What a pawn may become. */
   | (Item & { kind: 'choice'; shade: Shade; as: Chessman })
   | (Item & { kind: 'seat'; shade: Shade; active: boolean })
@@ -97,7 +97,7 @@ export function model({ frame: f, pending }: ToGame, narrow = false, local: stri
   const onto = walk.onto.map((square) => `square:${square}`);
   const pieces: Thing[] = men.map(({ man, square, hand }) => ({
     id: idOf(man), kind: 'man', ...standing(box(square)), shade: shadeOf(man), as: kindOf(man), label: '', stuff: 'wood', raise: 8,
-    draggable: hand || walk.lifts(square), onto, selected: hand, tilt: man[0] === fallen ? 90 : 0,
+    dim: yours && shadeOf(man) === mine && !hand && !walk.lifts(square), draggable: hand || walk.lifts(square), onto, selected: hand, tilt: man[0] === fallen ? 90 : 0,
   }));
 
   const squares: Thing[] = SQUARES.map((square) => {

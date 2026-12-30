@@ -198,9 +198,9 @@ export class Hand {
       const twist = (rx * (ay * 0.5 + vy * 7) - ry * (ax * 0.5 + vx * 7)) / (item.w * item.w);
       g.spin += (clamp(twist * 26, -9000, 9000) + clamp(vx * 0.4, -900, 900) - g.tilt * 190 - g.spin * 15) * dt;
       g.tilt = clamp(g.tilt + g.spin * dt, -32, 32);
-      const k = ease(0.03);
-      [g.vx, g.vy] = [g.vx + (vx - g.vx) * k, g.vy + (vy - g.vy) * k];
     } else g.tilt += ((rest && g.pull > 0.4 ? rest.tilt : 0) - g.tilt) * ease(0.05);
+    const k = ease(0.03);
+    [g.vx, g.vy] = [g.vx + (vx - g.vx) * k, g.vy + (vy - g.vy) * k];
     const near = rest !== null && !swing && g.pull > 0.5;
     g.up += ((near ? 7 : 20) - g.up) * ease(0.05);
     const fit = near && !isArea(t!, item) ? Math.min(1, t!.w / item.w) * 1.04 : g.small ? BIG : 1.06;
@@ -250,7 +250,7 @@ export class Hand {
   lay(item: Item, target: Item): number {
     const from = this.left;
     const [at, to] = [middle(item), restOn(target)];
-    this.put = { id: item.id, dx: to.x - at.x, dy: to.y - at.y, tilt: to.tilt, down: { x: to.x, y: to.y } };
+    this.put = { id: item.id, dx: to.x - at.x, dy: to.y - at.y, tilt: to.tilt, vx: from?.vx, vy: from?.vy, down: { x: to.x, y: to.y } };
     this.tell();
     return from ? Math.hypot(from.dx - this.put.dx, from.dy - this.put.dy) : 0;
   }

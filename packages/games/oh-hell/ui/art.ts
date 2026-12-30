@@ -1,12 +1,13 @@
 // Oh Hell's look: the Kit's ivory cards with teal backs on plum baize, bone tiles to bid with, and a tile by each player that turns to brass
 // while they have exactly what they bid.
-import { cardArt, cardBack, outline, tile, type G, type Paint, type TableArt } from '@boardgamecommons/presentation';
+import { cardArt, cardFeel, cardBack, outline, tile, type G, type Paint, type TableArt } from '@boardgamecommons/presentation';
 import type { OhHellScene, Thing } from './model.ts';
 
 const back = (g: G, w: number, h: number, p: Paint) => cardBack(g, w, h, { colour: '#1c5557' }, p);
 const TILE = { open: '#efe3c6', exact: '#d9b56a', missed: '#a9a493' };
 
 export const art: TableArt<OhHellScene> = {
+  ...cardFeel,
   surface: { material: 'felt', tint: '#43213f' },
   board: cardArt.board,
   boardKey: (s) => `${s.card.w}:${s.places.length}`,

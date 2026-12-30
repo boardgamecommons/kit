@@ -256,6 +256,8 @@ function wheel(g: G, t: Extract<Thing, { kind: 'wheel' }>, p: Paint): void {
 }
 
 export const art: TableArt<MillScene> = {
+  card: (t) => t.kind === 'card' ? (t.small ? '' : 'hand') : null,
+  reverse: (t) => t.kind === 'card' ? { ...t, side: 'back', front: null } : t,
   surface: { material: 'linen', tint: '#24434a' },
 
   board(g, s, p) {

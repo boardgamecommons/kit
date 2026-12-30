@@ -1,7 +1,7 @@
 // Shows another player's chain of jumps one at a time: the man lands on each square in turn, and what it jumped leaves the board as it goes.
 // Your own chain you have just made by hand, so it is not shown again.
 import type { ToGame } from '@boardgamecommons/core';
-import { feel, motionOff, motionSpeed } from '@boardgamecommons/presentation';
+import { motionOff, motionSpeed } from '@boardgamecommons/presentation';
 import { useEffect, useRef, useState } from 'react';
 
 const HOP = 430;
@@ -24,7 +24,6 @@ export function useHops({ frame }: ToGame): number {
   useEffect(() => {
     if (!now.hop) return;
     const next = setTimeout(() => {
-      feel('land', 'wood');
       now.hop = now.hop + 1 < now.last ? now.hop + 1 : 0;
       again((n) => n + 1);
     }, HOP / motionSpeed());

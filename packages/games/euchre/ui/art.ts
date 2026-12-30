@@ -1,11 +1,12 @@
 // Euchre's look: the Kit's ivory cards on russet baize, a plate with a stud for each point, bone tiles to call with and a brass dealer's button.
-import { cardArt, cardBack, tile, type G, type Paint, type TableArt } from '@boardgamecommons/presentation';
+import { cardArt, cardFeel, cardBack, tile, type G, type Paint, type TableArt } from '@boardgamecommons/presentation';
 import { TEAMS } from '../src/score.ts';
 import type { EuchreScene } from './model.ts';
 
 const back = (g: G, w: number, h: number, p: Paint) => cardBack(g, w, h, { colour: '#2f4a3a' }, p);
 
 export const art: TableArt<EuchreScene> = {
+  ...cardFeel,
   surface: { material: 'felt', tint: '#5a2b22' },
   board: cardArt.board,
   boardKey: (s) => `${s.card.w}:${s.places.length}`,

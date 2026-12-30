@@ -72,6 +72,7 @@ export function model({ frame: f, pending }: ToGame, narrow = false): ReversiSce
       discs.push({
         id: `disc:${x},${y}`,
         kind: 'disc',
+        stuff: 'stone',
         from: last || !at ? `seat:${up - 1}` : undefined,
         x: cx - size / 2,
         y: cy - size / 2,
@@ -108,7 +109,7 @@ export function model({ frame: f, pending }: ToGame, narrow = false): ReversiSce
     return { id: `seat:${i}`, kind: 'seat', ...plate, owner: side, active: f.activeSeats.includes(seat), label: `${SEAT_SHAPES[i]} ${name}: ${NAMES[side]}, ${count} discs` };
   });
 
-  const heap: Thing[] = f.seat !== null && !f.outcome ? heapSpots(b).map((spot) => ({ ...spot, kind: 'disc', label: '', up: mine, last: false, stuff: 'stone', draggable: yours && spot.id === 'supply' })) : [];
+  const heap: Thing[] = f.seat !== null && !f.outcome ? heapSpots(b).map((spot) => ({ ...spot, kind: 'disc', label: '', side: NAMES[mine], up: mine, last: false, stuff: 'stone', draggable: yours && spot.id === 'supply' })) : [];
 
   return {
     width: b.width,

@@ -10,7 +10,7 @@ export type Thing =
   /** A dark square. `man` is the side standing on it. */
   | (Item & { kind: 'square'; man: Side | 0 })
   | (Item & { kind: 'mark'; mark: Mark })
-  | (Item & { kind: 'man'; shade: Shade; crowned: boolean; gone: boolean })
+  | (Item & { kind: 'man'; dim?: boolean; shade: Shade; crowned: boolean; gone: boolean })
   | (Item & { kind: 'seat'; owner: Side; active: boolean });
 export type DraughtsScene = Scene<Thing> & { n: number; board: SquareBoard; turned: boolean };
 
@@ -73,7 +73,7 @@ export function model({ frame: f, pending }: ToGame, narrow = false, local: stri
   const put = (code: string, i: number, hand = false, fresh = false) =>
     men.push({
       id: `man:${code.toLowerCase()}`, kind: 'man', ...box(i), label: '', shade: SHADES['bw'.indexOf(code[0].toLowerCase())], crowned: code[0] < 'a' && !fresh, gone: false, stuff: 'wood',
-      draggable: yours && (hand || step.lifts(String(i + 1))), onto: step.onto.filter(goes).map((p) => `square:${p}`), selected: hand, raise: 8,
+      dim: yours && code[0].toLowerCase() === (mine === 1 ? 'w' : 'b') && !hand && !step.lifts(String(i + 1)), draggable: yours && (hand || step.lifts(String(i + 1))), onto: step.onto.filter(goes).map((p) => `square:${p}`), selected: hand, raise: 8,
     });
   const coming = showing ? (lastMove!.taken as number[]).map((i, k) => ({ i: i - 1, code: v.taken[v.taken.length - (lastMove!.taken as number[]).length + k] })).slice(hop) : [];
   v.board.forEach((code, i) => {

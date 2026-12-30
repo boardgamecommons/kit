@@ -1,7 +1,8 @@
 // The GPU renderer for painted games: each look becomes one texture, each piece a sprite and a shadow, and motion.ts says
 // where they are. Loaded on demand by painted(), so PixiJS stays out of the first download.
-import { Container, Graphics, NineSliceSprite, Sprite, Text, Texture, type Mesh, type MeshGeometry, type PerspectiveMesh } from 'pixi.js';
+import { Container, Graphics, NineSliceSprite, Sprite, BitmapText, Texture, type Mesh, type MeshGeometry, type PerspectiveMesh } from 'pixi.js';
 import { cardMesh, glow, lay, leaning, sheenMesh, shine } from './card-mesh.ts';
+import { isMuted } from './sound.ts';
 import { touchdown } from './feel.ts';
 import { settle, Motion, type Pose, type SyncOptions } from './motion.ts';
 import { onRefused, onSkip } from './motion-setting.ts';
@@ -9,7 +10,7 @@ import { explained, HAZE, litKey, makePaint, Paintings, SHADOW, softShadow, SPIL
 import type { Draw, DrawContext } from './pixi-stage.tsx';
 import type { Item, Scene } from './scene.ts';
 import { QUAKE, type Quake } from './shake.ts';
-import { fall, NEAR, touching } from './still.ts';
+import { contact, fall } from './still.ts';
 import { scaleFontSize } from './text-scale.ts';
 
 interface Node { root: Container; shadow: NineSliceSprite | Sprite | null; art: Sprite; look: string; w: number; h: number; cast: 'none' | 'box' | 'cut';
@@ -136,7 +137,7 @@ class Table<S extends Scene> {
       this.effects.clear();
       for (const c of this.top.removeChildren()) if (c !== this.mark) c.destroy({ children: true });
     }
-    this.motion.sync(scene, prev, { move: ctx.motion, drag: ctx.drag, hover: ctx.hover, height: (i) => this.art.height?.(i as S['items'][number]) ?? 1, card: this.art.card, reverse: this.art.reverse } as SyncOptions);
+    this.motion.sync(scene, prev, { muted: isMuted(), move: ctx.motion, drag: ctx.drag, hover: ctx.hover, height: (i) => this.art.height?.(i as S['items'][number]) ?? 1, card: this.art.card, reverse: this.art.reverse } as SyncOptions);
     this.pose();
     const looks = new Set([...this.nodes.values()].map((n) => n.look));
     this.paintings!.keep(looks, (l) => {
@@ -240,13 +241,14 @@ class Table<S extends Scene> {
       n.sheen.position.y = -p.up;
       shine(n.sheen, p, n.w * p.scale * near, n.h * p.scale * near);
     } else if (n.sheen) n.sheen = (n.sheen.destroy(), null);
-    const touches = p.lean !== undefined && n.shadow !== null && p.up < NEAR;
+    const touches = p.lean !== undefined && n.shadow !== null;
     if (touches) {
       const s = SHADOW.slice;
-      if (!n.contact) n.root.addChildAt((n.contact = new NineSliceSprite({ texture: this.shadow, leftWidth: s, rightWidth: s, topHeight: s, bottomHeight: s, scale: 0.14 })), n.shadow!.parent === n.root ? 1 : 0);
-      const wide = n.w * Math.max(0.1, p.turn);
-      n.contact.position.set(-wide / 2 - 3, -n.h / 2 - 2);
-      [n.contact.width, n.contact.height, n.contact.alpha] = [(wide + 7) / 0.14, (n.h + 7) / 0.14, touching(p.up)];
+      if (!n.contact) n.root.addChildAt((n.contact = new NineSliceSprite({ texture: this.shadow, leftWidth: s, rightWidth: s, topHeight: s, bottomHeight: s })), n.shadow!.parent === n.root ? 1 : 0);
+      const c = contact(n.w, n.h, p.turn, p.up);
+      n.contact.position.set(c.x, c.y);
+      n.contact.scale.set(c.scale);
+      [n.contact.width, n.contact.height, n.contact.alpha] = [c.w / c.scale, c.h / c.scale, c.alpha];
     } else if (n.contact) n.contact = (n.contact.destroy(), null);
   }
 
@@ -369,7 +371,7 @@ class Table<S extends Scene> {
     rise: (at, words, { colour = '#fff6dd', size = 34 } = {}) => {
       const p = this.at(at);
       if (!p) return;
-      const label = new Text({ text: words, anchor: 0.5, resolution: this.ctx.pixels, style: { fontFamily: 'system-ui, sans-serif', fontWeight: '800', fontSize: scaleFontSize(size, this.ctx.textScale), fill: colour, stroke: { color: '#1b120c', width: 5, join: 'round' } } });
+      const label = new BitmapText({ text: words, anchor: 0.5, style: { fontFamily: 'system-ui, sans-serif', fontWeight: '800', fontSize: scaleFontSize(size, this.ctx.textScale), fill: colour, stroke: { color: '#1b120c', width: 5, join: 'round' } } });
       this.play(label, 1100, (q) => {
         label.position.set(p.x, p.y - 18 - 46 * out(q));
         label.scale.set(0.6 + 0.4 * settle(Math.min(1, q * 4)));

@@ -3,6 +3,7 @@
 import { useEffect, useRef, type ReactNode } from 'react';
 import type { Drag } from './hand.ts';
 import type { Aim } from './mirror.tsx';
+import { isMuted } from './sound.ts';
 import { touchdown } from './feel.ts';
 import { surfaceColour } from './materials.ts';
 import { Motion, type Pose, type SyncOptions } from './motion.ts';
@@ -83,7 +84,7 @@ function PaintedCompat<S extends Scene>({ art, scene, drag, contrast, pointer, t
       if (board?.key !== key) board = { key, canvas: paintings!.board(scene) };
       const before = prev;
       prev = scene;
-      motion.sync(scene, before, { move: !motionOff(), drag, hover: pointer?.id ?? null, height, card: art.card, reverse: art.reverse } as SyncOptions);
+      motion.sync(scene, before, { muted: isMuted(), move: !motionOff(), drag, hover: pointer?.id ?? null, height, card: art.card, reverse: art.reverse } as SyncOptions);
       frame();
       wake();
     };

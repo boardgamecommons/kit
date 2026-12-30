@@ -1,5 +1,5 @@
 // Cribbage's look: a walnut pegboard with brass edges on russet baize, and the Kit's ivory cards with green backs.
-import { cardArt, cardBack, outline, tile, type CardThing, type G, type Paint, type TableArt } from '@boardgamecommons/presentation';
+import { cardArt, cardFeel, cardBack, outline, tile, type CardThing, type G, type Paint, type TableArt } from '@boardgamecommons/presentation';
 import { ROW } from './board.ts';
 import { BOARD, type CribbageScene, type Thing } from './model.ts';
 
@@ -37,6 +37,7 @@ function wood(g: G, s: CribbageScene, p: Paint): void {
 }
 
 export const art: TableArt<CribbageScene> = {
+  ...cardFeel,
   surface: { material: 'felt', tint: '#5a2f27' },
   board(g, s, p) {
     cardArt.board(g, s, p);

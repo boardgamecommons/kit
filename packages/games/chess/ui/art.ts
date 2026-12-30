@@ -49,6 +49,7 @@ export const art: TableArt<ChessScene> = {
   piece(g, t, p) {
     if (t.kind === 'mark') return squareMark(g, t.w, t.h, t.mark, p);
     if (t.kind === 'square') return;
+    if (t.kind === 'man' && t.dim && !p.contrast) g.globalAlpha = 0.78;
     if (t.kind === 'man') return chessman(g, t.w, t.h, { kind: t.as, shade: t.shade, pictures: chessmen }, p);
     if (t.kind === 'sheet') {
       g.fillStyle = p.contrast ? '#ffffff' : '#f3e9d2';
@@ -85,7 +86,7 @@ export const art: TableArt<ChessScene> = {
   },
 
   look: (t) =>
-    t.kind === 'man' ? `man:${t.as}:${t.shade}:${t.w}`
+    t.kind === 'man' ? `man:${t.dim}:${t.as}:${t.shade}:${t.w}`
     : t.kind === 'mark' ? `mark:${t.mark}:${t.w}`
     : t.kind === 'choice' ? `choice:${t.as}:${t.shade}:${t.w}:${t.selected}`
     : t.kind === 'seat' ? `seat:${t.shade}:${t.w}:${t.active}`
