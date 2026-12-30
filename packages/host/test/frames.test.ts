@@ -78,6 +78,9 @@ test('hosted frame Worker lists what a browser needs to run a version by itself,
     'bundle/v1/assets/a.webp': bytes('art'),
     'bundle/v1/notes.txt': bytes('not served'),
   });
+  const page = await frames.fetch(new Request(`${FRAMES_URL}/bundle/v1/ui/index.html`), env);
+  assert.equal(page.status, 200);
+  assert.match(page.headers.get('content-security-policy') ?? '', /(?:^|; *)sandbox allow-scripts;/);
   const res = await frames.fetch(new Request(`${FRAMES_URL}/bundle/v1/local.json`), env);
   assert.equal(res.status, 200);
   assert.ok(res.headers.get('access-control-allow-origin'), 'the shell fetches it from another origin');

@@ -1,6 +1,6 @@
 # Crokinole replay and rendering
 
-Version 1.1.0 changes where shots settle. Keep finished tables on their original bundle.
+Version 1.2.0 changes where shots settle. Keep finished tables on their original bundle.
 The host accepts only the flick parameters, supplies the seeded wobble and settles the board.
 The client shows at most one disc diameter before acknowledgement, then trims that time from
 the authoritative tracks. Skip replay discards the presentation queue and shows the latest frame.

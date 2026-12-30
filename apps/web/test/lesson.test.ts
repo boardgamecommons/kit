@@ -115,9 +115,16 @@ if (part('progress')) test('a lesson keeps its place, refuses other moves with a
       await onStep(page, 2);
       assert.notEqual(page.url(), course);
       await page.getByRole('progressbar', { name: 'Step 1 of 2' }).waitFor();
-      const centre = page.frameLocator('iframe[data-testid=game-frame]').locator('[data-item="cell:3,3"]');
-      await centre.press('Enter');
-      await centre.press('Enter');
+      const board = page.frameLocator('iframe[data-testid=game-frame]');
+      const cell = (at: string) => board.locator(`[data-item="cell:${at}"]`);
+      const selectCell = async (at: string) => {
+        await cell(at).press('Enter');
+        // Enter confirms only after the board has received the selection back from the shell.
+        await board.locator(`[data-item="cell:${at}"][aria-pressed=true]`).waitFor();
+        await page.locator('[data-testid=confirm-move]:enabled').waitFor();
+      };
+      await selectCell('3,3');
+      await cell('3,3').press('Enter');
       await page.getByTestId('lesson-play').waitFor();
       await page.getByRole('progressbar', { name: 'Step 2 of 2' }).waitFor();
       await page.getByRole('link', { name: 'Full lesson' }).click();
@@ -125,13 +132,12 @@ if (part('progress')) test('a lesson keeps its place, refuses other moves with a
       assert.equal(page.url(), course);
 
       // Legal, but not what is being taught; then not legal at all.
-      const cell = (at: string) => page.frameLocator('iframe[data-testid=game-frame]').locator(`[data-item="cell:${at}"]`);
-      await cell('0,0').press('Enter');
+      await selectCell('0,0');
       await cell('0,0').press('Enter');
       await page.getByTestId('message').waitFor();
       assert.equal(await panel(page).getAttribute('data-step'), '2');
       await page.getByTestId('lesson-show').click();
-      await cell('3,3').press('Enter');
+      await selectCell('3,3');
       // The answer to a move comes with it: a lesson has no pause before the other player's move, as a table with bots has.
       await page.evaluate(() => {
         const view = document.querySelector('[data-testid=seat-view]')!;

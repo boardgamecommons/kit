@@ -719,6 +719,10 @@
       ".": {
         "default": "./dist/index.js",
         "types": "./dist/index.d.ts"
+      },
+      "./physics": {
+        "default": "./dist/physics/index.js",
+        "types": "./dist/physics/index.d.ts"
       }
     },
     "symbols": {
@@ -786,6 +790,23 @@
         "trumps": "({ suit: named, top, ranks }: TrumpOptions) => TrickCards & { suit(card: string): string; trump: string; compare(a: string, b: string): number; }",
         "zones": "{ create: (names: readonly string[]) => Zones; where: (z: Zones, id: string) => string | undefined; move: (z: Zones, id: string, to: string, from?: string | undefined) => Zones; }",
         "Zones": "type Zones = { [zone: string]: string[]; };"
+      },
+      "./physics": {
+        "Board": "interface Board { radius: number; pegRadius: number; pegs: readonly Point[]; gutter: number; rail: number; drag: number; gutterDrag: number; hole?: { mouth: number; lip: number; dwell: number; }; }",
+        "Body": "type Body = Point & { vx: number; vy: number; spin: number; active: boolean; };",
+        "decode": "(bytes: Uint8Array<ArrayBufferLike>) => Film",
+        "encode": "({ ticks, frames, sounds }: Film) => Uint8Array<ArrayBufferLike>",
+        "Film": "type Film = { ticks: number; frames: Sample[][]; sounds: Sound[]; };",
+        "FRAME": "32",
+        "Impact": "type Impact = Point & { tick: number; kind: 'disc' | 'peg' | 'rail' | 'hole20'; impulse: number; a: number; b: number; };",
+        "isqrt": "(n: number) => number",
+        "Point": "type Point = { x: number; y: number; };",
+        "recorder": "() => { watch: Watch; frames: Sample[][]; }",
+        "Sample": "type Sample = Point & { id: number; angle: number; };",
+        "simulate": "(board: Board, bodies: readonly Body[], watch?: Watch | undefined) => { tick: number; impacts: Impact[]; bodies: { x: number; y: number; vx: number; vy: number; spin: number; active: boolean; }[]; }",
+        "Sound": "type Sound = Omit<Impact, 'a' | 'b'>;",
+        "TICKS": "960",
+        "Watch": "type Watch = (tick: number, disc: number, x: number, y: number, angle: number) => void;"
       }
     }
   }

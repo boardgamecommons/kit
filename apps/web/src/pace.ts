@@ -27,7 +27,7 @@ export type PaceOptions = {
   show(frame: Frame | null, more: boolean): void;
   /** False when moves should appear as they come. */
   watching(): boolean;
-  speed(): Settings['motion'];
+  speed(): Settings['motion'] | number;
   /** How far the host's clock is ahead of this one. */
   skewMs(): number;
 };
@@ -56,7 +56,8 @@ export function createPace({ show, watching, speed, skewMs }: PaceOptions): Pace
     const next = waiting[0];
     const mover = next.log.at(-1)?.seat;
     if (!shown || mover === undefined || !next.bots.includes(mover)) return 0;
-    const rate = speed() === '2x' ? 0.5 : 1;
+    const value = speed();
+    const rate = typeof value === 'number' ? 1 / value : value === '2x' ? 0.5 : 1;
     const now = Date.now();
     until ??= now + LONGEST_MS * rate;
     const last = waiting.at(-1)!;

@@ -1,5 +1,6 @@
+import type { PlayerSettings } from './preferences.ts';
 // The shell's only persistent state, in localStorage: this browser's seat tokens, one per table, and its settings.
-import { isFigureId, type BotDifficulty, type ChangedOption, type FigureId, type OptionValues, type Settings } from '@boardgamecommons/core';
+import { isFigureId, type BotDifficulty, type ChangedOption, type FigureId, type OptionValues } from '@boardgamecommons/core';
 import { LocalSocket, isLocal, localApi, startLocalTable, type TableSocket } from './local/room.ts';
 import type { MatchOutcomeResult } from './match-summary.ts';
 
@@ -265,15 +266,15 @@ export type ApiError = {
 };
 
 // One browser profile is one player in Phase 1 (no accounts), so settings are kept per profile (T-8).
-const DEFAULT_SETTINGS: Settings = { text: 100, motion: '1x', muted: false, turnSound: true, notifications: false };
-let current: Settings = (() => {
+const DEFAULT_SETTINGS: PlayerSettings = { text: 100, motion: '1x', muted: false, turnSound: true, notifications: false };
+let current: PlayerSettings = (() => {
   try {
     return { ...DEFAULT_SETTINGS, ...JSON.parse(localStorage.getItem('bgc:settings') ?? '{}') };
   } catch {
     return { ...DEFAULT_SETTINGS };
   }
 })();
-export const settings = (): Settings => {
+export const settings = (): PlayerSettings => {
   try {
     const raw = localStorage.getItem('bgc:settings');
     if (raw !== null) {
@@ -284,7 +285,7 @@ export const settings = (): Settings => {
 };
 
 /** Keeps the settings and tells an open table, which forwards them to its game frame. */
-export function saveSettings(s: Settings) {
+export function saveSettings(s: PlayerSettings) {
   current = s;
   try {
     localStorage.setItem('bgc:settings', JSON.stringify(s));

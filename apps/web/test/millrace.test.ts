@@ -1,4 +1,4 @@
-// Two people play Millrace with a bot: one on a phone with a finger, one on a computer with the keyboard. They lose together, and neither is
+// Two people play Millrace with a bot: one on a phone with a finger, one on a computer with the keyboard. They share the result, and neither is
 // ever sent the face of a card they may not read.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -20,7 +20,7 @@ async function clean(page: Page, label: string) {
   assert.deepEqual(found, [], label);
 }
 
-test('a phone and a keyboard play a whole game, and lose it together', async () => {
+test('a phone and a keyboard play a whole game and see the same result', async () => {
   await withStack(async (stack) => {
     const { linkToken } = await push(stack, `${root}/packages/games/millrace`);
     const { joinUrl } = await createTable(stack, linkToken, 3, [2], { options: { valley: 10, level: 5 } });
@@ -42,7 +42,7 @@ test('a phone and a keyboard play a whole game, and lose it together', async () 
       const [ana, ben] = players;
       for (const p of players) await p.table.locator('button[data-card]').first().waitFor();
 
-      // They open gates without a thought for the valley, which on this level never saves it. Ana lights a lantern first.
+      // They open the first gate in hand. Even at level five a random deal can let them win.
       const lay = async (p: typeof ana, first: boolean) => {
         const card = p.table.locator('button[data-card]').first();
         if (p === ana) await card.tap();
@@ -79,14 +79,20 @@ test('a phone and a keyboard play a whole game, and lose it together', async () 
         await ana.page.waitForTimeout(100);
       }
 
+      const final = ana.frames.at(-1)!.view as unknown as View;
+      const won = final.phase === 'won';
+      assert.equal(final.phase, won ? 'won' : 'lost');
+      const reason = won ? /rounds? to spare|In the last round/ : final.end === 'flood' ? /Flooded in round/ : /Out of time/;
       for (const p of players) {
         await p.page.locator('[data-testid=post-game-summary]').waitFor();
-        assert.equal(await p.page.locator('#summary-title').textContent(), 'The table loses');
+        const last = p.frames.at(-1)!;
+        assert.equal(last.outcome?.together?.won, won);
+        assert.equal((last.view as unknown as View).phase, final.phase);
+        assert.equal(await p.page.locator('#summary-title').textContent(), won ? 'The table wins!' : 'The table loses');
         // The story arrives a moment after the summary.
-        await p.page.locator('[data-testid=post-game-summary]').getByText(/Flooded in round|Out of time/).first().waitFor();
+        await p.page.locator('[data-testid=post-game-summary]').getByText(reason).first().waitFor();
         if (shots) await p.page.screenshot({ path: `${shots}/${p.name}-end.png` });
       }
-      assert.equal(over()!.together!.won, false);
 
       // Each was sent only faces they may read: their own, one a lantern showed, or a card of a finished round.
       for (const p of players) {

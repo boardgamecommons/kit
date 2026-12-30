@@ -1,4 +1,5 @@
 // Run with node packages/games/crokinole/test/bench.ts. Wall times are local, fuel is the host's own meter.
+import { FRAME } from '#physics';
 import { join } from 'node:path';
 import { Miniflare } from 'miniflare';
 import { createRng } from '@boardgamecommons/core';
@@ -24,7 +25,7 @@ const time = (n: number, fn: () => unknown) => {
   return (performance.now() - start) / n;
 };
 const ms = time(1000, run);
-console.log({ ms, steps: shot.ticks / 8, usPerStep: 1000 * ms * 8 / shot.ticks, hits: shot.hits.length,
+console.log({ ms, steps: shot.ticks / FRAME, usPerStep: 1000 * ms * FRAME / shot.ticks, hits: shot.hits.length,
   hardBotMs: time(30, () => chooseFlick(state, 's0', createRng('bench'), 'hard')) });
 
 const { files } = await bundleGame(join(import.meta.dirname, '..'));
