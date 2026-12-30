@@ -266,6 +266,9 @@ export function Over({ scene, msg, propose, choose, contrast }: { scene: Crokino
   const reach = pull ? Math.min(1, 4.8 * r / Math.hypot(pull.x, pull.y)) : 0;
   const handle = !natural && pull && { x: start.x + pull.x * reach, y: start.y + pull.y * reach };
   const cord = handle && tether(handle);
+  const switchMode = (next: boolean) => { cancel(); setNatural(next); };
+  const railLabel = natural ? ph(rail.y + rail.h * 0.5)
+    : `min(${ph(rail.y + rail.h * 0.27)}, calc(${ph(rail.y + rail.h * 0.74)} - 9px - 0.375rem))`;
   const feedback = natural && !aim.power ? '↑ Faster' : `${aim.power}%`;
   const spread = guide && fan(start, end!, wobble(aim.power).angle);
   return (
@@ -292,13 +295,18 @@ export function Over({ scene, msg, propose, choose, contrast }: { scene: Crokino
         )}
         {natural ? <rect x={rail.x} y={rail.y} width={rail.w} height={rail.h} rx={14} fill="#183228" stroke={ink} strokeWidth={2} /> : <Rail {...rail} power={aim.power} contrast={contrast} />}
       </svg>
-      <span className="aim-word" aria-hidden="true" style={{ left: pw(rail.x + rail.w / 2), top: ph(rail.y + rail.h * (natural ? 0.5 : 0.27)), fontSize: `max(${(13 / width) * 100}cqw, 0.75rem)`, color: contrast ? '#ffffff' : '#f3ead0' }}>{pull ? feedback : natural ? '↑ Swipe' : 'Strength'}</span>
+      <span className="aim-word" aria-hidden="true" style={{ left: pw(rail.x + rail.w / 2), top: railLabel, fontSize: `max(${(13 / width) * 100}cqw, 0.75rem)`, color: contrast ? '#ffffff' : '#f3ead0' }}>{pull ? feedback : natural ? '↑ Swipe' : 'Strength'}</span>
       <div className="aim-surface" data-play="" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={cancel} onLostPointerCapture={cancel} />
-      {['Precision', 'Natural Flick'].map((name, i) => (
-        <button key={name} type="button" className="flick-mode" data-wide={!scene.narrow || undefined} aria-pressed={natural === !!i}
-          style={scene.narrow ? { left: pw(64 + i * 292), top: ph(rail.y + rail.h / 2) } : undefined}
-          onClick={() => { cancel(); setNatural(!!i); }}>{name}</button>
-      ))}
+      <div className="flick-modes" data-wide={!scene.narrow || undefined}>
+        {['Precision', 'Natural Flick'].map((name, i) => (
+          <button key={name} type="button" className="flick-mode" aria-pressed={natural === !!i}
+            onClick={() => switchMode(!!i)}
+            onPointerUp={e => {
+              // Chrome can omit the click on the first tap after a fast swipe.
+              if (e.pointerType === 'touch' && e.isPrimary && document.elementFromPoint(e.clientX, e.clientY) === e.currentTarget) switchMode(!!i);
+            }}>{name}</button>
+        ))}
+      </div>
       <Slider name="Place on your line" value={Math.round(aim.from / 100)} min={-REACH / 100} max={REACH / 100} step={1} page={5} text={side(Math.round(aim.from / 100), '°').replace('straight ahead', 'the middle')} style={lie(left.x, bottom - 22, right.x - left.x, 44)} onChange={(n) => stepTo(n * 100)} onEnter={enter} />
       <Slider name="Aim" value={aim.angle / 100} min={-WIDEST / 100} max={WIDEST / 100} step={0.5} page={5} text={`${side(aim.angle / 100, '°')}${words && `: ${words}`}`} style={lie((end?.x ?? start.x) - 22, (end?.y ?? start.y - 60) - 22, 44, 44)} onChange={(n) => set({ angle: tenth(n * 100), power: strong })} onEnter={enter} />
       <Slider name="Strength" value={aim.power} min={0} max={POWER} step={1} page={10} text={`${aim.power}${words && `: ${words}`}`} style={lie(rail.x, rail.y, rail.w, rail.h)} onChange={(n) => set({ power: Math.round(n) })} onEnter={enter} />
