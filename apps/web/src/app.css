@@ -227,33 +227,75 @@ main { max-width: 1200px; margin: 0 auto; padding: var(--bgc-space-4); }
 .landing-helper { color: var(--bgc-ink-soft); font-size: var(--bgc-text-sm); margin-bottom: var(--bgc-space-4); }
 .field-label { display: block; font-weight: 600; }
 .seat-setup { display: grid; gap: var(--bgc-space-2); }
+.radio-fieldset { border: 0; margin: 0; padding: 0; min-inline-size: 0; }
+.radio-fieldset > legend { padding: 0; margin-bottom: var(--bgc-space-2); font-weight: 600; }
+.bot-difficulty-field > legend { margin-bottom: var(--bgc-space-1); }
 .seat-mode { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--bgc-space-2); }
 .bot-difficulty { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--bgc-space-2); }
-.seat-mode button, .bot-difficulty button { margin-top: 0; width: 100%; padding: var(--bgc-space-2) var(--bgc-space-3); text-align: center; }
-.seat-mode button[aria-checked="true"], .bot-difficulty button[aria-checked="true"] {
+.seat-mode label, .bot-difficulty label {
+  position: relative;
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--bgc-btn-gap);
+  min-height: var(--bgc-target); min-width: var(--bgc-target); width: 100%;
+  padding: var(--bgc-space-2) var(--bgc-space-3);
+  border-radius: var(--bgc-btn-radius);
+  border: 1.5px solid var(--bgc-btn-secondary-border);
+  background: var(--bgc-btn-secondary-bg);
+  color: var(--bgc-btn-secondary-fg);
+  font-weight: var(--bgc-btn-weight); line-height: 1.2; text-align: center;
+  cursor: default;
+  user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  transition: background-color var(--bgc-motion) var(--bgc-ease), border-color var(--bgc-motion) var(--bgc-ease), color var(--bgc-motion) var(--bgc-ease), transform var(--bgc-motion) var(--bgc-ease);
+}
+.seat-mode label:hover, .bot-difficulty label:hover {
+  background: var(--bgc-btn-secondary-hover);
+}
+.seat-mode label:active, .bot-difficulty label:active {
+  transform: translateY(1px) scale(0.985);
+}
+.seat-mode input[type="radio"], .bot-difficulty input[type="radio"] {
+  position: absolute;
+  inset: -1.5px;
+  width: calc(100% + 3px);
+  height: calc(100% + 3px);
+  margin: 0;
+  opacity: 0;
+  cursor: inherit;
+  appearance: none;
+  -webkit-appearance: none;
+}
+.seat-mode input[type="radio"]:focus-visible, .bot-difficulty input[type="radio"]:focus-visible {
+  outline: none;
+}
+.seat-mode label:has(input:focus-visible), .bot-difficulty label:has(input:focus-visible) {
+  outline: 3px solid var(--bgc-focus);
+  outline-offset: 2px;
+}
+.seat-mode label:has(input:checked), .bot-difficulty label:has(input:checked) {
   background: color-mix(in srgb, var(--bgc-accent) 12%, var(--bgc-surface));
   border-color: var(--bgc-accent);
   color: var(--bgc-ink);
   font-weight: 700;
   box-shadow: inset 0 0 0 1px var(--bgc-accent);
 }
-:root[data-contrast="more"] .seat-mode button[aria-checked="true"],
-:root[data-contrast="more"] .bot-difficulty button[aria-checked="true"] {
+:root[data-contrast="more"] .seat-mode label:has(input:checked),
+:root[data-contrast="more"] .bot-difficulty label:has(input:checked) {
   background: var(--bgc-btn-primary-bg);
   border-color: var(--bgc-btn-primary-border);
   color: var(--bgc-btn-primary-fg);
   box-shadow: none;
 }
 @media (prefers-contrast: more) {
-  :root:not([data-contrast="standard"]) .seat-mode button[aria-checked="true"],
-  :root:not([data-contrast="standard"]) .bot-difficulty button[aria-checked="true"] {
+  :root:not([data-contrast="standard"]) .seat-mode label:has(input:checked),
+  :root:not([data-contrast="standard"]) .bot-difficulty label:has(input:checked) {
     background: var(--bgc-btn-primary-bg);
     border-color: var(--bgc-btn-primary-border);
     color: var(--bgc-btn-primary-fg);
     box-shadow: none;
   }
 }
-.bot-count-field, .bot-difficulty-field { display: grid; gap: var(--bgc-space-1); margin-top: var(--bgc-space-1); }
+.bot-count-field { display: grid; gap: var(--bgc-space-1); margin-top: var(--bgc-space-1); }
+.bot-difficulty-field { margin-top: var(--bgc-space-1); }
 /* Game options: closed until someone wants them. */
 .options-fold summary {
   display: flex; align-items: center; flex-wrap: wrap; gap: 0 var(--bgc-space-3); min-height: var(--bgc-target);

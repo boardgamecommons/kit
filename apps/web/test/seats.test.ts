@@ -117,8 +117,8 @@ test('friend table defaults to 0 bots, lets a friend join s1 with 200, and suppo
       const host = await hostCtx.newPage();
       await host.goto(link);
       await host.getByRole('heading', { name: /Hearts/ }).waitFor();
-      assert.equal(await host.locator('[data-testid=mode-friends]').getAttribute('aria-checked'), 'true');
-      assert.equal(await host.locator('[data-testid=mode-bots]').getAttribute('aria-checked'), 'false');
+      assert.equal(await host.locator('[data-testid=mode-friends]').isChecked(), true);
+      assert.equal(await host.locator('[data-testid=mode-bots]').isChecked(), false);
       assert.match(await host.locator('[data-testid=landing-helper]').innerText(), /3 open seats/);
 
       // Axe check on landing page
@@ -212,10 +212,10 @@ test('friend table defaults to 0 bots, lets a friend join s1 with 200, and suppo
       await custom.getByRole('heading', { name: /Hearts/ }).waitFor();
       await custom.locator('input[name=nickname]').fill('Alex');
       await custom.locator('[data-testid=seat-1-bot]').click();
-      assert.equal(await custom.locator('[data-testid=mode-bots]').getAttribute('aria-checked'), 'true');
+      assert.equal(await custom.locator('[data-testid=mode-bots]').isChecked(), true);
       assert.equal(await custom.locator('[data-testid=bot-count]').inputValue(), '1');
       await custom.locator('[data-testid=seat-1-open]').click();
-      assert.equal(await custom.locator('[data-testid=mode-friends]').getAttribute('aria-checked'), 'true');
+      assert.equal(await custom.locator('[data-testid=mode-friends]').isChecked(), true);
 
       await custom.locator('[data-testid=seat-1-bot]').click();
       await custom.locator('[data-testid=seat-3-bot]').click();
@@ -244,7 +244,7 @@ test('friend table defaults to 0 bots, lets a friend join s1 with 200, and suppo
         await route.fulfill({
           status: 200,
           contentType: 'application/json',
-          body: JSON.stringify({ gameId: 'flex', name: 'Flex Game', versionId: 'flex@1.0.0', minSeats: 1, maxSeats: 4 }),
+          body: JSON.stringify({ gameId: 'flex', name: 'Flex Game', versionId: 'flex@1.0.0', minSeats: 1, maxSeats: 4, publicListed: true, botDifficulty: true }),
         });
       });
       await clampPage.goto(link);
@@ -257,18 +257,23 @@ test('friend table defaults to 0 bots, lets a friend join s1 with 200, and suppo
       await clampPage.locator('select#players').selectOption('4');
       await clampPage.locator('[data-testid=mode-bots]').click();
       assert.equal(await clampPage.locator('[data-testid=bot-count]').inputValue(), '3');
-      // Check 44px touch targets on mobile for both mode buttons and per-seat toggles.
+      // Check 44px touch targets on mobile for all three radio groups and per-seat toggles.
       const boxes = await Promise.all([
+        clampPage.locator('[data-testid=visibility-private]').boundingBox(),
+        clampPage.locator('[data-testid=visibility-public]').boundingBox(),
         clampPage.locator('[data-testid=mode-friends]').boundingBox(),
         clampPage.locator('[data-testid=mode-bots]').boundingBox(),
+        clampPage.locator('[data-testid=difficulty-easy]').boundingBox(),
+        clampPage.locator('[data-testid=difficulty-normal]').boundingBox(),
+        clampPage.locator('[data-testid=difficulty-hard]').boundingBox(),
         clampPage.locator('[data-testid=seat-1-open]').boundingBox(),
         clampPage.locator('[data-testid=seat-1-bot]').boundingBox(),
       ]);
       for (const box of boxes) {
-        assert.ok(box && box.width >= 44 && box.height >= 44, 'seat setup button meets 44x44px hit target');
+        assert.ok(box && box.width >= 44 && box.height >= 44, 'seat setup control meets 44x44px hit target');
       }
       const frame = (await clampPage.locator('[data-testid=seat-row-1] .seat-role-toggle').boundingBox())!;
-      const open = boxes[2]!;
+      const open = boxes[7]!;
       assert.ok(Math.abs((open.y - frame.y) - (frame.y + frame.height - open.y - open.height)) < 1, 'the switch buttons sit centred in their frame');
       await clampPage.locator('select#players').selectOption('2');
       assert.match(await clampPage.locator('[data-testid=landing-helper]').innerText(), /1 bot will fill/);
@@ -277,7 +282,65 @@ test('friend table defaults to 0 bots, lets a friend join s1 with 200, and suppo
       assert.equal(await clampPage.locator('[data-testid=mode-bots]').count(), 0);
       await clampCtx.close();
 
-      // 6. Bot difficulty selector: defaults to Normal, is one tab stop, supports keyboard arrows, and sends botDifficulty.
+      // 6. Native radio groups: fieldset/legend semantics, arrow-key cycling, single tab stop per group, and axe-core checks on all three groups.
+      const radioCtx = await b.newContext({ viewport: { width: 1280, height: 800 } });
+      const radioPage = await radioCtx.newPage();
+      await radioPage.route('**/api/v1/links/*', async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: 'application/json',
+          body: JSON.stringify({ gameId: 'flex', name: 'Flex Game', versionId: 'flex@1.0.0', minSeats: 4, maxSeats: 4, publicListed: true, botDifficulty: true }),
+        });
+      });
+      await radioPage.goto(link);
+      await radioPage.getByRole('heading', { name: /Flex Game/ }).waitFor();
+
+      // Verify semantic <fieldset>, <legend>, and native <input type="radio"> with unique group names.
+      const activeTestId = () => radioPage.evaluate(() => document.activeElement?.getAttribute('data-testid'));
+      assert.equal(await radioPage.locator('fieldset:has(> legend:text-is("Table visibility")) input[type="radio"][name="table-visibility"]').count(), 2);
+      assert.equal(await radioPage.locator('fieldset:has(> legend:text-is("Who are you playing with?")) input[type="radio"][name="seat-mode"]').count(), 2);
+
+      // Table visibility: arrow keys cycle Invite only <-> Public, and Tab moves past the group in one stop.
+      assert.equal(await radioPage.locator('[data-testid=visibility-private]').isChecked(), true);
+      await radioPage.locator('[data-testid=visibility-private]').focus();
+      await radioPage.keyboard.press('ArrowRight');
+      assert.equal(await radioPage.locator('[data-testid=visibility-public]').isChecked(), true);
+      assert.equal(await activeTestId(), 'visibility-public');
+      await radioPage.keyboard.press('ArrowLeft');
+      assert.equal(await radioPage.locator('[data-testid=visibility-private]').isChecked(), true);
+      await radioPage.keyboard.press('Tab');
+      assert.equal(await activeTestId(), 'mode-friends', 'Tab skips unchecked Table visibility radio to land on seat-mode');
+
+      // Who are you playing with?: arrow keys cycle Friends <-> Bots, and Tab moves past the group in one stop.
+      assert.equal(await radioPage.locator('[data-testid=mode-friends]').isChecked(), true);
+      await radioPage.keyboard.press('ArrowRight');
+      assert.equal(await radioPage.locator('[data-testid=mode-bots]').isChecked(), true);
+      assert.equal(await activeTestId(), 'mode-bots');
+      await radioPage.keyboard.press('Tab');
+      assert.equal(await activeTestId(), 'bot-count', 'Tab skips unchecked seat-mode radio to land on Bots select');
+
+      // Bot difficulty: fieldset/legend, arrow keys cycle Normal -> Hard -> Easy, and Tab moves past the group in one stop.
+      assert.equal(await radioPage.locator('fieldset:has(> legend:text-is("Bot difficulty")) input[type="radio"][name="bot-difficulty"]').count(), 3);
+      await radioPage.keyboard.press('Tab');
+      assert.equal(await activeTestId(), 'difficulty-normal', 'Tab lands directly on checked Bot difficulty radio');
+      assert.equal(await radioPage.locator('[data-testid=difficulty-normal]').isChecked(), true);
+      await radioPage.keyboard.press('ArrowRight');
+      assert.equal(await radioPage.locator('[data-testid=difficulty-hard]').isChecked(), true);
+      assert.equal(await activeTestId(), 'difficulty-hard');
+      await radioPage.keyboard.press('ArrowRight');
+      assert.equal(await radioPage.locator('[data-testid=difficulty-easy]').isChecked(), true);
+      assert.equal(await activeTestId(), 'difficulty-easy');
+      await radioPage.keyboard.press('Tab');
+      assert.equal(await activeTestId(), 'seat-1-open', 'Tab skips remaining Bot difficulty radios to land on seat role toggle');
+
+      // Axe check with all three native radio groups visible.
+      await radioPage.evaluate(axeSource);
+      const radioAxe = await radioPage.evaluate(async () => (window as any).axe.run(document, { resultTypes: ['violations'] }));
+      const radioBad = radioAxe.violations.filter((v: any) => v.impact === 'critical' || v.impact === 'serious' || v.id === 'color-contrast');
+      assert.deepEqual(radioBad.map((v: any) => v.id), [], 'landing page with all three radio groups passes axe');
+      await radioCtx.close();
+
+      // 7. Bot difficulty selector: defaults to Normal, supports keyboard arrows, and sends botDifficulty.
       const diffCtx = await b.newContext({ viewport: { width: 1280, height: 800 } });
       const diffPage = await diffCtx.newPage();
       await diffPage.goto(link);
@@ -285,16 +348,15 @@ test('friend table defaults to 0 bots, lets a friend join s1 with 200, and suppo
       await diffPage.locator('input[name=nickname]').fill('Maya');
       await diffPage.locator('[data-testid=mode-bots]').click();
 
-      assert.equal(await diffPage.locator('[data-testid=difficulty-normal]').getAttribute('aria-checked'), 'true');
+      assert.equal(await diffPage.locator('[data-testid=difficulty-normal]').isChecked(), true);
 
       // Keyboard arrow navigation cycles Normal -> Hard -> Easy
       await diffPage.locator('[data-testid=difficulty-normal]').focus();
       await diffPage.keyboard.press('ArrowRight');
-      assert.equal(await diffPage.locator('[data-testid=difficulty-hard]').getAttribute('aria-checked'), 'true');
-      assert.equal(await diffPage.locator('[data-testid^=difficulty-][tabindex="0"]').count(), 1);
+      assert.equal(await diffPage.locator('[data-testid=difficulty-hard]').isChecked(), true);
 
       await diffPage.keyboard.press('ArrowRight');
-      assert.equal(await diffPage.locator('[data-testid=difficulty-easy]').getAttribute('aria-checked'), 'true');
+      assert.equal(await diffPage.locator('[data-testid=difficulty-easy]').isChecked(), true);
 
       // Axe check with Bot difficulty visible
       await diffPage.evaluate(axeSource);
