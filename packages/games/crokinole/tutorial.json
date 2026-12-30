@@ -5,7 +5,7 @@
   "steps": [
     {
       "others": [{ "seat": "s0", "move": { "kind": "flick", "from": 0, "angle": 200, "power": 16 } }],
-      "text": "Dark has a disc in the 15 ring, and yours must hit it. Pull back from your disc and let go, as with a sling. Or press Dark’s disc to aim, then your own to flick it.",
+      "text": "Dark has a disc in the 15 ring, and yours must hit it. Pull back and release in Precision, or tap Dark’s disc then yours. For Natural Flick, swipe forwards from the pad. Lift faster for more power.",
       "point": ["disc:0", "disc:1"],
       "moves": [{ "kind": "flick" }]
     },

@@ -27,6 +27,11 @@ whoever knocked it in. A disc that ends in the ditch, or touches the outer line,
 
 ## Aiming
 
+In Precision, pull back and release, or tap a target, set the strength and tap your disc.
+Use the arrow keys on the three sliders and press Enter to flick. In Natural Flick, swipe
+forwards from the pad or your disc. The direction and speed just before you lift set the shot.
+Pause before lifting to cancel. Tap the outer line to change your starting place.
+
 The guide shows where your disc goes until it touches something. A finger is never quite steady, so
 the disc leaves a little off your aim, and further off the harder you flick. That is the same
 for everybody and for every way of aiming.

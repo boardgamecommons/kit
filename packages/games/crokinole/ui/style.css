@@ -10,9 +10,17 @@
 .aim-slider { appearance: none; margin: 0; border: 0; padding: 0; background: transparent; position: absolute; translate: -50% -50%; min-width: var(--bgc-target, 44px); min-height: var(--bgc-target, 44px); border-radius: 12px; pointer-events: none; }
 .aim-slider:focus-visible { outline: 3px solid var(--bgc-focus-ring, #ffd400); outline-offset: 2px; box-shadow: 0 0 0 2px var(--bgc-focus-halo, #000), 0 0 0 7px var(--bgc-focus-halo, #000); }
 @media (forced-colors: active) { .aim-slider:focus-visible { outline-color: Highlight; } }
-.skip-replay {
+.skip-replay, .flick-mode {
   position: absolute; z-index: 1; translate: -50% -50%; white-space: nowrap; min-height: 44px;
   padding: 0 16px; border-radius: 24px; border: 1px solid #5edda3;
   background: #003823; color: #edfff5; font: inherit; cursor: pointer;
 }
-.skip-replay:focus-visible { outline: 3px solid #ffd400; outline-offset: 2px; }
+.skip-replay:focus-visible, .flick-mode:focus-visible { outline: 3px solid #ffd400; outline-offset: 2px; }
+.flick-mode { pointer-events: auto; padding: 0 5px; font-size: clamp(11px, 3.3cqw, 14px); min-width: 44px; }
+.flick-mode[aria-pressed=true] { background: #f3dca2; color: #183228; }
+.flick-mode[data-wide] { left: 68%; top: 94%; }
+.flick-mode[data-wide] + .flick-mode { left: 78.5%; }
+@container (width < 850px) {
+  .flick-mode[data-wide] { left: 89%; top: calc(53% - 24px); }
+  .flick-mode[data-wide] + .flick-mode { left: 89%; top: calc(53% + 24px); }
+}

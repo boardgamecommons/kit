@@ -2,6 +2,7 @@
 // the longer the pull. A tap aims at the place it touches, moves the disc along its line or sets the strength, and a tap on the disc flicks it.
 // The keyboard has the same three things to set, each a slider that lies where it acts. Whatever the hand, the guide shows the same truth: where
 // the disc goes until it touches something, and how far a finger's wobble may throw it off.
+import { PULL, strengthOf, swipe } from './gesture.ts';
 import { Howler } from 'howler';
 import { useRender } from '@base-ui/react/use-render';
 import { ahead, aheadInWords } from './guide.ts';
@@ -10,15 +11,12 @@ import { feel, HC_MARK, motionSpeed } from '@boardgamecommons/presentation';
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import { free, POWER, REACH, speedOf, startSpot, WIDEST, wobble, type Disc } from '../src/index.ts';
 import { DISC, RING, rotate, TICKS, type Hit, type Spot } from '../src/physics.ts';
-import { onLine, placeOf, sideName, spotAt, tenth, type Aim, type Board, type CrokinoleScene } from './model.ts';
+import { RIM, onLine, placeOf, sideName, spotAt, tenth, type Aim, type Board, type CrokinoleScene } from './model.ts';
 
-/** A pull in CSS px: shorter than `least` flicks nothing, and `most` is full strength. The first part of it is the finest. */
-const PULL = { least: 16, most: 210, curve: 1.6 };
-const strengthOf = (px: number, most: number) => (px < PULL.least ? 0 : Math.max(1, Math.round(POWER * Math.min(1, (px - PULL.least) / (most - PULL.least)) ** PULL.curve)));
 const held = (n: number, low: number, high: number) => Math.min(high, Math.max(low, n));
 
 const side = (n: number, unit = '') => (n === 0 ? 'straight ahead' : `${Math.abs(n)}${unit} to the ${n > 0 ? 'right' : 'left'}`);
-type Grip = { id: number; x: number; y: number; moved: boolean; what: 'pull' | 'place' | 'aim' | 'strength'; tap: 'disc' | 'line' | 'board' | 'rail' | null; was: Aim; room: number };
+type Grip = { idle?: ReturnType<typeof setTimeout>; sample?: ReturnType<typeof swipe>; id: number; x: number; y: number; moved: boolean; what: 'pull' | 'place' | 'aim' | 'strength'; tap: 'disc' | 'line' | 'board' | 'rail' | null; was: Aim; room: number };
 
 const HIT = { disc: 'clack', peg: 'post', hole: 'sink', ditch: 'ditch' } as const;
 /** How hard two things met, for the ear and the finger. */
@@ -78,6 +76,7 @@ export function Over({ scene, msg, propose, choose, contrast }: { scene: Crokino
   useHits(scene);
   const root = useRef<HTMLDivElement>(null);
   const grip = useRef<Grip | null>(null);
+  const [natural, setNatural] = useState(false);
   const [pull, setPull] = useState<Spot | null>(null);
   /** The slider the keyboard was on when the turn ended: the next turn starts there. */
   const was = useRef<string | null>(null);
@@ -86,6 +85,7 @@ export function Over({ scene, msg, propose, choose, contrast }: { scene: Crokino
   const open = now !== null;
   useLayoutEffect(() => {
     if (!open) {
+      clearTimeout(grip.current?.idle);
       grip.current = null;
       setPull(null);
     } else if (was.current && document.activeElement === document.body) root.current?.querySelector<HTMLElement>(`[data-slider="${was.current}"]`)?.focus();
@@ -142,8 +142,15 @@ export function Over({ scene, msg, propose, choose, contrast }: { scene: Crokino
   const guide = aim.power > 0 ? ahead(aim, discs, face) : null;
   const end = guide && placeOf(board, guide.end);
 
+  const cancel = () => {
+    clearTimeout(grip.current?.idle);
+    if (grip.current) choose(JSON.stringify(grip.current.was));
+    grip.current = null;
+    setPull(null);
+  };
   const down = (e: PointerEvent<HTMLDivElement>) => {
-    if (!e.isPrimary || e.button > 0 || grip.current) return;
+    if (!e.isPrimary || grip.current) return cancel();
+    if (e.button > 0) return;
     wake();
     const p = at(e);
     const near = (q: Spot, px: number) => Math.hypot(p.x - q.x, p.y - q.y) < px * p.px;
@@ -155,6 +162,9 @@ export function Over({ scene, msg, propose, choose, contrast }: { scene: Crokino
     const what = inRail ? 'strength' : near(start, 24) ? 'pull' : line ? 'place' : end && !pull && near(end, 22) ? 'aim' : 'pull';
     const tap = inRail ? 'rail' : near(start, 24) ? 'disc' : line ? 'line' : far < 14_600 ? 'board' : null;
     grip.current = { id: e.pointerId, x: p.x, y: p.y, moved: false, what, tap, was: aim, room: held(window.innerHeight - e.clientY - 8, 72, PULL.most) };
+    if (natural && (inRail || near(start, 28))) {
+      grip.current.sample = swipe(e.nativeEvent, 2 * board.k * RIM / p.px);
+    }
     e.currentTarget.setPointerCapture(e.pointerId);
   };
   const pulled = (g: Grip, dx: number, dy: number, px: number) => {
@@ -163,13 +173,30 @@ export function Over({ scene, msg, propose, choose, contrast }: { scene: Crokino
     const angle = forward ? angleOf(dx, dy) : angleOf(-dx, -dy);
     return { ...aim, angle: tenth(held(angle, -WIDEST, WIDEST)), power: strengthOf(px, !forward && g.tap === 'disc' ? g.room : PULL.most) };
   };
+  const stroke = (sample: ReturnType<typeof swipe>, e: PointerEvent) => {
+    for (const point of e.nativeEvent.getCoalescedEvents?.() ?? []) sample(point);
+    const v = sample(e.nativeEvent);
+    if (!v) return;
+    const angle = angleOf(v.x, v.y);
+    if (Math.abs(angle) <= WIDEST) return { ...aim, angle: tenth(angle), power: v.power };
+  };
   const move = (e: PointerEvent<HTMLDivElement>): void => {
     const g = grip.current;
     if (g?.id !== e.pointerId) return;
     const p = at(e);
     const [dx, dy] = [p.x - g.x, p.y - g.y];
     const px = Math.hypot(dx, dy) / p.px;
+    if (g.sample) {
+      const shot = stroke(g.sample, e);
+      clearTimeout(g.idle);
+      if (shot) g.idle = setTimeout(() => {
+        if (grip.current === g) set({ power: 0 });
+      }, 80);
+      setPull({ x: dx, y: dy });
+      return set(shot ?? { power: 0 });
+    }
     if (!g.moved && px < 8) return;
+    if (natural && g.what === 'pull') { g.moved = true; return; }
     if (!g.moved && g.what === 'pull') {
       feel('lift', 'stone');
       // A tangential start slides along the line. Peel away to draw the sling.
@@ -180,6 +207,7 @@ export function Over({ scene, msg, propose, choose, contrast }: { scene: Crokino
     if (g.what === 'place') {
       const away = Math.hypot(p.x - board.x, p.y - board.y) - RING.five * board.k;
       if (Math.abs(away) < 14 * p.px) return place(fromAt(p));
+      if (natural) return;
       g.what = 'pull';
       g.tap = 'disc';
       g.x = start.x;
@@ -196,12 +224,17 @@ export function Over({ scene, msg, propose, choose, contrast }: { scene: Crokino
   const up = (e: PointerEvent<HTMLDivElement>) => {
     const g = grip.current;
     if (g?.id !== e.pointerId) return;
+    clearTimeout(g.idle);
     grip.current = null;
     setPull(null);
-    if (e.type === 'pointercancel') return choose(JSON.stringify(g.was));
+    if (g.sample) {
+      const shot = stroke(g.sample, e);
+      return shot ? flick(shot) : choose(JSON.stringify(g.was));
+    }
     const p = at(e);
     const dx = p.x - g.x, dy = p.y - g.y;
     const px = Math.hypot(dx, dy) / p.px;
+    if (natural && (g.moved || px >= 8)) return;
     if (g.what === 'pull' && (g.moved || px >= 8)) {
       // A fast release can arrive before React paints the last pointer move.
       const final = pulled(g, dx, dy, px);
@@ -222,7 +255,7 @@ export function Over({ scene, msg, propose, choose, contrast }: { scene: Crokino
   const r = DISC * board.k;
   const [left, right] = [-REACH, REACH].map((from) => placeOf(board, startSpot(from, face)));
   const bottom = board.y + RING.five * board.k;
-  const enter = () => flick(aim.power ? aim : { ...aim, power: strong });
+  const enter = () => { if (!grip.current) flick(aim.power ? aim : { ...aim, power: strong }); };
   const ink = contrast ? HC_MARK.chosen : '#fff3cf';
   const band = r * (1.55 + aim.power / 200);
   const tether = (q: Spot) => {
@@ -231,8 +264,9 @@ export function Over({ scene, msg, propose, choose, contrast }: { scene: Crokino
   };
   // Keep the handle above the strength rail even on a full thumb pull.
   const reach = pull ? Math.min(1, 4.8 * r / Math.hypot(pull.x, pull.y)) : 0;
-  const handle = pull && { x: start.x + pull.x * reach, y: start.y + pull.y * reach };
+  const handle = !natural && pull && { x: start.x + pull.x * reach, y: start.y + pull.y * reach };
   const cord = handle && tether(handle);
+  const feedback = natural && !aim.power ? '↑ Faster' : `${aim.power}%`;
   const spread = guide && fan(start, end!, wobble(aim.power).angle);
   return (
     <div ref={root} className="aim" data-testid="aim" onFocus={(e) => (was.current = (e.target as HTMLElement).dataset.slider ?? null)} onBlur={(e) => e.relatedTarget && (was.current = null)}>
@@ -243,8 +277,8 @@ export function Over({ scene, msg, propose, choose, contrast }: { scene: Crokino
           <circle r={band} stroke={contrast ? HC_MARK.halo : '#183228'} strokeWidth={4} />
           <circle r={band} pathLength={100} stroke={contrast ? ink : '#5edda3'} strokeWidth={3} strokeDasharray={`${aim.power} 100`} />
         </g>}
-        {pull && <path d={cord!} stroke={contrast ? HC_MARK.halo : 'rgba(0,0,0,0.45)'} strokeWidth={5} strokeLinecap="round" />}
-        {pull && <path d={cord!} stroke={contrast ? ink : '#5edda3'} strokeWidth={2 + aim.power / 40} strokeLinecap="round" />}
+        {cord && <path d={cord} stroke={contrast ? HC_MARK.halo : 'rgba(0,0,0,0.45)'} strokeWidth={5} strokeLinecap="round" />}
+        {cord && <path d={cord} stroke={contrast ? ink : '#5edda3'} strokeWidth={2 + aim.power / 40} strokeLinecap="round" />}
         {handle && <circle cx={handle.x} cy={handle.y} r={r * 0.7} fill="none" stroke={ink} strokeWidth={2} />}
         {guide && end && (
           <g data-testid="guide">
@@ -256,10 +290,15 @@ export function Over({ scene, msg, propose, choose, contrast }: { scene: Crokino
             <circle cx={end.x} cy={end.y} r={r} fill="none" stroke={ink} strokeWidth={r * 0.18} />
           </g>
         )}
-        <Rail {...rail} power={aim.power} contrast={contrast} />
+        {natural ? <rect x={rail.x} y={rail.y} width={rail.w} height={rail.h} rx={14} fill="#183228" stroke={ink} strokeWidth={2} /> : <Rail {...rail} power={aim.power} contrast={contrast} />}
       </svg>
-      <span className="aim-word" aria-hidden="true" style={{ left: pw(rail.x + rail.w / 2), top: ph(rail.y + rail.h * 0.27), fontSize: `max(${(13 / width) * 100}cqw, 0.75rem)`, color: contrast ? '#ffffff' : '#f3ead0' }}>{pull ? `${aim.power}%` : 'Strength'}</span>
-      <div className="aim-surface" data-play="" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={up} />
+      <span className="aim-word" aria-hidden="true" style={{ left: pw(rail.x + rail.w / 2), top: ph(rail.y + rail.h * (natural ? 0.5 : 0.27)), fontSize: `max(${(13 / width) * 100}cqw, 0.75rem)`, color: contrast ? '#ffffff' : '#f3ead0' }}>{pull ? feedback : natural ? '↑ Swipe' : 'Strength'}</span>
+      <div className="aim-surface" data-play="" onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerCancel={cancel} onLostPointerCapture={cancel} />
+      {['Precision', 'Natural Flick'].map((name, i) => (
+        <button key={name} type="button" className="flick-mode" data-wide={!scene.narrow || undefined} aria-pressed={natural === !!i}
+          style={scene.narrow ? { left: pw(64 + i * 292), top: ph(rail.y + rail.h / 2) } : undefined}
+          onClick={() => { cancel(); setNatural(!!i); }}>{name}</button>
+      ))}
       <Slider name="Place on your line" value={Math.round(aim.from / 100)} min={-REACH / 100} max={REACH / 100} step={1} page={5} text={side(Math.round(aim.from / 100), '°').replace('straight ahead', 'the middle')} style={lie(left.x, bottom - 22, right.x - left.x, 44)} onChange={(n) => stepTo(n * 100)} onEnter={enter} />
       <Slider name="Aim" value={aim.angle / 100} min={-WIDEST / 100} max={WIDEST / 100} step={0.5} page={5} text={`${side(aim.angle / 100, '°')}${words && `: ${words}`}`} style={lie((end?.x ?? start.x) - 22, (end?.y ?? start.y - 60) - 22, 44, 44)} onChange={(n) => set({ angle: tenth(n * 100), power: strong })} onEnter={enter} />
       <Slider name="Strength" value={aim.power} min={0} max={POWER} step={1} page={10} text={`${aim.power}${words && `: ${words}`}`} style={lie(rail.x, rail.y, rail.w, rail.h)} onChange={(n) => set({ power: Math.round(n) })} onEnter={enter} />
