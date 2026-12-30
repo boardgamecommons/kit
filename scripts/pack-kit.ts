@@ -69,15 +69,6 @@ if (web.status !== 0) throw new Error(`apps/web build failed: ${web.stderr || we
 const dts = join(out, '.dts');
 execFileSync(process.execPath, [join(root, 'node_modules/typescript/bin/tsc'), '-p', join(root, 'tsconfig.json'), '--noEmit', 'false', '--declaration', '--emitDeclarationOnly', '--outDir', dts], { stdio: 'inherit' });
 
-// Emit compact declarations for the compiled tabletop primitives. The workspace keeps the full source documentation.
-const tabletopConfig = join(dts, 'tabletop.json');
-writeFileSync(tabletopConfig, JSON.stringify({
-  extends: join(root, 'tsconfig.json'),
-  compilerOptions: { rootDir: root, outDir: join(dts, 'compact'), declaration: true, emitDeclarationOnly: true, noEmit: false, removeComments: true, typeRoots: [join(root, 'node_modules/@types')] },
-  include: [join(dirOf('tabletop'), 'src/**/*.ts')],
-}));
-execFileSync(process.execPath, [join(root, 'node_modules/typescript/bin/tsc'), '-p', tabletopConfig], { stdio: 'inherit' });
-
 const walk = (d: string): string[] => readdirSync(d).flatMap((f) => (statSync(join(d, f)).isDirectory() ? walk(join(d, f)) : [join(d, f)]));
 const tarballs: string[] = [];
 for (const k of KIT) {
@@ -110,7 +101,7 @@ for (const k of KIT) {
     splitting: k === 'core',
     bundle: true, minify: true, packages: 'external', platform: 'node', format: 'esm', target: 'node26', logLevel: 'warning',
   });
-  const declarations = join(dts, k === 'tabletop' ? 'compact' : '', 'packages', k, 'src');
+  const declarations = join(dts, 'packages', k, 'src');
   for (const f of walk(declarations)) {
     const to = join(stage, 'dist', f.slice(declarations.length));
     mkdirSync(resolve(to, '..'), { recursive: true });
