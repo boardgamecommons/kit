@@ -169,3 +169,52 @@ async function lastFlick(stack: Stack, linkToken: string, b: Browser) {
     rival.close();
   }
 }
+
+test('viewer and pacing changes reach the same Crokinole frame and socket at both widths', async () => {
+  if (!part('wide')) return;
+  await withStack(async stack => {
+    const { linkToken } = await push(stack, path(root, 'packages/games/crokinole'));
+    const b = await browser();
+    try {
+      for (const viewport of [{ width: 1280, height: 800 }, { width: 390, height: 844 }]) {
+        const page = await b.newPage({ viewport });
+        const { joinUrl } = await createTable(stack, linkToken, 2, [1]);
+        let sockets = 0;
+        page.on('websocket', () => sockets++);
+        const game = await sit(page, joinUrl, 'low');
+        await game.locator('.stage[data-renderer=pixi]').waitFor();
+        const before = sockets;
+        const board = await game.locator('html').elementHandle();
+        await board!.evaluate(el => window.addEventListener('bgc:settings', e => {
+          el.dataset.received = JSON.stringify((e as CustomEvent).detail);
+        }));
+        await page.locator('details.settings summary').click();
+        const menu = page.locator('.settings-body');
+        await menu.getByLabel('Viewer').selectOption('minimal');
+        await game.locator('.stage[data-renderer=compat]').waitFor();
+        await menu.getByLabel('Animation speed').selectOption('0.5x');
+        await game.locator('html[data-received*="0.5"]').waitFor();
+        await menu.getByLabel('Animation speed').selectOption('1.5x');
+        await menu.getByLabel('Skip opponent replays').check();
+        await menu.getByLabel('Colour vision').selectOption('deutan');
+        await menu.getByRole('combobox', { name: 'Sound', exact: true }).selectOption('muted');
+        await menu.getByLabel('Reduce motion').check();
+        await game.locator('html[data-motion=off][data-muted=true]').waitFor();
+        const received = JSON.parse((await board!.getAttribute('data-received'))!);
+        assert.equal(received.animationSpeed, 1.5);
+        assert.equal(received.skipOpponentReplays, true);
+        assert.equal(received.colorBlind, 'deutan');
+        assert.equal(received.sound, false);
+        assert.equal(received.reducedMotion, true);
+        assert.equal(received.viewerMode, 'minimal');
+        await menu.getByLabel('Reduce motion').uncheck();
+        await menu.getByLabel('Viewer').selectOption('tactile');
+        await game.locator('.stage[data-renderer=pixi]').waitFor();
+        assert.ok(await board!.evaluate(el => el.isConnected));
+        assert.equal(sockets, before);
+        assert.ok(await menu.evaluate(el => el.scrollWidth <= el.clientWidth + 1 && el.getBoundingClientRect().right <= innerWidth));
+        await page.close();
+      }
+    } finally { await b.close(); }
+  });
+});

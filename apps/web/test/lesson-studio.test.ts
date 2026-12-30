@@ -19,6 +19,13 @@ test('a different opening becomes a checked lesson without moving the original l
       await page.goto(base + '/learn');
       await see('lesson-show');
       const original = page.url();
+      await press('lesson-try');
+      await page.waitForURL(/\/t\/local-[a-f0-9]+$/);
+      await waitYourTurn(page);
+      assert.equal(await page.getByTestId('seat-view').getAttribute('data-seq'), '0');
+      await press('lesson-return');
+      await see('lesson-show');
+      assert.equal(page.url(), original);
       const game = page.frameLocator('iframe[data-testid=game-frame]');
       await game.locator('[data-square="d2"]').press('Enter');
       await game.locator('[data-square="d4"][aria-label*="move here"]').press('Enter');
@@ -44,8 +51,13 @@ test('a different opening becomes a checked lesson without moving the original l
       await confirmMove(page);
       await press('summary-close');
       await press('watch-replay');
+      const atMove = (index: number) => page.locator(`[data-testid=replay-scrubber][aria-valuenow="${index}"]`);
+      await atMove(0).press('ArrowRight');
+      await atMove(1).waitFor();
+      await page.locator('[data-testid=replay-counter]:not([data-seeking])').waitFor();
       await press('replay-next');
-      await page.locator('[data-testid=replay-scrubber][aria-valuenow="1"]').waitFor();
+      await atMove(2).press('ArrowLeft');
+      await atMove(1).waitFor();
       await press('make-lesson');
       const prompt = 'Open with the queen’s pawn. Play d4.';
       await page.getByLabel('Move to teach').fill(prompt);

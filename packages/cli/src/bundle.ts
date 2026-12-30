@@ -14,6 +14,7 @@ import { fileURLToPath } from 'node:url';
 const alias = {
   '@boardgamecommons/core': fileURLToPath(import.meta.resolve('@boardgamecommons/core')),
   '@boardgamecommons/tabletop': fileURLToPath(import.meta.resolve('@boardgamecommons/tabletop')),
+  '@boardgamecommons/tabletop/physics': fileURLToPath(import.meta.resolve('@boardgamecommons/tabletop/physics')),
 };
 
 export interface Manifest {

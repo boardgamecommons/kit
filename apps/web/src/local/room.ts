@@ -3,13 +3,13 @@
 //
 // The player's own browser holds the whole state, other hands included. That is fine for one person playing alone, and it
 // is why such a table takes no other player, has no link, and can never move to a host.
-import { TUTORIAL_FILE, act, changedOptions, checkTutorial, frameFor, lessonOver, logFor, playInLesson, readOn, resolveOptions, startLesson, startMatch, stateHash, tutorialProblem } from '@boardgamecommons/core';
+import { TUTORIAL_FILE, act, changedOptions, checkTutorial, frameFor, lessonOver, logFor, playInLesson, readOn, replay, resolveOptions, startLesson, startMatch, stateHash, tutorialProblem } from '@boardgamecommons/core';
 import type { BotDifficulty, ClientMessage, FigureId, GameEvent, Json, LessonResult, MatchRecord, OptionValues, SeatId, ServerMessage, Status, Tutorial, TutorialStep } from '@boardgamecommons/core';
 import { countGame, createRoomReplay, moveFigures, moveSession, passedFrame, playBotsInSteps, rematchSeats, type RoomReplay, type Session } from '@boardgamecommons/core/room';
 import { api, markStorageFailed, myFigure, removeSeat, saveSeat, seats as savedSeats, type ApiError } from '../store.ts';
 import type { TableInfo } from '../table.tsx';
 import { mustRead, putStored, readAll, remove, write } from './db.ts';
-import { dropOldGames, gameFile, gameFor, gameOf, keepFiles, type LocalGame } from './games.ts';
+import { dropOldGames, gameFile, gameFor, gameOf, replayGame, keepFiles, type LocalGame } from './games.ts';
 import { gamePage, serveFiles } from './page.ts';
 import { rulesHost } from './rules.ts';
 
@@ -40,6 +40,8 @@ type LocalTable = {
   withdrawn?: string;
   /** On a lesson's table: what is being taught, and how far it has got. Other tables have none. */
   lesson?: { tutorial: Tutorial; step: number; kind?: 'turn' | 'studio' };
+  /** The starting position of a what-if game. Its own log and random stream start here. */
+  initialState?: Json;
   practiceOf?: { tableId: string; started: number };
 };
 
@@ -49,6 +51,13 @@ const MAX_BOT_MOVES = 5000;
 
 /** The part of a table's id that people see. */
 export const shortId = (tableId: string) => (isLocal(tableId) ? tableId.slice(LOCAL.length) : tableId).slice(0, 6);
+
+function localHost(game: LocalGame, table: Pick<LocalTable, 'initialState'>) {
+  const host = rulesHost(game);
+  const initial = table.initialState;
+  if (initial !== undefined) host.setup = async () => initial;
+  return host;
+}
 
 const you = (rec: MatchRecord) => rec.seats.find((s) => !rec.bots.includes(s))!;
 const newId = () => LOCAL + [...crypto.getRandomValues(new Uint8Array(12))].map((b) => b.toString(16).padStart(2, '0')).join('');
@@ -172,7 +181,7 @@ async function handle(tableId: string, msg: ClientMessage): Promise<ServerMessag
       }
       return answer;
     }
-    const res = await act(rulesHost(game), t.rec, you(t.rec), msg.t === 'undo' ? { kind: 'undo' } : { kind: 'move', move: msg.move as Json, clientMoveId });
+    const res = await act(localHost(game, t), t.rec, you(t.rec), msg.t === 'undo' ? { kind: 'undo' } : { kind: 'move', move: msg.move as Json, clientMoveId });
     if (!res.ok) return { t: 'error', error: res.error, clientMoveId };
     if (!res.duplicate) {
       const next = { ...t, rec: res.rec };
@@ -349,11 +358,13 @@ export type LocalStart = {
   options?: OptionValues;
 };
 
-async function create(game: LocalGame, linkToken: string, nickname: string, { session, figures, ...init }: Pick<MatchRecord, 'seats' | 'bots' | 'botDifficulty' | 'options'> & Pick<LocalTable, 'session' | 'figures'>): Promise<LocalTable> {
-  const seed = [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, '0')).join('');
+const newSeed = () => [...crypto.getRandomValues(new Uint8Array(32))].map((b) => b.toString(16).padStart(2, '0')).join('');
+
+async function create(game: LocalGame, linkToken: string, nickname: string, { session, figures, initialState, ...init }: Pick<MatchRecord, 'seats' | 'bots' | 'botDifficulty' | 'options'> & Pick<LocalTable, 'session' | 'figures' | 'initialState'>): Promise<LocalTable> {
+  const seed = newSeed();
   const now = Date.now();
-  const rec = await startMatch(rulesHost(game), { ...init, version: game.versionId, seed });
-  const t: LocalTable = { tableId: newId(), linkToken, gameName: game.name, nickname, rec, created: now, saved: now, ...(session ? { session } : {}), ...(figures ? { figures } : {}) };
+  const rec = await startMatch(localHost(game, { initialState }), { ...init, version: game.versionId, seed });
+  const t: LocalTable = { tableId: newId(), linkToken, gameName: game.name, nickname, rec, initialState, created: now, saved: now, ...(session ? { session } : {}), ...(figures ? { figures } : {}) };
   // The bots' first moves wait for the table's page, which loads after this one has gone.
   if (!(await write('tables', t.tableId, t))) {
     await remove('tables', t.tableId);
@@ -466,11 +477,42 @@ async function practise(from: LocalTable, rec: MatchRecord) {
   });
 }
 
+export async function tryLesson(tableId: string, shown: LessonNow) {
+  const { t, game } = await sourceTable(tableId);
+  if (!t.lesson || t.created !== shown.started || t.lesson.step !== shown.index || !shown.step.moves)
+    throw new Error('The lesson has moved on. Choose a move again.');
+  const status = await rulesHost(game).status(t.rec.state);
+  if (status.publicReplay === false) throw new Error('This game keeps its replay private.');
+  return practise(t, t.rec);
+}
+
 export async function practiceOrigin(tableId: string) {
   const source = (await mustRead<LocalTable>('tables', tableId))?.practiceOf;
   if (!source) return null;
   const t = await mustRead<LocalTable>('tables', source.tableId);
   return t?.lesson && !t.withdrawn && t.created === source.started ? t.tableId : null;
+}
+
+export async function tryReplay(info: TableInfo, position: number, nickname: string, preferred: SeatId | null) {
+  // Ask the same permission gate as the scrubber again, including for a cached frame.
+  const raw = await api('GET', `/tables/${info.tableId}/replay`);
+  if (raw.error) throw new Error(raw.error);
+  const source: Pick<MatchRecord, 'version' | 'seats' | 'bots' | 'seed' | 'options' | 'log'> & { initialState?: Json } = raw;
+  if (source.version !== info.versionId || !Number.isInteger(position) || position < 0 || position >= source.log.length)
+    throw new Error('Choose a position before the end of the game.');
+  const { version, seats, options } = source;
+  const linkToken = info.linkToken ?? '';
+  const game = await replayGame(version, linkToken, seats.length);
+  const host = localHost(game, isLocal(info.tableId) ? source : {});
+  const { state } = await replay(host, source, source.log.slice(0, position), { mode: 'fast' });
+  const status = await host.status(state);
+  const seat = preferred && status.activeSeats.includes(preferred) ? preferred : status.activeSeats[0];
+  if (status.outcome || !seat || !seats.includes(seat)) throw new Error('Choose a position with a move to play.');
+  const bots = seats.filter(s => s !== seat);
+  const name = nickname.trim().slice(0, 40) || 'Guest';
+  const { tableId } = await create(game, linkToken, name, { seats, bots, options, initialState: state });
+  saveSeat(tableId, TOKEN, name, game.name, { remember: false });
+  return tableId;
 }
 
 export async function replayLesson(tableId: string, position: number) {
@@ -533,12 +575,13 @@ export function serveGame(frame: Window, versionId: string, onError: (e: Error) 
   serveFiles(frame, gameOf(versionId), onError, onFocus);
 }
 
-function describe(t: LocalTable, game: LocalGame): TableInfo & { seat: string } {
+function describe(t: LocalTable, game: LocalGame): TableInfo & { seat: string; whatIf: boolean } {
   const { rec, outcome } = t;
   return {
     tableId: t.tableId,
     versionId: rec.version,
     gameName: t.gameName,
+    whatIf: t.initialState !== undefined,
     phase: t.ended ? 'ended' : 'live',
     linkToken: t.linkToken,
     frameUrl: '',
@@ -599,11 +642,11 @@ export async function localApi(method: string, path: string, body?: string): Pro
       });
     }
     if (op === 'GET replay' || op === 'GET replay frame') {
-      const host = rulesHost(game);
+      const host = localHost(game, t);
       const status = await host.status(rec.state);
       if (status.publicReplay === false) return no(403, 'This game keeps its raw replay private.');
       if (!status.outcome) return no(409, 'This match is still in play, so its replay is not public yet.');
-      if (op === 'GET replay') return Response.json({ version: rec.version, seats: rec.seats, bots: rec.bots, seed: rec.seed, ...(rec.options ? { options: rec.options } : {}), log: rec.log, finalHash: stateHash(rec.state) });
+      if (op === 'GET replay') return Response.json({ initialState: t.initialState, version: rec.version, seats: rec.seats, bots: rec.bots, seed: rec.seed, ...(rec.options ? { options: rec.options } : {}), log: rec.log, finalHash: stateHash(rec.state) });
       const seat = url.searchParams.get('seat') || null;
       if (seat && !rec.seats.includes(seat)) return no(400, 'No such seat at this table.');
       if (lastReplay?.key !== tableId) lastReplay = { key: tableId, replay: createRoomReplay(rec, seatNames(t), { figures: figures(t) }) };

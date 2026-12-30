@@ -163,6 +163,8 @@ label { font-weight: 600; }
   .settings-label { position: absolute; font-size: 1px; clip-path: inset(50%); white-space: nowrap; }
   .settings summary { width: var(--bgc-target); padding: 0; }
 }
+:root[data-motion="0.5x"] { --bgc-motion: 300ms; }
+:root[data-motion="1.5x"] { --bgc-motion: 100ms; }
 .settings-body {
   /* Anchored to .top's bottom-right so it sits above <main> even when .top has backdrop-filter and never runs off the left. */
   position: absolute; top: calc(100% + 6px); right: max(var(--bgc-space-2), env(safe-area-inset-right)); z-index: 25; display: grid; gap: var(--bgc-space-3); padding: var(--bgc-space-4); width: max-content; min-width: min(19rem, calc(100vw - 16px)); max-width: calc(100vw - 16px);
@@ -550,6 +552,14 @@ main { max-width: 1200px; margin: 0 auto; padding: var(--bgc-space-4); }
   border-radius: var(--bgc-radius); box-shadow: var(--bgc-chrome-highlight, none), 0 12px 32px var(--shell-shadow);
 }
 .tools-item { justify-content: flex-start; width: 100%; padding: 0 12px; gap: 8px; }
+
+/* The Platform's seat palettes, paired with the same shapes in every theme. */
+:root[data-color-blind="deutan"] .table {
+  --bgc-seat-0: light-dark(#14537c, #56b4e9) !important; --bgc-seat-1: light-dark(#754900, #e69f00) !important; --bgc-seat-2: light-dark(#615900, #f0e442) !important; --bgc-seat-3: light-dark(#803460, #cc79a7) !important;
+}
+:root[data-color-blind="tritan"] .table {
+  --bgc-seat-0: light-dark(#116456, #5ce6c2) !important; --bgc-seat-1: light-dark(#8c370d, #ff8c5a) !important; --bgc-seat-2: light-dark(#913253, #ff99b8) !important; --bgc-seat-3: light-dark(#454e4e, #e8efef) !important;
+}
 
 /* A table sets its players' colours as its board shows them (seat-colours.ts). High Contrast keeps the Kit's own. */
 html[data-contrast="more"] .table {
