@@ -32,8 +32,10 @@ test('a tester works through a Your-turn queue on 3 async Hex tables across 3 re
         const ctx = await b.newContext({ storageState: storage });
         const page = await ctx.newPage();
         await page.goto(`${stack.shellUrl}/queue`);
+        // The queue shows ready tables while the other rooms are still waking up.
+        await page.getByTestId('queue-item').first().waitFor();
+        await page.locator('.queue-row[data-state="checking"]').first().waitFor({ state: 'detached' });
         const mine = page.locator('[data-testid=queue-item][data-your-turn=true]');
-        await mine.first().waitFor();
         assert.equal(await mine.count(), 3, `day ${day}: all three tables wait on the tester`);
         for (const tableId of tables) {
           await page.goto(`${stack.shellUrl}/queue`);
