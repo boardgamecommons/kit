@@ -1,6 +1,7 @@
 // Compact bottom ReplayBar for visual post-match replay scrubbing and playback.
 // Follows DESIGN.md tokens (--bgc-*) with 44px touch targets and WCAG AA contrast.
 import { LessonStudio } from './lesson-studio.tsx';
+import { ToggleButton } from './toggle-button.tsx';
 
 export const REPLAY_SPEEDS = [0.5, 1, 2] as const;
 export type ReplaySpeed = (typeof REPLAY_SPEEDS)[number];
@@ -73,27 +74,28 @@ export function ReplayBar({
       <div className="replay-transport" role="group" aria-label="Playback transport">
         {step('first', 'First move', 'Home', onFirst, atStart, 'M5 5v10 M14.5 5.5L9.5 10l5 4.5')}
         {step('prev', 'Step back', 'Left arrow', onPrev, atStart, 'M12.5 5.5L7.5 10l5 4.5')}
-        <button
-          type="button"
+        <ToggleButton
           className="primary replay-icon-btn replay-play-btn"
           data-testid="replay-play"
-          aria-label={playing ? 'Pause replay' : 'Play replay'}
-          aria-pressed={playing}
-          title={playing ? 'Pause (Space)' : 'Play (Space)'}
+          label="Play replay"
+          pressed={playing}
+          onToggle={onTogglePlay}
+          iconOnly
+          title="Play replay (Space)"
           disabled={noMoves}
-          onClick={onTogglePlay}
-        >
-          {playing ? (
-            <svg className="btn-icon" viewBox="0 0 20 20" width="18" height="18" fill="currentColor" aria-hidden="true">
-              <rect x="5" y="4" width="3.5" height="12" rx="1" />
-              <rect x="11.5" y="4" width="3.5" height="12" rx="1" />
-            </svg>
-          ) : (
-            <svg className="btn-icon" viewBox="0 0 20 20" width="18" height="18" fill="currentColor" aria-hidden="true">
-              <path d="M6.5 4.5l9 5.5-9 5.5V4.5z" />
-            </svg>
-          )}
-        </button>
+          icon={
+            playing ? (
+              <svg className="btn-icon" viewBox="0 0 20 20" width="18" height="18" fill="currentColor" aria-hidden="true">
+                <rect x="5" y="4" width="3.5" height="12" rx="1" />
+                <rect x="11.5" y="4" width="3.5" height="12" rx="1" />
+              </svg>
+            ) : (
+              <svg className="btn-icon" viewBox="0 0 20 20" width="18" height="18" fill="currentColor" aria-hidden="true">
+                <path d="M6.5 4.5l9 5.5-9 5.5V4.5z" />
+              </svg>
+            )
+          }
+        />
         {step('next', 'Step forward', 'Right arrow', onNext, atEnd, 'M7.5 5.5l5 4.5-5 4.5')}
         {step('last', 'Last move', 'End', onLast, atEnd, 'M5.5 5.5l5 4.5-5 4.5 M15 5v10')}
       </div>

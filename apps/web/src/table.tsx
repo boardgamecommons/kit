@@ -31,6 +31,7 @@ import { useRules } from './use-rules.tsx';
 import { useModalIsolation } from './modal-shell.tsx';
 import { isSpaceKey, shouldIgnoreGlobalShortcut } from './keyboard-scope.ts';
 import { Tablist, TabPanel, type TabItem } from './tablist.tsx';
+import { ToggleButton } from './toggle-button.tsx';
 import { WaitingActions, stopWaiting, useWaitingHere } from './waiting.tsx';
 import { inlineToolAriaLabel } from './tool-label.ts';
 import { splitStatus } from './turn-status.ts';
@@ -2450,19 +2451,19 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
               <section className="log" aria-label="Moves so far" data-testid="moves-section">
                 <div className="log-head">
                   <h2>Moves{moveLogPage.totalEntries > 0 ? <span className="log-count"> ({moveLogPage.totalEntries})</span> : null}</h2>
-                  <button
-                    type="button"
+                  <ToggleButton
                     className="quiet log-sort-btn"
                     data-testid="log-sort-toggle"
-                    aria-pressed={logOrder === 'oldest'}
-                    title={logOrder === 'oldest' ? 'Showing oldest first — click to show newest first' : 'Showing newest first — click to show oldest first'}
-                    onClick={() => setLogOrder((prev) => (prev === 'oldest' ? 'newest' : 'oldest'))}
-                  >
-                    <svg className="btn-icon" viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                      <path d="M7 4v12M4.5 6.5L7 4l2.5 2.5M13 16V4M10.5 13.5L13 16l2.5-2.5" />
-                    </svg>
-                    <span>{logOrder === 'oldest' ? 'Oldest first' : 'Newest first'}</span>
-                  </button>
+                    label="Oldest first"
+                    pressed={logOrder === 'oldest'}
+                    title="Show oldest moves first"
+                    onToggle={() => setLogOrder((prev) => (prev === 'oldest' ? 'newest' : 'oldest'))}
+                    icon={
+                      <svg className="btn-icon" viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                        <path d="M7 4v12M4.5 6.5L7 4l2.5 2.5M13 16V4M10.5 13.5L13 16l2.5-2.5" />
+                      </svg>
+                    }
+                  />
                 </div>
                 {moveLogPage.totalEntries > 0 && (
                   <div className="log-controls">
@@ -2553,24 +2554,24 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
                     Chat settings
                   </button>
                 ) : <span className="chat-bar-title">Table Chat</span>}
-                <button
-                  type="button"
+                <ToggleButton
                   id="mute-toggle"
                   data-testid="chat-mute-toggle"
                   className={`quiet chat-mute-btn${chatMuted ? ' muted' : ''}`}
-                  aria-pressed={chatMuted}
-                  onClick={toggleChatMute}
-                >
-                  <svg className="btn-icon" viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <path d="M3.5 8H6.5L10.5 4.8V15.2L6.5 12H3.5V8Z" />
-                    {chatMuted ? (
-                      <path d="M13 8L17 12M17 8L13 12" />
-                    ) : (
-                      <path d="M13.5 7.5C14.7 8.8 14.7 11.2 13.5 12.5M15.8 5.8C17.8 8.1 17.8 11.9 15.8 14.2" />
-                    )}
-                  </svg>
-                  <span>{chatMuted ? 'Table chat muted' : 'Mute table chat'}</span>
-                </button>
+                  label="Mute table chat"
+                  pressed={chatMuted}
+                  onToggle={toggleChatMute}
+                  icon={
+                    <svg className="btn-icon" viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                      <path d="M3.5 8H6.5L10.5 4.8V15.2L6.5 12H3.5V8Z" />
+                      {chatMuted ? (
+                        <path d="M13 8L17 12M17 8L13 12" />
+                      ) : (
+                        <path d="M13.5 7.5C14.7 8.8 14.7 11.2 13.5 12.5M15.8 5.8C17.8 8.1 17.8 11.9 15.8 14.2" />
+                      )}
+                    </svg>
+                  }
+                />
               </div>
               {chatSwitchesOpen && (isChatHost || canTalk) && (
                 <div id="chat-options">
