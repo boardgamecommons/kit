@@ -1,5 +1,7 @@
 // Compact bottom ReplayBar for visual post-match replay scrubbing and playback.
 // Follows DESIGN.md tokens (--bgc-*) with 44px touch targets and WCAG AA contrast.
+import type { RefObject } from 'react';
+import { ariaDisabledButton } from './focus-guard.ts';
 import { LessonStudio } from './lesson-studio.tsx';
 
 export const REPLAY_SPEEDS = [0.5, 1, 2] as const;
@@ -17,6 +19,7 @@ export interface ReplayBarProps {
   seeking: boolean;
   speed: ReplaySpeed;
   inert?: boolean;
+  barRef?: RefObject<HTMLDivElement | null>;
   onFirst: () => void;
   onPrev: () => void;
   onTogglePlay: () => void;
@@ -38,6 +41,7 @@ export function ReplayBar({
   seeking,
   speed,
   inert,
+  barRef,
   onFirst,
   onPrev,
   onTogglePlay,
@@ -54,7 +58,7 @@ export function ReplayBar({
   function step(id: string, label: string, key: string, onClick: () => void, disabled: boolean, path: string) {
     return (
       <button type="button" className="secondary replay-icon-btn" data-testid={`replay-${id}`}
-        aria-label={label} title={`${label} (${key})`} disabled={disabled || noMoves} onClick={onClick}>
+        aria-label={label} title={`${label} (${key})`} {...ariaDisabledButton(disabled || noMoves, onClick)}>
         <svg className="btn-icon" viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
           <path d={path} />
         </svg>
@@ -64,6 +68,7 @@ export function ReplayBar({
 
   return (
     <div
+      ref={barRef}
       className="replay-bar"
       role="toolbar"
       aria-label="Replay controls"
@@ -126,7 +131,7 @@ export function ReplayBar({
         {options && <span className="replay-options" data-testid="table-options">{options}</span>}
       </div>
 
-      {onBranch && <button type="button" className="secondary" data-testid="replay-branch" disabled={atEnd || seeking} onClick={onBranch}>Try from here</button>}
+      {onBranch && <button type="button" className="secondary" data-testid="replay-branch" {...ariaDisabledButton(atEnd || seeking, onBranch)}>Try from here</button>}
       {practiceTable && <LessonStudio tableId={practiceTable} position={moveIndex} seeking={seeking} pause={onPause} />}
       <div className="replay-right">
         <div className="replay-speeds" role="group" aria-label="Playback speed">

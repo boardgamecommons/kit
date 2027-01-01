@@ -29,6 +29,7 @@ import type { RuleSectionId } from './rules.ts';
 import { liveTurnPhaseBadge } from './turn-phase.ts';
 import { useRules } from './use-rules.tsx';
 import { useModalIsolation } from './modal-shell.tsx';
+import { useInertFocusGuard } from './focus-guard.ts';
 import { isSpaceKey, shouldIgnoreGlobalShortcut } from './keyboard-scope.ts';
 import { Tablist, TabPanel, type TabItem } from './tablist.tsx';
 import { WaitingActions, stopWaiting, useWaitingHere } from './waiting.tsx';
@@ -835,6 +836,8 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
   }, [sliding]);
   const unshown = moreToCome || (sliding && !tooSlow);
   const summaryOpen = Boolean(frame?.outcome && !unshown && !revokedReason && !summaryDismissed && !drawerOpen && !replayMode && !arriving && !lesson);
+  const replayBarRef = useRef<HTMLDivElement>(null);
+  const captureReplayFocus = useInertFocusGuard(branching || overlayDrawer || summaryOpen, replayBarRef);
   chatViewStateRef.current = { isHidden: people.isHidden, drawerOpen, drawerTab, chatMuted, mySeat: frame?.seat ?? lobby?.seat ?? null, canReadChat: token !== null };
   useEffect(() => {
     if (token === null || (drawerOpen && drawerTab === 'chat')) setUnreadCount(0);
@@ -3022,7 +3025,9 @@ export function Table({ tableId, token, rematchToken, nickname, guest, sharedAct
       {showBottomBar && (
         replayMode ? (
           <Suspense><ReplayBar
+            barRef={replayBarRef}
             onBranch={info && !shared && !revokedReason ? () => {
+              captureReplayFocus();
               setReplayPlaying(false);
               setBranching(true);
               setReplayStatus('');

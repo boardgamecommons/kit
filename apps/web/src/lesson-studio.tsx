@@ -1,5 +1,6 @@
 import { useRef, useState } from 'react';
 import { TUTORIAL_TEXT_MAX, tutorialProblem, type Tutorial } from '@boardgamecommons/core';
+import { ariaDisabledButton, politeStatusProps } from './focus-guard.ts';
 import { useLessonHome } from './own-page.ts';
 import { goToTable } from './local/games.ts';
 import { previewLesson, replayLesson } from './local/room.ts';
@@ -148,9 +149,9 @@ export function LessonStudio({ tableId, position, seeking, pause }: {
       </div>
       {steps && <div className="form ballot-form">
         {steps.length > 2 && <div className="lesson-steps">
-          <button type="button" className="quiet" disabled={!index} onClick={() => setIndex(index - 1)}>Previous</button>
-          <strong>Turn {index + 1} of {steps.length - 1}</strong>
-          <button type="button" className="quiet" disabled={index === steps.length - 2} onClick={() => setIndex(index + 1)}>Next</button>
+          <button type="button" className="quiet" {...ariaDisabledButton(!index, () => setIndex(index - 1))}>Previous</button>
+          <strong {...politeStatusProps()}>Turn {index + 1} of {steps.length - 1}</strong>
+          <button type="button" className="quiet" {...ariaDisabledButton(index === steps.length - 2, () => setIndex(index + 1))}>Next</button>
         </div>}
         <label>Move to teach<textarea maxLength={TUTORIAL_TEXT_MAX} rows={3} value={steps[index].text} onChange={e => edit(index, e.target.value)} /></label>
         <label>After the last move<textarea maxLength={TUTORIAL_TEXT_MAX} rows={2} value={steps[steps.length - 1].text} onChange={e => edit(steps.length - 1, e.target.value)} /></label>

@@ -3,6 +3,7 @@
 import { useLessonHome } from './own-page.ts';
 import { canonicalJson, type Json } from '@boardgamecommons/core';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { ariaDisabledButton } from './focus-guard.ts';
 import { goToTable } from './local/games.ts';
 import { lessonNext, lessonNow, openLesson, replayExercise, tryLesson, tryTurn, watchLesson, type LessonNow } from './local/room.ts';
 
@@ -109,10 +110,10 @@ export function LessonPanel({ tableId, linkToken, gameTitle, onPoint, legal, sug
           <>
             {play && <a key={step} {...primary} data-testid="lesson-play" href={play}>Play a real game</a>}
             {now.kind === 'turn' && play && <a className="btn quiet" href={`/g/${linkToken}/learn`}>Full lesson</a>}
-            <button type="button" className="quiet" data-testid="lesson-again" disabled={busy} onClick={again}>Start again</button>
+            <button key={play ? undefined : step} ref={play ? undefined : main} type="button" className="quiet" data-testid="lesson-again" aria-describedby={play ? undefined : 'lesson-text'} disabled={busy} onClick={again}>Start again</button>
           </>
         ) : now.step.moves ? (
-          <button key={step} type="button" {...primary} data-testid="lesson-show" disabled={!suggest && !(now.step.show ?? now.step.point)?.length} onClick={show}>Show me</button>
+          <button key={step} type="button" {...primary} data-testid="lesson-show" {...ariaDisabledButton(!suggest && !(now.step.show ?? now.step.point)?.length, show)}>Show me</button>
         ) : (
           <button key={step} type="button" {...primary} data-testid="lesson-next" aria-busy={busy || undefined} onClick={() => !busy && next()}>Next</button>
         )}

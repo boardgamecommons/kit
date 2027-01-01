@@ -87,7 +87,7 @@ const btnWeight = mustMatch(frameKitTs, /--bgc-btn-weight:\s*(\d+)/, '--bgc-btn-
 const appleBlock = mustMatch(frameKitTs, /:root\[data-platform="macos"\][^\{]*\{([^}]+)\}/, 'Apple platform block in packages/core/src/frame-kit.ts')?.[1] ?? '';
 const appleBlur = mustMatch(appleBlock, /--bgc-chrome-blur:\s*blur\(([0-9.]+)px\)/, 'Apple --bgc-chrome-blur in packages/core/src/frame-kit.ts')?.[1];
 
-const pressedTransform = mustMatch(appCss, /button:active:not\(:disabled\),\s*\.btn:active\s*\{\s*transform:\s*([^;]+);/, 'pressed transform in apps/web/src/app.css')?.[1]?.trim();
+const pressedTransform = mustMatch(appCss, /button:active:not\(:disabled\)(?::not\(\[aria-disabled="true"\]\))?,\s*\.btn:active(?::not\(\[aria-disabled="true"\]\))?\s*\{\s*transform:\s*([^;]+);/, 'pressed transform in apps/web/src/app.css')?.[1]?.trim();
 const primaryBlock = mustMatch(appCss, /button\.primary,\s*\.btn\.primary\s*\{([^}]+)\}/, 'button.primary block in apps/web/src/app.css')?.[1] ?? '';
 const primaryWeight = mustMatch(primaryBlock, /font-weight:\s*(\d+)/, 'button.primary font-weight in apps/web/src/app.css')?.[1];
 const inputBlock = mustMatch(appCss, /input:not\(\[type="radio"\]\):not\(\[type="checkbox"\]\),\s*select,\s*textarea\s*\{([^}]+)\}/, 'input block in apps/web/src/app.css')?.[1] ?? '';
