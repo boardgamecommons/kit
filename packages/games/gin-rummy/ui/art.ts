@@ -6,7 +6,7 @@ import type { GinScene, Thing } from './model.ts';
 type Lying = Exclude<Thing, { kind: 'stock' | 'plate' | 'meld' }>;
 const isCard = (t: Thing): t is Lying => !['stock', 'plate', 'meld'].includes(t.kind);
 /** The band of one meld, and of the next. */
-const BANDS = ['#d9a83f', '#2f8f8a'];
+const BANDS = ['#a67108', '#2f8f8a'];
 
 export const art: TableArt<GinScene> = {
   ...cardFeel,
@@ -36,8 +36,9 @@ export const art: TableArt<GinScene> = {
       if (t.selected || t.moveIndex !== undefined) outline(g, t.w, t.h, { radius: t.w * 0.09, state: t.selected ? 'chosen' : 'legal' }, p);
     } else if (t.kind === 'plate') {
       const h = t.h - 6;
-      const lit = t.moveIndex !== undefined || t.id === 'sort';
-      tile(g, t.w, h, { colour: p.contrast ? (lit ? '#ffffff' : '#b4b4b4') : t.id === 'sort' ? '#efe3c6' : lit ? '#d9b56a' : '#8f8a6d', radius: 10, side: 4 }, p);
+      const tool = t.id === 'sort' || t.id === 'reorder';
+      const lit = t.moveIndex !== undefined || tool;
+      tile(g, t.w, h, { colour: p.contrast ? (lit ? '#ffffff' : '#b4b4b4') : tool ? '#efe3c6' : lit ? '#d9b56a' : '#8f8a6d', radius: 10, side: 4 }, p);
       if (p.contrast) {
         [g.lineWidth, g.strokeStyle] = [2, '#000000'];
         g.beginPath();
@@ -49,7 +50,7 @@ export const art: TableArt<GinScene> = {
   },
   look(t) {
     if (isCard(t)) return `${t.id === 'drawn' ? 'back:' : ''}${cardArt.look(t)}:${'join' in t ? `${t.join}${t.tone}` : ''}`;
-    return `${t.kind}:${t.id === 'sort'}:${t.w}:${t.h}:${t.kind === 'stock' ? Math.ceil(t.count / 8) : ''}:${Boolean(t.selected)}:${t.moveIndex !== undefined}`;
+    return `${t.kind}:${t.id === 'sort' || t.id === 'reorder'}:${t.w}:${t.h}:${t.kind === 'stock' ? Math.ceil(t.count / 8) : ''}:${Boolean(t.selected)}:${t.moveIndex !== undefined}`;
   },
   height: (t) => (isCard(t) ? cardArt.height(t) : t.kind === 'meld' ? 0 : 2),
 

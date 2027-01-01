@@ -212,36 +212,47 @@ export function model({ frame: f, pending: sent }: ToGame, narrow: boolean, loca
     const drew = playing && v.phase === 'discard' ? (v.taken ?? f.log.at(-1)?.events.find((e) => e.type === 'gin-rummy.drew')?.card) : undefined;
     const gaps = sorted.map((_, i) => `gap:${i}`);
     const rest = sorted.map((s) => s.card).filter((c) => c !== lifted);
-    // Under the cards, so that a press finds the card, and a little lower, so that an arrow key does.
-    sorted.forEach((s, i) => {
-      const own_ = lifted && [...rest.slice(0, i), lifted, ...rest.slice(i)];
-      items.push({
-        id: gaps[i], kind: 'zone', unseen: true, x: lay[i].x, y: lay[i].y + 6, ...card, label: lifted ? `Move ${cardShortName(lifted)} to place ${i + 1}` : '', dropTarget: true,
-        ...(own_ && s.card !== lifted && { select: keep({ sort: 'own', chosen: '', at: '', lifted: false, hand: v.handNo, own: own_ }) }),
-      });
-    });
+    const cancelLift = keep({ ...h, chosen: '', at: '', lifted: false });
     sorted.forEach(({ card: c, meld }, i) => {
       const [select, lifts] = [false, true].map((up) => keep({ ...h, chosen: c, at: turnKey, lifted: up }));
       const melds = laying ? v.knock!.melds.flatMap((m, n) => (extensions(m).includes(c) ? [n] : [])) : [];
       const move: Move | undefined = discarding ? { kind: 'discard', card: c } : laying ? { kind: 'lay', card: c, meld: melds[0] ?? 0 } : undefined;
       const moveIndex = move && legal(move);
       const near = (n: number) => sorted[n]?.meld === meld;
+      const holding = lifted === c;
+      const action = lifted
+        ? (holding ? { select: cancelLift } : {})
+        : move
+          ? { move: move as Json, moveIndex, select }
+          : { select: lifts };
       items.push({
         ...face, id: `hand:${c}`, piece: `card:${c}`, from: 'stock', to: 'stock', ...lay[i], ...card, y: lay[i].y - (c === drew || melds.length ? (narrow ? 8 : 16) : 0),
         card: c, shade: laying && !melds.length,
         ...(meld >= 0 && !laying && { join: !near(i - 1) ? ('left' as const) : near(i + 1) ? ('inner' as const) : ('right' as const), tone: meld % 2 }),
-        ...(move && { move: move as Json, moveIndex, select }),
+        ...action,
         lifts,
         about: discarding ? 'Your rival may take it.' : 'A card fits a set of its rank, or either end of a run.',
         draggable: true,
         onto: [...(discarding && moveIndex !== undefined ? ['knock:zone', 'discard'] : melds.map((n) => `meld:${n}`)), ...gaps],
         swing: true,
-        selected: mine && chosenCard === c,
+        selected: lifted ? holding : mine && chosenCard === c,
         raise: narrow ? 16 : 24,
-        label: `${cardName(c)}${c === drew ? (v.taken ? ', just taken' : ', just drawn') : ''}${meld >= 0 ? ', in a meld' : ''}${moveIndex === undefined ? '' : discarding ? ', discard' : ', lay off'}`,
+        label: `${cardName(c)}${c === drew ? (v.taken ? ', just taken' : ', just drawn') : ''}${meld >= 0 ? ', in a meld' : ''}${holding ? ', lifted to move, press to cancel' : lifted || moveIndex === undefined ? '' : discarding ? ', discard' : ', lay off'}`,
         data: { card: c },
       });
     });
+    // After the cards, at their own height, so single-pointer taps and arrow keys hit each gap directly when a card is lifted.
+    sorted.forEach((s, i) => {
+      const own_ = lifted && [...rest.slice(0, i), lifted, ...rest.slice(i)];
+      items.push({
+        id: gaps[i], kind: 'zone', unseen: true, x: lay[i].x, y: lay[i].y, ...card, label: lifted ? `Move ${cardShortName(lifted)} to place ${i + 1}` : '', dropTarget: true,
+        ...(own_ && s.card !== lifted && { select: keep({ sort: 'own', chosen: '', at: '', lifted: false, hand: v.handNo, own: own_ }) }),
+      });
+    });
+    if ((discarding || laying) && chosen && !lifted) {
+      items.push({ id: 'reorder', kind: 'plate', ...at.reorder, raise: 0, stuff: 'wood', select: keep({ ...h, chosen, at: turnKey, lifted: true }), label: `Move ${cardShortName(chosen)} in your hand` });
+      labels.push({ id: 'reorder', x: at.reorder.x + at.reorder.w / 2, y: at.reorder.y + at.reorder.h / 2, text: 'Move', size: narrow ? 16 : 24, within: { w: at.reorder.w - 10, h: at.reorder.h * 0.7 }, look: 'strong', colour: INK });
+    }
     const sort = NEXT[h.sort === 'own' && h.hand !== v.handNo ? 'melds' : h.sort];
     const now = h.sort === 'own' && h.hand !== v.handNo ? 'melds' : h.sort;
     items.push({ id: 'sort', kind: 'plate', ...at.sort, raise: 0, stuff: 'wood', select: keep({ ...h, sort, chosen: '', at: '', lifted: false }), label: `${SORT[now]}: your cards lie ${SORTED[now]}. Sort ${SORTED[sort]}` });

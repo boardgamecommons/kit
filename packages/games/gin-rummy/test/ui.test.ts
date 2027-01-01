@@ -31,7 +31,7 @@ async function positions(seed: string, options = { target: 50, oklahoma: false }
 }
 
 test('no card in a hand, choice or drawn card is ever shared by touching it', async () => {
-  const secret = (i: { id: string }) => /^(hand|gap|meld):|^(drawn|hand|sort|knock|done|pass|discard)$/.test(i.id);
+  const secret = (i: { id: string }) => /^(hand|gap|meld):|^(drawn|hand|sort|reorder|knock|done|pass|discard)$/.test(i.id);
   const { told, looked, shared, unread } = await touched({ game, players: 2, seed: 'touch-1', model, touch, secret, moves: 60 });
   assert.deepEqual(told.slice(0, 5), []);
   assert.deepEqual([...unread], []);
@@ -108,6 +108,92 @@ test('a card dragged onto another takes its place, on either player’s turn', a
     const cards = first.map((i: any) => i.card);
     assert.deepEqual(after, [...cards.slice(1, 5), cards[0], ...cards.slice(5)]);
   }
+});
+
+test('a card can be lifted and placed by tap or keyboard in every phase, and cleared by second press, sort or next turn', async () => {
+  const seen = new Set<string>();
+  const all = await positions('fit-1');
+  const nextFrameBySeq = new Map<number, Frame>();
+  for (const [idx, rec] of all.entries()) {
+    for (const viewer of ['s0', 's1'] as const) {
+      const frame = await frameFor(host, rec, viewer);
+      const v = viewOf(frame);
+      if (v.phase === 'show' || v.phase === 'over') continue;
+      const mine = frame.activeSeats.includes(viewer);
+      const key = mine ? v.phase : 'wait';
+      if (seen.has(key)) continue;
+      if (!['offer', 'draw', 'discard', 'layoff', 'wait'].includes(key)) continue;
+      seen.add(key);
+
+      for (const narrow of [true, false]) {
+        const base = draw(frame, narrow);
+        const hand = base.items.filter((i: any) => i.id.startsWith('hand:'));
+        const cards = hand.map((i: any) => i.card);
+        assert.ok(hand.length >= 5, key);
+        assert.equal(base.items.find((i: any) => i.id === 'reorder'), undefined, `${key}: no reorder plate before choosing`);
+
+        let liftedLocal: string;
+        if (key === 'discard' || key === 'layoff') {
+          // Choosing a card exposes the reorder plate without a move; activating it lifts the card.
+          assert.ok(hand[0].select && hand[0].move, `${key}: hand card has move and select`);
+          const chosen = draw(frame, narrow, hand[0].select, hand[0].move);
+          const reorder = chosen.items.find((i: any) => i.id === 'reorder');
+          assert.ok(reorder && reorder.select && reorder.move === undefined, `${key}: reorder plate uses select without move`);
+          if (narrow) {
+            const px = 390 / chosen.width;
+            assert.ok(reorder.w * px >= 44 && reorder.h * px >= 44, `${key}: reorder plate >= 44 px on 390 px phone`);
+          }
+          liftedLocal = reorder.select;
+        } else {
+          // Outside discard/layoff, pressing a hand card lifts it directly via select.
+          assert.ok(hand[0].select && hand[0].move === undefined, `${key}: hand card lifts directly via select`);
+          liftedLocal = hand[0].select;
+        }
+
+        const up = draw(frame, narrow, liftedLocal);
+        assert.equal(up.items.find((i: any) => i.id === 'reorder'), undefined, `${key}: reorder plate hidden while lifted`);
+        const liftedItem = up.items.find((i: any) => i.id === `hand:${cards[0]}`);
+        assert.ok(liftedItem.selected && liftedItem.select && liftedItem.move === undefined, `${key}: lifted card is selected and pressable to cancel`);
+        for (const other of up.items.filter((i: any) => i.id.startsWith('hand:') && i.id !== liftedItem.id)) {
+          assert.equal(other.select, undefined, `${key}: other hand cards have no select while lifted`);
+          assert.equal(other.move, undefined, `${key}: other hand cards have no move while lifted`);
+        }
+        // Gaps are emitted after hand cards and align to lay[i].y (same y as non-raised cards, and pressable for every other slot).
+        const lastHandIdx = up.items.findLastIndex((i: any) => i.id.startsWith('hand:'));
+        const firstGapIdx = up.items.findIndex((i: any) => i.id.startsWith('gap:'));
+        assert.ok(firstGapIdx > lastHandIdx, `${key}: gaps emitted after hand cards`);
+        assert.equal(up.items.find((i: any) => i.id === 'gap:0').select, undefined, `${key}: lifted card slot gap is not pressable`);
+        const gap4 = up.items.find((i: any) => i.id === 'gap:4');
+        assert.ok(gap4.select, `${key}: gap:4 is pressable`);
+        const baseCard4 = base.items.find((i: any) => i.id === `hand:${cards[4]}`);
+        assert.ok(gap4.y >= baseCard4.y && gap4.y <= baseCard4.y + (narrow ? 8 : 16), `${key}: gap:4 sits at lay[4].y`);
+
+        // Placing onto gap:4 reorders the hand and clears lifted.
+        const placed = draw(frame, narrow, gap4.select);
+        assert.deepEqual(placed.items.filter((i: any) => i.id.startsWith('hand:')).map((i: any) => i.card), [...cards.slice(1, 5), cards[0], ...cards.slice(5)], key);
+        assert.equal(placed.items.find((i: any) => i.id === 'gap:4').select, undefined, `${key}: lifted cleared after placing`);
+
+        // Activating the lifted card a second time cancels the lift.
+        const cancelled = draw(frame, narrow, liftedItem.select);
+        assert.equal(cancelled.items.find((i: any) => i.id === 'gap:4').select, undefined, `${key}: second press clears lift`);
+
+        // Pressing sort clears the lift.
+        const sort = up.items.find((i: any) => i.id === 'sort');
+        const resorted = draw(frame, narrow, sort.select);
+        assert.equal(resorted.items.find((i: any) => i.id === 'gap:4').select, undefined, `${key}: sort clears lift`);
+
+        // Advancing to a later turn clears the lift.
+        const later = all.slice(idx + 1).find((r) => (r.state as unknown as State).turns.length !== v.turns.length);
+        if (later) {
+          const nextFrame = nextFrameBySeq.get(later.seq) ?? (await frameFor(host, later, viewer));
+          nextFrameBySeq.set(later.seq, nextFrame);
+          const nextScene = draw(nextFrame, narrow, liftedLocal);
+          assert.equal(nextScene.items.find((i: any) => i.id.startsWith('gap:') && i.select !== undefined), undefined, `${key}: turn change clears lift`);
+        }
+      }
+    }
+  }
+  assert.deepEqual([...seen].sort(), ['discard', 'draw', 'layoff', 'offer', 'wait']);
 });
 
 test('the move log is in plain words, and said aloud without signs', () => {

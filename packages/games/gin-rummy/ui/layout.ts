@@ -9,6 +9,7 @@ export interface GinLayout {
   /** Knock, pass and count, which are never there together. */
   plate: Box;
   sort: Box;
+  reorder: Box;
   /** The words under the plate, and those between two hands laid out. */
   under: { x: number; y: number };
   middle: { x: number; y: number };
@@ -27,7 +28,8 @@ export function layout(narrow: boolean): GinLayout {
       stock: { x: 66, y: 227, ...card },
       pile: { x: 162, y: 227, ...card },
       plate: { x: 266, y: 252, w: 132, h: 64 },
-      sort: { x: 318, y: 424, w: 96, h: 50 },
+      sort: { x: 354, y: 424, w: 60, h: 50 },
+      reorder: { x: 290, y: 424, w: 60, h: 50 },
       under: { x: 332, y: 334 },
       middle: { x: 140, y: 372 },
       deal: { x: 312, y: 352, w: 56, h: 80 },
@@ -41,6 +43,7 @@ export function layout(narrow: boolean): GinLayout {
     pile: { x: 554, y: 226, ...card },
     plate: { x: 712, y: 254, w: 176, h: 92 },
     sort: { x: 1052, y: 474, w: 128, h: 66 },
+    reorder: { x: 912, y: 474, w: 128, h: 66 },
     under: { x: 800, y: 372 },
     middle: { x: 600, y: 382 },
     deal: { x: 1000, y: 322, ...card },
