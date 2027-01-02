@@ -90,10 +90,13 @@ test('finished Hearts match supports sandboxed visual replay, ReplayBar keyboard
       await loadMore.click();
       await page.locator('[data-testid=move-log-list] > li').nth(50).waitFor();
 
-      // Sort toggle.
+      // Sort toggle: constant accessible name with aria-pressed state transition.
       const sortBtn = page.locator('[data-testid=log-sort-toggle]');
+      assert.equal((await sortBtn.textContent())?.trim(), 'Oldest first');
+      assert.equal(await sortBtn.getAttribute('aria-pressed'), 'false');
       await sortBtn.click();
       await page.locator('[data-testid=log-sort-toggle][aria-pressed=true]').waitFor();
+      assert.equal((await sortBtn.textContent())?.trim(), 'Oldest first');
       await page.locator('[data-testid=move-log-list] > li:first-child[data-seq="1"]').waitFor();
 
       // Seat filter.
@@ -355,6 +358,17 @@ test('replay keyboard shortcuts respect drawer Tablist containment, scrollable m
 
       await page.keyboard.press('ArrowRight');
       await expectTabAndReplayUnchanged('tab-chat', 'ArrowRight from tab-table');
+      // Table chat mute toggle: constant accessible name with aria-pressed state transition.
+      const muteBtn = page.locator('[data-testid=chat-mute-toggle]');
+      assert.equal((await muteBtn.textContent())?.trim(), 'Mute table chat');
+      assert.equal(await muteBtn.getAttribute('aria-pressed'), 'false');
+      await muteBtn.click();
+      await page.locator('[data-testid=chat-mute-toggle][aria-pressed=true]').waitFor();
+      assert.equal((await muteBtn.textContent())?.trim(), 'Mute table chat');
+      await muteBtn.click();
+      await page.locator('[data-testid=chat-mute-toggle][aria-pressed=false]').waitFor();
+      assert.equal((await muteBtn.textContent())?.trim(), 'Mute table chat');
+      await page.locator('#tab-chat').focus();
       if (process.env.CAPTURE_REPLAY_SCREENSHOT) {
         await page.screenshot({ path: '/tmp/replay-desktop-drawer-tabs.png', fullPage: false });
       }
@@ -428,10 +442,17 @@ test('replay keyboard shortcuts respect drawer Tablist containment, scrollable m
         (expected) => document.querySelector('[data-testid=replay-counter]')?.textContent === expected,
         `Move 0 of ${log.length}`,
       );
+      const playBtn = page.locator('[data-testid=replay-play]');
+      assert.equal(await playBtn.getAttribute('aria-label'), 'Play replay');
+      assert.equal(await playBtn.getAttribute('title'), 'Play replay (Space)');
       await page.keyboard.press('Space');
       await page.locator('[data-testid=replay-play][aria-pressed=true]').waitFor();
+      assert.equal(await playBtn.getAttribute('aria-label'), 'Play replay');
+      assert.equal(await playBtn.getAttribute('title'), 'Play replay (Space)');
       await page.keyboard.press('Space');
       await page.locator('[data-testid=replay-play][aria-pressed=false]').waitFor();
+      assert.equal(await playBtn.getAttribute('aria-label'), 'Play replay');
+      assert.equal(await playBtn.getAttribute('title'), 'Play replay (Space)');
       // With the desktop drawer still open, Escape closes the drawer first (via defaultPrevented), then exits replay.
       await page.keyboard.press('Escape');
       await page.locator('#table-drawer[data-open="false"]').waitFor({ state: 'hidden' });
